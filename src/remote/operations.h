@@ -1,11 +1,6 @@
 #pragma once
-#include "geometry/math3d.h"
-#include "material/material_file.h"
 #include "platform/json_text.h"
-#include "scene/scene.h"
-#include <filesystem>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,6 +15,8 @@ struct RemoteCall {
     Json parameters;
     /// Who asks, for the log.
     std::string client;
+    /// Its process, 0 when it is not known.
+    unsigned long process = 0;
     /// Frames and seconds since the first call.
     int frames = 0;
     double seconds = 0;
@@ -40,10 +37,10 @@ struct RemoteCall {
 enum class RemoteEffect {
     /// Only looks.
     Reads,
-    /// Changes the project. Waits while the hand of the person holds something.
+    /// Changes files or the editor. Waits while the hand of the person holds something.
     Changes,
-    /// Needs the view of the scene for itself, so only one of them runs at a time.
-    UsesView,
+    /// Needs the window for itself, so only one of them runs at a time.
+    UsesWindow,
 };
 
 /// One thing that scripts and agents can ask for, declared once: the channel checks the parameters with it, and the
@@ -70,45 +67,18 @@ void CheckParameters(const RemoteOperation& operation, const Json& parameters);
 // ─── The groups of the list ─────────────────────────────────────────────────
 
 std::vector<RemoteOperation> EditorOperations();
-std::vector<RemoteOperation> SceneOperations();
-std::vector<RemoteOperation> MaterialOperations();
-std::vector<RemoteOperation> NodeOperations();
-std::vector<RemoteOperation> AnimationOperations();
-std::vector<RemoteOperation> ImportOperations();
-std::vector<RemoteOperation> PackageOperations();
-std::vector<RemoteOperation> PictureOperations();
 std::vector<RemoteOperation> DocumentOperations();
 std::vector<RemoteOperation> SettingOperations();
-std::vector<RemoteOperation> EngineOperations();
 std::vector<RemoteOperation> WindowOperations();
+std::vector<RemoteOperation> MessageOperations();
 
 // ─── Shared by them ─────────────────────────────────────────────────────────
 
 /// Messages of the log from this number on, each one in a line of text.
 Json MessagesSince(const App& app, long long number, LogLevel lowest, size_t limit);
-/// The entity that a number, a name or a path such as "Lights / Sun" means. Throws when it is none, or more than one.
-EntityId FindEntity(const Scene& scene, const Json& which);
-/// Letters and digits in lower case, so that "sky_light" finds "Sky light".
+/// Letters and digits in lower case, so that "text_size" finds "Text size".
 std::string Plain(std::string_view name);
 /// "a, b and c", for a message that lists what can be used.
 std::string Listed(const std::vector<std::string>& names);
-/// The file of a material by its path from the content, as it is or about to be made.
-struct MaterialOnDisk {
-    std::string path;
-    std::filesystem::path file;
-    bool exists = false;
-    MaterialFile material;
-};
-/// Throws for a path that is not a material, for a file that cannot be read, and for a new one when it cannot be made.
-MaterialOnDisk OpenMaterial(const App& app, const std::string& path, bool canMake);
-/// Throws when the document of the material has changes that are not saved, because this would lose them.
-void RefuseUnsaved(const App& app, const MaterialOnDisk& open);
-void SaveMaterial(App& app, const MaterialOnDisk& open, const std::string& client);
-/// Three numbers from a list. Throws with this name when it is something else.
-std::array<float, 3> ThreeNumbers(const Json& value, const std::string& name);
-/// Longest list whose meshes are read to tell their size. In a longer one that would take seconds.
-inline constexpr size_t kMeasuredMeshes = 20;
-/// "minimum", "maximum" and "size" of a box, in centimeters.
-Json DescribeBox(Vec3 minimum, Vec3 maximum);
 
 } // namespace next

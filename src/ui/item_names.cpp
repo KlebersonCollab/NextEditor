@@ -15,6 +15,8 @@ struct Item {
 };
 std::vector<Item> g_items;
 std::string g_row;
+/// Where the row is. A list that opens over it has rows of its own.
+const ImGuiWindow* g_rowWindow = nullptr;
 
 /// What a person reads: without the part of the id, the icon before it and the keys after it.
 std::string_view ReadName(std::string_view label) {
@@ -28,6 +30,16 @@ std::string_view ReadName(std::string_view label) {
     return label;
 }
 
+/// The part of the window that an item is in: "side", "center", "bottom", "agent" or "activity" for the blocks of the
+/// workbench, and the name of the window for the others.
+std::string PanelOf(const ImGuiWindow* window) {
+    const ImGuiWindow* root = window->RootWindow ? window->RootWindow : window;
+    while (window != root && window->ParentWindow != root) window = window->ParentWindow;
+    const std::string_view name = window->Name, start = "##workbench/##";
+    if (window == root || !name.starts_with(start)) return std::string(ReadName(root->Name));
+    return std::string(name.substr(start.size(), name.rfind('_') - start.size()));
+}
+
 void Note(std::string_view label) {
     const ImGuiContext& context = *GImGui;
     const ImGuiWindow* window = context.CurrentWindow;
@@ -36,10 +48,10 @@ void Note(std::string_view label) {
     ImRect seen = context.LastItemData.Rect;
     seen.ClipWith(window->ClipRect);
     if (seen.GetWidth() <= 1 || seen.GetHeight() <= 1) return;
-    const ImGuiWindow* panel = window->RootWindow ? window->RootWindow : window;
-    const auto add = [&](std::string_view as) { g_items.push_back({std::string(ReadName(panel->Name)), std::string(as), seen.GetCenter()}); };
+    const std::string panel = PanelOf(window);
+    const auto add = [&](std::string_view as) { g_items.push_back({panel, std::string(as), seen.GetCenter()}); };
     add(name);
-    if (name.starts_with("##") && !g_row.empty()) add(g_row);
+    if (name.starts_with("##") && !g_row.empty() && window == g_rowWindow) add(g_row);
 }
 
 } // namespace
@@ -56,7 +68,7 @@ namespace next {
 
 void NoteItems() { ImGui::GetCurrentContext()->TestEngineHookItems = true; }
 void ForgetItems() { g_items.clear(), g_row.clear(); }
-void NameRow(std::string_view label) { g_row = label; }
+void NameRow(std::string_view label) { g_row = label, g_rowWindow = ImGui::GetCurrentWindowRead(); }
 void NameItem(std::string_view name) {
     if (ImGui::GetCurrentContext()->TestEngineHookItems) Note(name);
 }

@@ -25,9 +25,8 @@ struct ClaudeStart {
     std::filesystem::path program;
     /// Folder of the account. Empty is the one that Claude Code uses by itself.
     std::filesystem::path account;
-    /// Where it works, and the other folders that it can reach.
+    /// Where it works.
     std::filesystem::path folder;
-    std::vector<std::filesystem::path> moreFolders;
     /// The MCP server of the editor. Empty for a process that only answers questions about the account.
     std::filesystem::path server;
     std::string model;
@@ -53,7 +52,7 @@ public:
     /// What came back, and why it did not work, which is empty when it did.
     using Reply = std::function<void(const Json& answer, const std::string& problem)>;
 
-    /// The program on this computer, empty when there is none.
+    /// The newest program on this computer, of the terminal or of the extension for VS Code. Empty when there is none.
     static std::filesystem::path Find();
     /// Returns why it did not start, empty when it did.
     std::string Start(const ClaudeStart& start);

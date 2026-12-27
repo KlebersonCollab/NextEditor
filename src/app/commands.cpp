@@ -1,0 +1,286 @@
+#include "app/commands.h"
+#include "app/app.h"
+#include "app/panels.h"
+#include "platform/host.h"
+#include "settings/settings.h"
+#include "settings/vscode_import.h"
+#include "terminal/terminal.h"
+#include "ui/icons.h"
+#include "ui/key_names.h"
+#include "ui/widgets.h"
+#include <algorithm>
+#include <cmath>
+#include <imgui_internal.h>
+#include <iterator>
+#include <optional>
+#include <ranges>
+#include <utility>
+
+namespace next {
+namespace {
+
+bool HasDocument(const App& app) { return app.HasDocument(); }
+
+/// The same key brings a panel of the block below to the front, and hides the block again.
+Command PanelCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, BottomTab tab) {
+    return {id, title, image, keys,
+            [tab](App& app) {
+                if (IsInFront(app, tab)) app.panels.bottom = false;
+                else app.ShowBottom(tab);
+            },
+            {}, [tab](const App& app) { return IsInFront(app, tab); }};
+}
+
+/// One of the blocks around the document.
+Command BlockCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, bool Panels::* block) {
+    return {id, title, image, keys, [block](App& app) { app.panels.*block = !(app.panels.*block); }, {}, [block](const App& app) { return app.panels.*block; }};
+}
+
+Command SideCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, SideView view) {
+    return {id, title, image, keys,
+            [view](App& app) {
+                // Asked for again, the search takes the keyboard instead of closing.
+                if (view == SideView::Search) app.ShowSide(view), app.focusSearch = true;
+                else app.ToggleSide(view);
+            },
+            {}, [view](const App& app) { return app.panels.side && app.panels.view == view; }};
+}
+
+/// Command that the editor of the active document answers.
+Command DocumentCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, void (Editor::*run)(App&), bool (*available)(const Editor&)) {
+    return {id, title, image, keys, [run](App& app) { (app.ActiveEditor()->*run)(app); },
+            [available](const App& app) { return app.CurrentEditor() && available(*app.CurrentEditor()); }, {}};
+}
+
+/// Shows the tab at this distance from the active one in its group, around the ends.
+Command TabCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, size_t (*step)(size_t count)) {
+    return {id, title, image, keys,
+            [step](App& app) {
+                const std::vector<size_t> tabs = app.TabsOf(app.activeGroup);
+                const size_t at = static_cast<size_t>(std::ranges::find(tabs, app.activeDocument) - tabs.begin());
+                app.Activate(tabs[(at + step(tabs.size())) % tabs.size()]);
+                app.selectDocumentTab = true;
+            },
+            [](const App& app) { return app.HasDocument() && app.TabsOf(app.activeGroup).size() > 1; }, {}};
+}
+
+/// Takes the keyboard to the group at this place from the left, as Ctrl+1 in VS Code. The one after the last is made.
+Command GroupCommand(const char* id, const char* title, ImGuiKeyChord keys, size_t place) {
+    return {id, title, icon::kPanelsTopLeft, keys,
+            [place](App& app) {
+                const std::vector<int> groups = GroupsOf(app.groups);
+                if (place < groups.size()) app.FocusGroup(groups[place]);
+                else if (place == groups.size()) app.FocusGroup(groups.back()), app.NewGroup(Side::Right);
+            },
+            {}, {}};
+}
+
+/// The size of the whole interface one step of zoom up or down, as in VS Code, where each one is 20 percent; 0 goes back to
+/// the default. It goes to the file where the size comes from, which is the one of the user unless the folder has its own.
+void Zoom(int direction) {
+    constexpr const char* kId = "appearance.scale";
+    Settings& settings = GetSettings();
+    const Setting& scale = *settings.Find(kId);
+    const SettingLayer layer = settings.Origin(kId) == SettingLayer::Project ? SettingLayer::Project : SettingLayer::Editor;
+    if (direction == 0) return void(settings.Of(layer).erase(kId));
+    const double now = settings.Number(kId);
+    std::optional<double> next;
+    for (int step = -8; step <= 8; ++step) {
+        const double level = std::clamp(std::round(100 * std::pow(1.2, step) / scale.step) * scale.step, scale.minimum, scale.maximum);
+        if (direction > 0 ? level > now + 0.5 && !next : level < now - 0.5) next = level;
+    }
+    if (next) settings.Of(layer)[kId] = *next;
+}
+
+void SaveAll(App& app) {
+    for (size_t i = 0; i < app.documents.size(); ++i)
+        if (const std::shared_ptr<Editor> editor = app.documents[i].editor; editor && editor->IsDirty() && editor->CanSave()) editor->Save(app);
+}
+
+std::vector<Command> BuildCommands() {
+    constexpr int kCtrl = ImGuiMod_Ctrl, kShift = ImGuiMod_Shift, kAlt = ImGuiMod_Alt;
+    return {
+        {"file.open", "Open File...", icon::kFileText, kCtrl | ImGuiKey_O, [](App& app) { app.host.PickFile(app.pickedFile, L"All files", L"*.*"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
+        {"file.open-folder", "Open Folder...", icon::kFolderOpen, kCtrl | kShift | ImGuiKey_O, [](App& app) { app.host.PickFolder(app.pickedFolder); }, [](const App& app) { return !app.pickedFolder.IsWorking() && !app.host.IsHidden(); }, {}},
+        DocumentCommand("file.save", "Save", icon::kSave, kCtrl | ImGuiKey_S, &Editor::Save, [](const Editor& editor) { return editor.CanSave() && editor.IsDirty(); }),
+        {"file.save-all", "Save All", icon::kSave, kCtrl | kAlt | ImGuiKey_S, SaveAll, [](const App& app) { return !app.Unsaved().empty(); }, {}},
+        {"file.close", "Close Editor", icon::kX, kCtrl | ImGuiKey_W, [](App& app) { app.CloseDocument(app.activeDocument); }, HasDocument, {}},
+        {"file.reopen", "Reopen Closed Editor", icon::kHistory, kCtrl | kShift | ImGuiKey_T, [](App& app) { app.ReopenDocument(); }, {}, {}},
+        {"file.exit", "Exit", icon::kX, 0, [](App& app) { app.host.RequestClose(); }, {}, {}},
+        DocumentCommand("edit.undo", "Undo", icon::kUndo2, kCtrl | ImGuiKey_Z, &Editor::Undo, [](const Editor& editor) { return editor.UndoLabel() != nullptr; }),
+        DocumentCommand("edit.redo", "Redo", icon::kRedo2, kCtrl | ImGuiKey_Y, &Editor::Redo, [](const Editor& editor) { return editor.RedoLabel() != nullptr; }),
+        {"view.files", "Go to File...", icon::kSearch, kCtrl | ImGuiKey_P, [](App& app) { app.openPalette = ""; }, {}, {}},
+        {"view.commands", "Command Palette...", icon::kSquareTerminal, kCtrl | kShift | ImGuiKey_P, [](App& app) { app.openPalette = ">"; }, {}, {}},
+        TabCommand("view.next-tab", "Next Editor", icon::kArrowDown, kCtrl | ImGuiKey_Tab, [](size_t) { return size_t{1}; }),
+        TabCommand("view.previous-tab", "Previous Editor", icon::kArrowUp, kCtrl | kShift | ImGuiKey_Tab, [](size_t count) { return count - 1; }),
+        BlockCommand("view.side", "Toggle Primary Side Bar", icon::kPanelLeft, kCtrl | ImGuiKey_B, &Panels::side),
+        BlockCommand("view.bottom", "Toggle Panel", icon::kPanelBottom, kCtrl | ImGuiKey_J, &Panels::bottom),
+        {"view.zoom-in", "Zoom In", icon::kPlus, kCtrl | ImGuiKey_Equal, [](App&) { Zoom(1); }, {}, {}},
+        {"view.zoom-out", "Zoom Out", icon::kMinus, kCtrl | ImGuiKey_Minus, [](App&) { Zoom(-1); }, {}, {}},
+        {"view.zoom-reset", "Reset Zoom", icon::kRotateCcw, kCtrl | ImGuiKey_0, [](App&) { Zoom(0); }, {}, {}},
+        {"view.split-right", "Split Editor Right", icon::kPanelRight, kCtrl | ImGuiKey_Backslash, [](App& app) { app.SplitActive(Side::Right); }, {}, {}},
+        {"view.split-down", "Split Editor Down", icon::kPanelBottom, 0, [](App& app) { app.SplitActive(Side::Down); }, {}, {}},
+        {"view.close-group", "Close Editor Group", icon::kX, 0, [](App& app) { app.CloseGroup(app.activeGroup); },
+         [](const App& app) { return GroupsOf(app.groups).size() > 1 || !app.TabsOf(app.activeGroup).empty(); }, {}},
+        GroupCommand("view.group-1", "Focus First Editor Group", kCtrl | ImGuiKey_1, 0),
+        GroupCommand("view.group-2", "Focus Second Editor Group", kCtrl | ImGuiKey_2, 1),
+        GroupCommand("view.group-3", "Focus Third Editor Group", kCtrl | ImGuiKey_3, 2),
+        {"tools.agent", "Toggle Agent", icon::kBot, kCtrl | kAlt | ImGuiKey_B, [](App& app) { app.chat.Toggle(app); }, {}, [](const App& app) { return app.chat.IsInCenter(app); }},
+        SideCommand("side.files", "Explorer", icon::kFiles, kCtrl | kShift | ImGuiKey_E, SideView::Files),
+        SideCommand("side.search", "Search", icon::kSearch, kCtrl | kShift | ImGuiKey_F, SideView::Search),
+        SideCommand("side.changes", "Source Control", icon::kGitBranch, kCtrl | kShift | ImGuiKey_G, SideView::Changes),
+        PanelCommand("panel.problems", "Problems", icon::kCircleAlert, kCtrl | kShift | ImGuiKey_M, BottomTab::Problems),
+        PanelCommand("panel.output", "Output", icon::kScrollText, kCtrl | kShift | ImGuiKey_U, BottomTab::Output),
+        PanelCommand("panel.terminal", "Terminal", icon::kSquareTerminal, kCtrl | ImGuiKey_GraveAccent, BottomTab::Terminal),
+        {"tools.plugins", "Plugins", icon::kPuzzle, kCtrl | kShift | ImGuiKey_X, [](App& app) { app.OpenDocument("Plugins"); }, {}, {}},
+        {"mods.new", "Mods: New Mod", icon::kFilePlus, 0, [](App& app) { app.mods.Make(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
+        {"mods.folder", "Mods: Open Folder", icon::kFolderOpen, 0, [](App& app) { app.mods.OpenFolder(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
+        {"mods.reload", "Mods: Reload All", icon::kRefreshCw, 0, [](App& app) { app.mods.ReloadAll(); }, [](const App& app) { return !app.mods.all.empty(); }, {}},
+        {"tools.learning", "Learning and Memory", icon::kLightbulb, 0, [](App& app) { app.OpenDocument("Learning"); }, {}, {}},
+        {"tools.settings", "Settings", icon::kSettings, kCtrl | ImGuiKey_Comma, [](App& app) { app.OpenDocument("Settings"); }, {}, {}},
+        {"tools.import-vscode", "Import Settings from VS Code", icon::kDownload, 0, ImportFromVsCode, [](const App&) { return !GetSettings().Path(SettingLayer::Editor).empty(); }, {}},
+        {"ssh.unlock", "Unlock SSH Key...", icon::kLockKeyholeOpen, 0, [](App& app) { app.ssh.AskToUnlock(); }, [](const App& app) { return app.ssh.IsOpen(); }, {}},
+        {"ssh.lock", "Lock SSH Key", icon::kLockKeyhole, 0, [](App& app) { app.ssh.Lock(app); }, [](const App& app) { return app.ssh.IsUnlocked(); }, {}},
+        {"tools.reports", "Open Logs and Crash Reports", icon::kFolderOpen, 0, [](App& app) { app.host.OpenFolder(app.reports); }, {}, {}},
+        {"app.restart", "Restart Editor", icon::kRotateCcw, 0, [](App& app) { app.updates.Restart(app); }, {}, {}},
+        {"agent.focus", "Agent: Focus Input", icon::kMessageSquare, kAlt | ImGuiKey_Y, [](App& app) { app.chat.Focus(app); }, {}, {}},
+        {"agent.new", "Agent: New Conversation", icon::kPlus, kAlt | kShift | ImGuiKey_Y, [](App& app) { app.chat.New(), app.chat.Focus(app); }, {}, {}},
+        {"agent.mention", "Agent: Mention Selection", icon::kFileText, kAlt | ImGuiKey_K, [](App& app) { app.chat.Mention(app); }, HasDocument, {}},
+        {"agent.fix", "Agent: Fix Problems", icon::kBug, 0, [](App& app) { app.chat.Fix(app); }, {}, {}},
+    };
+}
+
+} // namespace
+
+const std::vector<Command>& Commands() {
+    static const std::vector<Command> commands = BuildCommands();
+    return commands;
+}
+
+const Command* FindCommand(std::string_view id) {
+    const auto found = std::ranges::find_if(Commands(), [&](const Command& command) { return id == command.id; });
+    return found == Commands().end() ? nullptr : &*found;
+}
+
+namespace {
+
+std::string ShortcutId(const Command& command) { return std::string("shortcut.") + command.id; }
+
+/// "Ctrl+Shift+E", as the settings keep it. Nothing when a part is not a key.
+ImGuiKeyChord ParseKeys(const std::string& text) {
+    ImGuiKeyChord keys = ImGuiKey_None;
+    for (const auto part : std::views::split(text, '+')) {
+        const ImGuiKey found = KeyNamed(std::string_view(part.begin(), part.end()));
+        if (found == ImGuiKey_None) return ImGuiKey_None;
+        keys |= found;
+    }
+    return keys;
+}
+
+/// Keys of each command, in the order of Commands(). Read again only when a setting changed.
+const std::vector<ImGuiKeyChord>& KeysInUse() {
+    static std::vector<ImGuiKeyChord> keys;
+    static int version = -1;
+    if (version == GetSettings().Version()) return keys;
+    version = GetSettings().Version();
+    keys.clear();
+    for (const Command& command : Commands()) keys.push_back(ParseKeys(KeysText(command)));
+    return keys;
+}
+
+} // namespace
+
+bool IsAvailable(const App& app, const Command& command) { return !command.available || command.available(app); }
+
+bool RunCommand(App& app, std::string_view id) {
+    const Command* command = FindCommand(id);
+    if (!command) return app.pythonTools.Run(app, id) || app.plugins.RunCommand(app, id) || app.mods.RunCommand(app, id);
+    if (!IsAvailable(app, *command)) return false;
+    WriteLog("info", "Command", id);
+    command->run(app);
+    return true;
+}
+
+void HandleShortcuts(App& app) {
+    if (app.leaving) return; // the question comes first
+    if (app.isRecordingKeys) return void(app.isRecordingKeys = false); // the screen of settings asks again in each frame
+    const std::vector<Command>& commands = Commands();
+    for (size_t i = 0; i < commands.size(); ++i) {
+        const Command& command = commands[i];
+        const ImGuiKeyChord keys = KeysInUse()[i];
+        if (!keys) continue;
+        const bool isPlainKey = (keys & ImGuiMod_Mask_) == 0 && !(keys >= ImGuiKey_F1 && keys <= ImGuiKey_F12);
+        if (TerminalHasKeys() && !PassesTerminal(command.id, keys)) continue; // the shell has its own
+        if (isPlainKey && ImGui::GetIO().WantTextInput) continue;
+        // ImGui takes Alt and a letter as writing while a field is open, and Ctrl+Alt too, as AltGr. Here they are keys of commands,
+        // as in VS Code, so that Ctrl+Alt+B also works from the message of a conversation.
+        const bool isAltKey = (keys & ImGuiMod_Alt) && ImGui::GetIO().WantTextInput;
+        const bool isPressed = isAltKey ? ImGui::IsKeyChordPressed(keys) : ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal);
+        if (isPressed && IsAvailable(app, command)) RunCommand(app, command.id);
+    }
+    // The other keys of the zoom in VS Code: + is Shift and = on most keyboards, and the keypad has its own.
+    constexpr std::pair<const char*, ImGuiKeyChord> kMoreZoomKeys[] = {
+        {"view.zoom-in", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Equal}, {"view.zoom-in", ImGuiMod_Ctrl | ImGuiKey_KeypadAdd},
+        {"view.zoom-out", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Minus}, {"view.zoom-out", ImGuiMod_Ctrl | ImGuiKey_KeypadSubtract},
+        {"view.zoom-reset", ImGuiMod_Ctrl | ImGuiKey_Keypad0}};
+    for (const auto& [id, keys] : kMoreZoomKeys)
+        if (ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal)) RunCommand(app, id);
+}
+
+void CommandMenuItem(App& app, std::string_view id, const char* title) {
+    const Command* command = FindCommand(id);
+    if (!command) return;
+    const bool checked = command->checked && command->checked(app);
+    if (MenuEntry(title ? title : command->title, command->icon, KeysText(*command), checked, IsAvailable(app, *command)))
+        RunCommand(app, command->id);
+}
+
+void CommandButton(App& app, const char* id) {
+    const Command* command = FindCommand(id);
+    if (!command) return;
+    const std::string tooltip = TitleWithKeys(id);
+    const bool checked = command->checked && command->checked(app);
+    if (IconButton(id, command->icon, tooltip.c_str(), checked, IsAvailable(app, *command))) RunCommand(app, command->id);
+}
+
+void DrawCommandRow(App& app, std::initializer_list<const char*> ids, ImVec2 from, float height) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, (Px(metric::kAction) - ImGui::GetFontSize()) * 0.5f));
+    for (const char* id : ids) {
+        if (!FindCommand(id)) continue;
+        ImGui::SetCursorPos({from.x, from.y + (height - ImGui::GetFrameHeight()) * 0.5f});
+        CommandButton(app, id);
+        from.x += Px(kCommandWidth);
+    }
+    ImGui::PopStyleVar();
+}
+
+const char* KeysText(const Command& command) { return GetSettings().Text(ShortcutId(command)).c_str(); }
+
+std::string TitleWithKeys(std::string_view id) {
+    const Command* command = FindCommand(id);
+    const std::string keys = command ? KeysText(*command) : "";
+    return !command ? "" : keys.empty() ? command->title : std::string(command->title) + "  (" + keys + ")";
+}
+
+ImGuiKeyChord PressedKeys() {
+    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_GamepadStart; ++key) {
+        if (key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper) continue;
+        if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false)) return ImGui::GetIO().KeyMods | key;
+    }
+    return ImGuiKey_None;
+}
+
+SettingSection ShortcutSettings() {
+    SettingSection section{"Keyboard shortcuts", {}};
+    for (const Command& command : Commands()) {
+        Setting setting;
+        setting.id = ShortcutId(command);
+        setting.title = command.title;
+        setting.type = SettingType::Keys;
+        setting.standard = command.keys ? NameOfKeys(command.keys) : std::string();
+        section.settings.push_back(std::move(setting));
+    }
+    return section;
+}
+
+} // namespace next

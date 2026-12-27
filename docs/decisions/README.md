@@ -7,3 +7,4 @@
 | [0003](0003-agent-providers.md) | One link per protocol, one timeline for all AIs | Accepted |
 | [0004](0004-python-plugins.md) | Plugins in Python, each in its own process | Accepted |
 | [0005](0005-separate-updater.md) | A second program updates and reopens the editor | Accepted |
+| [0006](0006-mods-inside-the-editor.md) | Mods in Python inside the editor | Accepted |

@@ -3,20 +3,22 @@
 An account is a folder with the file fake.json: {"in": true, "email": ..., "used": 0.4, "returns": 1767000000}. With "used" at 1
 or more every request ends with the limit, and with "small" the step `limit` fills the account in the middle of an answer.
 With "refuses" every request ends with the limit too, but the account goes on saying that it has room. With "expired" it says
-that it is logged in, and every request asks for the login.
+that it is logged in, and every request asks for the login. With "untitled" Claude Code makes no title for a conversation.
 What the program was asked is added to asked.jsonl there.
 
 What the person writes is the script of the turn, with | between the steps:
-    do <file>             the script is in this file of the project
+    do <file>             the script is in this file of the folder
     say <text>            answers with it, in pieces
     think <text>          thinks it before
     use <tool> <json>     asks for the permission, as Claude Code does, and then uses this tool of the editor
     ask <tool> <json>     only asks for the permission, for the tools that Claude Code has itself
-    tool <tool> <json>    uses a tool that nobody is asked about, with the field "answer" as its answer
+    tool <tool> <json>    uses a tool that nobody is asked about, with the field "answer" as its answer, after "seconds", and with the
+                          picture of the file "picture"
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended"
     pause <seconds>       waits a little
     wait                  works until the person stops it
+    deaf <seconds>        works for that long and does not hear the person stop it
     limit                 the limit of a small account ends here
     fail <text>           ends the turn with a problem
     break                 ends the program
@@ -24,6 +26,7 @@ What the person writes is the script of the turn, with | between the steps:
     told                  answers with what only the model was told
     seen, options         answers with what the editor said about itself, or gave at the start
 """
+import base64
 import json
 import os
 import pathlib
@@ -35,7 +38,8 @@ import threading
 import time
 import uuid
 
-CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or "no-account")
+# Without a folder the real program uses the .claude of the person. Here only a check can say which one stands for that.
+CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("FAKE_OWN_FOLDER") or "no-account")
 GO_ON = "Continue from where you left off"
 MODELS = [{"value": "default", "displayName": "Default (recommended)", "description": "The best for most of the work", "supportedEffortLevels": ["low", "medium", "high"], "supportsAutoMode": True},
           {"value": "opus", "displayName": "Opus", "description": "For the hardest work", "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"], "supportsAutoMode": True},
@@ -176,18 +180,26 @@ class Agent(threading.Thread):
     def tell(self, subtype, **more):
         send({"type": "system", "subtype": subtype, "task_id": self.task, "tool_use_id": self.id, **more})
 
-    def message(self, kind, content):
-        send({"type": kind, "uuid": str(uuid.uuid4()), "parent_tool_use_id": self.id, "session_id": self.claude.transcript.session, "message": {"role": kind, "content": content}})
+    def message(self, kind, content, id=None, **use):
+        """With an id and its tokens the stream has the start of the output only, and the file of the agent the whole of it, as with Claude Code."""
+        more = {"id": id, "usage": {**use, "output_tokens": 1}} if id else {}
+        send({"type": kind, "uuid": str(uuid.uuid4()), "parent_tool_use_id": self.id, "session_id": self.claude.transcript.session, "message": {"role": kind, "content": content, **more}})
+        if id:
+            file = self.claude.transcript.file.with_suffix("") / "subagents" / f"agent-{self.task}.jsonl"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with file.open("a", encoding="utf-8") as lines:
+                lines.write(json.dumps({"type": kind, "isSidechain": True, "message": {"role": kind, "content": content, "id": id, "usage": use}}) + "\n")
 
     def run(self):
         order, inner = self.order, f"toolu_{time.time_ns()}"
-        self.message("assistant", [{"type": "text", "text": "I look first."}])
-        self.message("assistant", [{"type": "tool_use", "id": inner, "name": order.get("tool", "Bash"), "input": order.get("input", {"command": "npm test", "description": "Runs the tests"})}])
+        first = {"id": f"msg_{self.task}_1", "input_tokens": 2, "cache_creation_input_tokens": 20954, "cache_read_input_tokens": 14000, "output_tokens": 1230}  # one message in two parts
+        self.message("assistant", [{"type": "text", "text": "I look first."}], **first)
+        self.message("assistant", [{"type": "tool_use", "id": inner, "name": order.get("tool", "Bash"), "input": order.get("input", {"command": "npm test", "description": "Runs the tests"})}], **first)
         self.tell("task_progress", description="Running the tests", last_tool_name="Bash", usage={"total_tokens": 1200, "tool_uses": 1, "duration_ms": 10})
         is_stopped = self.is_stopped.wait(order.get("seconds", 1))
         if not is_stopped:
             self.message("user", [{"type": "tool_result", "tool_use_id": inner, "is_error": False, "content": "12 passed"}])
-            self.message("assistant", [{"type": "text", "text": "All is well."}])
+            self.message("assistant", [{"type": "text", "text": "All is well."}], id=f"msg_{self.task}_2", input_tokens=2, cache_creation_input_tokens=1000, cache_read_input_tokens=34954, output_tokens=70)
         self.tell("task_updated", patch={"status": "killed" if is_stopped else "completed"})
         self.tell("task_notification", status="stopped" if is_stopped else "completed", summary="All is well.")
         self.claude.lines.put({"type": "ended", "agent": self})
@@ -227,8 +239,9 @@ class Claude:
         if line is None:
             sys.exit(0)
         if line["type"] == "user":
+            line["command"] = str(uuid.uuid4())  # Claude Code gives each command an id of its own, not the one of the message
             self.messages.append(line)
-            send({"type": "command_lifecycle", "command_uuid": line["uuid"], "state": "queued"})
+            send({"type": "command_lifecycle", "command_uuid": line["command"], "state": "queued"})
         elif line["type"] == "ended":
             self.agents.pop(line["agent"].task)
             self.ended.append(line["agent"].order["name"])
@@ -247,9 +260,10 @@ class Claude:
         who = account()
         return {"commands": COMMANDS, "models": MODELS, "account": {"email": who.get("email"), "subscriptionType": who.get("plan", "max")}}
 
-    def on_interrupt(self, _):
+    def on_interrupt(self, request):
         self.is_stopped = True
-        self.messages.clear()
+        if request.get("cancel_queued"):
+            self.messages.clear()
 
     def on_set_permission_mode(self, request):
         self.mode = request["mode"]
@@ -272,6 +286,8 @@ class Claude:
         return {"rate_limits_available": True, "rate_limits": {"five_hour": {"utilization": min(100, 100 * who["used"]), "resets_at": returns}, "seven_day": {"utilization": 100 * who.get("week", 0.1), "resets_at": returns}}}
 
     def on_generate_session_title(self, request):
+        if account().get("untitled"):
+            return {"title": None}
         title = "About " + request["description"].split("|")[0][:40]
         self.transcript.name("ai-title", "aiTitle", title)
         return {"title": title}
@@ -301,7 +317,7 @@ class Claude:
 
     def on_rewind_files(self, request):
         known = any(each.get("uuid") == request["user_message_id"] for each in self.transcript.records)
-        return {"canRewind": known, "filesChanged": ["one.lua"]} if known else {"canRewind": False, "error": "No file checkpoint found for this message"}
+        return {"canRewind": known, "filesChanged": ["one.txt"]} if known else {"canRewind": False, "error": "No file checkpoint found for this message"}
 
     # ─── A turn ──────────────────────────────────────────────────────────────
 
@@ -313,11 +329,13 @@ class Claude:
         field = "thinking" if kind == "thinking" else "text"
         def event(**values):
             send({"type": "stream_event", "parent_tool_use_id": None, "session_id": self.transcript.session, "event": values})
-        event(type="message_start", message={"role": "assistant"})
+        message, use = f"msg_{time.time_ns()}", {"input_tokens": 3, "cache_creation_input_tokens": 97, "cache_read_input_tokens": 1000}
+        event(type="message_start", message={"role": "assistant", "id": message, "usage": {**use, "output_tokens": 1}})
         event(type="content_block_start", index=0, content_block={"type": kind, field: ""})
         for piece in re.findall(r"\S+\s*", text):
             event(type="content_block_delta", index=0, delta={"type": field + "_delta", field: piece})
         self.answer([{"type": kind, field: text}])
+        event(type="message_delta", usage={**use, "output_tokens": 50})
 
     def rest(self, seconds):
         until = time.monotonic() + seconds
@@ -369,7 +387,11 @@ class Claude:
             is_error, content = self.tools.use(name.removeprefix("mcp__nexteditor__"), answer["updatedInput"])
             content = [{"type": "image", "source": {"type": "base64", "media_type": part["mimeType"], "data": part["data"]}} if part["type"] == "image" else part for part in content]
         else:
+            self.rest(arguments.get("seconds", 0))
             is_error, content = False, pathlib.Path(arguments["file_path"]).read_text(encoding="utf-8") if name == "Read" else answer["updatedInput"].get("answer") or json.dumps(answer["updatedInput"].get("answers") or "done")
+            if "picture" in arguments:
+                data = base64.b64encode(pathlib.Path(arguments["picture"]).read_bytes()).decode()
+                content = [{"type": "text", "text": content}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]
         parts = [{"type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": content}]
         send({"type": "user", "uuid": self.transcript.say("user", parts), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": parts}})
         if answer.get("interrupt"):
@@ -419,20 +441,27 @@ class Claude:
                 self.say("It answered: " + said[:300])
         elif word == "agent":
             self.start_agent(json.loads(rest))
+        elif word == "relay":  # a message of "user" that the person did not write: {"text": ..., "origin": {...}, "isMeta": true}
+            order = json.loads(rest)
+            send({"type": "user", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": order.pop("text")}, **order})
         elif word == "told":  # what the editor said to the model and not to the person
             self.say(self.told or "nothing")
         elif word == "other":  # what another program does meanwhile
-            pathlib.Path(rest).write_text("-- other", encoding="utf-8")
+            pathlib.Path(rest).write_text("# other", encoding="utf-8")
         elif word == "remember":
             self.say("I know: " + " / ".join(self.transcript.said()[:-1]))
         elif word == "seen":
             self.say(opened)
         elif word == "options":
-            self.say(f"model {self.model}, effort {self.effort}, mode {self.mode}, folders {len(options('--add-dir'))}, account {CONFIG.name}")
+            self.say(f"model {self.model}, effort {self.effort}, mode {self.mode}, account {CONFIG.name}")
         elif word == "pause":
             self.rest(float(rest))
         elif word == "wait":
             self.rest(600)
+        elif word == "deaf":
+            until = time.monotonic() + float(rest)
+            while time.monotonic() < until:
+                self.take(0.02)
         elif word == "limit" and account().get("small"):
             self.stop_at_limit()
         elif word == "break":
@@ -460,7 +489,7 @@ class Claude:
             self.has_begun, self.tools = True, Tools()
         send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": [{"name": "nexteditor", "status": "connected"}]})
         for message in messages:
-            send({"type": "command_lifecycle", "command_uuid": message["uuid"], "state": "started"})
+            send({"type": "command_lifecycle", "command_uuid": message["command"], "state": "started"})
         content = [part for message in messages for part in message["message"]["content"]]
         last = messages[-1]["uuid"]
         self.transcript.say("user", content, last)
@@ -480,7 +509,7 @@ class Claude:
         except Ended as problem:
             result = {**result, "is_error": True, "result": str(problem)}
         for message in messages:
-            send({"type": "command_lifecycle", "command_uuid": message["uuid"], "state": "completed"})
+            send({"type": "command_lifecycle", "command_uuid": message["command"], "state": "completed"})
         send(result)
 
     def run(self):

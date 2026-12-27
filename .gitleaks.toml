@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dear ImGui: the names of keys of the keyboard are not keys of a service"
+paths = ['''^thirdparty/imgui/''']

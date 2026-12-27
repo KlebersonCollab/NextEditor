@@ -53,8 +53,6 @@ void Release(T*& object) {
 struct Host::State {
     Host* owner = nullptr;
     HWND window = nullptr;
-    /// Arrangement to load before the next frame, empty when there is none.
-    std::string layout;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* context = nullptr;
     IDXGISwapChain1* swapChain = nullptr;
@@ -85,12 +83,9 @@ struct Host::State {
     ULONGLONG nextTry = 0;
     bool isLossAsked = false;
     bool closing = false;
-    bool holdsMouse = false;
-    Motion motion;
     /// Files that came from the Explorer and nobody took yet.
     std::vector<std::filesystem::path> dropped;
 
-    void Measure(LPARAM low);
     static LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wide, LPARAM low);
     LRESULT Handle(UINT message, WPARAM wide, LPARAM low);
     LRESULT HitTest(POINT point) const;
@@ -163,26 +158,10 @@ LRESULT Host::State::Handle(UINT message, WPARAM wide, LPARAM low) {
         SetForegroundWindow(window); // the question about them comes next
         return 0;
     }
-    case WM_INPUT:
-        if (holdsMouse) Measure(low);
-        break;
-    case WM_KILLFOCUS:
-        owner->HoldMouse(false);
-        break;
     default:
         break;
     }
     return DefWindowProcW(window, message, wide, low);
-}
-
-/// A mouse tells how far it moved. A remote desktop or a tablet tells where it is, and ImGui follows those.
-void Host::State::Measure(LPARAM low) {
-    RAWINPUT input{};
-    UINT size = sizeof input;
-    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(low), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1)) return;
-    if (input.header.dwType != RIM_TYPEMOUSE || input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) return;
-    motion.x += static_cast<float>(input.data.mouse.lLastX);
-    motion.y += static_cast<float>(input.data.mouse.lLastY);
 }
 
 LRESULT Host::State::HitTest(POINT point) const {
@@ -215,10 +194,10 @@ bool Host::State::CreateWindowFor(const Options& options, const std::filesystem:
     description.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     description.hIcon = loadIcon(32);
     description.hIconSm = loadIcon(16);
-    description.lpszClassName = L"UzEngineEditor";
+    description.lpszClassName = L"NextEditor";
     RegisterClassExW(&description);
 
-    HWND created = CreateWindowExW(0, description.lpszClassName, L"UzEngine Editor", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    HWND created = CreateWindowExW(0, description.lpszClassName, L"NextEditor", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                    options.width, options.height, nullptr, nullptr, instance, this);
     if (!created) return false;
     window = created;
@@ -312,7 +291,6 @@ void Host::State::Frame() {
     drawing = true;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
-    if (!layout.empty()) ImGui::LoadIniSettingsFromMemory(layout.c_str(), layout.size()), layout.clear();
     RefreshTheme();
     ImGui::NewFrame();
     drawFrame();
@@ -379,7 +357,7 @@ bool Host::Open(const Options& options, const std::filesystem::path& icon) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (!options.hidden) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     ImGui_ImplWin32_Init(state.window);
@@ -436,7 +414,7 @@ std::optional<WindowPlace> Host::Place() const {
 void Host::Run(const std::function<void()>& drawFrame) {
     State& state = *m_state;
     state.drawFrame = drawFrame;
-    state.awakeUntil = GetTickCount64() + kAwake; // a window that starts minimized opens its project too
+    state.awakeUntil = GetTickCount64() + kAwake; // a window that starts minimized opens its folder too
     while (!state.closing) {
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -501,8 +479,6 @@ const Picture* Host::Load(const std::filesystem::path& file) {
     return stored.view ? &stored : nullptr;
 }
 
-bool Host::HasLoaded(const std::filesystem::path& file) const { return m_state->pictures.contains(file); }
-
 void Host::Forget(const std::filesystem::path& file) {
     const auto found = m_state->pictures.find(file);
     if (found == m_state->pictures.end()) return;
@@ -510,7 +486,7 @@ void Host::Forget(const std::filesystem::path& file) {
     m_state->pictures.erase(found);
 }
 
-void Host::CaptureTo(std::filesystem::path file, Region region) {
+void Host::CaptureTo(const std::filesystem::path& file, Region region) {
     Capture([name = file.u8string()](const unsigned char* pixels, int width, int height, int rowBytes) { stbi_write_png(reinterpret_cast<const char*>(name.c_str()), width, height, 4, pixels, rowBytes); }, region);
 }
 
@@ -532,22 +508,23 @@ void Host::SetCaption(float height, std::vector<CaptionSpan> controls) {
 void Host::Minimize() { ShowWindow(m_state->window, SW_MINIMIZE); }
 void Host::ToggleMaximize() { ShowWindow(m_state->window, IsMaximized() ? SW_RESTORE : SW_MAXIMIZE); }
 bool Host::IsMaximized() const { return IsZoomed(m_state->window); }
-void Host::PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const {
-    std::wstring filter = std::wstring(name) + L'\0' + pattern + L'\0';
-    result.Start([owner = m_state->window, filter = std::move(filter)]() -> std::filesystem::path {
-        wchar_t file[32768] = {};
-        OPENFILENAMEW request{};
-        request.lStructSize = sizeof(request);
-        request.hwndOwner = owner;
-        request.lpstrFilter = filter.c_str();
-        request.lpstrFile = file;
-        request.nMaxFile = ARRAYSIZE(file);
-        request.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        return GetOpenFileNameW(&request) ? file : L"";
-    });
-}
 
 namespace {
+
+/// One path from the dialog of Windows that opens or saves a file.
+std::filesystem::path AskForPath(HWND owner, const std::wstring& filter, bool saves) {
+    wchar_t file[32768] = {};
+    OPENFILENAMEW request{};
+    request.lStructSize = sizeof(request);
+    request.hwndOwner = owner;
+    request.lpstrFilter = filter.c_str();
+    request.lpstrFile = file;
+    request.nMaxFile = ARRAYSIZE(file);
+    request.Flags = (saves ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST) | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    return (saves ? GetSaveFileNameW(&request) : GetOpenFileNameW(&request)) ? file : L"";
+}
+
+std::wstring FilterOf(const wchar_t* name, const wchar_t* pattern) { return std::wstring(name) + L'\0' + pattern + L'\0'; }
 
 /// What the person chooses in the dialog of Windows. A thread of its own calls it, because the dialog holds the one that opens it.
 std::vector<std::filesystem::path> AskForItems(HWND owner, FILEOPENDIALOGOPTIONS options, const COMDLG_FILTERSPEC* kind) {
@@ -573,6 +550,14 @@ std::vector<std::filesystem::path> AskForItems(HWND owner, FILEOPENDIALOGOPTIONS
 }
 
 } // namespace
+
+void Host::PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const {
+    result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter, false); });
+}
+
+void Host::PickSaveFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const {
+    result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter, true); });
+}
 
 void Host::PickFolder(Later<std::filesystem::path>& result) const {
     result.Start([owner = m_state->window] {
@@ -621,8 +606,6 @@ std::string Host::GraphicsCard() const {
     return std::string(name.begin(), name.end());
 }
 
-void Host::RestoreLayout(std::string layout) { m_state->layout = std::move(layout); }
-
 bool Host::IsMinimized() const { return !m_state->hidden && IsIconic(m_state->window); }
 bool Host::IsHidden() const { return m_state->hidden; }
 void Host::CallPerson() const {
@@ -633,30 +616,6 @@ void Host::CallPerson() const {
 
 bool Host::IsFocused() const { return m_state->hidden || !m_state->isShown || GetForegroundWindow() == m_state->window; }
 
-void Host::MoveMouse(float x, float y) {
-    if (m_state->hidden) return;
-    POINT place{static_cast<LONG>(x), static_cast<LONG>(y)};
-    ClientToScreen(m_state->window, &place);
-    SetCursorPos(place.x, place.y);
-}
-
-void Host::HoldMouse(bool on) {
-    if (on == m_state->holdsMouse || m_state->hidden) return;
-    m_state->holdsMouse = on;
-    m_state->motion = {};
-    const RAWINPUTDEVICE mouse{.usUsagePage = 1, .usUsage = 2, .dwFlags = on ? 0u : static_cast<DWORD>(RIDEV_REMOVE), .hwndTarget = on ? m_state->window : nullptr};
-    RegisterRawInputDevices(&mouse, 1, sizeof mouse);
-    POINT place{};
-    GetCursorPos(&place);
-    const RECT point{place.x, place.y, place.x + 1, place.y + 1};
-    ClipCursor(on ? &point : nullptr);
-}
-
-Host::Motion Host::TakeMotion() {
-    if (m_state->holdsMouse) return std::exchange(m_state->motion, {});
-    const ImVec2 moved = ImGui::GetIO().MouseDelta;
-    return {moved.x, moved.y};
-}
 float Host::Scale() const { return m_state->scale; }
 
 } // namespace next

@@ -1,20 +1,6 @@
 {
-    "about": "Every setting of the editor, with its default. A setting that is not here does not exist: the screen, the files and the code all read this list. \"study\" marks what the editor does not show yet. The file of the editor changes the defaults, and the file of the project changes both.",
+    "about": "Every setting of the editor, with its default. A setting that is not here does not exist: the screen, the files and the code all read this list. The file of the user changes the defaults, and the file of the open folder changes both.",
     "sections": [
-        {
-            "title": "Project",
-            "settings": [
-                {"id": "project.name", "title": "Name of the game", "detail": "Windows shows it in the properties of the program. Empty uses the name of the file of the project", "type": "text", "default": "", "place": "name"},
-                {"id": "project.version", "title": "Version", "detail": "As 1.2.0. Goes in the properties of the program too", "type": "text", "default": "", "place": "version"},
-                {"id": "project.title", "title": "Title of the window", "detail": "Empty uses the name of the game", "type": "text", "default": "", "place": "window.title"},
-                {"id": "project.icon", "title": "Icon", "detail": "Of the program and of its window. A .png of 256 pixels or more, a .jpg or an .ico. It is the one of UzmiGames until you choose another", "type": "picture", "default": "studio", "place": "icon"},
-                {"id": "project.splash", "title": "Picture of the opening", "detail": "Shows while the game loads. A .png, with or without a background, or a .jpg. It is the logo of UzmiGames until you choose another", "type": "picture", "default": "studio", "none": true, "place": "splash.picture"},
-                {"id": "project.splash-seconds", "title": "Time of the opening", "detail": "The picture stays at least this long, when the game loads faster", "type": "number", "default": 2.5, "minimum": 0, "maximum": 10, "step": 0.5, "unit": "s", "place": "splash.seconds"},
-                {"id": "project.fullscreen", "title": "Full screen", "detail": "The game opens over the whole screen", "type": "switch", "default": false, "place": "window.fullscreen"},
-                {"id": "project.width", "title": "Width of the window", "detail": "When it is not in full screen", "type": "number", "default": 1280, "minimum": 320, "maximum": 7680, "step": 10, "unit": "px", "place": "window.width"},
-                {"id": "project.height", "title": "Height of the window", "detail": "When it is not in full screen", "type": "number", "default": 720, "minimum": 240, "maximum": 4320, "step": 10, "unit": "px", "place": "window.height"}
-            ]
-        },
         {
             "title": "Appearance",
             "settings": [
@@ -22,9 +8,7 @@
                 {"id": "appearance.rows", "title": "Space between rows", "detail": "Compact shows more of the details, lists and trees without scrolling", "type": "choice", "default": "Compact", "options": ["Compact", "Comfortable"]},
                 {"id": "appearance.font", "title": "Font", "detail": "Of everything except code", "type": "choice", "default": "Segoe UI", "options": ["Segoe UI", "Bahnschrift"]},
                 {"id": "appearance.scale", "title": "Size of the interface", "detail": "Over the scale of the monitor. Text, icons and spaces grow together", "type": "number", "default": 100, "minimum": 70, "maximum": 200, "step": 5, "unit": "%"},
-                {"id": "appearance.block-gap", "title": "Space between blocks", "detail": "", "type": "number", "default": 4, "minimum": 2, "maximum": 12, "step": 1, "unit": "px"},
-                {"id": "appearance.block-corner", "title": "Corner of the blocks", "detail": "0 makes them square", "type": "number", "default": 8, "minimum": 0, "maximum": 16, "step": 1, "unit": "px"},
-                {"id": "appearance.tooltip-delay", "title": "Wait before a tooltip", "detail": "", "type": "number", "default": 150, "minimum": 0, "maximum": 2000, "step": 50, "unit": "ms"}
+                {"id": "appearance.tooltip-delay", "title": "Wait before a tooltip", "detail": "", "type": "number", "default": 500, "minimum": 0, "maximum": 2000, "step": 50, "unit": "ms"}
             ]
         },
         {
@@ -35,77 +19,22 @@
                 {"id": "code.indent", "title": "Indent", "detail": "Spaces that Tab and a new block put in", "type": "number", "default": 4, "minimum": 1, "maximum": 8, "step": 1, "unit": "spaces"},
                 {"id": "code.minimap", "title": "Map of the file", "detail": "The whole file in small, at the right", "type": "switch", "default": true},
                 {"id": "code.suggestions", "title": "Suggest words while typing", "detail": "", "type": "switch", "default": true},
-                {"id": "code.check", "title": "Look for errors while typing", "detail": "In Lua and Python. Off checks only when the file opens", "type": "switch", "default": true},
+                {"id": "code.check", "title": "Look for errors while typing", "detail": "In Python. Off checks only when the file opens", "type": "switch", "default": true},
                 {"id": "code.check-delay", "title": "Wait before looking for errors", "detail": "After the last key", "type": "number", "default": 250, "minimum": 50, "maximum": 3000, "step": 50, "unit": "ms"}
             ]
         },
         {
             "title": "Terminal",
             "settings": [
-                {"id": "terminal.shell", "title": "Program", "detail": "Of a new terminal", "type": "choice", "default": "PowerShell", "options": ["PowerShell", "Command Prompt"]},
+                {"id": "terminal.shell", "userOnly": true, "title": "Program", "detail": "Of a new terminal", "type": "choice", "default": "PowerShell", "options": ["PowerShell", "Command Prompt", "Git Bash", "WSL"]},
                 {"id": "terminal.text-size", "title": "Text size", "detail": "Of the terminal, apart from the rest of the editor", "type": "number", "default": 14, "minimum": 9, "maximum": 28, "step": 1, "unit": "px"},
                 {"id": "terminal.kept-lines", "title": "Lines kept", "detail": "The oldest go away first. Changes new terminals", "type": "number", "default": 1000, "minimum": 100, "maximum": 100000, "step": 100, "unit": "lines"}
             ]
         },
         {
-            "title": "Scene",
+            "title": "Source control",
             "settings": [
-                {"id": "scene.live", "title": "Live view", "detail": "The engine draws the scene and the material previews all the time, in processes of its own. Off gives the graphics card a rest", "type": "switch", "default": true},
-                {"id": "scene.splash", "title": "Open when the view is ready", "detail": "A small window shows the shaders being compiled, and the editor appears after them. Off opens the editor at once", "type": "switch", "default": true},
-                {"id": "engine.update", "title": "Update the engine on opening", "detail": "When the source of the engine changed, the editor builds it before it opens, and before a package. The view, Play and the package then have the same engine, the one of now", "type": "switch", "default": true},
-                {"id": "scene.frame-rate", "title": "Most pictures in a second", "detail": "Of the view of the scene, while the editor is in use. It never draws more than the screen shows", "type": "number", "default": 240, "minimum": 10, "maximum": 240, "step": 5, "unit": "fps"},
-                {"id": "scene.background-frame-rate", "title": "Pictures in a second, in the background", "detail": "While another window is in use. 0 stops the view", "type": "number", "default": 10, "minimum": 0, "maximum": 240, "step": 5, "unit": "fps"},
-                {"id": "scene.camera-speed", "title": "Speed of the camera", "detail": "1 is 5 meters in a second. The wheel changes it while flying", "type": "number", "default": 1, "minimum": 0.05, "maximum": 50, "step": 0.1, "unit": "x"},
-                {"id": "scene.mouse-sensitivity", "title": "Sensitivity of the mouse", "detail": "How much the camera turns with the mouse", "type": "number", "default": 1, "minimum": 0.1, "maximum": 5, "step": 0.05, "unit": "x"},
-                {"id": "scene.grid", "title": "Grid on the ground", "detail": "Changes the viewport now, and is what it starts with", "type": "switch", "default": true},
-                {"id": "scene.axes", "title": "Axes of the tools", "detail": "Changes the viewport now, and is what it starts with", "type": "choice", "default": "World", "options": ["World", "Local"]},
-                {"id": "scene.move-step", "title": "Step when moving", "detail": "Changes the viewport now, and is what it starts with", "type": "choice", "default": "10 cm", "options": ["Off", "1 cm", "10 cm", "50 cm", "100 cm"]},
-                {"id": "scene.quality", "study": true, "title": "Quality of the view", "detail": "Changes the viewport now, and is what it starts with. The game has its own", "type": "choice", "default": "Ultra", "options": ["Low", "Medium", "High", "Ultra", "Cinematic"]},
-                {"id": "scene.scale-step", "title": "Step when scaling", "detail": "Changes the viewport now, and is what it starts with", "type": "choice", "default": "0.1", "options": ["Off", "0.01", "0.1", "0.25", "1"]},
-                {"id": "scene.rotate-step", "title": "Step when rotating", "detail": "Changes the viewport now, and is what it starts with", "type": "choice", "default": "15 deg", "options": ["Off", "5 deg", "15 deg", "45 deg"]}
-            ]
-        },
-        {
-            "title": "3D views",
-            "settings": [
-                {"id": "view3d.turn-speed", "title": "Speed when turning around", "detail": "In the view of an animation", "type": "number", "default": 100, "minimum": 10, "maximum": 400, "step": 10, "unit": "%"},
-                {"id": "view3d.zoom-speed", "title": "Speed of the wheel", "detail": "", "type": "number", "default": 100, "minimum": 10, "maximum": 400, "step": 10, "unit": "%"},
-                {"id": "view3d.invert-vertical", "title": "Invert up and down", "detail": "When turning around", "type": "switch", "default": false}
-            ]
-        },
-        {
-            "title": "Game",
-            "settings": [
-                {"id": "game.play-in", "title": "Play the game in", "detail": "The arrow beside Play changes it too. Standalone has a window of its own", "type": "choice", "default": "The editor", "options": ["The editor", "Standalone"]},
-                {"id": "game.frame-rate", "title": "Most pictures in a second", "detail": "Of the game that plays in the editor. It never draws more than the screen shows", "type": "number", "default": 240, "minimum": 10, "maximum": 240, "step": 5, "unit": "fps"},
-                {"id": "game.escape-stops", "title": "Esc stops the game", "detail": "In the editor. Off gives the key to the game", "type": "switch", "default": true},
-                {"id": "game.save-before-play", "title": "Save everything before Play", "detail": "", "type": "switch", "default": false},
-                {"id": "game.patience", "title": "Time without an answer", "detail": "After it, the game counts as hung and you can end it", "type": "number", "default": 2, "minimum": 1, "maximum": 60, "step": 1, "unit": "s"},
-                {"id": "game.time-to-end", "title": "Time to close", "detail": "What the game gets after Stop, before it is ended by force", "type": "number", "default": 1, "minimum": 0, "maximum": 30, "step": 1, "unit": "s"}
-            ]
-        },
-        {
-            "title": "Build and package",
-            "study": true,
-            "settings": [
-                {"id": "package.platform", "title": "Platform", "detail": "", "type": "choice", "default": "Windows", "options": ["Windows", "Linux", "macOS"]},
-                {"id": "package.configuration", "title": "Configuration", "detail": "Shipping is the one for players, without the tools of development", "type": "choice", "default": "Development", "options": ["Debug", "Development", "Shipping"]},
-                {"id": "package.compress", "title": "Compress the assets", "detail": "Smaller files that take longer to make", "type": "switch", "default": true},
-                {"id": "package.file-size", "title": "Largest file", "detail": "The assets are split into files of up to this size", "type": "number", "default": 500, "minimum": 50, "maximum": 4000, "step": 50, "unit": "MB"},
-                {"id": "package.symbols", "title": "Keep the symbols", "detail": "Without them a crash report from a player cannot name the function", "type": "switch", "default": true},
-                {"id": "package.play", "title": "Open the game at the end", "detail": "", "type": "switch", "default": false}
-            ]
-        },
-        {
-            "title": "Package and Steam",
-            "settings": [
-                {"id": "package.cook-textures", "title": "Prepare the textures", "detail": "Writes the images in the form of the graphics card, with their smaller sizes. They take less of its memory and load faster. The project keeps its own", "type": "switch", "default": true},
-                {"id": "package.graphics", "title": "Graphics to prepare", "detail": "Compiles the shaders for each one, and the game has to open with it: dx12, dx11 or vulkan, with ; between them. Today the engine opens with dx12", "type": "text", "default": "dx12"},
-                {"id": "package.leave-out", "title": "Leave out", "detail": "Files and folders of the content that do not go with the game, such as a scene for tests. With ; between them", "type": "text", "default": ""},
-                {"id": "package.zip", "title": "Make a .zip too", "detail": "For who gets the game outside of Steam", "type": "switch", "default": false},
-                {"id": "package.open", "title": "Open the game when it is ready", "detail": "", "type": "switch", "default": false},
-                {"id": "package.steam-app", "title": "App ID of Steam", "detail": "The number of the game in Steamworks. With both numbers, the package comes with the scripts of the upload. 0 is none", "type": "number", "default": 0, "minimum": 0, "maximum": 4294967295, "step": 1, "unit": ""},
-                {"id": "package.steam-depot", "title": "Depot ID of Steam", "detail": "The depot that takes the files of Windows, in Steamworks, Depots. 0 is none", "type": "number", "default": 0, "minimum": 0, "maximum": 4294967295, "step": 1, "unit": ""}
+                {"id": "ssh.unlock-hours", "userOnly": true, "title": "Keep SSH passphrases", "detail": "How long a passphrase typed once opens the SSH key for git push, pull and fetch, here and for the agents. Only in the memory of the editor", "type": "number", "default": 24, "minimum": 0.001, "maximum": 24, "step": 1, "unit": "h"}
             ]
         },
         {
@@ -116,70 +45,43 @@
             ]
         },
         {
-            "title": "Materials",
+            "title": "Mods",
             "settings": [
-                {"id": "material.opens-with", "title": "A material opens with", "detail": "The key N changes between the preview and the nodes", "type": "choice", "default": "Nodes when it has them", "options": ["The preview", "The nodes", "Nodes when it has them"]},
-                {"id": "material.preview-size", "title": "Size of the small preview", "detail": "The one in the corner of the nodes", "type": "number", "default": 260, "minimum": 120, "maximum": 600, "step": 10, "unit": "px"},
-                {"id": "material.snap", "title": "Snap the nodes to the grid", "detail": "", "type": "switch", "default": true}
-            ]
-        },
-        {
-            "title": "Previews",
-            "settings": [
-                {"id": "preview.floor", "title": "Show the floor", "detail": "The square under a mesh, a character or a material in its document", "type": "switch", "default": true},
-                {"id": "preview.background", "title": "Show the background", "detail": "The photo studio behind it. Off leaves it dark, with the same light", "type": "switch", "default": true}
-            ]
-        },
-        {
-            "title": "Animations",
-            "settings": [
-                {"id": "animation.auto-key", "title": "Set keys while a bone is moved", "detail": "Off leaves the bone loose until you set a key", "type": "switch", "default": true},
-                {"id": "animation.axes", "title": "Axes of the handles", "detail": "The ones of the bone, or the ones of the scene", "type": "choice", "default": "Bone", "options": ["Bone", "Scene"]},
-                {"id": "animation.bones", "title": "Show the bones", "detail": "Over the character, to click them", "type": "switch", "default": true},
-                {"id": "animation.repeat", "title": "Play again at the end", "detail": "In the editor. The game follows what each animation says", "type": "switch", "default": true},
-                {"id": "animation.root-motion", "title": "Root motion", "detail": "The character goes where the animation takes it. Off holds it in place, only in the editor", "type": "switch", "default": true},
-                {"id": "animation.new-seconds", "title": "Length of a new animation", "detail": "", "type": "number", "default": 2, "minimum": 0.1, "maximum": 600, "step": 0.5, "unit": "s"},
-                {"id": "animation.new-frame-rate", "title": "Frames in a second of a new animation", "detail": "", "type": "number", "default": 30, "minimum": 1, "maximum": 240, "step": 1, "unit": "fps"}
-            ]
-        },
-        {
-            "title": "Import",
-            "settings": [
-                {"id": "import.ask", "title": "Ask before each import", "detail": "Off uses the values below at once", "type": "switch", "default": true},
-                {"id": "import.scale", "title": "Scale", "detail": "Over the units of the file, which are converted by themselves", "type": "number", "default": 1, "minimum": 0.0001, "maximum": 10000, "step": 0.01, "unit": "x"},
-                {"id": "import.materials", "title": "Make the materials", "detail": "And bring the textures that they use", "type": "switch", "default": true},
-                {"id": "import.lods", "title": "Make the LODs", "detail": "Lighter versions for far away. A model with millions of triangles takes minutes with them", "type": "switch", "default": true},
-                {"id": "import.bones", "title": "Bring the bones and the animations", "detail": "Without them a character is still, in the pose of the file", "type": "switch", "default": true},
-                {"id": "import.green-up", "title": "Normal maps have green up", "detail": "As in OpenGL. For FBX and OBJ, because in glTF they always are", "type": "switch", "default": false}
+                {"id": "mods.start", "title": "Start with the editor", "detail": "Off leaves all of them stopped until you turn them on. Counts from the next time the editor opens", "type": "switch", "default": true},
+                {"id": "mods.patience", "title": "Time that a mod can take", "detail": "The window waits for a mod. One that takes longer is stopped until its file is saved", "type": "number", "default": 2, "minimum": 0.5, "maximum": 60, "step": 0.5, "unit": "s"}
             ]
         },
         {
             "title": "Scripts and agents",
             "settings": [
-                {"id": "remote.enabled", "title": "Let other programs control the editor", "detail": "Scripts in Python, and agents through MCP. Only programs of your user of Windows, on this computer", "type": "switch", "default": true},
-                {"id": "remote.patience", "title": "Longest wait for an answer", "detail": "After it, the program that asked is told that it took too long", "type": "number", "default": 120, "minimum": 5, "maximum": 600, "step": 5, "unit": "s"}
+                {"id": "remote.enabled", "userOnly": true, "title": "Let other programs control the editor", "detail": "Scripts in Python, and agents through MCP. Only programs of your user of Windows, on this computer", "type": "switch", "default": true},
+                {"id": "remote.patience", "userOnly": true, "title": "Longest wait for an answer", "detail": "After it, the program that asked is told that it took too long", "type": "number", "default": 120, "minimum": 5, "maximum": 600, "step": 5, "unit": "s"}
             ]
         },
         {
             "title": "Agent",
             "settings": [
-                {"id": "agent.permission", "title": "What it can do by itself", "detail": "In a new conversation. The box of the message changes it at any time, and Shift+Tab too", "type": "choice", "default": "Ask before edits", "options": ["Ask before edits", "Edit automatically", "Plan mode", "Auto mode"]},
-                {"id": "agent.bypass", "title": "Offer the mode that never asks", "detail": "With it Claude runs any command and changes any file without a question. Only for a project that you can lose", "type": "switch", "default": false},
+                {"id": "agent.permission", "userOnly": true, "title": "What it can do by itself", "detail": "In a new conversation. The box of the message changes it at any time, and Shift+Tab too", "type": "choice", "default": "Ask before edits", "options": ["Ask before edits", "Edit automatically", "Plan mode", "Auto mode"]},
+                {"id": "agent.bypass", "userOnly": true, "title": "Offer the mode that never asks", "detail": "With it Claude runs any command and changes any file without a question. Only for a folder that you can lose", "type": "switch", "default": false},
                 {"id": "agent.model", "title": "Model", "detail": "In a new conversation, by the name that Claude Code takes, such as opus or sonnet. Empty is the one that you chose in Claude Code", "type": "text", "default": ""},
                 {"id": "agent.effort", "title": "How much it thinks", "detail": "In a new conversation. Not every model has all of them", "type": "choice", "default": "As the model does by itself", "options": ["As the model does by itself", "low", "medium", "high", "xhigh", "max"]},
-                {"id": "agent.folder", "title": "A new conversation is about", "detail": "It starts in this folder, with its instructions for Claude, and stays in its list", "type": "choice", "default": "The project", "options": ["The project", "UzEngine"]},
-                {"id": "agent.engine", "title": "Let it reach the project and UzEngine", "detail": "Both folders in each conversation, so that it can change the engine and the editor too", "type": "switch", "default": true},
-                {"id": "agent.attach", "title": "Tell it what is open and selected", "detail": "The document, the entity and the selected code go with each message", "type": "switch", "default": true},
-                {"id": "agent.autosave", "title": "Save a file before it reads it", "detail": "A file of text that has changes on the screen, before Claude reads it or changes it. Not the scene, which it sees as it is", "type": "switch", "default": true},
+                {"id": "agent.attach", "title": "Tell it what is open and selected", "detail": "The document and the selected code go with each message", "type": "switch", "default": true},
+                {"id": "agent.autosave", "title": "Save a file before it reads it", "detail": "A file of text that has changes on the screen, before Claude reads it or changes it", "type": "switch", "default": true},
                 {"id": "agent.send-with-ctrl", "title": "Send with Ctrl+Enter", "detail": "Then Enter makes a new line", "type": "switch", "default": false},
                 {"id": "agent.suggestions", "title": "Suggest the next message", "detail": "In grey in the empty box, and Tab takes it. It uses a little of the limits of the account", "type": "switch", "default": true},
                 {"id": "agent.timestamps", "title": "Show the time of the messages", "detail": "Under each message and at the end of each answer", "type": "switch", "default": true},
                 {"id": "agent.pin-message", "title": "Keep your message in sight", "detail": "At the top, while you read what Claude answered to it", "type": "switch", "default": true},
                 {"id": "agent.escape-stops", "title": "Esc stops the work", "detail": "Without it only the button does. Esc still says no to a question, and closes a list", "type": "switch", "default": true},
                 {"id": "agent.call", "title": "Call when you are in another window", "detail": "The button of the editor blinks in the task bar when a conversation is done or needs an answer", "type": "switch", "default": false},
+                {"id": "agent.messages", "userOnly": true, "title": "Let conversations of other windows send messages", "detail": "A conversation in one window can see the ones that are open in another, and send them a message. Only between folders that you trust, and Claude is told that the message is not from you", "type": "switch", "default": true},
                 {"id": "agent.focus-view", "title": "Focus view", "detail": "Hides the thinking and the tools that ended", "type": "switch", "default": false},
-                {"id": "agent.context-warning", "title": "Show how full its memory is", "detail": "From this part on, beside the box of the message", "type": "number", "default": 50, "minimum": 0, "maximum": 100, "step": 5, "unit": "%"},
-                {"id": "agent.width", "title": "Width of the panel", "detail": "Its edge can be dragged too", "type": "number", "default": 420, "minimum": 320, "maximum": 900, "step": 10, "unit": "px"}
+                {"id": "agent.context-warning", "title": "Show how full its memory is", "detail": "From this part on, beside the box of the message", "type": "number", "default": 50, "minimum": 0, "maximum": 100, "step": 5, "unit": "%"}
+            ]
+        },
+        {
+            "title": "Rulebook",
+            "settings": [
+                {"id": "rulebook.install", "title": "Install it in a folder that has none", "detail": "The rules that every AI follows in the folder, and what it learned there. It adds files to the folder", "type": "choice", "default": "Always", "options": ["Always", "Ask", "Never"]}
             ]
         },
         {

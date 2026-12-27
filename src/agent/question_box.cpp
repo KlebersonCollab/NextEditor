@@ -18,7 +18,7 @@ constexpr float kPadding = 10;
 constexpr float kMostDetail = 240;
 /// A key that was on its way to a message does not answer a question that appeared meanwhile.
 constexpr double kDeafFor = 0.4;
-constexpr ImU32 kEdge = IM_COL32(217, 119, 87, 255);
+constexpr ImU32 kEdge = brand::kViolet;
 constexpr ImU32 kBox = IM_COL32(37, 38, 39, 255);
 
 bool IsShell(const std::string& tool) { return tool == "Bash" || tool == "PowerShell"; }
@@ -60,8 +60,6 @@ int PressedNumber() {
         if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + i), false) || ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_Keypad1 + i), false)) return i;
     return -1;
 }
-
-bool HasKeys() { return ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId); }
 
 /// The keys that move in the list, taken from the rest of the window.
 bool TakeKey(ImGuiKey key) {
@@ -135,8 +133,8 @@ void QuestionBox::Prepare(const App& app, const Question& question) {
         return;
     }
     m_choices.push_back({Choice::Kind::Yes, "Yes", {}});
-    const bool isSceneChange = IsOwnTool(question.tool) && EffectOf(question.tool, question.input) == AgentEffect::Changes;
-    const Json rules = isSceneChange ? ModeRule("acceptEdits") : question.rules;
+    const bool isOwnChange = IsOwnTool(question.tool) && EffectOf(question.tool, question.input) == AgentEffect::Changes;
+    const Json rules = isOwnChange ? ModeRule("acceptEdits") : question.rules;
     if (std::string text = RulesText(app, rules); !text.empty()) m_choices.push_back({Choice::Kind::Yes, std::move(text), rules});
     m_choices.push_back({Choice::Kind::No, "No", {}});
     m_choices.push_back({Choice::Kind::Tell, "", {}});
@@ -207,7 +205,7 @@ bool QuestionBox::DrawTell(Question& question, int number, float width) {
 int QuestionBox::DrawChoices(Question& question, float width) {
     const int count = static_cast<int>(m_choices.size());
     int pressed = -1;
-    if (HasKeys() && ImGui::GetTime() - m_since > kDeafFor) {
+    if (m_hasKeys && ImGui::GetTime() - m_since > kDeafFor) {
         if (TakeKey(ImGuiKey_UpArrow)) question.marked = (question.marked + count - 1) % count;
         if (TakeKey(ImGuiKey_DownArrow)) question.marked = (question.marked + 1) % count;
         const bool isTelling = m_choices[static_cast<size_t>(question.marked)].kind == Choice::Kind::Tell;
@@ -283,7 +281,7 @@ bool QuestionBox::DrawOptions(Question& question, const Json& part, float width)
     const int count = static_cast<int>(options.size()), rows = count + 1;
     int pressed = -1;
     bool isAnswered = false;
-    if (HasKeys() && ImGui::GetTime() - m_since > kDeafFor) {
+    if (m_hasKeys && ImGui::GetTime() - m_since > kDeafFor) {
         if (TakeKey(ImGuiKey_UpArrow)) question.marked = (question.marked + rows - 1) % rows;
         if (TakeKey(ImGuiKey_DownArrow)) question.marked = (question.marked + 1) % rows;
         const bool isTelling = question.marked == count;
@@ -353,7 +351,8 @@ void QuestionBox::DrawAsked(Conversation& tab, float width) {
     if (sends) tab.Allow(0, nullptr, AnswerOf(question, parts));
 }
 
-void QuestionBox::Draw(App& app, Conversation& tab, float width) {
+void QuestionBox::Draw(App& app, Conversation& tab, float width, bool hasKeys) {
+    m_hasKeys = hasKeys && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     if (tab.Questions().empty()) return void(m_shown.clear());
     const bool isAsked = tab.Questions().front().tool == "AskUserQuestion";
     Prepare(app, tab.Questions().front());
@@ -380,7 +379,7 @@ void QuestionBox::Draw(App& app, Conversation& tab, float width) {
     ImGui::SetCursorScreenPos({from.x, to.y});
     ImGui::Dummy({0, 0});
     if (tab.Questions().empty() || tab.Questions().front().request != m_shown) return;
-    if (HasKeys() && TakeKey(ImGuiKey_Escape)) tab.Refuse(0, "");
+    if (m_hasKeys && TakeKey(ImGuiKey_Escape)) tab.Refuse(0, "");
 }
 
 std::string QuestionBox::State() const {

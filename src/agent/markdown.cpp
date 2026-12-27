@@ -391,32 +391,13 @@ private:
 std::vector<MarkBlock> ReadMarkdown(std::string_view text) { return BlockReader(text).Read(); }
 
 const Language& LanguageNamed(std::string_view name) {
-    // The ones that the code editor does not open, only for what Claude writes in an answer.
-    static const std::vector<Language> others = {
-        {"JavaScript", {"js", "jsx", "ts", "tsx", "javascript", "typescript"},
-         {"async", "await", "break", "case", "catch", "class", "const", "continue", "default", "delete", "do", "else", "export", "extends", "finally", "for", "from", "function", "if", "import", "in", "instanceof", "interface", "let", "new", "of",
-          "return", "static", "switch", "throw", "try", "type", "typeof", "var", "void", "while", "yield"},
-         {"true", "false", "null", "undefined", "this"}, {}, "//", "/*", "*/", 0},
-        {"Shell", {"sh", "bash", "shell", "zsh", "console", "powershell", "ps1", "pwsh"},
-         {"case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "foreach", "function", "if", "in", "param", "return", "then", "while"}, {"true", "false"}, {}, "#", nullptr, nullptr, 0},
-        {"Zig", {"zig"},
-         {"break", "catch", "comptime", "const", "continue", "defer", "else", "enum", "errdefer", "error", "export", "extern", "fn", "for", "if", "inline", "orelse", "pub", "return", "struct", "switch", "test", "try", "union", "unreachable", "usingnamespace", "var", "while"},
-         {"true", "false", "null", "undefined"}, {}, "//", nullptr, nullptr, 0},
-        {"Rust", {"rust", "rs"},
-         {"as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "super", "trait", "type", "unsafe", "use", "where", "while"},
-         {"true", "false", "self", "Self", "None", "Some"}, {}, "//", "/*", "*/", 0},
-        {"C#", {"cs", "csharp", "c#", "java"},
-         {"abstract", "async", "await", "break", "case", "catch", "class", "const", "continue", "else", "enum", "finally", "for", "foreach", "if", "in", "interface", "internal", "namespace", "new", "out", "override", "private", "protected", "public", "readonly", "ref", "return", "sealed", "static", "struct", "switch", "throw", "try", "using", "var", "virtual", "void", "while"},
-         {"true", "false", "null", "this", "base"}, {}, "//", "/*", "*/", 0},
-        {"Values", {"yaml", "yml", "toml", "ini"}, {}, {"true", "false", "null"}, {}, "#", nullptr, nullptr, 0},
-    };
-    constexpr std::pair<std::string_view, std::string_view> kFiles[] = {{"python", "a.py"}, {"c++", "a.cpp"}, {"cxx", "a.cpp"}, {"glsl", "a.hlsl"}, {"jsonc", "a.json"}};
+    // Names that are not the ending of a file.
+    constexpr std::pair<std::string_view, std::string_view> kEndings[] = {{"python", "py"}, {"c++", "cpp"}, {"javascript", "js"}, {"typescript", "ts"}, {"rust", "rs"}, {"csharp", "cs"}, {"c#", "cs"}, {"java", "cs"},
+        {"shell", "sh"}, {"console", "sh"}, {"powershell", "ps1"}, {"pwsh", "ps1"}, {"golang", "go"}, {"glsl", "hlsl"}, {"ini", "toml"}};
     std::string plain(name);
     std::ranges::transform(plain, plain.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    for (const Language& language : others)
-        if (std::ranges::contains(language.extensions, plain)) return language;
-    const auto known = std::ranges::find(kFiles, std::string_view(plain), &std::pair<std::string_view, std::string_view>::first);
-    return LanguageOf(known == std::end(kFiles) ? "a." + plain : std::string(known->second));
+    const auto known = std::ranges::find(kEndings, std::string_view(plain), &std::pair<std::string_view, std::string_view>::first);
+    return LanguageOf("a." + (known == std::end(kEndings) ? plain : std::string(known->second)));
 }
 
 } // namespace next

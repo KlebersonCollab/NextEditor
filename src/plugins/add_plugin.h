@@ -1,13 +1,15 @@
 #pragma once
-#include "plugins/plugin_source.h"
 #include "platform/later.h"
+#include "plugins/plugins.h"
+#include <filesystem>
+#include <optional>
 #include <string>
 
 namespace next {
 
 class App;
 
-/// Dialog that adds a plugin of the person, from a repository of GitHub or from a .zip. It shows what was found and
+/// Dialog that adds a plugin, from a folder, a .zip or a repository of GitHub. It shows what was found and
 /// runs nothing before the person confirms.
 class AddPlugin {
 public:
@@ -28,6 +30,7 @@ private:
     std::string m_text;
     std::string m_problem;
     std::optional<PluginPackage> m_package;
+    PluginPlace m_place = PluginPlace::Folder;
     Later<PluginDownload> m_reading;
     Later<std::filesystem::path> m_picking;
 };

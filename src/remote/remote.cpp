@@ -21,7 +21,7 @@ std::string Failure(const std::string& problem) { return Line({{"error", problem
 
 /// Python finds the module of the editor, and the module finds this editor.
 void PrepareScripts(const App& app) {
-    const std::wstring folder = std::filesystem::path(app.EngineFile("editor/python")).make_preferred().wstring();
+    const std::wstring folder = std::filesystem::path(app.ProgramFile("python")).make_preferred().wstring();
     wchar_t before[32767] = {};
     GetEnvironmentVariableW(L"PYTHONPATH", before, static_cast<DWORD>(std::size(before)));
     if (const std::wstring_view known = before; !known.contains(folder)) SetEnvironmentVariableW(L"PYTHONPATH", (known.empty() ? folder : folder + L";" + before).c_str());
@@ -45,7 +45,7 @@ void Remote::Open(App& app) {
     PrepareScripts(app);
 }
 
-void Remote::Begin(std::shared_ptr<RemoteRequest> request) {
+void Remote::Begin(const std::shared_ptr<RemoteRequest>& request) {
     if (!GetSettings().On("remote.enabled")) return request->Answer(Failure("The settings of the editor do not let other programs control it"));
     try {
         const Json message = Json::parse(request->text);
@@ -57,6 +57,7 @@ void Remote::Begin(std::shared_ptr<RemoteRequest> request) {
         pending->operation = &*operation;
         pending->call.parameters = message.value("parameters", Json::object());
         pending->call.client = message.value("client", "Script");
+        pending->call.process = request->process;
         pending->arrived = ImGui::GetTime();
         CheckParameters(*operation, pending->call.parameters);
         if (operation->effect != RemoteEffect::Reads) WriteLog("info", "Remote", pending->call.client + " asks for " + name);
@@ -74,7 +75,7 @@ bool Remote::Advance(App& app, Pending& pending) {
         const std::optional<Json> result = pending.operation->run(app, call);
         ++call.frames;
         if (result) answer = Line({{"result", *result}});
-        else if (call.seconds > GetSettings().Number("remote.patience")) answer = Failure(std::string(pending.operation->name) + " took too long. " + (app.sceneView.Engine().IsLoading() ? "The engine is still preparing the view of the scene. Ask again in a moment" : "Look at the log"));
+        else if (call.seconds > GetSettings().Number("remote.patience")) answer = Failure(std::string(pending.operation->name) + " took too long. Look at the log");
     } catch (const std::exception& problem) {
         answer = Failure(problem.what());
     }
@@ -87,24 +88,23 @@ bool Remote::Advance(App& app, Pending& pending) {
 
 void Remote::EndFrame(App& app) {
     m_channel.SetPatience(GetSettings().Number("remote.patience") + kBeforeChannel);
-    for (std::shared_ptr<RemoteRequest>& request : m_channel.Take()) Begin(std::move(request));
-    const bool isHeld = ImGui::IsAnyMouseDown() || app.sceneView.IsDragging();
-    bool isViewTaken = false;
+    for (const std::shared_ptr<RemoteRequest>& request : m_channel.Take()) Begin(request);
+    const bool isHeld = ImGui::IsAnyMouseDown();
+    bool isWindowTaken = false;
     std::vector<std::unique_ptr<Pending>> waiting;
     for (std::unique_ptr<Pending>& pending : std::exchange(m_pending, {})) {
         const RemoteEffect effect = pending->operation->effect;
-        const bool hasToWait = (effect == RemoteEffect::Changes && isHeld) || (effect == RemoteEffect::UsesView && std::exchange(isViewTaken, true));
+        const bool hasToWait = (effect == RemoteEffect::Changes && isHeld) || (effect == RemoteEffect::UsesWindow && std::exchange(isWindowTaken, true));
         if (hasToWait) pending->arrived = std::max(pending->arrived, ImGui::GetTime()); // its time has not begun
         if (hasToWait || !Advance(app, *pending)) waiting.push_back(std::move(pending));
     }
     m_pending = std::move(waiting);
-    m_wantsPictures = std::ranges::any_of(m_pending, [](const auto& pending) { return pending->operation->effect == RemoteEffect::UsesView; });
     if (!m_pending.empty()) app.host.Wake();
 
     std::erase_if(m_leaving, [](const auto& request) { return request->IsSent(); });
     if (!m_isClosing) return;
     if (!m_closeBy) m_closeBy = ImGui::GetTime() + kLongestGoodbye;
-    if (m_leaving.empty() || ImGui::GetTime() > m_closeBy) app.host.CloseNow();
+    if ((m_leaving.empty() && m_pending.empty()) || ImGui::GetTime() > m_closeBy) app.host.CloseNow();
     app.host.Wake();
 }
 

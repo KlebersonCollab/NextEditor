@@ -13,7 +13,7 @@ namespace next {
 /// One line of text that another program sent, until it gets its line of answer.
 class RemoteRequest {
 public:
-    explicit RemoteRequest(std::string line) : text(std::move(line)) {}
+    explicit RemoteRequest(std::string line, unsigned long from) : text(std::move(line)), process(from) {}
     void Answer(std::string line);
     /// Waits for the answer. Nothing when it takes longer than this.
     std::optional<std::string> Wait(double seconds);
@@ -22,6 +22,8 @@ public:
     bool IsSent() const { return m_isSent; }
 
     const std::string text;
+    /// The program that asks, as Windows says it. 0 when it is not known.
+    const unsigned long process;
 
 private:
     std::mutex m_mutex;
@@ -30,7 +32,7 @@ private:
     std::atomic<bool> m_isSent = false;
 };
 
-/// Where other programs of the same user talk to this editor: the pipe \\.\pipe\UzEngine-Editor-<process>, with one line
+/// Where other programs of the same user talk to this editor: the pipe \\.\pipe\NextEditor-<process>, with one line
 /// of JSON for each request and one for each answer. Other users and other computers cannot open it.
 class RemoteChannel {
 public:
@@ -49,5 +51,15 @@ private:
     /// Shared with the threads of the programs, which end with the process.
     std::shared_ptr<State> m_state;
 };
+
+// ─── The other editors ──────────────────────────────────────────────────────
+
+/// Processes of the editors of this user that listen, also this one.
+std::vector<unsigned long> ListeningEditors();
+/// If the program of this process is the editor, and not a script or an agent.
+bool IsEditor(unsigned long process);
+/// Sends one line to another editor and returns its line of answer, or nothing when it is gone. It waits for as long as that
+/// editor takes, so never on the thread of the window.
+std::optional<std::string> AskEditor(unsigned long process, const std::string& line);
 
 } // namespace next

@@ -15,7 +15,7 @@ std::vector<DiffLine> ChangeOf(const App& app, const ToolUse& tool, const Json& 
 bool ChangesFile(const std::string& tool);
 /// The file of a tool, empty when it has none.
 std::string FileOf(const Json& input);
-/// A path from the project when it is inside of it, and whole when it is not.
+/// A path from the open folder when it is inside of it, and whole when it is not.
 std::string ShortPath(const App& app, const std::string& path);
 /// Opens a link of the conversation: an address in the browser, a file in the editor.
 void OpenLink(App& app, const std::string& link);

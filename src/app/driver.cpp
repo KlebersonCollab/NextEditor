@@ -1,14 +1,11 @@
 #include "app/driver.h"
-#include "app/panels.h"
-#include "terminal/terminal.h"
-#include "studies/agent/agent.h"
 #include "app/app.h"
-#include "scene/transform_of.h"
-#include "studies/build_game.h"
-#include "ui/blocks.h"
-#include "ui/item_names.h"
 #include "app/commands.h"
+#include "app/panels.h"
 #include "platform/host.h"
+#include "settings/settings.h"
+#include "terminal/terminal.h"
+#include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <cstdio>
@@ -21,7 +18,7 @@ namespace {
 
 /// Frames between two steps, enough for a popup to open or a panel to settle.
 constexpr int kSettleFrames = 4;
-constexpr double kLongestWait = 60; // the engine prepares its shaders after it is built
+constexpr double kLongestWait = 60;
 constexpr size_t kLinesOfLog = 12;
 
 /// `wanted` is a text of the state, or "name">=5 for a number that counts fast and may jump over the 5.
@@ -33,38 +30,45 @@ bool HasReached(const std::string& state, const std::string& wanted) {
     return at != std::string::npos && std::atof(state.c_str() + at + name.size()) >= std::atof(wanted.c_str() + sign + 2);
 }
 
-std::string SceneState(const App& app) {
-    const Entity* selected = app.Selected();
-    float locationX = 0;
-    if (selected)
-        for (const Component& component : selected->components)
-            if (component.name == "Transform") locationX = component.properties[0].number[0];
-    return std::format("\"entities\":{},\"selected\":{},\"visible\":{},\"locationX\":{:.2f}", app.scene.entities.size(), Quoted(selected ? app.scene.PathOf(selected->id) : ""),
-                       selected && app.scene.IsShown(selected->id), locationX);
-}
-
-std::string GameState(const App& app) {
-    constexpr const char* kPlay[] = {"editing", "playing", "paused"};
-    const Game& game = app.game;
-    return std::format("\"play\":\"{}\",\"responding\":{},\"crash\":{},\"crashPlace\":{},\"hud\":{}", kPlay[static_cast<int>(app.playState)],
-                       !app.IsPlaying() || (app.info ? app.engineGame.IsAdvancing() : game.IsResponding()), game.report ? Quoted(game.report->what) : "null",
-                       game.report ? Quoted(std::format("{}:{}", game.report->file, game.report->line)) : "null", game.hud.size());
+template <typename Items, typename Text>
+std::string ListOf(const Items& items, Text text) {
+    std::string list;
+    for (const auto& item : items) list += (list.empty() ? "" : ",") + Quoted(text(item));
+    return "[" + list + "]";
 }
 
 std::string PluginState(const App& app) {
-    std::string text = "\"plugins\":{";
-    for (const Plugin& plugin : app.plugins.all) text += std::format("{}{}:\"{}\"", &plugin == &app.plugins.all.front() ? "" : ",", Quoted(app.info ? plugin.id : plugin.file), StateName(plugin));
-    text += "}";
-    if (app.plugins.official) text += std::format(",\"repositories\":{},\"officialProblem\":{}", app.plugins.official->repositories, Quoted(app.plugins.official->problem));
-    return text;
+    std::string text;
+    for (const Plugin& plugin : app.plugins.all) text += std::format("{}{}:\"{}\"", text.empty() ? "" : ",", Quoted(plugin.id), StateName(plugin));
+    return "{" + text + "}";
 }
 
-/// Blocks that are open around the document.
-std::string BlocksState(App& app) {
-    constexpr const char* kViews[] = {"own", "files", "changes"};
-    const Editor& editor = app.ActiveEditor();
-    return std::format("\"side\":\"{}\",\"bottom\":{},\"right\":{},\"cards\":{}", app.ShowsSide() ? kViews[static_cast<int>(app.CurrentSide())] : "none", app.ShowsBottom(),
-                       app.ShowsRight() && editor.HasRight(), DescribeBlocks(editor.Kind()));
+/// What is open around the document.
+std::string PanelState(const App& app) {
+    constexpr const char* kViews[] = {"files", "search", "changes"};
+    constexpr const char* kTabs[] = {"problems", "output", "terminal"};
+    const Panels& panels = app.panels;
+    return std::format("\"side\":\"{}\",\"bottom\":\"{}\"", panels.side ? kViews[static_cast<int>(panels.view)] : "none", panels.bottom ? kTabs[static_cast<int>(panels.tab)] : "none");
+}
+
+/// The tree of the groups, with each group by its place from the left and the top: "row[1,column[2,3]]".
+std::string LayoutOf(const GroupNode& node, const std::vector<int>& groups) {
+    if (node.IsGroup()) return std::to_string(std::ranges::find(groups, node.group) - groups.begin() + 1);
+    std::string text;
+    for (const GroupNode& child : node.children) text += (text.empty() ? "" : ",") + LayoutOf(child, groups);
+    return (node.isRow ? "row[" : "column[") + text + "]";
+}
+
+/// The groups: their tree, the tabs of each one from the left and the top, and which one is active, counted from 0.
+std::string GroupState(const App& app) {
+    const std::vector<int> groups = GroupsOf(app.groups);
+    std::string tabs;
+    for (const int group : groups) {
+        std::vector<std::string> names;
+        for (const size_t tab : app.TabsOf(group)) names.push_back(app.documents[tab].Name());
+        tabs += (tabs.empty() ? "" : ",") + ListOf(names, [](const std::string& name) { return name; });
+    }
+    return std::format("\"layout\":{},\"groups\":[{}],\"activeGroup\":{}", Quoted(LayoutOf(app.groups, groups)), tabs, std::ranges::find(groups, app.activeGroup) - groups.begin());
 }
 
 /// The settings that differ from the default, with the value in use.
@@ -84,37 +88,25 @@ std::string SettingsState() {
 /// Everything that a check can look at, as one line of JSON.
 std::string StateOf(App& app) {
     const auto label = [](const std::string* text) { return text ? Quoted(*text) : std::string("null"); };
-    const Editor& editor = app.ActiveEditor();
-    std::string text = std::format("{{\"document\":{},\"dirty\":{},\"undo\":{},\"redo\":{},{},{},{},\"jobs\":{},\"assets\":{},\"changes\":{},\"log\":{},{}", Quoted(app.ActiveDocument().file),
-                                   editor.IsDirty(), label(editor.UndoLabel()), label(editor.RedoLabel()), SceneState(app), GameState(app), PluginState(app), app.jobs.size(),
-                                   app.assets.size(), app.changes.size(), Quoted(app.log.empty() ? "" : app.log.back().text), app.info ? app.chat.State() : app.agent->State());
-    text += "," + BlocksState(app);
-    text += std::format(",\"view\":\"{}\",\"quality\":{},\"build\":{}", ViewModes()[app.viewport.mode].id, app.viewport.Quality(), RunningBuild(app) ? Quoted(RunningBuild(app)->name) : app.packager.Current() ? Quoted(app.packager.Current()->doing) : "null");
-    text += ",\"settings\":" + SettingsState();
-    text += ",\"crashReport\":" + (app.crash ? Quoted(app.crash->where) : "null");
-    if (app.info) {
-        text += ",\"thumbnails\":" + app.thumbnails.State();
-        std::string unsaved;
-        for (const std::string& name : app.Unsaved(false)) unsaved += (unsaved.empty() ? "" : ",") + Quoted(name);
-        std::string lines;
-        for (size_t i = app.log.size() - std::min(app.log.size(), kLinesOfLog); i < app.log.size(); ++i) lines += (lines.empty() ? "" : ",") + Quoted(app.log[i].text);
-        text += ",\"lines\":[" + lines + "]";
-        const Entity* selected = app.Selected();
-        const LiveEngine& engine = app.sceneView.Engine();
-        text += std::format(",\"project\":{},\"scene\":{},\"sceneProblem\":{},\"pictures\":{},\"reads\":{},\"drawing\":{},\"viewProblem\":{},\"asks\":{},\"unsaved\":[{}],\"components\":{}", Quoted(app.info->name), Quoted(app.documents.front().path),
-                            Quoted(app.SceneProblem()), engine.Output().frames, engine.Output().shownVersion, engine.IsLoading(), Quoted(engine.Problem()), app.leaving.has_value(), unsaved, selected ? selected->components.size() : 0);
-        if (const auto place = app.host.Place()) text += std::format(",\"window\":[{},{},{},{}],\"maximized\":{}", place->left, place->top, place->right, place->bottom, place->isMaximized);
-        text += std::format(",\"importQuestions\":{},\"imports\":{},\"asset\":{}", app.importer.question.files.size(), app.importer.Count() - app.importer.Finished(),
-                            Quoted(static_cast<size_t>(app.selectedAsset) < app.assets.size() ? app.assets[static_cast<size_t>(app.selectedAsset)].path : ""));
-        const EngineGame& game = app.engineGame;
-        text += std::format(",\"playsIn\":\"{}\",\"gamePictures\":{},\"gameHasInput\":{},\"gameProcess\":{}", game.IsInEditor() ? "editor" : game.IsStandalone() ? "standalone" : "nowhere", game.view.Pictures(), game.view.HasInput(), app.IsPlaying() ? game.ProcessId() : 0);
-        const ViewCamera& camera = app.sceneView.camera;
-        text += std::format(",\"camera\":[{:g},{:g},{:g},{:g},{:g}],\"viewProcess\":{},\"engineBuilds\":{},\"engineProblem\":{},\"viewMilliseconds\":{:g},\"viewChange\":{:g},\"viewRate\":{},\"dragging\":{}", camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch, engine.Process(), app.engineUpdate.IsWorking(), Quoted(app.engineUpdate.Problem()),
-                            engine.Output().milliseconds, engine.Output().change, engine.input.frameRate, app.sceneView.IsDragging());
-        if (const Component* place = selected ? FindComponent(*selected, "Transform") : nullptr) text += std::format(",\"place\":[{:g},{:g},{:g}]", place->properties[0].number[0], place->properties[0].number[1], place->properties[0].number[2]);
-    }
+    const Document* document = app.ActiveDocument();
+    // While a conversation is in front, the document that the person works with tells where its cursor is and what undo takes back.
+    // The documents are the files; the conversations are in the groups.
+    const Document* worked = app.chat.WorkedOn(app);
+    const Editor* editor = document && document->IsChat() ? (worked ? worked->editor.get() : nullptr) : app.CurrentEditor();
+    std::vector<std::string> files;
+    for (const Document& each : app.documents)
+        if (!each.IsChat()) files.push_back(each.Name());
+    std::string text = std::format("{{\"folder\":{},\"document\":{},\"documents\":{},\"dirty\":{},\"undo\":{},\"redo\":{}", Quoted(app.HasFolder() ? app.ProjectName() : ""), document ? Quoted(document->Name()) : "null",
+                                   ListOf(files, [](const std::string& name) { return name; }), editor && editor->IsDirty(), label(editor ? editor->UndoLabel() : nullptr), label(editor ? editor->RedoLabel() : nullptr));
+    text += "," + PanelState(app) + "," + GroupState(app) + ",\"plugins\":" + PluginState(app) + ",\"settings\":" + SettingsState();
+    text += std::format(",\"branch\":{},\"changes\":{},{}", Quoted(app.git.State().branch), app.git.State().changes.size(), app.ssh.State());
+    text += std::format(",\"unsaved\":{},\"asks\":{},\"crashReport\":{}", ListOf(app.Unsaved(), [](const std::string& name) { return name; }), app.leaving.has_value(), app.crash ? Quoted(app.crash->where) : "null");
+    const size_t first = app.log.size() - std::min(app.log.size(), kLinesOfLog);
+    text += std::format(",\"log\":{},\"lines\":{}", Quoted(app.log.empty() ? "" : app.log.back().text), ListOf(std::vector(app.log.begin() + static_cast<std::ptrdiff_t>(first), app.log.end()), [](const LogLine& line) { return line.text; }));
+    if (const auto place = app.host.Place()) text += std::format(",\"window\":[{},{},{},{}],\"maximized\":{}", place->left, place->top, place->right, place->bottom, place->isMaximized);
+    if (const std::string agent = app.chat.State(); !agent.empty()) text += "," + agent;
     if (IsInFront(app, BottomTab::Terminal)) text += "," + ShellState();
-    if (const std::string own = editor.State(); !own.empty()) text += "," + own;
+    if (const std::string own = editor ? editor->State() : ""; !own.empty()) text += "," + own;
     return text + "}";
 }
 
@@ -122,38 +114,39 @@ std::string StateOf(App& app) {
 
 Driver::Driver(std::vector<std::string> steps) : m_steps(std::move(steps)) { NoteItems(); }
 
-void Driver::Start(Host& host, App* app, const std::string& step, const std::string& state) {
+void Driver::Start(App& app, const std::string& step) {
     const size_t end = std::min(step.find(' '), step.size());
     const std::string verb = step.substr(0, end), rest = step.substr(std::min(step.find_first_not_of(' ', end), step.size()));
-    if (Hands::Knows(verb)) {
-        if (const std::string problem = m_hands.Begin(step); !problem.empty()) std::printf("{\"error\":%s}\n", Quoted(problem).c_str());
-    } else if (verb == "run" && !(app && RunCommand(*app, rest))) std::printf("{\"error\":\"command not available: %s\"}\n", rest.c_str());
+    std::string problem;
+    if (Hands::Knows(verb)) problem = m_hands.Begin(step);
+    else if (verb == "run") problem = RunCommand(app, rest) ? "" : "command not available: " + rest;
+    else if (verb == "open") app.OpenText(rest);
     else if (verb == "break") CrashOnPurpose(rest);
-    else if (verb == "shot") host.CaptureTo(rest);
-    else if (verb == "lose-card") host.LoseCard();
+    else if (verb == "shot") app.host.CaptureTo(rest);
+    else if (verb == "lose-card") app.host.LoseCard();
     else if (verb == "wait") m_wait = std::atoi(rest.c_str());
     else if (verb == "until") m_until = rest, m_giveUp = ImGui::GetTime() + kLongestWait;
-    else if (verb == "state") std::printf("%s\n", state.c_str()), std::fflush(stdout);
-    else if (verb == "names") std::printf("{\"names\":%s}\n", ItemNames().c_str()), std::fflush(stdout);
+    else if (verb == "see") m_see = rest, m_giveUp = ImGui::GetTime() + kLongestWait;
+    else if (verb == "state") std::printf("%s\n", StateOf(app).c_str());
+    else if (verb == "names") std::printf("{\"names\":%s}\n", ItemNames().c_str());
+    else problem = "unknown step: " + step;
+    if (!problem.empty()) std::printf("{\"error\":%s}\n", Quoted(problem).c_str());
+    std::fflush(stdout);
 }
 
-void Driver::Advance(Host& host, App* app, const std::string& state) {
+void Driver::Advance(App& app) {
     if (m_hands.Advance()) return void(m_wait = kSettleFrames);
     if (m_wait-- > 0) return;
-    if (!m_until.empty()) {
-        if (!HasReached(app ? StateOf(*app) : state, m_until)) {
+    if (!m_until.empty() || !m_see.empty()) {
+        if ((!m_until.empty() && !HasReached(StateOf(app), m_until)) || (!m_see.empty() && !FindItem(m_see))) {
             if (ImGui::GetTime() < m_giveUp) return;
-            std::printf("{\"error\":%s}\n", Quoted("never saw " + m_until).c_str());
+            std::printf("{\"error\":%s}\n", Quoted("never saw " + m_until + m_see).c_str());
         }
-        m_until.clear();
+        m_until.clear(), m_see.clear();
     }
-    if (m_next == m_steps.size()) {
-        host.CloseNow();
-        return;
-    }
+    if (m_next == m_steps.size()) return app.host.CloseNow();
     m_wait = kSettleFrames;
-    const std::string& step = m_steps[m_next++];
-    Start(host, app, step, app && step == "state" ? StateOf(*app) : state);
+    Start(app, m_steps[m_next++]);
 }
 
 } // namespace next

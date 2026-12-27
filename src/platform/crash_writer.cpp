@@ -59,7 +59,7 @@ std::string WhatHappened(const EXCEPTION_RECORD& record) {
     }
 }
 
-/// "next::RigEditor::DrawSolvers  (editor_rig.cpp:104)", or the module and the offset when there are no symbols.
+/// "next::CodeEditor::Draw  (editor_code.cpp:104)", or the module and the offset when there are no symbols.
 std::string NameOf(HANDLE process, DWORD64 address) {
     alignas(SYMBOL_INFO) char memory[sizeof(SYMBOL_INFO) + kLongestName] = {};
     auto& symbol = *reinterpret_cast<SYMBOL_INFO*>(memory);
@@ -112,7 +112,7 @@ std::vector<std::string> ReadStack(const Broken& broken) {
 /// The first function of the editor itself, because the libraries only show where the mistake was noticed.
 std::string WhereItBroke(const std::vector<std::string>& stack) {
     for (const std::string& name : stack)
-        if (name.starts_with("uz::") && !name.contains("ReportException") && !name.contains("ReportAbort")) return name;
+        if (name.starts_with("next::") && !name.contains("ReportException") && !name.contains("ReportAbort")) return name;
     return stack.empty() ? "unknown" : stack.front();
 }
 
@@ -136,23 +136,23 @@ std::deque<std::string> EndOf(const std::filesystem::path& log) {
 
 void WriteText(const std::filesystem::path& path, const std::string& when, const std::string& what, const std::string& where, const std::vector<std::string>& stack, const std::filesystem::path& log) {
     std::ofstream file(path);
-    file << "UzEngine Editor, crash report\n\n" << kWhat << what << '\n' << kWhere << where << '\n' << "When:    " << when << "\n\nCalls, from the last one to the first\n";
+    file << "NextEditor, crash report\n\n" << kWhat << what << '\n' << kWhere << where << '\n' << "When:    " << when << "\n\nCalls, from the last one to the first\n";
     for (std::size_t i = 0; i < stack.size(); ++i) file << std::format("  {:>2}  {}\n", i, stack[i]);
     file << "\nEnd of the log (all of it is in editor.log)\n";
     for (const std::string& line : EndOf(log)) file << "  " << line << '\n';
 }
 
-void OfferToOpenAgain(const std::filesystem::path& folder, const std::string& where, const std::filesystem::path& project) {
+void OfferToOpenAgain(const std::filesystem::path& folder, const std::string& where, const std::filesystem::path& opened) {
     const std::wstring text = L"The editor closed because of an error in\n" + std::wstring(where.begin(), where.end()) + L"\n\nThe report and the log are in\n" + folder.wstring() + L"\n\nOpen the editor again?";
-    if (MessageBoxW(nullptr, text.c_str(), L"UzEngine Editor", MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return;
+    if (MessageBoxW(nullptr, text.c_str(), L"NextEditor", MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return;
     std::vector<std::string> arguments{"--after-crash", PathText(folder)};
-    if (!project.empty()) arguments.insert(arguments.end(), {"--project", PathText(project)});
+    if (!opened.empty()) arguments.push_back(PathText(opened));
     OpenProgram(OwnProgram(), arguments);
 }
 
 } // namespace
 
-int WriteCrashReport(const std::string& request, const std::filesystem::path& log, const std::filesystem::path& project) {
+int WriteCrashReport(const std::string& request, const std::filesystem::path& log, const std::filesystem::path& opened) {
     Broken broken;
     if (!broken.Open(request)) return EXIT_FAILURE;
     SYSTEMTIME now;
@@ -168,7 +168,7 @@ int WriteCrashReport(const std::string& request, const std::filesystem::path& lo
     WriteDump(broken, folder / "crash.dmp");
     std::filesystem::copy_file(log, folder / "editor.log", problem);
     TerminateProcess(broken.process, broken.record.ExceptionCode); // its frozen window goes away before the question
-    if (!broken.quiet) OfferToOpenAgain(folder, where, project);
+    if (!broken.quiet) OfferToOpenAgain(folder, where, opened);
     return EXIT_SUCCESS;
 }
 

@@ -1,6 +1,7 @@
 #include "agent/assistant.h"
 #include "agent/assistant_view.h"
-#include "agent/editor_agent.h"
+#include "agent/draw_entries.h"
+#include "agent/mentions.h"
 #include "app/app.h"
 #include "code/editor_code.h"
 #include "platform/files.h"
@@ -8,7 +9,10 @@
 #include "settings/settings.h"
 #include "ui/widgets.h"
 #include <algorithm>
+#include <cctype>
 #include <format>
+#include <stdexcept>
+#include <utility>
 #include <imgui.h>
 
 namespace next {
@@ -18,32 +22,38 @@ namespace fs = std::filesystem;
 
 constexpr const char* kStoreFile = "assistant.json";
 constexpr double kSaveEvery = 1;
+/// Milliseconds that an editor that opens or closes waits for others to finish with the file.
+constexpr unsigned long kLastTurn = 2000;
 constexpr size_t kMostClosed = 10;
-/// Files of a project with which Claude Code runs programs by itself.
+/// Messages between two windows without a word of the person, so that they do not answer each other forever.
+constexpr int kMostInARow = 6;
+/// Seconds between two readings of the limits of the account in use, which the status bar shows.
+constexpr int64_t kUsageEvery = 300;
+/// Files of a folder with which Claude Code runs programs by itself.
 constexpr const char* kTrusted[] = {".claude/settings.json", ".claude/settings.local.json", ".mcp.json"};
 
 std::string KeyOf(const fs::path& folder) {
     std::string key = PathText(folder.lexically_normal());
+    if (key.size() > 1 && key[1] == ':') key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(key[0]))); // a drive has two spellings
     while (key.size() > 3 && key.ends_with('/')) key.pop_back();
     return key;
 }
 
-bool IsSameFolder(const fs::path& a, const fs::path& b) { return KeyOf(a) == KeyOf(b); }
+bool IsAgent(const Document* document) { return document && document->IsChat(); }
 
 } // namespace
 
-Assistant::Assistant() : m_view(std::make_unique<AssistantView>()) {}
+Assistant::Assistant() = default;
 
 Assistant::~Assistant() {
-    if (m_isOpen) Save();
+    if (m_isOpen) Save(true);
 }
 
 void Assistant::Open(const App& app, const AssistantPlaces& places) {
     m_places = places;
-    m_project = app.info->folder;
-    m_engine = app.EngineFile("");
+    m_folder = app.HasFolder() ? app.folder : places.home;
     FindProgram();
-    ReadStore(app);
+    ReadStore();
     m_isOpen = true;
 }
 
@@ -54,51 +64,92 @@ void Assistant::FindProgram() {
 
 // ─── What the editor remembers ──────────────────────────────────────────────
 
-void Assistant::ReadStore(const App&) {
-    if (!m_places.store.empty()) m_written = ReadFile(m_places.store / kStoreFile);
-    if (Json read = Json::parse(m_written, nullptr, false); read.is_object()) m_store = std::move(read);
-    shared.accounts.Open(m_places.home, m_places.isOwnHome, m_store);
+/// The account of a project. A file of before had one for all of them, and there the open conversations tell which it was.
+void Assistant::UseAccountOf(const Json& project, const Json& store) {
+    std::vector<Json> known = {PartOf(project, "account")};
+    const Json& open = PartOf(project, "open");
+    const auto add = [&](const Json& saved) {
+        if (!TextOf(saved, "session").empty() || !TextOf(saved, "from").empty()) known.push_back(PartOf(saved, "account")); // a new one has none
+    };
+    if (const auto active = static_cast<size_t>(NumberOf(project, "active")); open.is_array() && active < open.size()) add(open[active]);
+    for (const Json& saved : open) add(saved);
+    known.push_back(PartOf(store, "account"));
+    for (const Json& id : known)
+        if (const Account* account = id.is_string() ? shared.accounts.Find(id.get<std::string>()) : nullptr) return shared.accounts.Use(*account);
+}
+
+void Assistant::ReadStore() {
+    Json store = Json::object();
+    if (!m_places.store.empty()) {
+        const FileTurn turn(m_places.store / kStoreFile, kLastTurn);
+        store = Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false);
+    }
+    shared.accounts.Open(m_places.home, m_places.isOwnHome, store);
     m_accounts = shared.accounts.Saved();
-    for (const Json& folder : PartOf(m_store, "trusted"))
+    for (const Json& folder : PartOf(store, "trusted"))
         if (folder.is_string()) m_trusted.insert(folder.get<std::string>());
-    if (const Json& notes = PartOf(m_store, "conversations"); notes.is_object())
+    if (const Json& notes = PartOf(store, "conversations"); notes.is_object())
         for (const auto& [session, note] : notes.items()) m_notes[session] = {TextOf(note, "name"), FlagOf(note, "archived"), FlagOf(note, "replaced")};
-    const Json& open = PartOf(PartOf(m_store, "projects"), KeyOf(m_project).c_str());
+    const Json& open = PartOf(PartOf(store, "projects"), KeyOf(m_folder).c_str());
+    UseAccountOf(open, store);
+    // The numbers of the tabs stay, so that the session of the window finds its conversations again.
+    for (const Json& saved : PartOf(open, "open")) m_nextKey = std::max(m_nextKey, static_cast<int>(NumberOf(saved, "tab")) + 1);
     for (const Json& saved : PartOf(open, "open")) {
-        const fs::path folder = PathFrom(TextOf(saved, "folder"));
-        New(folder.empty() ? NewFolder() : folder).Restore(saved);
-        if (Active().IsNew() && Active().draft.IsEmpty()) m_tabs.pop_back(); // its file is gone
+        Add().Restore(saved, m_places.goesOn);
+        if (Active().IsNew() && Active().draft.IsEmpty()) {
+            m_tabs.pop_back(); // its file is gone
+        } else if (const int key = static_cast<int>(NumberOf(saved, "tab")); key > 0) {
+            m_keys[&Active()] = key;
+        }
         m_active = m_tabs.empty() ? 0 : m_tabs.size() - 1;
     }
-    if (m_tabs.empty()) New();
+    if (m_tabs.empty()) Add();
     m_active = std::min(static_cast<size_t>(NumberOf(open, "active")), m_tabs.size() - 1);
 }
 
-void Assistant::Save() {
+void Assistant::Save(bool isLast) {
     if (m_places.store.empty()) return;
+    Json open = Json::array();
+    size_t active = 0;
+    for (size_t i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs[i]->IsNew() && m_tabs[i]->draft.IsEmpty()) continue;
+        if (i <= m_active) active = open.size();
+        Json saved = m_tabs[i]->Saved();
+        saved["tab"] = std::stoi(TabName(*m_tabs[i]).substr(kAgentDocument.size()));
+        open.push_back(std::move(saved));
+    }
+    Json kept = {{"account", shared.accounts.InUse().Id()}, {"active", active}, {"open", std::move(open)}}, accounts = shared.accounts.Saved();
+    if (!shared.hasChanged && kept == m_kept && accounts == m_accounts) return;
     const fs::path file = m_places.store / kStoreFile;
-    // Another window of the editor writes the same file, so only what changed here goes over what is there.
-    Json store = Json::parse(ReadFile(file), nullptr, false);
+    // Another window of the editor writes the same file, so only what changed here goes over what is there, and nobody writes
+    // between the reading and the writing. When it is not the turn of this one, it tries again in a second.
+    const FileTurn turn(file, isLast ? kLastTurn : 0);
+    if (!turn.IsMine() && !isLast) return;
+    const std::string there = ReadFile(file);
+    if (std::error_code none; there.empty() && fs::exists(file, none) && fs::file_size(file, none) > 0) return; // it could not be read, and what others keep is in it
+    Json store = Json::parse(there, nullptr, false);
     if (!store.is_object()) store = Json::object();
-    Json accounts = shared.accounts.Saved();
-    if (accounts != m_accounts || !store.contains("accounts")) store["accounts"] = accounts["accounts"], store["account"] = accounts["account"], store["automatic"] = accounts["automatic"];
-    m_accounts = std::move(accounts);
+    if (accounts["accounts"] != PartOf(m_accounts, "accounts") || !store.contains("accounts")) {
+        const auto has = [](const Json& list, const Json& account) { return std::ranges::any_of(list, [&](const Json& each) { return TextOf(each, "folder") == TextOf(account, "folder"); }); };
+        Json list = accounts["accounts"];
+        for (const Json& each : PartOf(store, "accounts"))
+            if (!has(list, each) && !has(PartOf(m_accounts, "accounts"), each)) list.push_back(each); // another window added it
+        store["accounts"] = std::move(list);
+    }
+    if (accounts["automatic"] != PartOf(m_accounts, "automatic") || !store.contains("automatic")) store["automatic"] = accounts["automatic"];
+    if (m_chosen) store["account"] = *m_chosen;
     for (const Json& folder : PartOf(store, "trusted"))
         if (folder.is_string()) m_trusted.insert(folder.get<std::string>());
     store["trusted"] = m_trusted;
-    for (const std::string& session : std::exchange(m_noted, {})) {
+    for (const std::string& session : m_noted) {
         const Note& note = m_notes[session];
         store["conversations"][session] = {{"name", note.name}, {"archived", note.isArchived}, {"replaced", note.isReplaced}};
     }
-    Json open = Json::array();
-    for (const auto& tab : m_tabs) {
-        if (tab->IsNew() && tab->draft.IsEmpty()) continue;
-        Json saved = tab->Saved();
-        saved["folder"] = PathText(tab->Folder());
-        open.push_back(std::move(saved));
-    }
-    store["projects"][KeyOf(m_project)] = {{"active", m_active}, {"open", std::move(open)}};
-    if (std::string text = JsonText(store); text != m_written && WriteWhole(file, text).empty()) m_written = std::move(text);
+    store["projects"][KeyOf(m_folder)] = kept;
+    if (const std::string text = JsonText(store); text != there && !WriteWhole(file, text).empty()) return; // it tries again later
+    m_kept = std::move(kept), m_accounts = std::move(accounts);
+    m_noted.clear(), m_chosen.reset();
+    shared.hasChanged = false;
 }
 
 Assistant::Note& Assistant::NoteOf(const std::string& session) {
@@ -111,9 +162,14 @@ Assistant::Note& Assistant::NoteOf(const std::string& session) {
 
 void Assistant::Update(App& app) {
     if (!m_isOpen) return;
+    m_dropped.clear();
     shared.accounts.Update(shared.program);
+    // The status bar shows how much of the account in use is used, so that stays fresh once the panel was seen.
+    if (Account& used = shared.accounts.InUse(); m_hasAsked && used.state == Account::State::In && !used.IsBusy() && Now() - std::max(used.limitsRead, used.limitsAsked) >= kUsageEvery)
+        shared.accounts.AskUsage(used);
     if (shared.accounts.IsBusy()) app.host.Wake();
-    if (app.ActiveDocument().file != kAgentDocument) m_document = static_cast<size_t>(app.activeDocument);
+    FollowTabs(app);
+    if (const Document* document = app.ActiveDocument(); document && !IsAgent(document)) m_document = document->Name();
     for (const auto& tab : m_tabs) tab->Update(app);
     m_change.Update(app, *this);
     FollowNews(app);
@@ -130,6 +186,8 @@ void Assistant::Update(App& app) {
     const double now = ImGui::GetTime();
     if (now < m_nextSave) return;
     m_nextSave = now + kSaveEvery;
+    // The copy of the extension for VS Code goes away when the extension changes version.
+    if (std::error_code problem; m_places.program.empty() && !shared.program.empty() && !fs::is_regular_file(shared.program, problem)) FindProgram();
     Save(); // it writes only when something is different, also a letter in a draft
 }
 
@@ -139,7 +197,7 @@ void Assistant::FollowNews(App& app) {
         for (const std::string& session : tab.Earlier())
             if (!m_notes[session].isReplaced) NoteOf(session).isReplaced = true;
         Watched& watched = m_watched[&tab];
-        const bool isAsking = !tab.Questions().empty(), isSeen = IsSeen() && i == m_active;
+        const bool isAsking = !tab.Questions().empty(), isSeen = IsSeen(tab);
         const bool isWorking = tab.IsWorking() || (tab.IsBlocked() && m_change.IsLooking()); // it may go on by itself
         const std::string name = tab.Title().empty() ? "The conversation" : "\"" + tab.Title() + "\"";
         const bool asks = isAsking && !watched.wasAsking, ends = watched.wasWorking && !isWorking;
@@ -151,68 +209,141 @@ void Assistant::FollowNews(App& app) {
     }
 }
 
-void Assistant::Draw(App& app) {
+void Assistant::Draw(App& app, std::string_view name) {
+    Conversation* shown = Find(name);
+    if (!shown) return;
     // Nothing starts for a person who never opens the panel.
     if (!std::exchange(m_hasAsked, true)) shared.accounts.AskStatus(shared.accounts.InUse());
-    m_drawnFrame = ImGui::GetFrameCount();
-    m_view->Draw(app, *this);
+    m_drawn[shown] = ImGui::GetFrameCount();
+    std::unique_ptr<AssistantView>& made = m_views[shown];
+    if (!made) made = std::make_unique<AssistantView>();
+    AssistantView& view = *made; // a conversation that closes while it is drawn leaves its panel in m_dropped until the next frame
+    // The panel works with the active conversation, so the one of this tab is the active one while it is drawn. The keyboard
+    // and the jump to the end are for the conversation that the person works with.
+    const Conversation* focused = &Active();
+    const bool isFocused = shown == focused, focus = std::exchange(wantsFocus, wantsFocus && isFocused), end = std::exchange(showsEnd, showsEnd && isFocused);
+    m_active = IndexOf(*shown);
+    const bool wasRevealing = m_reveals;
+    view.Draw(app, *this);
+    // A panel that opened another conversation, or that asked for its own, made that one the active one.
+    if (isFocused || &Active() != shown || (m_reveals && !wasRevealing)) return;
+    wantsFocus = wantsFocus || focus, showsEnd = showsEnd || end;
+    if (const auto back = std::ranges::find(m_tabs, focused, &std::unique_ptr<Conversation>::get); back != m_tabs.end()) m_active = static_cast<size_t>(back - m_tabs.begin());
 }
 
 // ─── Where it is seen ───────────────────────────────────────────────────────
 
-bool Assistant::IsSeen() const { return ImGui::GetFrameCount() - m_drawnFrame <= 1; }
+bool Assistant::IsSeen(const Conversation& conversation) const {
+    const auto drawn = m_drawn.find(&conversation);
+    return drawn != m_drawn.end() && ImGui::GetFrameCount() - drawn->second <= 1;
+}
 
-bool Assistant::IsInCenter(const App& app) const { return app.ActiveDocument().file == kAgentDocument; }
+bool Assistant::IsSeen() const { return IsSeen(Active()); }
+
+bool Assistant::IsInCenter(const App& app) const { return IsAgent(app.ActiveDocument()); }
+
+std::string Assistant::TabName(const Conversation& conversation) const {
+    int& key = m_keys[&conversation];
+    if (key == 0) key = m_nextKey++;
+    return std::string(kAgentDocument) + std::to_string(key);
+}
+
+const Conversation* Assistant::Find(std::string_view tab) const {
+    if (!tab.starts_with(kAgentDocument)) return nullptr;
+    const auto found = std::ranges::find_if(m_tabs, [&](const auto& each) { return TabName(*each) == tab; });
+    return found == m_tabs.end() ? nullptr : found->get();
+}
+
+Conversation* Assistant::Find(std::string_view tab) { return const_cast<Conversation*>(std::as_const(*this).Find(tab)); }
+
+std::string Assistant::TabTitle(std::string_view tab) const {
+    const Conversation* conversation = Find(tab);
+    return !conversation || conversation->Title().empty() ? "New conversation" : conversation->Title();
+}
+
+size_t Assistant::IndexOf(const Conversation& conversation) const {
+    return static_cast<size_t>(std::ranges::find(m_tabs, &conversation, &std::unique_ptr<Conversation>::get) - m_tabs.begin());
+}
+
+void Assistant::Reveal(App& app, const Conversation& conversation) {
+    const std::string name = TabName(conversation);
+    if (!std::ranges::contains(app.documents, name, &Document::Name)) {
+        // In a group that was just made for it, or beside the other conversations; at the right of the files when there is none.
+        const auto chat = std::ranges::find_if(app.documents, &Document::IsChat);
+        const bool isTaken = !app.TabsOf(app.activeGroup).empty();
+        if (isTaken && FindGroup(app.groups, m_chatGroup)) app.FocusGroup(m_chatGroup);
+        else if (isTaken && chat != app.documents.end()) app.FocusGroup(chat->group);
+        else if (isTaken) app.NewGroup(Side::Right);
+    }
+    app.OpenDocument(name);
+    m_chatGroup = app.activeGroup;
+}
+
+void Assistant::FollowTabs(App& app) {
+    // Conversations that ended from inside of their panel take their tabs with them.
+    for (size_t i = app.documents.size(); i-- > 0;)
+        if (app.documents[i].IsChat() && !Find(app.documents[i].Name())) app.CloseDocument(i);
+    if (!std::exchange(m_hasTabs, true)) {
+        // After the start, every conversation of before has a tab. A window with nothing open shows the start page.
+        const std::string front = app.HasDocument() ? app.ActiveDocument()->Name() : "";
+        const size_t active = m_active;
+        for (const auto& tab : m_tabs)
+            if ((!tab->IsNew() || !tab->draft.IsEmpty()) && !std::ranges::contains(app.documents, TabName(*tab), &Document::Name)) Reveal(app, *tab);
+        if (!front.empty()) app.OpenDocument(front);
+        m_active = active;
+    }
+    if (std::exchange(m_reveals, false)) return Reveal(app, Active());
+    if (const Document* document = app.ActiveDocument(); document && document->IsChat())
+        if (const Conversation* shown = Find(document->Name())) m_active = IndexOf(*shown), m_chatGroup = document->group;
+}
 
 void Assistant::Toggle(App& app) {
-    if (IsInCenter(app)) return MoveToCenter(app);
-    if (app.panels.agent && !IsSeen()) return Focus(app); // behind another tab, so the person wants to see it
-    app.panels.agent = !app.panels.agent;
-    wantsFocus = app.panels.agent;
+    if (!IsInCenter(app)) return Focus(app);
+    if (std::ranges::contains(app.documents, m_document, &Document::Name)) app.OpenDocument(m_document);
 }
 
-void Assistant::Focus(App& app) {
-    if (!IsInCenter(app)) app.panels.agent = true;
-    wantsFocus = true;
-}
+void Assistant::Focus(App&) { m_reveals = wantsFocus = true; }
 
-void Assistant::MoveToCenter(App& app) {
-    wantsFocus = true;
-    if (!IsInCenter(app)) return void(app.OpenDocument(kAgentDocument));
-    app.ActiveDocument().open = false;
-    app.activeDocument = m_document < app.documents.size() && app.documents[m_document].open ? static_cast<int>(m_document) : 0;
-    app.selectDocumentTab = true;
+void Assistant::ShowAccounts(App& app) {
     Focus(app);
+    std::unique_ptr<AssistantView>& made = m_views[&Active()];
+    if (!made) made = std::make_unique<AssistantView>();
+    made->OpenAccounts(app, *this);
 }
 
-const Document& Assistant::WorkedOn(const App& app) const { return IsInCenter(app) ? app.documents[m_document < app.documents.size() ? m_document : 0] : app.ActiveDocument(); }
+const Document* Assistant::WorkedOn(const App& app) const {
+    if (!IsInCenter(app)) return app.ActiveDocument();
+    const auto before = std::ranges::find(app.documents, m_document, &Document::Name);
+    return before == app.documents.end() ? nullptr : &*before;
+}
 
 void Assistant::Mention(App& app) {
-    const Document& document = WorkedOn(app);
-    std::string text = "@" + document.path + " ";
-    if (document.path.empty()) text = document.file + " ";
-    if (auto* code = dynamic_cast<CodeEditor*>(document.editor.get()); code && code->Buffer().HasSelection())
-        text = std::format("@{}#{}-{} ", document.path, code->Buffer().SelectionStart().line + 1, code->Buffer().SelectionEnd().line + 1);
-    if (const Entity* selected = app.Selected(); selected && &document == &app.documents.front()) text = std::format("the entity \"{}\" ({}) ", selected->name, selected->id);
-    std::string& draft = Active().draft.text;
-    if (!draft.empty() && !draft.ends_with(' ') && !draft.ends_with('\n')) draft += ' ';
-    draft += text;
+    if (const Document* document = WorkedOn(app)) {
+        std::string text = (document->path.empty() ? document->file : MentionOf(document->path)) + " ";
+        if (auto* code = dynamic_cast<CodeEditor*>(document->editor.get()); code && code->Buffer().HasSelection()) {
+            const int from = code->Buffer().SelectionStart().line + 1, to = code->Buffer().SelectionEnd().line + 1;
+            text = document->path.contains(' ') ? std::format("{} (lines {} to {}) ", MentionOf(document->path), from, to) : std::format("@{}#{}-{} ", document->path, from, to);
+        }
+        std::string& draft = Active().draft.text;
+        if (!draft.empty() && !draft.ends_with(' ') && !draft.ends_with('\n')) draft += ' ';
+        draft += text;
+    }
     Focus(app);
 }
 
 namespace {
 
 /// What does not work in the document, or in the last messages of the log.
-std::string ProblemsOf(const App& app, const Document& document) {
+std::string ProblemsOf(const App& app, const Document* document) {
     constexpr size_t kMost = 12;
     std::string text;
     size_t count = 0;
-    if (const auto* code = dynamic_cast<const CodeEditor*>(document.editor.get()))
+    if (const auto* code = document ? dynamic_cast<const CodeEditor*>(document->editor.get()) : nullptr)
         for (const CodeProblem& problem : code->Problems())
             if (count++ < kMost) text += std::format("- {}:{}: {}\n", code->Path(), problem.line, problem.text);
     if (count) return text;
     for (size_t i = app.log.size(); i-- > 0 && count < kMost;)
-        if (app.log[i].level == LogLevel::Error) ++count, text.insert(0, std::format("- {}: {}{}\n", app.log[i].source, app.log[i].text, app.log[i].file.empty() ? "" : std::format(" ({}:{})", app.log[i].file, app.log[i].place)));
+        if (app.log[i].level == LogLevel::Error) ++count, text.insert(0, std::format("- {}: {}{}\n", app.log[i].source, app.log[i].text, app.log[i].file.empty() ? "" : std::format(" ({}:{})", app.log[i].file, app.log[i].line)));
     return text;
 }
 
@@ -220,34 +351,37 @@ std::string ProblemsOf(const App& app, const Document& document) {
 
 void Assistant::Fix(App& app) {
     const std::string problems = ProblemsOf(app, WorkedOn(app));
-    if (problems.empty()) return app.Notify(LogLevel::Info, "Agent", "There is no error in this document, nor in the log");
+    if (problems.empty()) return app.Notify(LogLevel::Info, "Agent", "There is no problem in this document, and no error in the log");
     std::string& draft = Active().draft.text;
     draft += (draft.empty() || draft.ends_with('\n') ? "" : "\n") + ("Fix these problems:\n" + problems);
     Focus(app);
 }
 
 bool Assistant::TakeDropped(App& app, const std::vector<fs::path>& files) {
-    if (!m_isOpen || !m_view->IsOver(ImGui::GetMousePos())) return false;
-    m_view->Attach(app, *this, files);
-    return true;
+    if (!m_isOpen) return false;
+    for (const auto& [conversation, view] : m_views) {
+        if (!view->IsOver(ImGui::GetMousePos())) continue;
+        m_active = IndexOf(*conversation); // the files go to the conversation that they were dropped on
+        view->Attach(app, *this, files);
+        return true;
+    }
+    return false;
 }
 
 // ─── Conversations ──────────────────────────────────────────────────────────
 
-fs::path Assistant::NewFolder() const { return GetSettings().Choice("agent.folder") == 1 ? m_engine : m_project; }
-
-std::vector<fs::path> Assistant::Folders() const {
-    if (IsSameFolder(m_project, m_engine)) return {m_project};
-    return {m_project, m_engine};
-}
-
 void Assistant::Show(size_t index) {
-    if (index < m_tabs.size()) m_active = index;
+    if (index < m_tabs.size()) m_active = index, m_reveals = true;
 }
 
-Conversation& Assistant::New(const fs::path& folder) {
+Conversation& Assistant::New() {
+    m_reveals = true;
+    return Add();
+}
+
+Conversation& Assistant::Add() {
     const Settings& settings = GetSettings();
-    auto tab = std::make_unique<Conversation>(shared, folder);
+    auto tab = std::make_unique<Conversation>(shared, m_folder);
     const auto mode = std::min(static_cast<size_t>(settings.Choice("agent.permission")), AgentModes().size() - 1);
     tab->SetMode(AgentModes()[mode].id);
     tab->SetModel(settings.Text("agent.model"));
@@ -260,38 +394,44 @@ Conversation& Assistant::New(const fs::path& folder) {
 void Assistant::Close(size_t index) {
     if (index >= m_tabs.size()) return;
     if (!m_tabs[index]->IsNew()) {
-        Json saved = m_tabs[index]->Saved();
-        saved["folder"] = PathText(m_tabs[index]->Folder());
-        m_closed.push_back(std::move(saved));
+        m_closed.push_back(m_tabs[index]->Saved());
         if (m_closed.size() > kMostClosed) m_closed.erase(m_closed.begin());
     }
-    m_watched.erase(m_tabs[index].get());
-    m_view->Forget(*m_tabs[index]);
+    const Conversation* closed = m_tabs[index].get();
+    m_watched.erase(closed);
+    m_keys.erase(closed);
+    m_drawn.erase(closed);
+    if (const auto view = m_views.find(closed); view != m_views.end()) m_dropped.push_back(std::move(view->second)), m_views.erase(view);
     m_tabs.erase(m_tabs.begin() + static_cast<std::ptrdiff_t>(index));
     if (m_active > index || (m_active == index && m_active == m_tabs.size())) m_active = m_active ? m_active - 1 : 0;
-    if (m_tabs.empty()) New();
+    if (m_tabs.empty()) Add(); // there is always one, also without a tab
     shared.hasChanged = true;
+}
+
+void Assistant::Close(std::string_view tab) {
+    if (const Conversation* conversation = Find(tab)) Close(IndexOf(*conversation));
 }
 
 void Assistant::Reopen() {
     if (m_closed.empty()) return;
-    const Json saved = std::move(m_closed.back());
+    Json saved = std::move(m_closed.back());
     m_closed.pop_back();
-    New(PathFrom(TextOf(saved, "folder"))).Restore(saved);
+    saved["goesWith"] = shared.accounts.InUse().Id(); // the project can have another one since it was closed
+    New().Restore(saved);
 }
 
-void Assistant::Open(const PastConversation& past, const fs::path& folder) {
+void Assistant::Open(const PastConversation& past) {
     const auto open = std::ranges::find_if(m_tabs, [&](const auto& tab) { return tab->Session() == past.session; });
     if (open != m_tabs.end()) return Show(static_cast<size_t>(open - m_tabs.begin()));
-    if (Active().IsNew() && Active().draft.IsEmpty()) Close(m_active); // an empty tab gives its place
-    if (!(m_tabs.size() == 1 && Active().IsNew() && Active().draft.IsEmpty() && IsSameFolder(Active().Folder(), folder))) New(folder);
+    if (!Active().IsNew() || !Active().draft.IsEmpty()) New(); // an empty tab gives its place
     Active().Open(past);
+    m_reveals = true;
 }
 
 void Assistant::Fork(size_t entry) {
     m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(m_active) + 1, Active().ForkAt(entry));
     ++m_active;
-    wantsFocus = true;
+    m_reveals = wantsFocus = true;
 }
 
 // ─── The ones of before ─────────────────────────────────────────────────────
@@ -305,11 +445,9 @@ AccountFolders Assistant::AllFolders() const {
 
 void Assistant::LookAtHistory() {
     if (m_looking.IsWorking()) return;
-    m_looking.Start([accounts = AllFolders(), folders = Folders()] {
+    m_looking.Start([accounts = AllFolders(), folder = m_folder] {
         std::vector<Past> all;
-        for (const fs::path& folder : folders)
-            for (PastConversation& each : ListConversations(accounts, folder)) all.push_back({std::move(each), folder, false});
-        std::ranges::stable_sort(all, std::greater(), [](const Past& past) { return past.conversation.time; });
+        for (PastConversation& each : ListConversations(accounts, folder)) all.push_back({std::move(each), false});
         return all;
     });
 }
@@ -331,17 +469,13 @@ void Assistant::Rename(const std::string& session, const std::string& title) {
 // ─── What the person asks ───────────────────────────────────────────────────
 
 std::string Assistant::Seen(App& app) const {
-    if (!GetSettings().On("agent.attach")) return "";
-    const Document& document = WorkedOn(app);
-    std::string text = kSeenStart + (document.path.empty() ? document.file : document.path);
-    if (!IsSameFolder(Active().Folder(), m_project)) text += ", in the project " + PathText(m_project);
-    if (const Entity* selected = app.Selected()) text += std::format(". Selected in the scene: {}, entity {}", selected->name, selected->id);
-    if (app.IsPlaying()) text += ". The game is running";
-    return text + "]";
+    const Document* document = WorkedOn(app);
+    return document && GetSettings().On("agent.attach") ? kSeenStart + document->Name() + "]" : "";
 }
 
 std::optional<Attachment> Assistant::Selection(App& app) const {
-    auto* code = dynamic_cast<CodeEditor*>(WorkedOn(app).editor.get());
+    const Document* document = WorkedOn(app);
+    auto* code = document ? dynamic_cast<CodeEditor*>(document->editor.get()) : nullptr;
     if (!code || !code->Buffer().HasSelection()) return {};
     const int from = code->Buffer().SelectionStart().line + 1, to = code->Buffer().SelectionEnd().line + 1;
     return Attachment{Attachment::Kind::Text, from == to ? std::format("{}:{}", code->Path(), from) : std::format("{}:{}-{}", code->Path(), from, to), code->Buffer().SelectedText(), "", ""};
@@ -353,14 +487,16 @@ void Assistant::Send(App& app) {
     if (MustAskTrust(tab)) return; // the panel shows the question
     Draft draft = std::exchange(tab.draft, {});
     if (GetSettings().On("agent.attach") && !hidesSelection)
-        if (std::optional<Attachment> selection = Selection(app)) draft.attachments.push_back(std::move(*selection));
+        if (std::optional<Attachment> selection = Selection(app); selection && !std::ranges::contains(draft.attachments, selection->name, &Attachment::name)) draft.attachments.push_back(std::move(*selection));
     draft.seen = Seen(app);
     showsEnd = true;
+    m_inARow.clear(); // the person is here, so the windows may talk again
     tab.Say(app, std::move(draft));
 }
 
 bool Assistant::MustAskTrust(const Conversation& conversation) const {
-    if (m_trusted.contains(KeyOf(conversation.Folder()))) return false;
+    // In the folder of the person those are their own settings, which Claude Code uses everywhere.
+    if (m_trusted.contains(KeyOf(conversation.Folder())) || KeyOf(conversation.Folder()) == KeyOf(m_places.home)) return false;
     std::error_code problem;
     return std::ranges::any_of(kTrusted, [&](const char* file) { return fs::exists(conversation.Folder() / file, problem); });
 }
@@ -374,13 +510,78 @@ void Assistant::Trust(const fs::path& folder) {
 
 void Assistant::UseAccount(App& app, const Account& account, bool now, const std::string& why) {
     shared.accounts.Use(account);
+    if (why.empty()) m_chosen = account.Id();
     shared.hasChanged = true;
     shared.accountNews = why.empty() ? "The account is " + account.name + " now" : why;
     app.Log(LogLevel::Info, "Agent", why.empty() ? "The person chose the account " + account.name : why);
     for (const auto& tab : m_tabs) tab->FollowAccount(app, now);
 }
 
+// ─── Other windows of the editor ────────────────────────────────────────────
+
+std::string Assistant::WhyNoMessages(const fs::path& other) const {
+    if (!GetSettings().On("agent.messages")) return "The settings of the editor do not let the conversations of different windows talk. Only the person changes that";
+    // The person may have trusted a folder in its own window after this one read the file.
+    const Json store = m_places.store.empty() ? Json::object() : Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false);
+    for (const fs::path& folder : {m_folder, other}) {
+        const std::string key = KeyOf(folder);
+        if (folder.empty() || m_trusted.contains(key) || std::ranges::contains(PartOf(store, "trusted"), Json(key))) continue;
+        return "The person did not say that they trust " + key + ", and messages go only between folders that they trust";
+    }
+    return "";
+}
+
+Json Assistant::Describe() const {
+    Json list = Json::array();
+    for (const auto& tab : m_tabs) {
+        const char* state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsBlocked() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : "idle";
+        Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", shared.accounts.InUse().name}, {"state", state}};
+        if (tab.get() == &Active()) each["active"] = true;
+        list.push_back(std::move(each));
+    }
+    return list;
+}
+
+int& Assistant::InARow(const fs::path& folder) { return m_inARow[KeyOf(folder)]; }
+
+Json Assistant::TakeMessage(App& app, const fs::path& folder, const std::string& project, const std::string& text, const std::string& session, int inARow) {
+    if (const std::string problem = WhyNoMessages(folder); !problem.empty()) throw std::runtime_error(problem);
+    const auto found = session.empty() ? m_tabs.begin() + static_cast<std::ptrdiff_t>(m_active) : std::ranges::find_if(m_tabs, [&](const auto& tab) { return tab->Session() == session; });
+    if (found == m_tabs.end()) throw std::runtime_error("No open conversation there has the session " + session + ". The operation windows lists them");
+    Conversation& tab = **found;
+    if (!HasProgram()) throw std::runtime_error("Claude Code is not on this computer");
+    if (!tab.Questions().empty()) throw std::runtime_error("That conversation has a question that only the person answers. Try again after it");
+    if (tab.IsBlocked()) throw std::runtime_error("That conversation stopped at the limit of its account, and the person chooses how it goes on");
+    // Each window counts, and the smaller one is right: the person wrote in that window since then.
+    int& count = InARow(folder);
+    const int next = std::min(count + 1, inARow);
+    if (next > kMostInARow) throw std::runtime_error(std::format("{} messages went between these two windows without a word of the person. Tell the person what you need, and wait until they write in one of the two", kMostInARow));
+    const bool wasWorking = tab.IsWorking();
+    if (!tab.Relay(app, project, text)) throw std::runtime_error("Claude Code does not start in that window. It shows the reason to the person");
+    count = next;
+    app.Log(LogLevel::Info, "Agent", "A message came from the window of " + project);
+    return {{"delivered", true}, {"conversation", tab.Title()}, {"session", tab.Session()}, {"state", wasWorking ? "It was working, and reads the message as soon as it can" : "It began to work on the message"}, {"inARow", count}};
+}
+
 // ─── For the checks ─────────────────────────────────────────────────────────
+
+Json Assistant::Tokens() const {
+    Json all = Json::array();
+    for (const auto& tab : m_tabs) {
+        const Timeline& lines = tab->Lines();
+        for (const auto& [tool, count] : lines.Tokens()) {
+            const auto running = std::ranges::find(lines.Agents(), tool, &RunningAgent::tool);
+            const ChatEntry* entry = lines.FindTool(tool);
+            const bool isAgent = !tool.empty(), isWorking = isAgent ? running != lines.Agents().end() : tab->IsWorking();
+            const std::string name = !isAgent ? "main" : entry ? AgentNameOf(entry->tool) : isWorking ? running->name : "Agent";
+            const TokenUse& use = count.Total();
+            Json each = {{"name", name}, {"in", use.input}, {"out", use.output}, {"cache", use.cache}, {"working", isWorking}, {"conversation", tab->Title()}, {"session", tab->Session()}};
+            if (isAgent && isWorking) each["seconds"] = std::max<int64_t>(0, Now() - running->started), each["doing"] = running->doing;
+            all.push_back(std::move(each));
+        }
+    }
+    return all;
+}
 
 std::string Assistant::State() const {
     if (!m_isOpen) return "\"agentTabs\":0";
@@ -396,21 +597,23 @@ std::string Assistant::State() const {
     const auto last = std::ranges::find_if(entries.rbegin(), entries.rend(), [](const ChatEntry& entry) { return entry.kind != Kind::Tool && entry.kind != Kind::Thinking; });
     constexpr const char* kTools[] = {"writing", "working", "asking", "done", "failed", "refused"};
     constexpr const char* kAccounts[] = {"unknown", "in", "out", "failed"};
-    constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem"};
+    constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem", "relayed"};
     std::string text = std::format("\"agentTabs\":{},\"agentActive\":{},\"agentMessages\":{},\"agentWaiting\":{},\"agentAnswering\":{},\"agentLast\":{},\"agentTitle\":{},\"agentSession\":{}", m_tabs.size(), m_active,
                                    entries.size(), tab.Questions().size(), tab.IsWorking(), Quoted(last == entries.rend() ? "" : last->text), Quoted(tab.Title()), Quoted(tab.Session()));
     text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
                         Quoted(tab.Model()), Quoted(tab.Effort()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.Context().Share() * 100, tab.Lines().Todos().size());
     text += ",\"agentRunning\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) { return Quoted(agent.name + ": " + agent.doing); });
+    text += ",\"agentTokens\":" + Tokens().dump(-1, ' ', false, Json::error_handler_t::replace);
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
-    text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");
+    text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");
     text += ",\"agentAccounts\":" + list(shared.accounts.All(), [&](const auto& account) { return Quoted(account->name + " " + kAccounts[static_cast<int>(account->state)] + (account->FullUntil(Now()) ? " full" : "") + (account->isOn ? "" : " off")); });
     text += ",\"agentLimits\":" + std::to_string(std::ranges::count_if(shared.accounts.All(), [](const auto& account) { return account->limitsRead != 0; }));
     text += ",\"agentHistory\":" + list(m_history, [](const Past& past) { return past.isArchived ? std::string() : Quoted(past.conversation.title); });
     text += ",\"agentWorkingTabs\":" + std::to_string(std::ranges::count_if(m_tabs, [](const auto& each) { return each->IsWorking(); }));
     text += std::format(",\"agentSeen\":{},\"agentUnread\":{}", IsSeen(), std::ranges::count_if(m_tabs, [](const auto& each) { return each->hasNews; }));
-    return text + "," + m_view->State();
+    const auto view = m_views.find(&tab);
+    return text + "," + (view == m_views.end() ? AssistantView().State() : view->second->State());
 }
 
 } // namespace next

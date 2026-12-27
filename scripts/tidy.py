@@ -1,0 +1,60 @@
+"""Looks for mistakes in the C++ with clang-tidy, using the headers of the Zig that builds the editor:
+
+    python scripts/tidy.py                      the files that differ from the last commit
+    python scripts/tidy.py --all                every file, as the CI does; it takes some minutes
+    python scripts/tidy.py src/app/app.cpp      these files
+
+The tools come from scripts/requirements-lint.txt. In a computer of a person they stay in the folder .tools (scripts/setup.py).
+"""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from tools import ROOT, find_zig, tool
+
+DEFINES = ("UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN", "IMGUI_ENABLE_TEST_ENGINE", "_WIN32_WINNT=0x0a00", "__MSVCRT_VERSION__=0xE00", "Py_LIMITED_API=0x030D0000",
+           # What Zig says to its own copy of the library of C++.
+           "_LIBCPP_ABI_VERSION=1", "_LIBCPP_ABI_NAMESPACE=__1", "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE", "_LIBCPP_HAS_THREADS=1", "_LIBCPP_HAS_MONOTONIC_CLOCK=1", "_LIBCPP_HAS_MUSL_LIBC=0",
+           "_LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS=0", "_LIBCPP_HAS_FILESYSTEM=1", "_LIBCPP_HAS_RANDOM_DEVICE=1", "_LIBCPP_HAS_LOCALIZATION=1", "_LIBCPP_HAS_UNICODE=1", "_LIBCPP_HAS_WIDE_CHARACTERS=1", "_LIBCPP_PSTL_BACKEND_SERIAL")
+THIRDPARTY = ("imgui", "imgui/backends", "imgui/misc/cpp", "stb", "nlohmann")
+
+
+def flags():
+    library = Path(re.search(r'lib_dir["\s=:]+"([^"]+)"', subprocess.run([find_zig(), "env"], capture_output=True, encoding="utf-8", check=True).stdout)[1].replace("\\\\", "\\"))
+    system = [library / each for each in ("libcxx/include", "libcxxabi/include", "include", "libc/include/x86_64-windows-any", "libc/include/any-windows-any")]
+    system += [ROOT / "thirdparty" / each for each in THIRDPARTY]
+    return ["--target=x86_64-w64-windows-gnu", "-std=c++23", "-nostdinc", "-nostdinc++", "-I", str(ROOT / "src"), *(part for folder in system for part in ("-isystem", str(folder))), *(f"-D{name}" for name in DEFINES)]
+
+
+def changed():
+    said = subprocess.run(["git", "status", "--porcelain", "-uall", "--no-renames", "--", "src"], cwd=ROOT, capture_output=True, encoding="utf-8", check=True).stdout
+    return [line[3:] for line in said.splitlines() if line.endswith(".cpp") and "D" not in line[:2]]
+
+
+def main():
+    names = sys.argv[1:]
+    files = sorted(file.relative_to(ROOT).as_posix() for file in (ROOT / "src").rglob("*.cpp")) if names == ["--all"] else names or changed()
+    tidy, options = tool("clang-tidy"), flags()
+
+    def look(file):
+        done = subprocess.run([tidy, "--quiet", file, "--", *options], cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace")
+        return file, done.returncode, done.stdout
+
+    wrong, said = [], set()
+    with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // (4 if os.name == "nt" else 1))) as pool:
+        for file, code, text in pool.map(look, files):
+            if code:
+                wrong.append(file)
+            for part in re.split(r"(?m)^(?=\S.*?:\d+:\d+: (?:warning|error):)", text):  # a header is seen once for each file that includes it
+                if part.strip() and part not in said:
+                    said.add(part)
+                    print(part.rstrip(), flush=True)
+    print(f"clang-tidy: {len(files)} files, " + (f"{len(wrong)} with something to correct" if wrong else "nothing to correct"))
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

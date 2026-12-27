@@ -1,0 +1,14 @@
+target-version = "py311"
+extend-exclude = ["thirdparty", "zig-out", ".zig-cache", ".tools", "app"]
+
+[lint]
+# Mistakes, names that do not exist, old forms and the order of the imports.
+select = ["E", "F", "W", "B", "I", "UP", "PLE", "RUF100"]
+ignore = ["E501"]
+
+[lint.isort]
+force-sort-within-sections = true
+
+[lint.per-file-ignores]
+# The editor gives a mod and a plugin the name "editor".
+"plugin_template/*" = ["F821"]

@@ -63,23 +63,21 @@ public:
     /// Name in the task bar.
     void SetTitle(const std::string& title) const;
 
-    /// ID3D11Device and ID3D11DeviceContext, for the 3D views.
+    /// ID3D11Device and ID3D11DeviceContext, for LiveTexture.
     void* Device() const;
     void* Context() const;
 
     /// Loads on first use and keeps the picture. Returns nullptr when the file cannot be read.
     const Picture* Load(const std::filesystem::path& file);
-    /// If the picture is ready, or known to be broken. Loading a large one takes a moment.
-    bool HasLoaded(const std::filesystem::path& file) const;
     /// Forgets a picture whose file changed. Not after it was drawn in the same frame.
     void Forget(const std::filesystem::path& file);
     /// Saves the frame that is being drawn once it is complete.
-    void CaptureTo(std::filesystem::path file) { CaptureTo(std::move(file), {}); }
+    void CaptureTo(const std::filesystem::path& file) { CaptureTo(file, {}); }
     /// The same for a part of the window. Without a size it is the whole window.
     struct Region {
         int x = 0, y = 0, width = 0, height = 0;
     };
-    void CaptureTo(std::filesystem::path file, Region region);
+    void CaptureTo(const std::filesystem::path& file, Region region);
     /// The same, given as rows of RGBA instead of a file.
     using PictureTaker = std::function<void(const unsigned char* pixels, int width, int height, int rowBytes)>;
     void Capture(PictureTaker taker, Region region);
@@ -92,7 +90,8 @@ public:
 
     /// Shows the dialog of Windows that chooses a file, and goes on drawing. The path is empty when the person gives up.
     void PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const;
-
+    /// The same for the name of a file to write. Asks before one that exists.
+    void PickSaveFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const;
     /// The same for any number of files, with patterns such as "*.png;*.jpg". Empty when the person gives up.
     void PickFiles(Later<std::vector<std::filesystem::path>>& result, const wchar_t* name, const wchar_t* patterns) const;
     /// Files and folders dropped on the window from the Explorer since the last call.
@@ -107,9 +106,6 @@ public:
     /// Returns what went wrong, empty when nothing did.
     std::string MoveToBin(const std::filesystem::path& path) const;
     std::string GraphicsCard() const;
-
-    /// Puts back an arrangement of the panels, before the next frame begins.
-    void RestoreLayout(std::string layout);
 
     void SetCaption(float height, std::vector<CaptionSpan> controls);
     void Minimize();
@@ -131,15 +127,6 @@ public:
     bool IsInUse() const { return !IsHidden() && IsFocused(); }
     /// The button of the window blinks in the task bar until the person comes, when they work in another one.
     void CallPerson() const;
-    /// Puts the mouse at a point of the window.
-    void MoveMouse(float x, float y);
-    /// Keeps the mouse where it is and measures how much the hand moves, also beyond the edges of the screen.
-    void HoldMouse(bool on);
-    /// Movement of the mouse since the last call, in pixels, while it is held.
-    struct Motion {
-        float x = 0, y = 0;
-    };
-    Motion TakeMotion();
     float Scale() const;
 
 private:

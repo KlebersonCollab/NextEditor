@@ -10,7 +10,7 @@ class App;
 
 /// A tool that the agent uses, told to a person.
 struct AgentUse {
-    /// In one line, such as "Change the scene: Add street lamps".
+    /// In one line, such as "Change src/main.cpp in the editor".
     std::string title;
     /// Everything that it would change or run, one per line, with "+" or "-" in front for what goes in and out.
     std::vector<std::string> lines;
@@ -22,7 +22,7 @@ struct AgentUse {
 enum class AgentEffect {
     /// Looks, or changes only what the editor shows.
     Looks,
-    /// Changes the project through the editor.
+    /// Changes a file that is open in the editor, as one step of undo.
     Changes,
     /// Writes files directly, runs code or commands. It is asked each time, whatever the person chose.
     Reaches,

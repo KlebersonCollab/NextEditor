@@ -6,6 +6,7 @@
 #include "platform/host.h"
 #include <algorithm>
 #include <format>
+#include <imgui.h>
 
 namespace next {
 namespace {
@@ -50,7 +51,7 @@ std::string LinesText(const Json& input) {
     return count ? std::format(" (lines {}-{})", std::max(from, 1), std::max(from, 1) + count - 1) : std::format(" (from line {})", from);
 }
 
-fs::path Whole(const App& app, const std::string& path) { return (app.info ? app.info->folder : fs::path()) / PathFrom(path); }
+fs::path Whole(const App& app, const std::string& path) { return app.chat.Folder() / PathFrom(path); }
 
 } // namespace
 
@@ -63,9 +64,10 @@ std::string FileOf(const Json& input) {
 }
 
 std::string ShortPath(const App& app, const std::string& path) {
-    if (path.empty() || !app.info) return path;
+    if (path.empty()) return path;
+    if (!app.HasFolder()) return PathText(Whole(app, path));
     std::error_code problem;
-    const std::string relative = PathText(fs::weakly_canonical(Whole(app, path), problem).lexically_relative(fs::weakly_canonical(app.info->folder, problem)));
+    const std::string relative = PathText(fs::weakly_canonical(Whole(app, path), problem).lexically_relative(fs::weakly_canonical(app.folder, problem)));
     return relative.empty() || relative.starts_with("..") ? PathText(PathFrom(path)) : relative;
 }
 
@@ -118,7 +120,7 @@ ToolLook LookOf(const App& app, const ToolUse& tool, const Json& input) {
     } else if (IsOwnTool(tool.name)) {
         look.name = "Editor", look.what = DescribeUse(app, tool.name, input).title;
         look.note = ServerTool(tool.name).second;
-        look.isClosed = !tool.name.ends_with("__edit") && !tool.name.ends_with("__python");
+        look.isClosed = !tool.name.ends_with("__change_code") && !tool.name.ends_with("__python");
     } else if (tool.name.starts_with("mcp__")) {
         const auto [server, own] = ServerTool(tool.name);
         look.name = server, look.what = own;
@@ -168,8 +170,7 @@ void OpenLink(App& app, const std::string& link) {
     if (const size_t mark = path.find("#L"); mark != std::string::npos) line = std::atoi(path.c_str() + mark + 2), path.resize(mark);
     if (const size_t mark = path.rfind(':'); mark != std::string::npos && mark > 1 && mark + 1 < path.size() && std::isdigit(static_cast<unsigned char>(path[mark + 1]))) line = std::atoi(path.c_str() + mark + 1), path.resize(mark);
     std::error_code problem;
-    fs::path file = Whole(app, path);
-    if (!fs::exists(file, problem)) file = app.EngineFile(path); // of the engine, when the conversation is about it
+    const fs::path file = Whole(app, path);
     if (!fs::exists(file, problem)) return app.Notify(LogLevel::Warning, "Agent", path + " was not found");
     if (fs::is_directory(file, problem)) return app.host.OpenFolder(file);
     app.OpenText(ShortPath(app, PathText(file)), line);

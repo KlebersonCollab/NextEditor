@@ -32,9 +32,13 @@ struct Account {
     State state = State::Unknown;
     /// Who it is and with which plan, or what went wrong.
     std::string detail;
+    /// The subscription, such as "team" or "max". Empty while nobody said.
+    std::string plan;
     std::vector<AccountLimit> limits;
     /// When the limits were read, in seconds since 1970. 0 is never.
     int64_t limitsRead = 0;
+    /// When they were last asked for, also when no answer came.
+    int64_t limitsAsked = 0;
     /// Claude Code refused a message for a limit, and that limit did not return yet.
     bool isSpent = false;
     /// When it returns, 0 while nobody said.
@@ -56,12 +60,13 @@ struct Account {
     int64_t FullUntil(int64_t now) const;
 };
 
-/// The accounts of the person, in the order that they chose. One is in use for all the conversations. The person changes it,
-/// or lets the editor do that when a limit ends.
+/// The accounts of the person, in the order that they chose. One is in use in this window, which is the one of its project. The
+/// person changes it, or lets the editor do that when a limit ends.
 class Accounts {
 public:
     /// `home` is the folder of the person, where the accounts are looked for. In a check it is another one, or none.
     void Open(const std::filesystem::path& home, bool isOwnHome, const Json& saved);
+    /// The list and its switch, which are the same for every project. The one in use belongs to the project.
     Json Saved() const;
     /// Reads what the processes said. `program` is Claude Code.
     void Update(const std::filesystem::path& program);
@@ -102,7 +107,7 @@ public:
     std::vector<Account*> WithRoom(const Account& other) const;
     /// The one with the most room of the others that are on, logged in and not spent, null when there is none. Those that
     /// did not tell their limits come last.
-    const Account* Roomiest() const;
+    const Account* Roomiest(const Account& other) const;
     /// When the first of all can be used again, 0 when one can now.
     int64_t FirstReturn() const;
 
@@ -130,5 +135,8 @@ int64_t TimeOf(const std::string& text);
 std::string AgoText(int64_t time);
 /// Name of a limit for people, such as "Session" or "Week".
 std::string LimitName(const std::string& kind);
+/// What the status bar says of an account, such as "work · Team · 55%": the name, the plan, and the fullest limit or when
+/// it can be used again.
+std::string StatusText(const Account& account);
 
 } // namespace next

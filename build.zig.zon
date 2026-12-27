@@ -1,0 +1,14 @@
+.{
+    .name = .nexteditor,
+    .version = "0.1.0",
+    .fingerprint = 0x20f1b65a88b4bdab,
+    .minimum_zig_version = "0.15.2",
+    .dependencies = .{
+        // The embeddable package of CPython, as python.org gives it. The name of the library in src/mods/interpreter.cpp follows it.
+        .python = .{
+            .url = "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip",
+            .hash = "N-V-__8AAN14WQHvOLSVpJaOmwd-c4C3XEBJhWOJUyP6qbKD",
+        },
+    },
+    .paths = .{""},
+}

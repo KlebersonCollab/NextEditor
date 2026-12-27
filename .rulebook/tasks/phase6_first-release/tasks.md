@@ -1,6 +1,6 @@
 ## 1. Implementation
-- [ ] 1.1 GitHub Actions: build and tests on Windows
-- [ ] 1.2 Release zip with SHA-256
+- [x] 1.1 GitHub Actions: build and tests on Windows
+- [x] 1.2 Release zip with SHA-256
 - [ ] 1.3 nextupdate downloads, checks and installs a release
 - [ ] 1.4 Speed and memory measured against VS Code and published in the docs
 - [ ] 1.5 README with pictures

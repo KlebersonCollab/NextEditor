@@ -2,7 +2,6 @@
 #include "app/app.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
-#include <format>
 #include <imgui_stdlib.h>
 
 namespace next {
@@ -36,19 +35,17 @@ void NewPlugin::DrawQuestion(App& app) {
     Muted("Name");
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(-1);
-    const bool entered = ImGui::InputTextWithHint("##name", "Fog tools", &m_name, ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool entered = ImGui::InputTextWithHint("##name", "Word tools", &m_name, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::Spacing();
-    if (ImGui::RadioButton("Lua", !m_isPython)) m_isPython = false;
-    ImGui::SameLine(0, Px(24));
-    if (ImGui::RadioButton("Python", m_isPython)) m_isPython = true;
+    ChoosePluginPlace(app, m_place);
     ImGui::Spacing();
     const std::string id = PluginIdOf(m_name);
     if (!m_problem.empty()) Tinted(Labeled(icon::kCircleAlert, m_problem).c_str(), color::kRed);
-    else Muted(id.empty() ? "It starts with one command and one panel that work" : std::format("Goes to {}/{}", kPluginFolder, id).c_str());
+    else Muted(id.empty() ? "It starts with one command and one panel that work" : ("Goes to " + app.plugins.FolderOf(app, id, m_place)).c_str());
     ImGui::Spacing();
     ImGui::BeginDisabled(id.empty());
     if (TextButton(icon::kPlus, "Make it", true) || (entered && !id.empty())) {
-        m_problem = app.plugins.Make(app, m_name, m_isPython);
+        m_problem = app.plugins.Make(app, m_name, m_place);
         if (m_problem.empty()) ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();

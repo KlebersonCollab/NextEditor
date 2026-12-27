@@ -1,6 +1,7 @@
 #include "agent/accounts.h"
 #include "platform/files.h"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -62,7 +63,7 @@ int64_t Now() { return std::chrono::duration_cast<std::chrono::seconds>(std::chr
 std::string ClockText(int64_t time) {
     constexpr const char* kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     const tm then = LocalTime(time), now = LocalTime(Now());
-    const std::string clock = std::format("{:02}:{:02}", then.tm_hour, then.tm_min);
+    std::string clock = std::format("{:02}:{:02}", then.tm_hour, then.tm_min);
     if (then.tm_yday == now.tm_yday && then.tm_year == now.tm_year) return clock;
     if (std::abs(time - Now()) < 6 * 24 * 3600) return std::format("{} {}", kDays[then.tm_wday], clock);
     return std::format("{:04}-{:02}-{:02} {}", then.tm_year + 1900, then.tm_mon + 1, then.tm_mday, clock);
@@ -93,6 +94,16 @@ std::string LimitName(const std::string& kind) {
     constexpr std::pair<std::string_view, const char*> kNames[] = {{"five_hour", "Session, 5 hours"}, {"seven_day", "Week"}, {"seven_day_opus", "Week, Opus"}, {"seven_day_sonnet", "Week, Sonnet"}, {"overage", "Extra usage"}};
     const auto known = std::ranges::find(kNames, std::string_view(kind), &std::pair<std::string_view, const char*>::first);
     return known == std::end(kNames) ? kind : known->second;
+}
+
+std::string StatusText(const Account& account) {
+    constexpr const char* kDot = " · ";
+    std::string text = account.name;
+    if (account.state == Account::State::Out) return text + kDot + "not logged in";
+    if (!account.plan.empty()) text += kDot + std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(account.plan[0])))) + account.plan.substr(1);
+    if (const int64_t until = account.FullUntil(Now())) return text + kDot + "full until " + ClockText(until);
+    if (const AccountLimit* fullest = account.Fullest(Now())) text += std::format("{}{:.0f}%", kDot, fullest->used * 100);
+    return text;
 }
 
 // ─── One account ────────────────────────────────────────────────────────────
@@ -127,14 +138,13 @@ void Accounts::Open(const fs::path& home, bool isOwnHome, const Json& saved) {
         const bool isOwn = given.empty() || IsSame(given, home / kOwnFolder);
         Add(isOwn ? (isOwnHome || home.empty() ? fs::path() : home / kOwnFolder) : given, isOwn ? "Claude Code" : PathText(given.filename()));
     }
-    if (const Account* used = Find(TextOf(saved, "account"))) Use(*used);
     isAutomatic = FlagOf(saved, "automatic");
 }
 
 Json Accounts::Saved() const {
     Json list = Json::array();
     for (const auto& account : m_all) list.push_back({{"name", account->name}, {"folder", account->Id()}, {"on", account->isOn}});
-    return {{"accounts", std::move(list)}, {"account", InUse().Id()}, {"automatic", isAutomatic}};
+    return {{"accounts", std::move(list)}, {"automatic", isAutomatic}};
 }
 
 Account* Accounts::Find(const std::string& id) const {
@@ -220,6 +230,7 @@ void Accounts::ReadStatus(Account& account) {
     const Json said = Json::parse(text, nullptr, false);
     if (!said.is_object()) return account.state = Account::State::Failed, void(account.detail = "Claude Code did not tell who this is");
     account.state = FlagOf(said, "loggedIn") ? Account::State::In : Account::State::Out;
+    if (const std::string plan = TextOf(said, "subscriptionType"); !plan.empty() || account.state == Account::State::Out) account.plan = plan;
     account.detail = account.state == Account::State::Out ? "" : Joined({TextOf(said, "email"), TextOf(said, "orgName"), TextOf(said, "subscriptionType")});
 }
 
@@ -229,9 +240,11 @@ void Accounts::AskUsage(Account& account) {
     start.program = m_program, start.account = account.folder, start.folder = FolderOf(account);
     if (!IsFolder(start.folder) || !account.usage.Start(start).empty()) return;
     account.isAskingUsage = true;
+    account.limitsAsked = Now();
     account.usage.Ask({{"subtype", "initialize"}, {"hooks", nullptr}}, [&account](const Json& answer, const std::string&) {
         const Json& who = PartOf(answer, "account");
         if (const std::string text = Joined({TextOf(who, "email"), TextOf(who, "organization"), TextOf(who, "subscriptionType")}); !text.empty()) account.detail = text;
+        if (const std::string plan = TextOf(who, "subscriptionType"); !plan.empty()) account.plan = plan;
     });
     account.usage.Ask({{"subtype", "get_usage"}}, [&account](const Json& answer, const std::string&) {
         TakeUsage(account, answer);
@@ -240,6 +253,7 @@ void Accounts::AskUsage(Account& account) {
 }
 
 void Accounts::TakeUsage(Account& account, const Json& usage) {
+    if (const std::string plan = TextOf(usage, "subscription_type"); !plan.empty()) account.plan = plan;
     const Json& all = PartOf(usage, "rate_limits");
     if (!all.is_object()) return;
     account.limits.clear();
@@ -254,6 +268,9 @@ void Accounts::TakeLimit(Account& account, const Json& info) {
     const std::string kind = TextOf(info, "rateLimitType"), status = TextOf(info, "status");
     if (kind.empty()) return;
     auto limit = std::ranges::find(account.limits, kind, &AccountLimit::kind);
+    // Most of these only say that the message was allowed, which is not how much is used.
+    const bool tellsUse = status == "rejected" || PartOf(info, "utilization").is_number();
+    if (limit == account.limits.end() && !tellsUse) return;
     if (limit == account.limits.end()) limit = account.limits.insert(limit, {kind, 0, 0});
     limit->returns = static_cast<int64_t>(NumberOf(info, "resetsAt", static_cast<double>(limit->returns)));
     limit->used = status == "rejected" ? 1 : std::min(NumberOf(info, "utilization", std::min(limit->used, 0.99)), 0.99);
@@ -305,13 +322,13 @@ std::vector<Account*> Accounts::WithRoom(const Account& other) const {
     return rested;
 }
 
-const Account* Accounts::Roomiest() const {
+const Account* Accounts::Roomiest(const Account& other) const {
     const auto used = [](const Account& account) {
         const AccountLimit* fullest = account.Fullest(Now());
         return fullest ? fullest->used : account.limitsRead ? 0.0 : 2.0; // over any that told
     };
     const Account* roomiest = nullptr;
-    for (const Account* account : WithRoom(InUse()))
+    for (const Account* account : WithRoom(other))
         if (account->state == Account::State::In && !account->isAskingStatus && !account->isSpent && (!roomiest || used(*account) < used(*roomiest))) roomiest = account;
     return roomiest;
 }

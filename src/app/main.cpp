@@ -1,0 +1,352 @@
+#include "app/app.h"
+#include "app/commands.h"
+#include "app/driver.h"
+#include "app/panels.h"
+#include "app/session.h"
+#include "platform/crash_report.h"
+#include "platform/file_types.h"
+#include "platform/files.h"
+#include "platform/host.h"
+#include "platform/process.h"
+#include "remote/operations.h"
+#include "settings/settings.h"
+#include "ui/item_names.h"
+#include "ui/theme.h"
+#include "update/update.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <format>
+#include <imgui.h>
+#include <optional>
+#include <windows.h>
+
+#include <shellapi.h>
+
+namespace {
+
+namespace fs = std::filesystem;
+using next::App;
+using next::Host;
+
+constexpr int kWrongUse = 2;
+/// A build that draws this many frames works well enough to replace the one of before.
+constexpr int kFramesToReady = 10;
+constexpr const wchar_t* kTitle = L"NextEditor";
+constexpr const char* kDefaults = "settings/editor-default.json";
+constexpr const char* kHelp = R"(NextEditor
+
+  nexteditor                           open the folder of the last time
+  nexteditor <folder or file>...       open a folder, and files in tabs
+  nexteditor --empty                   open without a folder
+  nexteditor --register                put "Open with NextEditor" in the menu of the Explorer, and the command "next" in
+                                       new terminals, for your user
+  nexteditor --unregister              take that back
+  nexteditor --operations              what scripts and agents can ask of an open editor, as JSON
+  nexteditor --help                    this text
+
+Options
+  --set <setting>=<value>              use a value only this time; Settings shows the names
+  --settings <folder>                  keep the settings and the sessions in another folder
+  --root <folder>                      folder with the files that come with the editor
+
+For checks
+  --hidden                             do not show the window, and remember nothing without --settings
+  --step "<step>"                      play a step, as in src/app/driver.h; can be repeated
+  --claude <program>                   what the agent uses in the place of Claude Code; "off" for none
+  --accounts <folder>                  stands for the folder of the person, with the accounts of the agents
+  --apart                              with --hidden: leave the program that started it, as a window of the person does
+  --github <address>                   stands for GitHub; "off" for none
+  --size <width>x<height>              size of the window
+  --scale <number>                     scale instead of the one of the monitor
+)";
+
+struct Arguments {
+    Host::Options window;
+    fs::path root;
+    std::vector<std::string> steps;
+    /// The size of the window was given, so it does not go to where it was the last time.
+    bool hasSize = false;
+    /// Without a folder, and not the one of the last time.
+    bool isEmpty = false;
+    /// The window goes on when the editor ends whose agent or terminal opened it.
+    bool isApart = false;
+    /// What the person asked to open.
+    std::vector<fs::path> targets;
+    /// Server that stands for GitHub in the checks, or "off".
+    std::string github;
+    /// Program that stands for Claude Code in the checks, or "off".
+    std::string claude;
+    /// Stands for the folder of the person in the checks. A check without it has no accounts.
+    fs::path accounts;
+    /// Set when an editor that broke started this program to write its report.
+    std::string crashReport;
+    fs::path log;
+    /// Folder of the report of the crash that closed the editor before.
+    fs::path afterCrash;
+    /// Folder of the settings and the sessions, instead of the one of the person.
+    fs::path settings;
+    /// Values given with --set id=value, only for this time.
+    std::vector<std::string> forced;
+    /// "help", "operations", "register" or "unregister", for what ends without opening the window.
+    std::string action;
+    /// Key of the registry for a check, instead of the one that Windows reads.
+    std::wstring classes = next::kUserClasses;
+    /// Every window that this one opens gets them too, so that a check stays a check.
+    std::vector<std::string> carried;
+    /// The updater waits until this window says that it opened.
+    std::string ready;
+    /// Why the updater went back to the build of before.
+    std::string updateProblem;
+    /// What cannot be understood, empty when everything can.
+    std::string wrong;
+};
+
+std::string Utf8(const wchar_t* text) { return next::PathText(fs::path(text)); }
+
+/// Options without a value. Returns false when the name is not one of them.
+bool TakeSwitch(Arguments& arguments, std::wstring_view name) {
+    if (name == L"--hidden") return arguments.window.hidden = true;
+    if (name == L"--empty") return arguments.isEmpty = true;
+    if (name == L"--apart") return arguments.isApart = true;
+    for (const wchar_t* action : {L"--help", L"--register", L"--unregister", L"--operations"})
+        if (name == action) return arguments.action = Utf8(action + 2), true;
+    return false;
+}
+
+/// Text with its backslashes, which a path would turn around.
+std::string PlainText(const wchar_t* text) {
+    const std::u8string letters = fs::path(text).u8string();
+    return {letters.begin(), letters.end()};
+}
+
+/// Options followed by a value.
+bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* value) {
+    if (name == L"--classes") arguments.classes = value;
+    else if (name == L"--github") arguments.github = PlainText(value);
+    else if (name == L"--claude") arguments.claude = PlainText(value);
+    else if (name == L"--accounts") arguments.accounts = value;
+    else if (name == L"--crash-report") arguments.crashReport = PlainText(value);
+    else if (name == L"--log") arguments.log = value;
+    else if (name == L"--after-crash") arguments.afterCrash = value;
+    else if (name == L"--settings") arguments.settings = value;
+    else if (name == L"--ready") arguments.ready = PlainText(value);
+    else if (name == L"--update-problem") arguments.updateProblem = PlainText(value);
+    else if (name == L"--set") arguments.forced.push_back(PlainText(value));
+    else if (name == L"--root") arguments.root = value;
+    else if (name == L"--step") arguments.steps.push_back(PlainText(value));
+    else if (name == L"--scale") arguments.window.scale = static_cast<float>(_wtof(value));
+    else if (name == L"--size") return arguments.hasSize = swscanf(value, L"%dx%d", &arguments.window.width, &arguments.window.height) == 2;
+    else return false;
+    return true;
+}
+
+/// What belongs to this window alone, and not to the ones that it opens.
+bool IsOnlyHere(std::wstring_view name) {
+    constexpr std::wstring_view kNames[] = {L"--empty", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash"};
+    return std::ranges::contains(kNames, name);
+}
+
+Arguments Parse() {
+    Arguments arguments;
+    int count = 0;
+    wchar_t** values = CommandLineToArgvW(GetCommandLineW(), &count);
+    for (int i = 1; i < count && arguments.wrong.empty(); ++i) {
+        const std::wstring_view name = values[i];
+        const int first = i;
+        if (name.empty()) continue;
+        if (!name.starts_with(L"--")) {
+            arguments.targets.emplace_back(name);
+            continue;
+        }
+        if (!TakeSwitch(arguments, name)) {
+            if (i + 1 < count && TakeValue(arguments, name, values[i + 1])) ++i;
+            else arguments.wrong = PlainText(values[i]);
+        }
+        if (!IsOnlyHere(name))
+            for (int each = first; each <= i; ++each) arguments.carried.push_back(PlainText(values[each]));
+    }
+    LocalFree(values);
+    return arguments;
+}
+
+/// Writes for who called from a terminal. A program with a window starts without one, so it takes the one of its parent.
+/// Returns false when there is none, as after a double click.
+bool Print(const std::string& text) {
+    const HANDLE given = GetStdHandle(STD_OUTPUT_HANDLE);
+    const bool isRedirected = given && given != INVALID_HANDLE_VALUE && GetFileType(given) != FILE_TYPE_UNKNOWN;
+    if (!isRedirected && (!AttachConsole(ATTACH_PARENT_PROCESS) || !freopen("CONOUT$", "w", stdout))) return false;
+    std::printf("%s%s\n", isRedirected ? "" : "\n", text.c_str());
+    std::fflush(stdout);
+    return true;
+}
+
+/// Says why the editor does not open, in the terminal or in a message.
+int Refuse(const Arguments& arguments, const std::string& text) {
+    if (!Print(text) && !arguments.window.hidden) MessageBoxW(nullptr, next::PathFrom(text).c_str(), kTitle, MB_ICONERROR);
+    return kWrongUse;
+}
+
+/// Walks up from the program until it finds the files that come with the editor. They are beside it, except in a build.
+fs::path FindRoot() {
+    fs::path folder = next::OwnProgram().parent_path();
+    for (; folder.has_relative_path(); folder = folder.parent_path())
+        if (fs::exists(folder / kDefaults)) return folder;
+    return {};
+}
+
+/// Folder of what the editor remembers on this computer. Empty in a check, which starts from the defaults and writes nothing.
+fs::path StoreOf(const Arguments& arguments) {
+    if (!arguments.settings.empty()) return fs::absolute(arguments.settings);
+    const wchar_t* data = arguments.window.hidden ? nullptr : _wgetenv(L"APPDATA");
+    return data ? fs::path(data) / "NextEditor" : fs::path();
+}
+
+/// Checks keep their reports apart, so that they never push out the logs of the person.
+fs::path ReportsOf(const fs::path& store) { return store.empty() ? next::OwnProgram().parent_path() / "reports-of-checks" : store / "reports"; }
+
+/// What ends without a window.
+int RunAction(const Arguments& arguments) {
+    if (arguments.action == "help") {
+        if (!Print(kHelp)) MessageBoxA(nullptr, kHelp, "NextEditor", MB_OK);
+        return EXIT_SUCCESS;
+    }
+    if (arguments.action == "operations") return Print(next::DescribeOperations().dump()) ? EXIT_SUCCESS : EXIT_FAILURE;
+    const bool registers = arguments.action == "register";
+    // A check has its own place for both.
+    const std::wstring variables = arguments.classes == next::kUserClasses ? next::kUserVariables : arguments.classes + L"\\" + next::kUserVariables;
+    const fs::path commands = arguments.root / "bin";
+    std::string problem = registers ? next::RegisterMenu(arguments.root / "assets/icon.ico", arguments.classes) : next::UnregisterMenu(arguments.classes);
+    if (problem.empty()) problem = registers ? next::AddToPath(commands, variables) : next::RemoveFromPath(commands, variables);
+    if (!problem.empty()) return Refuse(arguments, "Windows did not accept it: " + problem);
+    Print(registers ? "The menu of the Explorer has \"Open with NextEditor\" now, and new terminals have the command \"next\"" : "The menu of the Explorer and the command \"next\" are gone");
+    return EXIT_SUCCESS;
+}
+
+/// The folder to open and the files for its tabs. Returns what is wrong with them.
+std::string ChooseTargets(const Arguments& arguments, const next::SessionStore& sessions, fs::path& folder, std::vector<fs::path>& files) {
+    std::error_code problem;
+    for (const fs::path& target : arguments.targets) {
+        const fs::path whole = fs::weakly_canonical(fs::absolute(target), problem);
+        if (fs::is_directory(whole, problem)) {
+            if (!folder.empty()) return "Only one folder can be opened in a window";
+            folder = whole;
+        } else if (fs::is_regular_file(whole, problem)) {
+            files.push_back(whole);
+        } else {
+            return "There is no file or folder at " + next::PathText(target);
+        }
+    }
+    if (arguments.targets.empty() && !arguments.isEmpty)
+        if (const std::vector<fs::path> recent = sessions.Recent(); !recent.empty()) folder = recent.front();
+    return "";
+}
+
+/// Declares and reads the settings.
+std::string PrepareSettings(const Arguments& arguments, const fs::path& store, const fs::path& folder) {
+    next::Settings& settings = next::GetSettings();
+    if (const std::string problem = settings.Declare(arguments.root / kDefaults); !problem.empty()) return std::string(kDefaults) + " cannot be used: " + problem;
+    settings.Declare(next::ShortcutSettings());
+    settings.Open(store.empty() ? fs::path() : store / "settings.json", folder.empty() ? fs::path() : folder / ".nexteditor/settings.json");
+    for (const std::string& assignment : arguments.forced)
+        if (!settings.Force(assignment)) next::WriteLog("warning", "Settings", "--set " + assignment + " was not understood");
+    return "";
+}
+
+/// An editor that nobody sees works for a check or for an agent, and never with the accounts of the person.
+next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& store, bool wasCutOff) {
+    next::AssistantPlaces places;
+    const wchar_t* home = _wgetenv(L"USERPROFILE");
+    places.isOwnHome = !arguments.window.hidden && arguments.accounts.empty();
+    places.home = places.isOwnHome && home ? fs::path(home) : arguments.accounts;
+    places.hasNone = arguments.claude == "off" || (arguments.window.hidden && arguments.claude.empty());
+    if (!places.hasNone) places.program = next::PathFrom(arguments.claude);
+    places.store = store;
+    places.goesOn = wasCutOff || !arguments.afterCrash.empty() || !arguments.ready.empty();
+    return places;
+}
+
+/// Runs the window until it closes.
+void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::SessionStore& sessions, const fs::path& folder, const std::vector<fs::path>& files) {
+    App app(host, arguments.root, folder);
+    app.reports = ReportsOf(store);
+    app.recent = sessions.Recent();
+    if (!arguments.afterCrash.empty()) app.crash = next::ReadCrashSummary(arguments.afterCrash);
+    if (arguments.github == "off") app.plugins.github.isOff = true;
+    else if (!arguments.github.empty()) app.plugins.github = {arguments.github, arguments.github, false};
+    app.updates.Open(store, arguments.carried);
+    const bool wasCutOff = next::WasCutOff(store, folder); // before this window has an entry too
+    const next::WindowEntry entry(store, folder);
+    app.chat.Open(app, AgentPlaces(arguments, store, wasCutOff)); // before the session, whose tabs of the agent are its conversations
+    sessions.Restore(app);
+    for (const fs::path& file : files) app.OpenText(app.Relative(file));
+
+    // What is not saved is in the session and comes back with it, so closing asks only when the session cannot be written.
+    host.mayClose = [&] {
+        if (app.Unsaved().empty() || sessions.Follow(app, 0, true)) return true;
+        app.Leave([](App& left) { left.host.CloseNow(); });
+        return false;
+    };
+    if (!arguments.updateProblem.empty()) app.Notify(next::LogLevel::Error, "Update", arguments.updateProblem);
+    bool isReady = false;
+    std::optional<next::Driver> driver;
+    if (!arguments.steps.empty()) driver.emplace(arguments.steps);
+    host.Run([&] {
+        next::ComeFirst(host.IsInUse());
+        next::ForgetItems();
+        app.BeginFrame(ImGui::GetIO().DeltaTime);
+        next::DrawWorkbench(app);
+        app.remote.EndFrame(app);
+        if (driver) driver->Advance(app);
+        sessions.Follow(app, ImGui::GetTime());
+        if (!isReady && ImGui::GetFrameCount() >= kFramesToReady) {
+            isReady = true;
+            next::SayReady(arguments.ready);
+            if (const std::optional<next::WindowPlace> place = host.Place()) next::WriteLog("info", "Host", "Window shown at " + next::PlaceText(*place));
+        }
+    });
+    host.mayClose = nullptr;
+    sessions.Follow(app, 0, true);
+    // The settings are written only while no field has the keyboard, so a change such as a zoom from the box of the agent may still wait.
+    next::GetSettings().Update(0, true);
+}
+
+} // namespace
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    Arguments arguments = Parse();
+    if (!arguments.crashReport.empty()) return next::WriteCrashReport(arguments.crashReport, arguments.log, arguments.targets.empty() ? fs::path() : arguments.targets.front());
+    if (!arguments.wrong.empty()) return Refuse(arguments, arguments.wrong + " was not understood. 'nexteditor --help' shows what can be used");
+    arguments.root = arguments.root.empty() ? FindRoot() : fs::absolute(arguments.root);
+    if (!arguments.action.empty()) return RunAction(arguments);
+
+    const fs::path store = StoreOf(arguments), reports = ReportsOf(store);
+    next::StartCrashReports(reports, arguments.window.hidden);
+    if (arguments.root.empty()) return Refuse(arguments, std::string("The files that come with the editor were not found: ") + kDefaults);
+    next::SessionStore sessions(store);
+    fs::path folder;
+    std::vector<fs::path> files;
+    if (const std::string problem = ChooseTargets(arguments, sessions, folder, files); !problem.empty()) return Refuse(arguments, problem);
+    const bool comesBack = !arguments.afterCrash.empty() || !arguments.ready.empty(); // the window of before may still be closing
+    if (!arguments.window.hidden && !comesBack && files.empty() && next::ShowWindowOf(store, folder)) return EXIT_SUCCESS;
+    // An agent or a check keeps its hidden editor as a child, and the updater waits for the process that it started.
+    if ((!arguments.window.hidden || arguments.isApart) && !comesBack && next::StartApart()) return EXIT_SUCCESS;
+    next::OpenAgainAfterCrash(folder);
+    sessions.Remember(folder);
+    sessions.Open(folder);
+
+    // Only a check hurries. A hidden editor of an agent stays open for long, and rests between two frames.
+    arguments.window.isPaced = arguments.window.hidden && arguments.steps.empty();
+    Host host;
+    if (!host.Open(arguments.window, arguments.root / "assets/icon.ico")) return Refuse(arguments, "The window could not be created. Direct3D 11 is required.");
+    // The names of the keys come from ImGui, which begins with the window.
+    if (const std::string problem = PrepareSettings(arguments, store, folder); !problem.empty()) return Refuse(arguments, problem);
+    next::KeepNewestLogs(reports, static_cast<int>(next::GetSettings().Number("reports.kept-logs")));
+    next::WriteLog("info", "Host", std::format("{}, scale {}", host.GraphicsCard(), host.Scale()));
+    if (const std::optional<next::WindowPlace> place = sessions.Window(); place && !arguments.hasSize) host.PutAt(*place), next::WriteLog("info", "Host", "Window asked at " + next::PlaceText(*place));
+    ImGui::GetIO().IniFilename = nullptr; // the session has where everything is
+    next::LoadFonts(PlainText((arguments.root / "assets/icons/lucide.ttf").c_str()).c_str());
+    next::ApplyTheme(host.Scale());
+    RunWindow(host, arguments, store, sessions, folder, files);
+    return EXIT_SUCCESS;
+}

@@ -38,6 +38,22 @@ std::string WriteWhole(const std::filesystem::path& file, const std::string& tex
     return problem.message();
 }
 
+FileTurn::FileTurn(const std::filesystem::path& file, unsigned long wait) {
+    std::error_code problem;
+    std::filesystem::create_directories(file.parent_path(), problem);
+    std::filesystem::path lock = file;
+    lock += ".lock";
+    for (unsigned long waited = 0; !m_lock && waited <= wait; waited += kBetweenTries) {
+        if (waited) Sleep(kBetweenTries);
+        const HANDLE opened = CreateFileW(lock.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (opened != INVALID_HANDLE_VALUE) m_lock = opened;
+    }
+}
+
+FileTurn::~FileTurn() {
+    if (m_lock) CloseHandle(m_lock);
+}
+
 std::string PathText(const std::filesystem::path& path) {
     const std::u8string text = path.generic_u8string();
     return {text.begin(), text.end()};

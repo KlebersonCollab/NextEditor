@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-27T17-41-38-settings-and-shortcuts-need-the-imgui-context",
+  "title": "Settings and shortcuts need the ImGui context",
+  "content": "The first run crashed because ShortcutSettings asked ImGui for key names before the window existed. Fix: PrepareSettings runs after host.Open in src/app/main.cpp.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-27T17:41:38.019Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-27T17:41:38.019Z",
+  "technique": "native-editor",
+  "check": "Any test of tests/ that opens the editor"
+}

@@ -1,0 +1,112 @@
+"""What the tests share: they start the editor hidden, play steps in it and read its state.
+
+Build first (zig build). NEXTEDITOR_PROGRAM names another build. Everything that a test writes stays in zig-out/tests.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "python"))
+import nexteditor  # noqa: E402 - it is found through the line above
+
+PROGRAM = Path(os.environ.get("NEXTEDITOR_PROGRAM", ROOT / "zig-out/bin/nexteditor.exe"))
+FOLDERS = ROOT / "zig-out/tests"
+os.environ["GIT_CEILING_DIRECTORIES"] = str(FOLDERS)  # the folder of a test is not in the repository around it
+# Nothing here reaches the person: no window, no accounts, no GitHub, and no rulebook in the folders of the tests.
+HIDDEN = ["--hidden", "--scale", "1", "--size", "1600x1000", "--github", "off", "--set", "rulebook.install=Never"]
+LOST = ("nothing on the window", "never saw", "unknown step", "there is no key", "command not available")
+
+
+def remove(folder):
+    """Git writes files that cannot be changed, which Windows does not delete before they can. A program that the editor
+    started, such as git, holds its folder for a moment after the editor closed."""
+    def allow(delete, path, _):
+        os.chmod(path, stat.S_IWRITE)
+        delete(path)
+
+    def is_gone():
+        try:
+            shutil.rmtree(folder, onexc=allow)
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            return False
+        return True
+
+    if folder.exists():
+        wait_until(is_gone, 10, f"{folder} is still in use")
+
+
+def command(*steps, folder=None, extra=()):
+    line = [str(PROGRAM), *([str(folder)] if folder else ["--empty"]), *HIDDEN, *extra]
+    for step in steps:
+        line += ["--step", step]
+    return line
+
+
+def play(*steps, folder=None, extra=(), seconds=90):
+    """Runs the steps and returns what each step "state" and "names" printed."""
+    done = subprocess.run(command("wait 20", *steps, folder=folder, extra=extra), capture_output=True, encoding="utf-8", timeout=seconds, check=False)
+    if done.returncode:
+        raise AssertionError(f"The editor ended with code {done.returncode}: {done.stdout}{done.stderr}")
+    states = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    lost = [state["error"] for state in states if state.get("error", "").startswith(LOST)]
+    if lost:
+        raise AssertionError("; ".join(lost))
+    return states
+
+
+class FolderTest(unittest.TestCase):
+    """Each test gets an empty folder of its own, with the store of the editor beside it."""
+
+    def setUp(self):
+        self.place = FOLDERS / f"{type(self).__name__}-{self._testMethodName}"
+        remove(self.place)
+        self.folder, self.store = self.place / "folder", self.place / "store"
+        self.folder.mkdir(parents=True)
+        self.addCleanup(remove, self.place)
+
+    def write(self, name, text):
+        file = self.folder / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8", newline="\n")
+        return file
+
+    def play(self, *steps, extra=(), **options):
+        return play(*steps, folder=self.folder, extra=extra, **options)
+
+    def play_remembering(self, *steps, extra=(), **options):
+        """The same, with an editor that keeps its settings and its session."""
+        return self.play(*steps, extra=["--settings", str(self.store), *extra], **options)
+
+    def start(self, *extra, remembers=True):
+        """An editor that stays open, to talk to through the module nexteditor. It closes with the test."""
+        store = ["--settings", str(self.store)] if remembers else []
+        process = subprocess.Popen(command(folder=self.folder, extra=[*store, *extra]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return connect(process.pid, self)
+
+
+def connect(process, test, seconds=30):
+    """Waits until the editor of this process takes connections."""
+    wait_until(lambda: process in nexteditor.processes(), seconds, f"the editor {process} never opened")
+    editor = nexteditor.connect(process=process, client="Test")
+    test.addCleanup(editor.disconnect)
+    return editor
+
+
+def wait_until(done, seconds=30, problem="it never came"):
+    give_up = time.monotonic() + seconds
+    while not (result := done()):
+        if time.monotonic() > give_up:
+            raise AssertionError(problem)
+        time.sleep(0.05)
+    return result

@@ -8,6 +8,3 @@
 #include <stb_image_write.h>
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
 #include <stb_image_resize2.h>
-#if __has_include(<stb_vorbis.c>) // scripts/setup.ps1 brings it
-#include <stb_vorbis.c>
-#endif

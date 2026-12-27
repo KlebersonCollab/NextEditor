@@ -1,6 +1,7 @@
 #pragma once
 #include "agent/diff.h"
 #include "agent/markdown.h"
+#include "agent/tokens.h"
 #include "platform/json_text.h"
 #include <cstdint>
 #include <map>
@@ -10,6 +11,13 @@
 namespace next {
 
 struct ChatEntry;
+
+/// Grows with each entry that is made, so that entries of different lists, such as the steps of agents, keep the order
+/// in which they came.
+inline uint64_t NextEntryNumber() {
+    static uint64_t last = 0;
+    return ++last;
+}
 
 /// Something that goes with a message besides its text.
 struct Attachment {
@@ -105,15 +113,21 @@ struct ChatEntry {
         /// Something that happened to the conversation, such as another account.
         Notice,
         Problem,
+        /// Came as a message of the person, and the person did not write it: another session, an agent that reports, a
+        /// notice of a task or of Claude Code. It goes to the work, and not to the chat.
+        Relayed,
     };
     Kind kind = Kind::Text;
     std::string text;
+    /// Who sent what is relayed, such as the name of an agent.
+    std::string from;
     /// Of the message in the file of the conversation.
     std::string id;
     /// The last message before this one, where the conversation can be cut. Only for what the person wrote.
     std::string before;
     /// Seconds since 1970.
     int64_t time = 0;
+    uint64_t number = NextEntryNumber();
     /// How long the thinking took.
     double seconds = 0;
     std::vector<Attachment> attachments;
@@ -121,7 +135,8 @@ struct ChatEntry {
     /// Still being written.
     bool isLive = false;
     /// Opened or closed by the person, over what it would be by itself.
-    enum class Fold { Own, Open, Closed };
+    /// Part is open with only the first lines, for what is closed by itself.
+    enum class Fold { Own, Open, Closed, Part };
     Fold fold = Fold::Own;
     /// Changes with what is shown.
     int revision = 0;
@@ -136,10 +151,15 @@ struct ChatEntry {
         /// What a tool was asked and what it answered, in lines.
         std::vector<std::string> code;
         std::vector<std::string> output;
+        /// Whole paths of the pictures that an answer names, which are shown under it.
+        std::vector<std::string> pictures;
         /// Of the whole entry in a panel of this width, 0 before it was measured.
         float width = 0;
         float height = 0;
         int measured = -1;
+        /// As it was when it was measured: what the person opened, and the kind of view.
+        ChatEntry::Fold fold = Fold::Own;
+        int view = -1;
     };
     Drawn drawn;
 };
@@ -160,6 +180,10 @@ public:
     const std::vector<TodoStep>& Todos() const { return m_todos; }
     std::vector<RunningAgent>& Agents() { return m_agents; }
     const std::vector<RunningAgent>& Agents() const { return m_agents; }
+    /// What the conversation used, and each agent by the use of the tool that started it. "" is the conversation itself.
+    const std::map<std::string, TokenCount>& Tokens() const { return m_tokens; }
+    TokenUse TokensOf(const std::string& tool) const;
+    void CountTokens(const std::string& tool, const Json& message);
     /// The last message that belongs to the conversation, to cut it there.
     const std::string& Last() const { return m_last; }
     void SetLast(std::string id) { m_last = std::move(id); }
@@ -169,6 +193,7 @@ public:
     News Take(const Json& message, bool isPast);
     /// The use of a tool, also inside of a subagent. Null when nobody told of it.
     ChatEntry* FindTool(const std::string& id);
+    const ChatEntry* FindTool(const std::string& id) const { return const_cast<Timeline*>(this)->FindTool(id); }
     /// The same, made now when the question about it comes before it.
     ChatEntry& ToolOf(const std::string& id, const std::string& name, const Json& input);
     /// Ends what was still open, when nobody will finish it. The agents behind the answer go on.
@@ -197,6 +222,9 @@ private:
     /// The use of the tool that began each agent. One that is called again goes on in the same place.
     std::map<std::string, std::string> m_begun;
     std::string m_last;
+    std::map<std::string, TokenCount> m_tokens;
+    /// The message that is being written, whose use comes at its end without its name.
+    std::string m_writing;
     /// Place in m_entries of each block of the message that is being written.
     std::vector<std::pair<int, size_t>> m_live;
 };
@@ -205,9 +233,16 @@ private:
 std::string AnswerText(const Json& content);
 /// The line between brackets in front of a message, that says what is open in the editor.
 inline constexpr const char* kSeenStart = "[Open in the editor: ";
+/// How a message from the window of another project begins. The name of the project comes after it, in <agent-message from="...">.
+inline constexpr const char* kFromWindow = "Another Claude session sent this, from the window of the project ";
 /// What the editor says for the person when a request goes on in another process. A notice stands for it on the screen.
 inline constexpr const char* kGoOn =
     "Continue from where you left off. The conversation was moved to another process in the middle of your answer, so the last tool may or may not have run: "
     "look at the state before you repeat a change.";
+/// The same when the editor started again in the middle of the work.
+inline constexpr const char* kAfterRestart =
+    "Continue from where you left off. The editor restarted, or ended, in the middle of your work and runs again now, so the last tool may or may not have run: "
+    "look at the state before you repeat a change. Background agents that had not reported stopped with it, and their transcripts are kept: resume each one "
+    "that is still needed by sending it a message with its id, telling it to look at the state and go on, instead of starting it again.";
 
 } // namespace next

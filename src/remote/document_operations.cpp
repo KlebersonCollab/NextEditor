@@ -13,13 +13,11 @@ namespace {
 
 constexpr int kUsualLines = 400;
 
-std::string PathOf(const Document& document) { return document.path.empty() ? document.file : document.path; }
-
-/// A path of the project, with one spelling. Throws when it leads out of it.
-std::string InProject(const std::string& path) {
-    const std::filesystem::path plain = PathFrom(path).lexically_normal();
-    const std::string text = PathText(plain);
-    if (text.empty() || text == "." || plain.has_root_path() || text.starts_with("..")) throw std::runtime_error("'" + path + "' is not a path from the folder of the project");
+/// The path of a document, with one spelling. Throws for a file out of the open folder, unless the person has it open.
+std::string InFolder(App& app, const std::string& path) {
+    const std::string text = path.empty() ? "" : app.Relative(app.Resolve(path).lexically_normal());
+    const bool isOutside = text.empty() || text == "." || text.starts_with("..") || PathFrom(text).has_root_path();
+    if (isOutside && !std::ranges::contains(app.documents, text, &Document::path)) throw std::runtime_error("'" + path + "' is not in the open folder, and it is not open in a tab");
     return text;
 }
 
@@ -29,33 +27,23 @@ Document* FindDocument(App& app, const std::string& name) {
 }
 
 /// The editor of an open file of text, null when it is not open. A document that nobody looks at does not follow its
-/// file, so one that another program changed meanwhile is read again.
+/// file, so one that another program changed meanwhile is read again. One that was deleted stays as it is on the screen.
 CodeEditor* CodeOf(App& app, const std::string& path) {
     Document* document = FindDocument(app, path);
     CodeEditor* code = document ? dynamic_cast<CodeEditor*>(document->editor.get()) : nullptr;
-    if (!code || code->IsDirty() || document == &app.ActiveDocument() || TextBuffer(app.project.ReadText(path)).Text() == code->Buffer().Text()) return code;
+    std::error_code problem;
+    if (!code || code->IsDirty() || document == app.ActiveDocument() || !std::filesystem::exists(app.Resolve(path), problem) || TextBuffer(app.ReadText(path)).Text() == code->Buffer().Text()) return code;
     document->editor.reset();
     return dynamic_cast<CodeEditor*>((document->editor = document->create(app)).get());
-}
-
-/// Throws for a file that is not changed as text, because the editor has it open in another form, or is not for here.
-void RefuseOthers(const std::string& path) {
-    for (const std::filesystem::path& part : PathFrom(path)) // .claude and .git say what programs may do here
-        if (PathText(part).starts_with('.')) throw std::runtime_error(path + " is a file of settings of another program. Use your own tool for files, so that the person can see it");
-    constexpr std::pair<std::string_view, const char*> kOwn[] = {{".uzscene", "edit"}, {".uzmat", "material or material_nodes"}, {".uzanim", "animation"}};
-    for (const auto& [ending, operation] : kOwn)
-        if (path.ends_with(ending)) throw std::runtime_error(path + " is not changed as text. Use the operation " + operation);
 }
 
 std::optional<Json> ListDocuments(App& app, RemoteCall&) {
     Json list = Json::array();
     for (const Document& document : app.documents) {
-        const bool isDirty = app.IsDirty(document);
-        if (!document.open && !isDirty) continue;
-        Json each = {{"path", PathOf(document)}, {"kind", document.kind}};
-        if (&document == &app.ActiveDocument()) each["inFront"] = true;
-        if (isDirty) each["unsaved"] = true;
-        if (!document.open) each["closed"] = true;
+        if (document.IsChat()) continue; // a conversation is no file to read or change
+        Json each = {{"path", document.Name()}, {"kind", document.kind}};
+        if (&document == app.ActiveDocument()) each["inFront"] = true;
+        if (app.IsDirty(document)) each["unsaved"] = true;
         list.push_back(std::move(each));
     }
     return list;
@@ -65,12 +53,9 @@ std::optional<Json> CloseDocument(App& app, RemoteCall& call) {
     const std::string path = call.Get<std::string>("path", "");
     Document* document = FindDocument(app, path);
     if (!document) throw std::runtime_error(path + " is not open. The operation documents lists what is");
-    if (document == &app.documents.front()) throw std::runtime_error("The scene stays open. Open another scene in its place");
-    const bool loses = app.IsDirty(*document) && call.Get("discard", false);
-    document->open = false;
-    if (loses) document->editor.reset(); // the next time it is read from the file
-    if (!app.ActiveDocument().open) app.activeDocument = 0;
-    app.selectDocumentTab = true;
+    if (app.IsDirty(*document) && !call.Get("discard", false)) throw std::runtime_error(path + " is not saved. Save first, or pass discard");
+    document->editor.reset(); // nothing is left to ask about
+    app.CloseDocument(static_cast<size_t>(document - app.documents.data()));
     return ListDocuments(app, call);
 }
 
@@ -94,10 +79,10 @@ std::string LinesOf(const std::string& text, int from, int to) {
 }
 
 std::optional<Json> ReadCode(App& app, RemoteCall& call) {
-    const std::string path = InProject(call.Get<std::string>("path", ""));
+    const std::string path = InFolder(app, call.Get<std::string>("path", ""));
     CodeEditor* code = CodeOf(app, path);
     if (std::error_code problem; !code && !std::filesystem::is_regular_file(app.Resolve(path), problem)) throw std::runtime_error("There is no file " + path);
-    const std::string text = code ? code->Buffer().Text() : app.project.ReadText(path);
+    const std::string text = code ? code->Buffer().Text() : app.ReadText(path);
     const int count = static_cast<int>(std::ranges::count(text, '\n')) + 1;
     const int from = std::clamp(call.Get("from", 1), 1, count), to = std::clamp(call.Get("to", from + kUsualLines - 1), from, count);
     Json answer = {{"path", path}, {"lines", count}, {"from", from}, {"to", to}, {"text", LinesOf(text, from, to)}};
@@ -144,10 +129,10 @@ void ChangeTo(TextBuffer& buffer, const std::string& before, const std::string& 
 /// The editor of a file of text, open behind what the person looks at.
 CodeEditor& OpenCode(App& app, const std::string& path, bool shows) {
     if (CodeEditor* code = CodeOf(app, path); code && !shows) return *code;
-    const int before = app.activeDocument;
+    const std::string before = app.HasDocument() ? app.ActiveDocument()->Name() : "";
     app.OpenText(path);
-    CodeEditor* code = dynamic_cast<CodeEditor*>(&app.ActiveEditor());
-    if (!shows) app.activeDocument = before, app.selectDocumentTab = true;
+    CodeEditor* code = dynamic_cast<CodeEditor*>(app.ActiveEditor());
+    if (!shows && !before.empty()) app.OpenDocument(before);
     if (!code) throw std::runtime_error(path + " is not a file of text");
     return *code;
 }
@@ -158,12 +143,11 @@ std::string WithoutReturns(std::string text) {
 }
 
 std::optional<Json> ChangeCode(App& app, RemoteCall& call) {
-    const std::string path = InProject(call.Get<std::string>("path", ""));
-    RefuseOthers(path);
+    const std::string path = InFolder(app, call.Get<std::string>("path", ""));
     const bool isWhole = call.Has("text");
     if (isWhole == call.Has("changes")) throw std::runtime_error("Pass changes, or text for the whole file");
     std::error_code problem;
-    const bool isNew = !std::filesystem::exists(app.Resolve(path), problem);
+    const bool isNew = !std::filesystem::exists(app.Resolve(path), problem) && !CodeOf(app, path);
     if (isNew && !isWhole) throw std::runtime_error("There is no file " + path + ". Pass text to make it");
     if (isNew)
         if (const std::string failure = WriteWhole(app.Resolve(path), ""); !failure.empty()) throw std::runtime_error(path + " was not made: " + failure);
@@ -186,10 +170,10 @@ std::optional<Json> ChangeCode(App& app, RemoteCall& call) {
 std::vector<RemoteOperation> DocumentOperations() {
     return {
         {"documents", "What is open in the tabs of the editor, which one is in front, and what is not saved.", "{}", {}, RemoteEffect::Reads, ListDocuments},
-        {"close_document", "Closes a tab. What was not saved there stays in the editor, unless you pass discard.",
+        {"close_document", "Closes a tab. Refuses when it is not saved.",
          R"({"path": {"type": "string", "description": "As the operation documents gives it"}, "discard": {"type": "boolean", "description": "Lose what is not saved in it"}})", {"path"}, RemoteEffect::Changes, CloseDocument},
         {"code", "The text of a file as it is in the editor, with what the person wrote and did not save, the cursor, the selection and the errors that the editor found.",
-         R"({"path": {"type": "string", "description": "From the folder of the project"}, "from": {"type": "integer", "description": "First line, from 1"}, "to": {"type": "integer", "description": "400 lines by default"}})",
+         R"({"path": {"type": "string", "description": "From the open folder"}, "from": {"type": "integer", "description": "First line, from 1"}, "to": {"type": "integer", "description": "400 lines by default"}})",
          {"path"}, RemoteEffect::Reads, ReadCode},
         {"change_code", "Changes a file of text inside the editor, as one step of undo, or makes a new one. Use it when the file is open with changes that are not saved. "
                         "Lines have spaces here also when the file has tabs, and saving gives the tabs back.",

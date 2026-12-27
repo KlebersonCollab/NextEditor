@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,5 +43,7 @@ struct ReadConversation {
 };
 /// Reads the end of a file up to this many bytes, 0 for all of it. For another thread too.
 ReadConversation ReadTranscript(const std::filesystem::path& file, uintmax_t largest);
+/// A few words from the start of a message, for a conversation that has no title yet.
+std::string ShortTitle(std::string_view text);
 
 } // namespace next

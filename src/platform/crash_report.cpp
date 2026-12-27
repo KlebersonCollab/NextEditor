@@ -25,17 +25,25 @@ constexpr std::size_t kCommandSize = 4096;
 HANDLE g_log = INVALID_HANDLE_VALUE;
 wchar_t g_program[MAX_PATH];
 wchar_t g_logPath[MAX_PATH];
-wchar_t g_project[MAX_PATH];
+wchar_t g_opened[MAX_PATH];
 wchar_t g_command[kCommandSize];
 bool g_quiet = false;
 std::atomic_flag g_broken;
+struct Cleared {
+    void* data = nullptr;
+    std::size_t size = 0;
+};
+Cleared g_cleared[2];
+constexpr unsigned char kZeros[1024] = {};
 
 LONG WINAPI ReportCrash(EXCEPTION_POINTERS* exception) {
     // A C++ exception that nobody catches goes on to std::terminate, which knows its message.
     if (exception->ExceptionRecord->ExceptionCode == kCppThrow) return EXCEPTION_CONTINUE_EXECUTION;
     if (g_broken.test_and_set()) Sleep(INFINITE); // another thread is already being reported
-    swprintf(g_command, kCommandSize, L"\"%ls\" --crash-report \"%lu %lu %llu %d\" --log \"%ls\" --project \"%ls\"", g_program, GetCurrentProcessId(), GetCurrentThreadId(),
-             static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(exception)), g_quiet ? 1 : 0, g_logPath, g_project);
+    for (const Cleared& each : g_cleared) // through Windows, which does not break again when the memory is gone
+        for (std::size_t at = 0; each.data && at < each.size; at += sizeof kZeros) WriteProcessMemory(GetCurrentProcess(), static_cast<char*>(each.data) + at, kZeros, std::min(sizeof kZeros, each.size - at), nullptr);
+    swprintf(g_command, kCommandSize, L"\"%ls\" --crash-report \"%lu %lu %llu %d\" --log \"%ls\" \"%ls\"", g_program, GetCurrentProcessId(), GetCurrentThreadId(),
+             static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(exception)), g_quiet ? 1 : 0, g_logPath, g_opened);
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION reporter{};
@@ -73,6 +81,8 @@ int CallForever(int depth) {
 
 } // namespace
 
+void ClearInCrash(int place, void* data, std::size_t size) { g_cleared[place] = {data, size}; }
+
 void StartCrashReports(const std::filesystem::path& folder, bool quiet) {
     g_quiet = quiet;
     std::error_code problem;
@@ -91,7 +101,7 @@ void StartCrashReports(const std::filesystem::path& folder, bool quiet) {
     std::signal(SIGABRT, ReportAbort);
 }
 
-void OpenAgainAfterCrash(const std::filesystem::path& project) { wcsncpy(g_project, project.c_str(), MAX_PATH - 1); }
+void OpenAgainAfterCrash(const std::filesystem::path& folder) { wcsncpy(g_opened, folder.generic_wstring().c_str(), MAX_PATH - 1); } // a \ at the end would take the quote after it
 
 void KeepNewestLogs(const std::filesystem::path& folder, int count) {
     std::error_code ignored;

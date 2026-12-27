@@ -1,0 +1,4 @@
+actionlint-py==1.7.12.25
+clang-tidy==20.1.0
+codespell==2.4.1
+ruff==0.14.3

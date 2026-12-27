@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace next {
@@ -28,9 +29,11 @@ struct AssistantPlaces {
     bool isOwnHome = false;
     /// Folder of what the editor remembers. Empty remembers nothing.
     std::filesystem::path store;
+    /// The editor started again after a restart or a crash, so the conversations that were working go on.
+    bool goesOn = false;
 };
 
-/// The assistant of a project: the accounts, the conversations that are open and the ones of before. The language model is
+/// The assistant of a folder: the accounts, the conversations that are open and the ones of before. The language model is
 /// the Claude Code of the person. Nothing here draws.
 class Assistant {
 public:
@@ -38,25 +41,38 @@ public:
     ~Assistant();
     void Open(const App& app, const AssistantPlaces& places);
     void Update(App& app);
-    void Draw(App& app);
+    /// Draws the conversation of a tab of the workbench, by the name of the tab, with the panel of its own.
+    void Draw(App& app, std::string_view tab);
     /// Members of a JSON object for the checks.
     std::string State() const;
+    /// What each conversation used, and each of its agents, for who watches over them.
+    Json Tokens() const;
 
     // ─── Where it is seen ────────────────────────────────────────────────
-    /// Shows the panel or hides it. The work goes on without it.
+    // Each open conversation is a tab of the workbench, named "agent:" and a number that stays from one start to the next.
+    /// Brings the tab of the conversation to the front, or goes back to the document from its tab.
     void Toggle(App& app);
-    /// Shows it with the keyboard in the box of the message.
+    /// Shows the tab of the active conversation with the keyboard in the box of the message. The tab opens in the next frame.
     void Focus(App& app);
-    /// As a document in the middle, and back at the side.
-    void MoveToCenter(App& app);
-    /// The document that the person works with, which is not the one of the assistant itself.
-    const Document& WorkedOn(const App& app) const;
+    /// The same as Toggle, for the panel that still asks to go to the middle.
+    void MoveToCenter(App& app) { Toggle(app); }
+    /// The document that the person works with, which is not a conversation. Null when none is open.
+    const Document* WorkedOn(const App& app) const;
+    /// The tab in front of the window is a conversation.
     bool IsInCenter(const App& app) const;
-    /// It is on the screen, and not closed or behind another tab.
+    /// The active conversation is on the screen, and not closed or behind another tab.
     bool IsSeen() const;
+    bool IsSeen(const Conversation& conversation) const;
+    /// Name of the tab of a conversation.
+    std::string TabName(const Conversation& conversation) const;
+    /// The conversation of a tab, null when it is not open.
+    Conversation* Find(std::string_view tab);
+    const Conversation* Find(std::string_view tab) const;
+    /// What the tab of a conversation reads.
+    std::string TabTitle(std::string_view tab) const;
     /// Writes what is open or selected in the message.
     void Mention(App& app);
-    /// Writes the errors of the document in the message, or those of the log. The person reads it and sends it.
+    /// Writes the problems of the document in the message, or the errors of the log. The person reads it and sends it.
     void Fix(App& app);
     /// Files dropped on the panel go with the message. False when they were dropped somewhere else.
     bool TakeDropped(App& app, const std::vector<std::filesystem::path>& files);
@@ -71,23 +87,21 @@ public:
     Conversation& Active() { return *m_tabs[m_active]; }
     const Conversation& Active() const { return *m_tabs[m_active]; }
     void Show(size_t index);
-    /// Folder where a new conversation works, from the settings.
-    std::filesystem::path NewFolder() const;
-    /// The folders whose conversations are in the list: the project, and UzEngine.
-    std::vector<std::filesystem::path> Folders() const;
-    Conversation& New() { return New(NewFolder()); }
-    Conversation& New(const std::filesystem::path& folder);
+    /// Where the conversations work: the open folder, or the one of the person when none is open.
+    const std::filesystem::path& Folder() const { return m_folder; }
+    Conversation& New();
     /// Closes a tab. Its conversation stays in the list.
     void Close(size_t index);
+    /// The same by the name of its tab in the workbench.
+    void Close(std::string_view tab);
     bool CanReopen() const { return !m_closed.empty(); }
     void Reopen();
-    void Open(const PastConversation& past, const std::filesystem::path& folder);
+    void Open(const PastConversation& past);
     void Fork(size_t entry);
 
     // ─── The ones of before ──────────────────────────────────────────────
     struct Past {
         PastConversation conversation;
-        std::filesystem::path folder;
         bool isArchived = false;
     };
     const std::vector<Past>& History() const { return m_history; }
@@ -104,14 +118,28 @@ public:
     std::string Seen(App& app) const;
     /// The code that is selected in the open file, to go with the message.
     std::optional<Attachment> Selection(App& app) const;
-    /// The project has settings of Claude Code that run programs, and the person did not say yet that it may.
+    /// The folder has settings of Claude Code that run programs, and the person did not say yet that it may.
     bool MustAskTrust(const Conversation& conversation) const;
     void Trust(const std::filesystem::path& folder);
 
     // ─── Accounts ────────────────────────────────────────────────────────
-    /// Changes the account of all the conversations. What is being answered ends first, unless it has to be `now`. `why` is
+    /// Changes the account of this project, for all its conversations. What is being answered ends first, unless it has to be `now`. `why` is
     /// for a change that the person did not make at this moment, and is what the conversations say about it.
     void UseAccount(App& app, const Account& account, bool now, const std::string& why = {});
+    /// Shows the panel with the page of the accounts and their limits.
+    void ShowAccounts(App& app);
+    // ─── Other windows of the editor ─────────────────────────────────────
+    /// Why no message goes between this window and that of another folder, empty when it may. Without a folder, only what counts
+    /// for this one.
+    std::string WhyNoMessages(const std::filesystem::path& other = {}) const;
+    /// The open conversations for the others: title, session, name of the account and what each one does.
+    Json Describe() const;
+    /// Gives a message of another window to a conversation, the active one without a `session`. `inARow` is how many went between
+    /// the two windows since the person wrote in the other one, with this. Throws std::runtime_error with the reason of a no.
+    Json TakeMessage(App& app, const std::filesystem::path& folder, const std::string& project, const std::string& text, const std::string& session, int inARow);
+    /// Messages that went between this window and that of a folder since the person wrote in one of them.
+    int& InARow(const std::filesystem::path& folder);
+
     /// Another account is being looked for, because the one in use reached its limit.
     bool IsLookingForAccount() const { return m_change.IsLooking(); }
 
@@ -136,35 +164,59 @@ private:
         bool wasAsking = false;
     };
     Note& NoteOf(const std::string& session);
-    void Save();
-    void ReadStore(const App& app);
+    /// `isLast` is when the editor closes, and nothing can be written later.
+    void Save(bool isLast = false);
+    void UseAccountOf(const Json& project, const Json& store);
+    void ReadStore();
+    /// A conversation that is not shown in the list of the tabs yet. New() is this one shown.
+    Conversation& Add();
+    size_t IndexOf(const Conversation& conversation) const;
+    /// Keeps the tabs of the workbench and the conversations in step.
+    void FollowTabs(App& app);
+    /// Opens the tab of a conversation, beside the other conversations, and brings it to the front.
+    void Reveal(App& app, const Conversation& conversation);
     void FollowNews(App& app);
     AccountFolders AllFolders() const;
 
-    std::unique_ptr<AssistantView> m_view;
+    /// The panel of each conversation, made when it is first drawn.
+    std::map<const Conversation*, std::unique_ptr<AssistantView>> m_views;
+    /// Panels of conversations that closed while they were drawn, which go at the start of the next frame.
+    std::vector<std::unique_ptr<AssistantView>> m_dropped;
+    /// Number of the tab of each conversation.
+    mutable std::map<const Conversation*, int> m_keys;
+    mutable int m_nextKey = 1;
+    /// Frame in which each conversation was last drawn.
+    std::map<const Conversation*, int> m_drawn;
     AssistantPlaces m_places;
-    std::filesystem::path m_project;
-    std::filesystem::path m_engine;
+    std::filesystem::path m_folder;
     std::vector<std::unique_ptr<Conversation>> m_tabs;
     size_t m_active = 0;
-    int m_drawnFrame = -2;
-    /// Place in the list of documents of the last one that was not the assistant.
-    size_t m_document = 0;
+    /// Name of the last document that was not a conversation.
+    std::string m_document;
+    /// The active conversation changed from inside of a panel or by a command, so its tab comes to the front.
+    bool m_reveals = false;
+    /// The conversations of before got their tabs, after the start.
+    bool m_hasTabs = false;
+    /// Group of the tab of the conversation that was last in front.
+    int m_chatGroup = 0;
     bool m_hasAsked = false;
     std::vector<Json> m_closed;
     std::vector<Past> m_history;
     Later<std::vector<Past>> m_looking;
 
     // What the file of the editor keeps.
-    Json m_store = Json::object();
-    std::string m_written;
+    /// The open conversations as they were last written.
+    Json m_kept;
     std::set<std::string> m_trusted;
-    /// The accounts as they were last read or written.
+    /// The list of the accounts as it was last read or written.
     Json m_accounts;
+    /// What the person chose here and is not written yet, for a project that never had a choice.
+    std::optional<std::string> m_chosen;
     std::map<std::string, Note> m_notes;
     /// Those that changed since the file was written.
     std::set<std::string> m_noted;
     std::map<const Conversation*, Watched> m_watched;
+    std::map<std::string, int> m_inARow;
     double m_nextSave = 0;
     AccountChange m_change;
     bool m_isOpen = false;

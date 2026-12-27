@@ -161,7 +161,7 @@ void TerminalScreen::Put(char32_t letter) {
     if (m_style.isInverse) std::swap(color, back), color = color ? color : kBackground, back = back ? back : kText;
     if (m_style.isDim) color = Dimmed(color ? color : kText);
     std::vector<TerminalCell>& cells = Cells(m_row);
-    for (int i = 0; i < width && m_column + i < m_columns; ++i) cells[static_cast<size_t>(m_column + i)] = {i ? U' ' : letter, color, back, m_style.isUnderlined, i > 0};
+    for (int i = 0; i < width && m_column + i < m_columns; ++i) cells[static_cast<size_t>(m_column) + static_cast<size_t>(i)] = {i ? U' ' : letter, color, back, m_style.isUnderlined, i > 0};
     m_column += width; // one past the last column until the next letter comes
     m_last = letter;
 }

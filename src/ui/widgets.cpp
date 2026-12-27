@@ -21,6 +21,9 @@ ImGuiID WidestLabel() { return ImHashStr("widest label", 0, ImGui::GetCurrentWin
 float ToScreen(float linear) { return linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1 / 2.4f) - 0.055f; }
 float ToLinear(float seen) { return seen <= 0.04045f ? seen / 12.92f : std::pow((seen + 0.055f) / 1.055f, 2.4f); }
 
+constexpr float kTooltipWidth = 480;
+constexpr int kTooltipLines = 12;
+
 } // namespace
 
 bool Matches(std::string_view text, std::string_view query) {
@@ -30,7 +33,15 @@ bool Matches(std::string_view text, std::string_view query) {
 
 void Tooltip(const char* text) {
     NameItem(text);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", text);
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return;
+    // The first message of a conversation can be pages long: it wraps, and only its first lines are shown.
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {FLT_MAX, kTooltipLines * ImGui::GetTextLineHeight() + 2 * ImGui::GetStyle().WindowPadding.y});
+    if (ImGui::BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::PushTextWrapPos(Px(kTooltipWidth));
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
 }
 
 FieldRow::FieldRow() { ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Px(8), (Px(metric::kField) - ImGui::GetFontSize()) * 0.5f)); }
@@ -217,9 +228,9 @@ bool BeginContextMenu(const char* id) {
     return ImGui::BeginPopupContextItem(id);
 }
 
-bool BeginMenuOf(const char* name) {
+bool BeginMenuOf(const char* name, bool enabled) {
     const MenuPadding padding;
-    return ImGui::BeginMenu(name);
+    return ImGui::BeginMenu(name, enabled);
 }
 
 bool MenuEntry(const char* label, const char* icon, const char* keys, bool selected, bool enabled) {

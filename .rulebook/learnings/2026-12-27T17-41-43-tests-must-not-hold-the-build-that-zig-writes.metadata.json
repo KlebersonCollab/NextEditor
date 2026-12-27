@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-27T17-41-43-tests-must-not-hold-the-build-that-zig-writes",
+  "title": "Tests must not hold the build that zig writes",
+  "content": "Editors that tests start from zig-out/bin lock nexteditor.exe, and zig build then ends with AccessDenied. Fix: give the tests another build with --prefix and NEXTEDITOR_PROGRAM, as scripts/gate.py does.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-27T17:41:43.880Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-27T17:41:43.880Z",
+  "technique": "native-editor",
+  "check": "python scripts/gate.py while an editor is open"
+}

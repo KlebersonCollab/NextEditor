@@ -34,7 +34,6 @@ enum class ChatCommand {
     Servers,
     Context,
     FocusView,
-    Center,
     Settings,
 };
 
@@ -88,7 +87,6 @@ private:
     Asked DrawList(Assistant& assistant, float left, float bottom, float width);
     Asked DrawField(App& app, Assistant& assistant, float width);
     Asked DrawFooter(App& app, Assistant& assistant, float width);
-    void DrawQueue(Assistant& assistant, float width);
     void DrawModelMenu(Assistant& assistant);
     void DrawModeMenu(Assistant& assistant);
     void DrawContext(Assistant& assistant, Asked& asked);

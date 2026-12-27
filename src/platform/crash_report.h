@@ -17,11 +17,15 @@ namespace next {
 /// `quiet` leaves out the question that offers to open the editor again.
 void StartCrashReports(const std::filesystem::path& folder, bool quiet);
 
-/// Project that the editor opens again after a crash.
-void OpenAgainAfterCrash(const std::filesystem::path& project);
+/// Folder that the editor opens again after a crash.
+void OpenAgainAfterCrash(const std::filesystem::path& folder);
 
 /// Deletes the oldest logs of `folder`.
 void KeepNewestLogs(const std::filesystem::path& folder, int count);
+
+/// Memory that a report must never have, such as a passphrase while the person types it. A crash clears it first. There are two
+/// places, 0 and 1, and null empties one. From the thread of the window.
+void ClearInCrash(int place, void* data, std::size_t size);
 
 /// Adds a line to the log of the session. Works from any thread, and does nothing before StartCrashReports.
 void WriteLog(std::string_view level, std::string_view source, std::string_view text);
@@ -29,8 +33,9 @@ void WriteLog(std::string_view level, std::string_view source, std::string_view 
 /// Breaks the editor for real, to check the report: "memory", "exception", "stack" or "abort".
 void CrashOnPurpose(std::string_view kind);
 
-/// The process that writes the report. `request` and `log` come from the editor that broke.
-int WriteCrashReport(const std::string& request, const std::filesystem::path& log, const std::filesystem::path& project);
+/// The process that writes the report. All of it comes from the editor that broke, which starts this program with
+/// --crash-report <request> --log <log> <folder that was open, or "">.
+int WriteCrashReport(const std::string& request, const std::filesystem::path& log, const std::filesystem::path& opened);
 
 /// The first lines of a report, to show when the editor opens again.
 struct CrashSummary {

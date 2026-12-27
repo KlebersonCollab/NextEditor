@@ -1,6 +1,6 @@
 #include "app/app.h"
 #include "app/panels.h"
-#include "code/editor_code.h"
+#include "code/script_run.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/process.h"
@@ -21,6 +21,8 @@
 namespace next {
 namespace {
 
+namespace fs = std::filesystem;
+
 constexpr float kListWidth = 160;
 /// Height of a row compared with the letter, as in the terminal of VS Code.
 constexpr float kRowOfLetter = 1.2f;
@@ -28,6 +30,8 @@ constexpr double kSizeSettles = 0.12;
 constexpr int kWheelRows = 3;
 constexpr int kSmallestColumns = 20;
 constexpr int kSmallestRows = 2;
+/// Lines of a shell that come back with the session.
+constexpr size_t kKeptLines = 300;
 constexpr ImU32 kSelected = IM_COL32(38, 79, 120, 255);
 
 /// A letter by the number of its row since the start, which stays the same when old rows are forgotten.
@@ -55,6 +59,13 @@ struct Shell {
     Place to;
 };
 
+/// A program that a new terminal can run.
+struct ShellKind {
+    std::string name;
+    fs::path program;
+    std::vector<std::string> arguments;
+};
+
 struct Terminals {
     std::list<Shell> shells;
     /// Id of the shell on the screen, 0 for the output of a script.
@@ -65,6 +76,10 @@ struct Terminals {
     /// Frame when a shell last had the keys.
     int keysFrame = -10;
     bool wantsFocus = false;
+    /// Last frame in which the panel was on the screen.
+    int drawnFrame = -10;
+    /// What the menu of the new terminal offers, looked for when it opens.
+    std::vector<ShellKind> kinds;
 };
 
 Terminals& All() {
@@ -80,23 +95,86 @@ Shell* Shown() {
 // ─── Shells ─────────────────────────────────────────────────────────────────
 
 /// Looks for a program in the folders that Windows knows.
-std::filesystem::path FindProgram(const wchar_t* name) {
+fs::path FindProgram(const wchar_t* name) {
     wchar_t found[MAX_PATH] = {};
     return SearchPathW(nullptr, name, nullptr, MAX_PATH, found, nullptr) ? found : L"";
 }
 
-void Open(App& app) {
+/// A text of the registry, empty when it is not there.
+std::wstring RegistryText(HKEY root, const std::wstring& key, const wchar_t* name) {
+    wchar_t text[MAX_PATH] = {};
+    DWORD size = sizeof text;
+    return RegGetValueW(root, key.c_str(), name, RRF_RT_REG_SZ, nullptr, text, &size) == ERROR_SUCCESS ? text : L"";
+}
+
+fs::path FindGitBash() {
+    for (const HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+        const fs::path folder = RegistryText(root, L"SOFTWARE\\GitForWindows", L"InstallPath");
+        std::error_code problem;
+        if (const fs::path bash = folder / "bin" / "bash.exe"; !folder.empty() && fs::exists(bash, problem)) return bash;
+    }
+    return {};
+}
+
+/// The distributions of WSL, from the registry because its own program can take seconds to answer.
+std::vector<std::string> Distributions() {
+    const std::wstring place = L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
+    std::vector<std::string> names;
+    HKEY list = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, place.c_str(), 0, KEY_READ, &list) != ERROR_SUCCESS) return names;
+    wchar_t key[MAX_PATH] = {};
+    for (DWORD i = 0, size = MAX_PATH; RegEnumKeyExW(list, i, key, &size, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, size = MAX_PATH) {
+        const std::string name = PathText(RegistryText(HKEY_CURRENT_USER, place + L"\\" + key, L"DistributionName"));
+        if (!name.empty() && !name.starts_with("docker-desktop")) names.push_back(name); // those have no shell for a person
+    }
+    RegCloseKey(list);
+    std::ranges::sort(names);
+    return names;
+}
+
+/// What this computer has. The names are also the options of the setting "terminal.shell".
+std::vector<ShellKind> FindShells() {
+    std::vector<ShellKind> kinds;
+    fs::path powershell = FindProgram(L"pwsh.exe");
+    if (powershell.empty()) powershell = FindProgram(L"powershell.exe");
+    if (!powershell.empty()) kinds.push_back({"PowerShell", powershell, {"-NoLogo"}});
+    if (const fs::path prompt = FindProgram(L"cmd.exe"); !prompt.empty()) kinds.push_back({"Command Prompt", prompt, {}});
+    if (const fs::path bash = FindGitBash(); !bash.empty()) kinds.push_back({"Git Bash", bash, {"--login", "-i"}});
+    if (const fs::path linux = FindProgram(L"wsl.exe"); !linux.empty())
+        for (const std::string& name : Distributions()) kinds.push_back({name + " (WSL)", linux, {"-d", name}});
+    return kinds;
+}
+
+/// The one of the setting, or the first one when this computer does not have it.
+ShellKind UsualShell() {
+    const std::vector<ShellKind> kinds = FindShells();
+    const std::string& wanted = GetSettings().Text("terminal.shell");
+    const auto found = std::ranges::find_if(kinds, [&](const ShellKind& kind) { return kind.name == wanted || (wanted == "WSL" && kind.name.ends_with("(WSL)")); });
+    return found != kinds.end() ? *found : kinds.empty() ? ShellKind{"Terminal", {}, {}} : kinds.front();
+}
+
+/// The open folder, or the one of the person.
+fs::path StartFolder(const App& app) {
+    std::error_code problem;
+    if (app.HasFolder() && fs::is_directory(app.folder, problem)) return app.folder;
+    const wchar_t* home = _wgetenv(L"USERPROFILE");
+    return home ? fs::path(home) : fs::path();
+}
+
+/// `past` is what a shell of before left on the screen.
+void Open(const App& app, const ShellKind& kind, const std::vector<std::string>& past = {}) {
     Terminals& all = All();
     Shell& shell = all.shells.emplace_back(all.columns, all.rows, static_cast<size_t>(GetSettings().Number("terminal.kept-lines")));
     shell.id = all.shown = ++all.last;
     all.wantsFocus = true;
-    const bool isPowerShell = GetSettings().Text("terminal.shell") == "PowerShell";
-    std::filesystem::path program = FindProgram(isPowerShell ? L"pwsh.exe" : L"cmd.exe");
-    if (program.empty()) program = FindProgram(L"powershell.exe");
-    shell.name = PathText(program.stem());
-    std::vector<std::string> arguments;
-    if (isPowerShell) arguments.push_back("-NoLogo");
-    if (const std::string problem = shell.console.Start(program, arguments, app.info ? app.info->folder : app.EngineFile(""), shell.columns, shell.rows); !problem.empty()) shell.problem = "The terminal could not be started: " + problem;
+    shell.name = kind.name;
+    if (!past.empty()) {
+        std::string text = "\x1b[2m";
+        for (const std::string& line : past) text += line + "\r\n";
+        // The new shell begins with an empty screen, so the lines go above it.
+        shell.screen.Write(text + "\x1b[0m" + std::string(static_cast<size_t>(shell.rows), '\n') + "\x1b[H");
+    }
+    if (const std::string problem = shell.console.Start(kind.program, kind.arguments, StartFolder(app), shell.columns, shell.rows); !problem.empty()) shell.problem = "The terminal could not be started: " + problem;
 }
 
 void CloseShell(int id) {
@@ -108,8 +186,7 @@ void CloseShell(int id) {
     if (all.shown == id) all.shown = all.shells.empty() ? 0 : next == all.shells.end() ? all.shells.back().id : next->id;
 }
 
-/// Takes what the shells wrote, also of those that are not on the screen.
-void Read(App& app) {
+void ReadShells(App& app) {
     Terminals& all = All();
     std::vector<int> ended;
     for (Shell& shell : all.shells) {
@@ -124,7 +201,7 @@ void Read(App& app) {
         else ended.push_back(shell.id);
     }
     for (const int id : ended) CloseShell(id);
-    if (!ended.empty() && all.shells.empty() && !HasScriptOutput()) app.panels.bottom = false; // as VS Code does after "exit"
+    if (!ended.empty() && all.shells.empty() && !HasScriptOutput() && app.panels.tab == BottomTab::Terminal) app.panels.bottom = false; // as VS Code does after "exit"
 }
 
 // ─── Keys ───────────────────────────────────────────────────────────────────
@@ -221,7 +298,7 @@ void TakeKeys(Shell& shell) {
             }
     }
     for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
-        if (pressed(static_cast<ImGuiKey>(key))) sent += SequenceOf(static_cast<ImGuiKey>(key), shell.screen.HasApplicationKeys());
+        if (pressed(static_cast<ImGuiKey>(key)) && !(isPlainCtrl && key == ImGuiKey_Tab)) sent += SequenceOf(static_cast<ImGuiKey>(key), shell.screen.HasApplicationKeys());
     for (const ImWchar letter : io.InputQueueCharacters) {
         if (letter < 32 || letter == 127 || isPlainCtrl) continue;
         char text[5] = {};
@@ -385,9 +462,16 @@ void DrawShellText(Shell& shell, float width) {
 void DrawList(App& app, bool hasList) {
     Terminals& all = All();
     ImGui::BeginChild("##shells", {0, 0});
-    if (IconButton("new", icon::kPlus, "New terminal")) Open(app);
+    if (IconButton("new", icon::kPlus, "New Terminal")) Open(app, UsualShell());
     if (hasList) ImGui::SameLine();
-    if (IconButton("end", icon::kTrash2, "End this terminal", false, all.shown != 0)) CloseShell(all.shown);
+    if (IconButton("kinds", icon::kChevronDown, "Launch Profile...")) all.kinds = FindShells(), ImGui::OpenPopup("##kinds");
+    if (BeginMenuPopup("##kinds")) {
+        for (const ShellKind& kind : all.kinds)
+            if (MenuEntry(kind.name.c_str(), icon::kSquareTerminal)) Open(app, kind);
+        ImGui::EndPopup();
+    }
+    if (hasList) ImGui::SameLine();
+    if (IconButton("end", icon::kTrash2, "Kill Terminal", false, all.shown != 0)) CloseShell(all.shown);
     if (hasList && HasScriptOutput() && ImGui::Selectable(Labeled(icon::kPlay, ScriptName()).c_str(), all.shown == 0)) all.shown = 0;
     for (const Shell& shell : all.shells) {
         if (!hasList) break;
@@ -403,13 +487,40 @@ void DrawList(App& app, bool hasList) {
 bool TerminalHasKeys() { return ImGui::GetFrameCount() - All().keysFrame <= 1; }
 
 bool PassesTerminal(std::string_view command, int keys) {
-    if (command.starts_with("panel.") || command.starts_with("view.bottom") || command == "view.palette") return true;
+    if (command.starts_with("panel.") || command.starts_with("view.")) return true;
     const int key = keys & ~ImGuiMod_Mask_;
     if ((key >= ImGuiKey_F5 && key <= ImGuiKey_F12 && key != ImGuiKey_F7 && key != ImGuiKey_F8) || ((keys & ImGuiMod_Ctrl) && (keys & (ImGuiMod_Shift | ImGuiMod_Alt)))) return true;
-    return keys == (ImGuiMod_Ctrl | ImGuiKey_P) || keys == (ImGuiMod_Ctrl | ImGuiKey_J);
+    return keys == (ImGuiMod_Ctrl | ImGuiKey_P) || keys == (ImGuiMod_Ctrl | ImGuiKey_J) || keys == (ImGuiMod_Ctrl | ImGuiKey_B);
 }
 
 void ShowScriptOutput() { All().shown = 0; }
+
+Json KeepTerminals() {
+    Json list = Json::array();
+    size_t shown = 0;
+    for (const Shell& shell : All().shells) {
+        if (!shell.problem.empty()) continue;
+        if (shell.id == All().shown) shown = list.size();
+        Json lines = Json::array();
+        size_t end = shell.screen.IsFullScreen() ? 0 : shell.screen.Count(); // a program had the whole screen, and it is gone
+        while (end && shell.screen.TextOf(end - 1).empty()) --end;
+        for (size_t i = end > kKeptLines ? end - kKeptLines : 0; i < end; ++i) lines.push_back(shell.screen.TextOf(i));
+        list.push_back({{"shell", shell.name}, {"lines", std::move(lines)}});
+    }
+    return {{"list", std::move(list)}, {"shown", shown}};
+}
+
+void RestoreTerminals(App& app, const Json& kept) {
+    const std::vector<ShellKind> kinds = FindShells();
+    std::vector<int> opened;
+    for (const Json& each : kept.at("list")) {
+        const auto kind = std::ranges::find(kinds, each.at("shell").get<std::string>(), &ShellKind::name);
+        Open(app, kind != kinds.end() ? *kind : UsualShell(), each.at("lines").get<std::vector<std::string>>());
+        opened.push_back(All().shown);
+    }
+    if (const size_t shown = kept.at("shown").get<size_t>(); shown < opened.size()) All().shown = opened[shown];
+    All().wantsFocus = false;
+}
 
 std::string ShellState() {
     const Shell* shell = Shown();
@@ -419,21 +530,26 @@ std::string ShellState() {
     return std::format("\"shells\":{},\"shellHasKeys\":{},\"shell\":{}", All().shells.size(), TerminalHasKeys(), Quoted(text));
 }
 
-void DrawTerminal(App& app, const char* title) {
-    Read(app);
-    ReadScriptOutput();
-    if (BeginPanel(title, nullptr)) {
-        Terminals& all = All();
-        if (all.shells.empty() && !HasScriptOutput()) Open(app);
-        if (!Shown() && !HasScriptOutput() && !all.shells.empty()) all.shown = all.shells.front().id;
-        const bool hasList = all.shells.size() + (HasScriptOutput() ? 1 : 0) > 1;
-        const float width = ImGui::GetContentRegionAvail().x - Px(hasList ? kListWidth : metric::kAction) - ImGui::GetStyle().ItemSpacing.x;
-        if (Shell* shell = Shown()) DrawShellText(*shell, width);
-        else DrawScriptOutput(app, width);
-        ImGui::SameLine();
-        DrawList(app, hasList);
-    }
-    ImGui::End();
+void ReadTerminals(App& app) {
+    ReadShells(app);
+    ReadScriptOutput(app);
+}
+
+void DrawTerminal(App& app) {
+    ReadTerminals(app);
+    Terminals& all = All();
+    constexpr int kFirstFrames = 2;
+    const int frame = ImGui::GetFrameCount();
+    const bool isOpened = std::exchange(all.drawnFrame, frame) + 1 < frame;
+    if (all.shells.empty() && !HasScriptOutput()) Open(app, UsualShell());
+    if (isOpened) all.wantsFocus = frame > kFirstFrames; // a panel that was open when the editor closed leaves the keys to the document
+    if (!Shown() && !HasScriptOutput() && !all.shells.empty()) all.shown = all.shells.front().id;
+    const bool hasList = all.shells.size() + (HasScriptOutput() ? 1 : 0) > 1;
+    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - Px(hasList ? kListWidth : metric::kAction) - ImGui::GetStyle().ItemSpacing.x);
+    if (Shell* shell = Shown()) DrawShellText(*shell, width);
+    else all.wantsFocus = false, DrawScriptOutput(app, width);
+    ImGui::SameLine();
+    DrawList(app, hasList);
 }
 
 } // namespace next

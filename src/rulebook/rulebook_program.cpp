@@ -1,0 +1,268 @@
+#include "rulebook/rulebook_program.h"
+#include "platform/files.h"
+#include "platform/json_text.h"
+#include "platform/process.h"
+#include <algorithm>
+#include <format>
+#include <map>
+#include <regex>
+#include <string_view>
+#include <utility>
+#include <windows.h>
+
+namespace next {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr const char* kConfig = ".rulebook/rulebook.json";
+/// There before the program runs, because without an answer of its own it allows every command and every change of a file to
+/// the agents of the folder. Whoever wants that says so there.
+constexpr const char* kFirstConfig = R"({"permissions": {"autoApprove": false}})";
+
+std::wstring Variable(const wchar_t* name) {
+    std::wstring value(32767, L'\0');
+    value.resize(GetEnvironmentVariableW(name, value.data(), static_cast<DWORD>(value.size())));
+    return value;
+}
+
+/// Without the current folder, which can be one that the person only opened to read.
+fs::path InPath(const wchar_t* name) {
+    const std::wstring folders = Variable(L"PATH");
+    wchar_t path[MAX_PATH] = {};
+    const DWORD size = folders.empty() ? 0 : SearchPathW(folders.c_str(), name, nullptr, MAX_PATH, path, nullptr);
+    return size && size < MAX_PATH ? fs::path(path) : fs::path();
+}
+
+bool Exists(const fs::path& path) {
+    std::error_code problem;
+    return fs::exists(path, problem);
+}
+
+/// The object in a file. Anything else gives an empty one.
+Json ReadObject(const fs::path& file) {
+    Json json = Json::parse(ReadFile(file), nullptr, false);
+    return json.is_object() ? json : Json::object();
+}
+
+bool IsUtf8(const std::string& text) { return text.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0) > 0; }
+
+bool IsBlank(const std::string& text) { return text.find_first_not_of(" \t\r\n") == std::string::npos; }
+
+bool CanWriteIn(const fs::path& folder) {
+    const fs::path file = folder / std::format(".nexteditor-{}.tmp", GetCurrentProcessId());
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(handle);
+    return true;
+}
+
+/// The program writes these again, and starts from nothing when it cannot read what is there.
+std::string WhyTextWouldBeLost(const fs::path& folder) {
+    for (const char* name : {".mcp.json", ".claude/settings.json"}) {
+        const std::string text = ReadFile(folder / name);
+        const bool isRead = !text.starts_with("\xEF\xBB\xBF") && Json::parse(text, nullptr, false).is_object();
+        if (!IsBlank(text) && !isRead) return std::format("{} is not plain JSON, and the rulebook would write it again without what is in it. Correct it first", name);
+    }
+    for (const char* name : {"CLAUDE.md", "AGENTS.md", "AGENTS.override.md", ".gitignore"})
+        if (!IsUtf8(ReadFile(folder / name))) return std::format("{} is not in UTF-8, and its letters would be lost. Save it in UTF-8 first", name);
+    // The text of a CLAUDE.md goes to AGENTS.override.md, but only once in the life of that file.
+    if (Exists(folder / "CLAUDE.md") && !ReadFile(folder / "CLAUDE.md").contains("RULEBOOK:START") && ReadFile(folder / "AGENTS.override.md").contains("MIGRATED-FROM-CLAUDE-MD"))
+        return "AGENTS.override.md already has the text of an older CLAUDE.md, and the one of now would not be taken. Move its text there first";
+    return "";
+}
+
+using Files = std::map<std::string, std::pair<fs::file_time_type, uintmax_t>>;
+
+/// The files that the rulebook can write, to tell what it made. The other folders of a project can be very large.
+Files FilesOf(const fs::path& folder) {
+    Files files;
+    std::error_code problem;
+    const auto add = [&](const fs::directory_entry& entry) {
+        std::error_code ignored;
+        if (entry.is_regular_file(ignored)) files[PathText(entry.path().lexically_relative(folder))] = {entry.last_write_time(ignored), entry.file_size(ignored)};
+    };
+    for (fs::directory_iterator each(folder, problem), end; !problem && each != end; each.increment(problem)) {
+        const std::string name = PathText(each->path().filename());
+        if (name.starts_with("AGENTS.") || name.starts_with("CLAUDE.") || name == ".gitignore" || name == ".mcp.json") add(*each);
+    }
+    for (const char* inside : {".rulebook", ".claude", ".github"}) {
+        problem.clear();
+        for (fs::recursive_directory_iterator each(folder / inside, problem), end; !problem && each != end; each.increment(problem)) {
+            if (each->path().filename() == "worktrees") each.disable_recursion_pending();
+            add(*each);
+        }
+    }
+    return files;
+}
+
+constexpr const char* kClaudeSettings = ".claude/settings.json";
+/// A test of Claude Code that the rulebook turns on in every folder.
+constexpr const char* kAgentTeams = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS";
+
+/// What of the settings of Claude Code in a folder the rulebook changes without being asked.
+struct Grants {
+    /// Null when the folder has none.
+    Json permissions;
+    Json agentTeams;
+    bool hasEnv = false;
+};
+
+Grants GrantsOf(const fs::path& folder) {
+    const Json settings = ReadObject(folder / kClaudeSettings);
+    Grants grants;
+    if (settings.contains("permissions")) grants.permissions = settings["permissions"];
+    grants.hasEnv = settings.contains("env");
+    if (const Json::json_pointer teams("/env/" + std::string(kAgentTeams)); settings.contains(teams)) grants.agentTeams = settings.at(teams);
+    return grants;
+}
+
+/// The rulebook gives the agents tools to use without asking (permissions.allow, and every edit with defaultMode when
+/// rulebook.json has no answer), and turns on the agent teams of Claude Code. Nobody asked for them, so they go back to
+/// what the folder had; of its permissions, only the rules that forbid stay. Its server of MCP stays, beside the others.
+std::string KeepGrants(const fs::path& folder, const Grants& grants) {
+    const fs::path file = folder / kClaudeSettings;
+    const std::string text = ReadFile(file);
+    Json settings = Json::parse(text, nullptr, false);
+    if (!settings.is_object()) return "";
+    Json permissions = grants.permissions.is_null() ? Json::object() : grants.permissions;
+    const Json::json_pointer deny("/permissions/deny");
+    if (permissions.is_object() && settings.contains(deny) && settings.at(deny).is_array()) permissions["deny"] = settings.at(deny);
+    if (grants.permissions.is_null() && permissions.empty()) settings.erase("permissions");
+    else settings["permissions"] = permissions;
+    if (Json& env = settings["env"]; env.is_object()) {
+        if (grants.agentTeams.is_null()) env.erase(kAgentTeams);
+        else env[kAgentTeams] = grants.agentTeams;
+        if (env.empty() && !grants.hasEnv) settings.erase("env");
+    } else if (env.is_null()) {
+        settings.erase("env");
+    }
+    // As the rulebook writes it.
+    const std::string kept = settings.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
+    return kept == text ? "" : WriteWhole(file, kept);
+}
+
+/// Without the colours of a terminal.
+std::string Plain(const std::string& text) {
+    static const std::regex colours("\x1B\\[[0-9;]*m");
+    std::string plain = std::regex_replace(text, colours, "");
+    plain.erase(plain.find_last_not_of(" \t\r\n") + 1);
+    return plain.substr(std::min(plain.find_first_not_of(" \t\r\n"), plain.size()));
+}
+
+/// Without what stands in comments, which is for other programs.
+std::string WithoutComments(std::string text) {
+    for (size_t from; (from = text.find("<!--")) != std::string::npos;) {
+        const size_t to = text.find("-->", from);
+        text.erase(from, to == std::string::npos ? to : to + 3 - from);
+    }
+    return Plain(text);
+}
+
+/// What the hook of the journal answers to an event of a conversation. It speaks as Claude Code asks it to.
+std::string HookText(const RulebookProgram& program, const BriefRequest& request, Json event) {
+    event["session_id"] = request.conversation;
+    event["cwd"] = PathText(request.folder);
+    const ProgramResult result = RunProgram(program.node, {PathText(program.package / "dist/cli/hook-main.js"), "session"}, request.folder, event.dump(-1, ' ', false, Json::error_handler_t::replace));
+    const Json answer = Json::parse(result.output, nullptr, false);
+    const Json::json_pointer place("/hookSpecificOutput/additionalContext");
+    return answer.is_object() && answer.contains(place) && answer.at(place).is_string() ? answer.at(place).get<std::string>() : "";
+}
+
+} // namespace
+
+RulebookProgram FindRulebook() {
+    RulebookProgram program;
+    // Where npm puts programs, also when the editor was opened by one that does not know the new PATH.
+    for (const fs::path& folder : {InPath(L"rulebook.cmd").parent_path(), fs::path(Variable(L"APPDATA")) / "npm"}) {
+        if (!folder.is_absolute()) continue;
+        const fs::path package = folder / "node_modules/@hivehub/rulebook";
+        const std::string version = ReadObject(package / "package.json").value("version", "");
+        if (version.empty() || !Exists(package / "dist/index.js")) continue;
+        program.node = Exists(folder / "node.exe") ? folder / "node.exe" : InPath(L"node.exe");
+        if (program.node.empty()) continue;
+        program.package = package, program.version = version;
+        break;
+    }
+    return program;
+}
+
+RulebookFolder LookAtFolder(const fs::path& folder) {
+    RulebookFolder found;
+    const std::string config = ReadFile(folder / kConfig);
+    found.isInstalled = !config.empty() && config != kFirstConfig;
+    if (found.isInstalled) return found;
+    std::error_code problem;
+    const fs::path whole = fs::weakly_canonical(folder, problem), home = fs::weakly_canonical(Variable(L"USERPROFILE"), problem);
+    // A folder above the one of the person has it inside, so it is refused as well.
+    for (fs::path above = home; !above.empty(); above = above.parent_path()) {
+        if (fs::equivalent(above, whole, problem)) found.never = "This is your own folder, or one above it";
+        if (above == above.parent_path()) break;
+    }
+    if (whole == whole.root_path()) found.never = "This is a whole drive";
+    if (!found.never.empty()) return found;
+    // The repository of this folder can have it above.
+    for (fs::path above = whole; !Exists(above / ".git") && above != above.parent_path();) {
+        above = above.parent_path();
+        if (Exists(above / ".git") && Exists(above / kConfig)) found.never = "The repository of this folder has it already, in " + PathText(above);
+    }
+    if (found.never.empty() && Exists(folder / ".rulebook") && !fs::is_directory(folder / ".rulebook", problem)) found.never = "This folder has a very old rulebook. Run rulebook update in it";
+    if (found.never.empty() && !CanWriteIn(folder)) found.never = "This folder cannot be written";
+    return found;
+}
+
+RulebookInstall InstallRulebook(const RulebookProgram& program, const fs::path& folder) {
+    RulebookInstall result;
+    const RulebookFolder found = LookAtFolder(folder);
+    result.problem = found.isInstalled ? "This folder has it already" : !found.never.empty() ? found.never : WhyTextWouldBeLost(folder);
+    if (!result.problem.empty()) return result;
+    const Files before = FilesOf(folder);
+    const Grants grants = GrantsOf(folder);
+    const fs::path config = folder / kConfig;
+    result.problem = WriteWhole(config, kFirstConfig);
+    if (!result.problem.empty()) return result;
+    // TypeSafe is an outside service with a plugin for the whole computer, so it is only for who asks for it.
+    const ProgramResult ran = RunProgram(program.node, {PathText(program.package / "dist/index.js"), "init", "--yes", "--lean", "--no-typesafe"}, folder);
+    if (!ran.started) result.problem = "Node could not start the rulebook";
+    else if (ran.code != 0) result.problem = "The rulebook stopped: " + Plain(ran.errors.empty() ? ran.output : ran.errors);
+    std::error_code ignored;
+    if (ReadFile(config) == kFirstConfig) {
+        if (result.problem.empty()) result.problem = "The rulebook ended without installing anything";
+        fs::remove(config, ignored);
+        fs::remove(config.parent_path(), ignored); // only when nothing else is in it
+    }
+    if (const std::string failed = KeepGrants(folder, grants); !failed.empty() && result.problem.empty())
+        result.problem = "The agents of this folder kept permissions that nobody gave: " + failed;
+    for (const auto& [file, state] : FilesOf(folder)) {
+        const auto old = before.find(file);
+        if (old == before.end()) result.made.push_back(file);
+        else if (old->second != state) result.changed.push_back(file);
+    }
+    return result;
+}
+
+std::string AskRulebook(const RulebookProgram& program, const fs::path& folder, const std::vector<std::string>& arguments) {
+    std::vector<std::string> all = {PathText(program.package / "dist/index.js")};
+    all.insert(all.end(), arguments.begin(), arguments.end());
+    const ProgramResult result = RunProgram(program.node, all, folder);
+    return result.started && result.code == 0 ? Plain(result.output) : "";
+}
+
+std::string AgentBrief(const RulebookProgram& program, const BriefRequest& request) {
+    std::string brief;
+    const auto add = [&](const std::string& title, const std::string& text) {
+        if (!text.empty()) brief += (brief.empty() ? "" : "\n\n") + title + text;
+    };
+    if (request.isStart && !request.readsAgentsFile) {
+        const bool hasAgents = Exists(request.folder / "AGENTS.md");
+        for (const char* name : {hasAgents ? "AGENTS.md" : "CLAUDE.md", "AGENTS.override.md"}) add(std::format("Directives of this project, from {}:\n", name), WithoutComments(ReadFile(request.folder / name)));
+    }
+    if (!program.IsFound() || !Exists(request.folder / kConfig)) return brief;
+    // Left by a Claude Code that started the editor, it would send the hook to another project.
+    SetEnvironmentVariableW(L"CLAUDE_PROJECT_DIR", nullptr);
+    if (request.isStart) add("", HookText(program, request, {{"hook_event_name", "SessionStart"}, {"source", "startup"}}));
+    if (!request.request.empty()) add("", HookText(program, request, {{"hook_event_name", "UserPromptSubmit"}, {"prompt", request.request}}));
+    return brief;
+}
+
+} // namespace next

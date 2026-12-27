@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-27T17-41-41-libc-copies-lose-the-time-of-a-file-on-windows",
+  "title": "libc++ copies lose the time of a file on Windows",
+  "content": "fs::copy gives the copy a new time, so the editor could not tell one build from another. Fix: CopyFileW in src/update/update_main.cpp.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-27T17:41:41.119Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-27T17:41:41.119Z",
+  "technique": "native-editor",
+  "check": "tests/test_update.py test_restart_without_a_new_build_only_opens_again"
+}

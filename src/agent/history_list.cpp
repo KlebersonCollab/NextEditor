@@ -129,13 +129,13 @@ void HistoryList::Draw(App&, Assistant& assistant, float right, float top, float
             else if (DrawRow(assistant, index, static_cast<size_t>(row) == m_marked, ImGui::GetContentRegionAvail().x)) chosen = index;
             ImGui::PopID();
         }
-    if (shown.empty()) Muted(assistant.IsLooking() ? "Reading the conversations..." : m_query.empty() ? "There is none in this project yet" : "None has these words in its title");
+    if (shown.empty()) Muted(assistant.IsLooking() ? "Reading the conversations..." : m_query.empty() ? "There is none in this folder yet" : "None has these words in its title");
     ImGui::EndChild();
     ImGui::PopStyleVar();
     if (archived) Checkbox(std::format("Show the archived too ({})", archived).c_str(), &m_showsArchived);
     if (chosen) {
         const Assistant::Past past = all[*chosen];
-        assistant.Open(past.conversation, past.folder);
+        assistant.Open(past.conversation);
         assistant.wantsFocus = true;
         ImGui::CloseCurrentPopup();
     }

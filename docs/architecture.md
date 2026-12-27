@@ -11,9 +11,10 @@ This is the target design. What already works is in the [README](../README.md#pr
 | `settings/` | Settings files (default, user, folder) and their page | platform |
 | `code/` | Text buffer, text view, highlighting | ui, settings |
 | `terminal/` | Terminal emulator over ConPTY | platform, ui |
-| `git/` | State of the repository, stage, commit, diff | platform |
+| `git/` | State of the repository, stage, commit, diff, passphrases of SSH keys ([spec](specs/ssh-keys.md)) | platform |
 | `agent/` | Link to each AI, accounts, conversations, timeline | platform, ui, settings |
 | `plugins/` | Plugin processes, manifest, permissions | platform, settings |
+| `mods/` | Python inside the editor: mods that draw each frame and reload when saved ([spec](specs/mods.md)) | app, plugins, CPython |
 | `remote/` | Control channel for Python, MCP and the tests | app |
 | `app/` | Documents, commands, session, program start | all of them |
 
@@ -29,7 +30,7 @@ nextupdate.exe ── swaps the build and starts ──► nexteditor.exe
 Python / MCP client ── control channel ──────────► nexteditor.exe
 ```
 
-Whatever can hang or crash runs outside the editor. If one of those programs dies, its tab says so and the editor goes on.
+Whatever can hang or crash runs outside the editor. If one of those programs dies, its tab says so and the editor goes on. The mods are the exception ([0006](decisions/0006-mods-inside-the-editor.md)): they run inside, and one that does not come back in time is interrupted.
 
 ## Workbench
 

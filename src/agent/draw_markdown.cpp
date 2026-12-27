@@ -20,20 +20,6 @@ constexpr ImU32 kBox = IM_COL32(31, 32, 33, 255);
 constexpr ImU32 kAdded = IM_COL32(70, 149, 74, 51);
 constexpr ImU32 kRemoved = IM_COL32(200, 72, 66, 51);
 
-ImU32 TintOf(TokenKind kind) {
-    switch (kind) {
-    case TokenKind::Keyword: return color::kBlue;
-    case TokenKind::Constant: return IM_COL32(200, 160, 220, 255);
-    case TokenKind::Function: return IM_COL32(214, 210, 160, 255);
-    case TokenKind::Number: return color::kCyan;
-    case TokenKind::String: return color::kGold;
-    case TokenKind::Comment: return IM_COL32(118, 128, 118, 255);
-    case TokenKind::Directive: return color::kRed;
-    case TokenKind::Text: break;
-    }
-    return color::kText;
-}
-
 ImFont* FaceOf(const MarkSpan& span, bool isBold) {
     if (span.isCode) return GetFonts().mono;
     if (span.isItalic) return span.isBold || isBold ? GetSlantedFaces().bold : GetSlantedFaces().normal;
@@ -67,7 +53,7 @@ std::vector<TextPiece> CodePieces(const std::string& line, const std::vector<Tok
         const size_t from = std::min(static_cast<size_t>(token.start), line.size()), to = std::min(from + static_cast<size_t>(token.length), line.size());
         if (from < at) continue;
         add(at, from, plain);
-        add(from, to, token.kind == TokenKind::Text ? plain : TintOf(token.kind));
+        add(from, to, token.kind == TokenKind::Text ? plain : ColorOf(token.kind));
         at = to;
     }
     add(at, line.size(), plain);

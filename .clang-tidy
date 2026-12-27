@@ -1,0 +1,27 @@
+# Looks for mistakes, not for style: the style is that of the code around. Run it with scripts/tidy.py.
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  performance-*,
+  misc-unused-using-decls,
+  misc-redundant-expression,
+  modernize-use-override,
+  readability-container-size-empty,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-empty-catch,
+  -bugprone-exception-escape,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-narrowing-conversions,
+  -performance-enum-size,
+  -performance-no-int-to-ptr,
+  -performance-inefficient-vector-operation,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-unchecked-optional-access,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  -clang-analyzer-security.FloatLoopCounter
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(^|[/\\])src[/\\]'

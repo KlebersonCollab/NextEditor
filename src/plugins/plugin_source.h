@@ -8,12 +8,8 @@
 
 namespace next {
 
-/// Account whose repositories hold the official plugins.
-inline constexpr const char* kOfficialAccount = "uzmigames";
-/// File at the root of a repository or .zip that says that it is a plugin.
-inline constexpr const char* kPluginManifest = "uzplugin.json";
-
-enum class PluginOrigin { Official, GitHub, Zip };
+/// File at the root of a folder, repository or .zip that says that it is a plugin.
+inline constexpr const char* kPluginManifest = "plugin.json";
 
 /// What a plugin says about itself in its manifest, and where it came from.
 struct PluginPackage {
@@ -21,14 +17,16 @@ struct PluginPackage {
     std::string name;
     std::string description;
     std::string version;
-    /// The file that runs, .lua or .py.
+    /// The file that runs, in Python.
     std::string entry;
-    PluginOrigin origin = PluginOrigin::Zip;
-    /// owner/name on GitHub, or the .zip. Empty for one that was made in the project.
+    /// owner/name on GitHub, or the name of the .zip or folder. Empty for one that was made here.
     std::string source;
     /// Every file by its path in the plugin, the manifest too. Empty while only the manifest is known.
     std::map<std::string, std::string> files;
 };
+
+/// If a source is a repository, and not a .zip or a folder.
+inline bool IsRepository(std::string_view source) { return source.contains('/'); }
 
 /// Reads a manifest. Empty, with the reason in `problem`, when something is missing or wrong.
 std::optional<PluginPackage> ReadManifest(std::string_view text, std::string& problem);
@@ -42,25 +40,17 @@ struct PluginDownload {
     std::string problem;
 };
 
-struct OfficialList {
-    std::vector<PluginPackage> plugins;
-    size_t repositories = 0;
-    std::string problem;
-};
-
 /// Where the repositories are read. The checks use a server of their own on this computer.
 struct GitHub {
-    std::string api = "https://api.github.com";
     std::string raw = "https://raw.githubusercontent.com";
     std::string archive = "https://codeload.github.com";
     bool isOff = false;
 
-    /// Reads all the public repositories of the official account and keeps those with a manifest. Waits for the network.
-    OfficialList ReadOfficial() const;
     /// Downloads a repository as a .zip. Waits for the network.
     PluginDownload Download(const std::string& repository) const;
 };
 
 std::optional<PluginPackage> ReadPluginZip(const std::filesystem::path& file, std::string& problem);
+std::optional<PluginPackage> ReadPluginFolder(const std::filesystem::path& folder, std::string& problem);
 
 } // namespace next

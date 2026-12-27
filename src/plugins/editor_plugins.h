@@ -6,26 +6,23 @@
 
 namespace next {
 
-struct Plugin;
-
-/// Tab with the official plugins, read from the repositories of UzmiGames, and with those that the person added.
+/// Page of the plugins: the list at the left, and the chosen one at the right.
 class PluginsEditor : public Editor {
 public:
     explicit PluginsEditor(App&) {}
 
     const char* Kind() const override { return "Plugins"; }
-    void BuildLayout(ImGuiID space, ImVec2 size) override;
     void Draw(App& app) override;
     bool CanSave() const override { return false; }
     std::string State() const override;
 
 private:
     void DrawList(App& app);
-    void DrawGroup(App& app, bool official);
+    void DrawGroup(App& app, PluginPlace place);
     void DrawRow(App& app, Plugin& plugin);
     void DrawDetails(App& app);
 
-    /// Asks before the folder of a plugin leaves the project.
+    /// Asks before the folder of a plugin goes away.
     void DrawRemoval(App& app);
 
     AddPlugin m_add;

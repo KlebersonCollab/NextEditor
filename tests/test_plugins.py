@@ -1,275 +1,357 @@
-"""Checks the plugins of a project: made, added, allowed, run and removed.
+"""Checks the plugins of a folder: made, added, allowed, run, broken and removed.
 
-Build first (zig build), then: python -m unittest test_plugins.py
+Build first (zig build), then: python scripts/test.py plugins
 """
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
-import re
+import threading
 import time
 import unittest
+import zipfile
 
-from test_editor import FakeGitHub, plugin_zip
-from test_remote import RemoteTest
-from http.server import ThreadingHTTPServer
-import threading
+from editor import ROOT, FolderTest, nexteditor, wait_until
 
-MANIFEST = {"id": "try", "name": "Try", "description": "For a check", "version": "1.0.0", "entry": "main.lua"}
-SETTINGS = "--settings"
-MIDDLE = "wait 5"
+PLUGINS = ".nexteditor/plugins"
+MANIFEST = "plugin.json"
 
 
-class PluginBase(RemoteTest):
-    def put(self, files, folder_name="try", **about):
-        """Writes a plugin into the project, as git would."""
-        folder = self.folder / "plugins" / folder_name
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "uzplugin.json").write_text(json.dumps({**MANIFEST, "id": folder_name, **about}), encoding="utf-8")
+def plugin_zip(id, folder="", manifest=None, entry="main.py", code="editor.log('it runs')\n"):
+    """A plugin as the .zip that a person makes, or with everything in one folder as GitHub sends it."""
+    about = {"id": id, "name": id.title(), "description": "Made by a check", "version": "2.1.0", "entry": entry} if manifest is None else manifest
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as file:
+        file.writestr(folder + MANIFEST, json.dumps(about))
+        file.writestr(folder + entry, code)
+    return data.getvalue()
+
+
+class PluginBase(FolderTest):
+    """What the classes here share. It has no test of its own."""
+
+    def put(self, files, id="try", folder=None, **about):
+        """Writes a plugin into the open folder, as git would."""
+        manifest = {"id": id, "name": id.title(), "description": "For a check", "version": "1.0.0", "entry": "main.py", **about}
+        path = f"{PLUGINS}/{folder or id}"
+        self.write(f"{path}/{MANIFEST}", json.dumps(manifest))
         for name, text in files.items():
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            (folder / name).write_text(text, encoding="utf-8")
-        return folder
+            self.write(f"{path}/{name}", text)
+        return self.folder / path
 
     def allow(self, *ids, isOn=True):
         """What the person decided on this computer."""
-        own = self.base / "own"
-        own.mkdir(exist_ok=True)
-        (own / "allowed-plugins.json").write_text(json.dumps({(self.folder / "plugins" / id).as_posix(): isOn for id in ids}), encoding="utf-8")
-        return SETTINGS, str(own)
+        self.store.mkdir(exist_ok=True)
+        self.allowed().write_text(json.dumps({(self.folder / PLUGINS / id).as_posix(): isOn for id in ids}), encoding="utf-8")
 
-    def open_with(self, files, id="try", **about):
+    def allowed(self):
+        return self.store / "allowed-plugins.json"
+
+    def start_with(self, files, id="try", **about):
         self.put(files, id, **about)
-        ed = self.start(*self.allow(id))
-        self.wait_for(ed, id, "running")
+        self.allow(id)
+        ed = self.start()
+        self.wait_for(ed, "running", id)
         return ed
 
     def plugin(self, ed, id="try"):
-        return {plugin["id"]: plugin for plugin in ed.call("plugins")}.get(id)
+        return {plugin["id"]: plugin for plugin in ed.plugins()}.get(id)
 
-    def wait_until(self, done):
-        give_up = time.monotonic() + 30
-        while not (result := done()):
-            self.assertLess(time.monotonic(), give_up)
-            time.sleep(0.05)
-        return result
-
-    def wait_for(self, ed, id, state):
+    def wait_for(self, ed, state, id="try"):
         def look():
             plugin = self.plugin(ed, id)
             if plugin and plugin["state"] == "failed" and state != "failed":
                 self.fail(plugin["error"])
             return plugin if plugin and plugin["state"] == state else None
-        return self.wait_until(look)
+        return wait_until(look, 40, f"{id} was never {state}")
 
-    def message(self, ed, text):
-        return self.wait_until(lambda: next((str(message) for message in ed.log()["messages"] if text in str(message)), None))
+    def wait_message(self, ed, text):
+        return wait_until(lambda: next((str(message) for message in ed.log()["messages"] if text in str(message)), None), 30, f"The log never said {text}")
 
 
-class PermissionTest(PluginBase):
-    CODE = {"main.lua": "editor.log('it ran')\neditor.command { id = 'try.it', title = 'Try it', run = function() end }"}
+class PluginPermissionTest(PluginBase):
+    CODE = {"main.py": "editor.log('it ran')\neditor.command(id='try.it', title='Try it', run=lambda: editor.log('pressed'))\n"}
 
-    def test_plugin_that_came_with_the_project_waits_for_the_person(self):
+    def test_plugin_that_came_with_the_folder_waits_for_the_person(self):
         self.put(self.CODE)
         ed = self.start()
         self.assertEqual((self.plugin(ed)["state"], self.plugin(ed)["commands"]), ("waiting", []))
-        self.message(ed, "waits for you to allow it")
+        self.wait_message(ed, "waits for you to allow it")
         self.assertNotIn("it ran", str(ed.log()))
-        self.refuses("no command try.it", ed.command, "try.it")
+        with self.assertRaisesRegex(nexteditor.EditorError, "There is no command try.it"):
+            ed.command("try.it")
 
     def test_the_person_allows_it_and_it_is_remembered(self):
         self.put(self.CODE)
-        own = self.allow()
-        before, after = self.play("run tools.plugins", MIDDLE, "state", 'click "Allow and start"', 'until "try":"running"', "state", extra=[*self.still(), *own])
+        before, after = self.play_remembering("run tools.plugins", "wait 5", "state", 'click "Allow and start"', 'until "try":"running"', "state")
         self.assertEqual((before["plugins"], after["plugins"]), ({"try": "waiting"}, {"try": "running"}))
-        self.assertEqual(self.play('until "try":"running"', "state", extra=[*self.still(), *own])[0]["plugins"], {"try": "running"})
+        self.assertEqual(json.loads(self.allowed().read_text(encoding="utf-8")), {(self.folder / PLUGINS / "try").as_posix(): True})
+        self.assertEqual(self.play_remembering('until "try":"running"', "state")[0]["plugins"], {"try": "running"})
 
     def test_off_stays_off(self):
         self.put(self.CODE)
-        ed = self.start(*self.allow("try", isOn=False))
-        self.assertEqual(self.plugin(ed)["state"], "off")
+        self.allow("try")
+        turned = self.play_remembering('until "try":"running"', "run tools.plugins", "wait 5", 'click "Turn off"', 'until "try":"off"', "state")[0]
+        self.assertEqual(turned["plugins"], {"try": "off"})
+        self.assertEqual(self.play_remembering("wait 60", "state")[0]["plugins"], {"try": "off"})
+        self.play_remembering("run tools.plugins", "wait 5", 'click "Turn on"', 'until "try":"running"')
 
-    @staticmethod
-    def still():
-        return ["--set", "scene.live=false"]
+    def test_nothing_starts_when_the_person_does_not_want(self):
+        self.put(self.CODE)
+        self.allow("try")
+        self.assertEqual(self.play_remembering("wait 60", "state", extra=["--set", "plugins.start=false"])[0]["plugins"], {"try": "off"})
 
 
-class RunTest(PluginBase):
-    LUA = """
-local parts = require("parts.lamp")
-editor.command { id = "try.lamps", title = "Two lamps", run = function()
-    local made = editor.call("edit", { changes = { { type = "Point light", name = "First", location = { 1, 2, 3 }, components = { ["Point light"] = { Intensity = 5 } } } } })
-    parts.add(200)
-    editor.rename(made.entities[1], "Renamed")
-end }
-editor.command { id = "try.refused", title = "Refused", run = function()
-    editor.add("Point light", "Never", 0, 0, 0)
-    editor.set(99999, "Transform", "Location", 1, 2, 3)
-end }
-editor.command { id = "try.caught", title = "Caught", run = function()
-    local done, why = pcall(editor.call, "edit", { changes = { { entity = "Nobody", name = "x" } } })
-    editor.log(tostring(done) .. " " .. why)
-end }
-editor.command { id = "try.top", title = "Top", run = function()
-    editor.call("edit", { changes = { { entity = editor.selection().id, parent = editor.null } } })
-end }
+class PluginRunTest(PluginBase):
+    CODE = """
+import nexteditor
+import parts.words
+
+def loud():
+    path = next(document["path"] for document in editor.call("documents") if document.get("inFront"))
+    text = editor.call("code", path=path)["text"].rstrip("\\n")
+    editor.call("change_code", path=path, text=parts.words.loud(text), label="Louder")
+
+def caught():
+    try:
+        editor.call("open", path="none.txt")
+    except nexteditor.EditorError as problem:
+        editor.warn(f"caught: {problem}")
+
+editor.command(id="try.loud", title="Louder", detail="All in capital letters", run=loud)
+editor.command(id="try.caught", title="Caught", run=caught)
+print("printed", editor.folder)
 """
-    PARTS = {"parts/lamp.lua": "return { add = function(height) editor.add('Point light', 'Second', 0, 0, height) end }"}
-    PYTHON = """
-import helper
-def lamps():
-    made = editor.call("edit", changes=[{"type": "Point light", "name": "First", "location": [1, 2, 3], "components": {"Point light": {"Intensity": 5}}}])
-    helper.add(editor, 200)
-    editor.rename(made["entities"][0], "Renamed")
-editor.command(id="try.lamps", title="Two lamps", run=lamps)
-"""
+    PARTS = {"parts/words.py": "def loud(text):\n    return text.upper()\n"}
 
-    def lamps_are_one_step(self, ed):
-        before = ed.status()["entities"]
-        ed.command("try.lamps")
-        self.wait_until(lambda: ed.status()["entities"] == before + 2)
-        lamp = self.wait_until(lambda: next(iter(ed.entities(search="Renamed", values="all")), None))
-        self.assertEqual((lamp["components"]["Transform"]["Location"], lamp["components"]["Point light"]["Intensity"]), ([1, 2, 3], 5))
-        self.assertEqual(ed.get("Second")["components"]["Transform"]["Location"], [0, 0, 200])
-        self.assertEqual(ed.status()["undo"], "Two lamps")
+    def test_command_with_a_file_of_its_own_and_calls(self):
+        self.write("a.txt", "red\n")
+        ed = self.start_with({"main.py": self.CODE, **self.PARTS})
+        self.assertEqual([command for command in ed.commands() if command.get("plugin")],
+                         [{"id": "try.loud", "title": "Louder", "detail": "All in capital letters", "plugin": "try"}, {"id": "try.caught", "title": "Caught", "detail": "", "plugin": "try"}])
+        ed.open(path="a.txt")
+        ed.command("try.loud")
+        wait_until(lambda: ed.status()["undo"] == "Louder")
+        self.assertEqual(ed.read("a.txt"), "RED\n")
         ed.undo()
-        self.assertEqual((ed.status()["entities"], ed.status()["undo"]), (before, None))
+        self.assertEqual(ed.read("a.txt"), "red\n\n")
+        self.assertEqual(list((self.folder / PLUGINS / "try").rglob("__pycache__")), [])
 
-    def test_lua_with_a_file_of_its_own_and_calls(self):
-        self.lamps_are_one_step(self.open_with({"main.lua": self.LUA, **self.PARTS}))
-
-    def test_python_with_a_file_of_its_own_and_calls(self):
-        ed = self.open_with({"main.py": self.PYTHON, "helper.py": "def add(editor, height):\n    editor.add('Point light', 'Second', 0, 0, height)\n"}, entry="main.py")
-        self.lamps_are_one_step(ed)
-        self.assertEqual([path.name for path in (self.folder / "plugins/try").iterdir() if path.is_dir()], [])
-
-    def test_what_does_not_fit_changes_nothing_and_says_why(self):
-        ed = self.open_with({"main.lua": self.LUA, **self.PARTS})
-        before = ed.status()["entities"]
-        ed.command("try.refused")
-        self.message(ed, "Refused: Nothing was changed. Change 1")
+    def test_refusal_reaches_the_plugin_and_it_goes_on(self):
+        ed = self.start_with({"main.py": self.CODE, **self.PARTS})
+        self.wait_message(ed, "printed")
         ed.command("try.caught")
-        self.message(ed, "false")
-        self.assertEqual((ed.status()["entities"], ed.status()["undo"], self.plugin(ed)["state"]), (before, None, "running"))
+        self.assertIn("There is no file none.txt", self.wait_message(ed, "caught: "))
+        self.assertEqual(self.plugin(ed)["state"], "running")
 
-    def test_null_reaches_the_editor(self):
-        ed = self.open_with({"main.lua": self.LUA, **self.PARTS})
-        parent = ed.add(name="Parent")
-        child = ed.add(name="Child", parent=parent)
-        ed.select(child)
-        ed.command("try.top")
-        self.wait_until(lambda: ed.status()["undo"] == "Top")
-        self.assertFalse(ed.get(child).get("parent"))
+    def test_taken_id_is_left_out(self):
+        ed = self.start_with({"main.py": "editor.command(id='edit.undo', title='Fake', run=print)\neditor.command(id='mine', title='Mine', run=print)\n"})
+        self.assertEqual(self.plugin(ed)["commands"], ["mine"])
+        self.wait_message(ed, "The command edit.undo was left out")
 
-    def test_commands_are_listed_and_a_taken_id_is_left_out(self):
-        self.put({"main.lua": "editor.command { id = 'edit.undo', title = 'Fake', run = function() end }\neditor.command { id = 'mine', title = 'Mine', detail = 'About', run = function() end }"})
-        ed = self.start(*self.allow("try"))
-        self.assertEqual(self.wait_for(ed, "try", "running")["commands"], ["mine"])
-        self.message(ed, "The command edit.undo was left out")
-        self.assertEqual([command for command in ed.commands() if command.get("plugin")], [{"id": "mine", "title": "Mine", "detail": "About", "plugin": "try"}])
+    def test_command_runs_from_the_palette(self):
+        self.write("a.txt", "a\n")
+        self.put({"main.py": "editor.command(id='try.it', title='Greet everybody', run=lambda: editor.call('open', path='a.txt'))\n"})
+        self.allow("try")
+        self.play_remembering('until "try":"running"', "key ctrl+shift+p", "wait 5", "type greet every", "see Greet everybody", "key enter", 'until "document":"a.txt"')
+
+    def test_panel_draws_and_answers(self):
+        self.write("a.txt", "a\n")
+        self.put({"main.py": """
+def draw(ui):
+    if ui.button("Press here"):
+        editor.call("open", path="a.txt")
+    ui.text("some words")
+    ui.value("Count", 3)
+    ui.slider("Size", 5, 0, 10)
+
+editor.panel(title="Numbers", draw=draw)
+"""})
+        self.allow("try")
+        self.play_remembering('until "try":"running"', "wait 5", 'click "##title/Tools"', "wait 5", 'click "Numbers"', "see Press here", 'click "Press here"', 'until "document":"a.txt"')
 
 
-class FailTest(PluginBase):
+class PluginFailTest(PluginBase):
     def test_error_names_the_file_and_the_line(self):
-        cases = [({"main.lua": "local x = 1\nerror('broken')"}, "main.lua", "plugins/try/main.lua:2: broken"),
-                 ({"main.lua": "require('other')", "other.lua": "\n\nlocal = 3"}, "main.lua", "plugins/try/other.lua:3: "),
-                 ({"main.lua": "require('nothing')"}, "main.lua", "no file 'nothing.lua' in the plugin"),
-                 ({"main.py": "import other\nother.fail()\n", "other.py": "def fail():\n    return 1 / 0\n"}, "main.py", "plugins/try/other.py:2: ZeroDivisionError"),
-                 ({"main.py": "x = 1\nif x\n"}, "main.py", "plugins/try/main.py:2: SyntaxError"),
-                 ({}, "gone.lua", "names gone.lua, which is not there")]
-        for index, (files, entry, text) in enumerate(cases):
+        cases = [({"main.py": "x = 1\nraise ValueError('broken')\n"}, "main.py", "main.py:2: ValueError: broken"),
+                 ({"main.py": "import other\nother.fail()\n", "other.py": "def fail():\n    return 1 / 0\n"}, "main.py", "other.py:2: ZeroDivisionError"),
+                 ({"main.py": "x = 1\nif x\n"}, "main.py", "main.py:2: SyntaxError"),
+                 ({"main.py": "import part\n", "part.py": "\n\nx = (\n"}, "main.py", "part.py:3: SyntaxError"),
+                 ({"main.py": "import nothing_like_it\n"}, "main.py", "main.py:1: ModuleNotFoundError"),
+                 ({"main.py": "import os\nos._exit(7)\n"}, "main.py", "The process ended with code 0x00000007"),
+                 ({}, "gone.py", "names gone.py, which is not there")]
+        for index, (files, entry, _) in enumerate(cases):
             self.put(files, f"try{index}", entry=entry)
-        ed = self.start(*self.allow(*(f"try{index}" for index in range(len(cases)))))
+        self.allow(*(f"try{index}" for index in range(len(cases))))
+        ed = self.start()
         for index, (_, _, text) in enumerate(cases):
             with self.subTest(text=text):
-                self.assertIn(text.replace("/try/", f"/try{index}/"), self.wait_for(ed, f"try{index}", "failed")["error"])
+                error = self.wait_for(ed, "failed", f"try{index}")["error"]
+                self.assertIn(f"{PLUGINS}/try{index}/{text}" if ".py:" in text else text, error)
+
+    def test_error_in_a_command_opens_at_its_line(self):
+        self.put({"main.py": "def fail():\n    return 1 / 0\n\n\neditor.command(id='try.fail', title='Fail', run=fail)\n"})
+        self.allow("try")
+        state = self.play_remembering('until "try":"running"', "run try.fail", 'until "try":"failed"', "run tools.plugins", "wait 5", 'click "Open code"', "wait 10", "state")[0]
+        self.assertEqual((state["document"], state["line"]), (f"{PLUGINS}/try/main.py", 2))
 
     def test_saved_file_starts_it_again(self):
-        folder = self.put({"main.lua": "require('part')", "part.lua": "nonsense("})
-        ed = self.start(*self.allow("try"))
-        self.wait_for(ed, "try", "failed")
-        (folder / "part.lua").write_text("editor.command { id = 'fixed', title = 'Fixed', run = function() end }", encoding="utf-8")
-        self.assertEqual(self.wait_for_change(ed)["commands"], ["fixed"])
-        (folder / "notes.txt").write_text("data of the plugin", encoding="utf-8")
-        time.sleep(1.5)
-        self.assertEqual(sum("Try is running" in str(message) for message in ed.log()["messages"]), 1)
-
-    def wait_for_change(self, ed):
-        return self.wait_until(lambda: (plugin := self.plugin(ed)) and plugin["state"] == "running" and plugin)
+        self.put({"main.py": "import part\n", "part.py": "nonsense(\n"})
+        self.allow("try")
+        ed = self.start()
+        self.wait_for(ed, "failed")
+        self.write(f"{PLUGINS}/try/part.py", "x = 1\n")  # as another program does
+        wait_until(lambda: self.plugin(ed)["state"] == "running", 40, "it never started again")
+        ed.change_code(path=f"{PLUGINS}/try/main.py", text="import part\neditor.command(id='fixed', title='Fixed', run=print)\n", save=True)
+        wait_until(lambda: self.plugin(ed)["state"] == "running" and self.plugin(ed)["commands"] == ["fixed"], 40, "it never started again")
+        self.write(f"{PLUGINS}/try/notes.txt", "data of the plugin")
+        time.sleep(1.5)  # it looks at the folders once a second
+        self.assertEqual(sum("Try is running" in str(message) for message in ed.log()["messages"]), 2)
 
     def test_endless_loop_is_ended(self):
-        self.put({"main.lua": "editor.command { id = 'hang', title = 'Hang', run = function() while true do end end }"}, "hangs", name="Hangs")
-        ed = self.start(*self.allow("hangs"), "--set", "plugins.patience=1")
-        self.wait_for(ed, "hangs", "running")
+        self.put({"main.py": "def hang():\n    while True: pass\n\n\neditor.command(id='hang', title='Hang', run=hang)\n"})
+        self.allow("try")
+        ed = self.start("--set", "plugins.patience=1")
+        self.wait_for(ed, "running")
         ed.command("hang")
-        self.assertIn("No answer for 1 s", self.wait_for(ed, "hangs", "failed")["error"])
-        self.assertEqual(ed.status()["game"], "editing")
+        self.assertIn("No answer for 1 s, so it was ended", self.wait_for(ed, "failed")["error"])
+        self.assertEqual(ed.status()["process"], ed.process)
 
     def test_folder_that_leaves_takes_the_plugin_out(self):
-        folder = self.put({"main.lua": "editor.log('x')"})
-        self.put({"main.lua": "editor.log('y')"}, "copy", id="try")
-        ed = self.start(*self.allow("try", "copy"))
-        self.message(ed, "has the same id")
-        self.assertEqual(len(ed.call("plugins")), 1)
+        folder = self.put({"main.py": "editor.log('x')\n"})
+        self.put({"main.py": "editor.log('y')\n"}, folder="zcopy")
+        self.allow("try", "zcopy")
+        ed = self.start()
+        self.wait_message(ed, "has the same id")
+        self.assertEqual([plugin["path"] for plugin in ed.plugins()], [f"{PLUGINS}/try/main.py"])
+        self.wait_for(ed, "running")
         for file in folder.iterdir():
             file.unlink()
-        self.wait_until(lambda: self.plugin(ed) and self.plugin(ed)["path"].startswith("plugins/copy/") or None)
+        wait_until(lambda: (plugin := self.plugin(ed)) and "/zcopy/" in plugin["path"], 20, "the other one never took its place")
 
 
-class AddTest(PluginBase):
-    """What the person does in the tab Plugins."""
-    OPEN = ("run tools.plugins", 'until "officialProblem"', "wait 5")
-    NEW, ADD = 'click "New plugin"', 'click "Plugins/Add your plugin"'
-    REMOVE, KEEP, CONFIRM_REMOVE = 'click "Plugin/Remove"', 'click "Keep it"', 'click "Remove the plugin/Remove"'
+class MakePluginTest(PluginBase):
+    OPEN = "run tools.plugins", "wait 5"
 
     def test_new_plugin_works_and_opens_its_code(self):
-        state = self.play(*self.OPEN, self.NEW, "wait 5", "type Fog tools", "key enter", 'until "fog-tools":"running"', "wait 5", "state")[0]
-        self.assertEqual((state["plugins"], state["document"]), ({"fog-tools": "running"}, "main.lua"))
-        self.assertEqual(json.loads((self.folder / "plugins/fog-tools/uzplugin.json").read_text(encoding="utf-8"))["name"], "Fog tools")
+        state = self.play_remembering(*self.OPEN, 'click "New plugin"', "wait 5", "type Word tools", "key enter", 'until "word-tools":"running"', "wait 5", "state")[0]
+        self.assertEqual((state["plugins"], state["document"]), ({"word-tools": "running"}, f"{PLUGINS}/word-tools/main.py"))
+        about = json.loads((self.folder / PLUGINS / "word-tools" / MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual((about["id"], about["name"], about["entry"]), ("word-tools", "Word tools", "main.py"))
 
-    def test_templates_do_what_they_say(self):
-        text = {name: (self.program_folder() / name).read_text(encoding="utf-8").replace("{id}", name[5:]) for name in ("main.lua", "main.py")}
-        self.put({"main.lua": text["main.lua"]}, "lua")
-        self.put({"main.py": text["main.py"]}, "py", entry="main.py")
-        ed = self.start(*self.allow("lua", "py"))
-        for id in ("lua", "py"):
-            self.assertEqual(self.wait_for(ed, id, "running")["panels"], ["Entities of the scene"])
-            number = ed.log()["next"]
-            ed.command(id + ".count")
-            self.wait_until(lambda: any(re.search(r"The scene has \d+ entities", str(message)) for message in ed.log(since=number)["messages"]))
+    def test_new_plugin_of_the_person_is_there_in_every_folder(self):
+        self.play_remembering(*self.OPEN, 'click "New plugin"', "wait 5", "type Mine", 'click "For you"', 'click "Make it"', 'until "mine":"running"')
+        self.assertTrue((self.store / "plugins/mine/main.py").is_file())
+        self.assertFalse((self.folder / ".nexteditor").exists())
+        self.assertEqual(self.play_remembering('until "mine":"running"', "state")[0]["plugins"], {"mine": "running"})
 
-    @staticmethod
-    def program_folder():
-        from test_project import EDITOR
-        return EDITOR / "plugin_template"
+    def test_name_that_is_taken_is_refused(self):
+        self.put({"main.py": ""})
+        state = self.play_remembering(*self.OPEN, 'click "New plugin"', "wait 5", "type Try", "key enter", "wait 5", "state")[0]
+        self.assertEqual((state["new"], state["plugins"]), (True, {"try": "waiting"}))
 
-    def test_zip_is_written_to_the_project_and_replaced(self):
-        zip = self.base / "good.zip"
-        zip.write_bytes(plugin_zip("from-zip"))
-        folder = self.folder / "plugins/from-zip"
-        for button in ("Add your plugin/Add", "Replace version 2.1.0"):  # the second time it replaces the first
-            state = self.play(*self.OPEN, self.ADD, "wait 5", f"type {zip}", "key enter", "until review", "wait 5", f'click "{button}"', 'until "from-zip":"running"', "state")[0]
-            self.assertEqual((state["plugins"], state["add"]), ({"from-zip": "running"}, "closed"))
-            self.assertEqual(sorted(path.name for path in folder.iterdir()), ["main.lua", "uzplugin.json"])
-            (folder / "old.lua").write_text("", encoding="utf-8")
-        self.assertEqual(json.loads((self.folder / "plugins/sources.json").read_text(encoding="utf-8")), {"from-zip": "good.zip"})
-        self.assertEqual(sorted(path.name for path in (self.folder / "plugins").iterdir()), ["from-zip", "sources.json"])
+    def test_template_does_what_it_says(self):
+        self.write("a.txt", "one\n\nTODO two\n")
+        ed = self.start_with({"main.py": (ROOT / "plugin_template/main.py").read_text(encoding="utf-8").replace("{id}", "try")})
+        self.assertEqual((self.plugin(ed)["commands"], self.plugin(ed)["panels"]), (["try.count"], ["TODOs of the file"]))
+        ed.command("try.count")
+        self.wait_message(ed, "Open a file of text first")
+        ed.open(path="a.txt")
+        ed.command("try.count")
+        self.assertIn("2 of them with text", self.wait_message(ed, "a.txt has "))
+        self.assertEqual(self.plugin(ed)["state"], "running")
 
-    def test_zip_that_writes_outside_is_refused(self):
-        zip = self.base / "bad.zip"
-        zip.write_bytes(plugin_zip("bad", entry="../../bad.lua"))
-        state = self.play(*self.OPEN, self.ADD, "wait 5", f"type {zip}", "key enter", 'until "add":"ask"', "until inside the plugin", "state")[0]
-        self.assertEqual(state["plugins"], {})
 
-    def test_official_one_is_installed_and_removed(self):
+class FakeGitHub(BaseHTTPRequestHandler):
+    """Stands for GitHub, with the repositories of one person."""
+    ANSWERS = {
+        "/someone/word-tools/HEAD/plugin.json": b"{}",
+        "/someone/word-tools/zip/HEAD": plugin_zip("word-tools", "word-tools-main/"),
+        "/someone/huge/HEAD/plugin.json": b"{}",
+        "/someone/huge/zip/HEAD": bytes(17 << 20),
+    }
+
+    def do_GET(self):
+        body = self.ANSWERS.get(self.path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len(body or b"")))
+        self.end_headers()
+        try:
+            self.wfile.write(body or b"")
+        except ConnectionError:
+            pass  # the editor stops reading what is too large
+
+    def log_message(self, *_):
+        pass
+
+
+class AddPluginTest(PluginBase):
+    """What the person does with the button Add."""
+
+    def add(self, source, *steps, extra=()):
+        return self.play_remembering("run tools.plugins", "wait 5", 'click "center/Add"', "wait 5", f"type {source}", "key enter", *steps, extra=extra)
+
+    def zip(self, name, data):
+        file = self.place / f"{name}.zip"
+        file.write_bytes(data)
+        return file
+
+    def github(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        states = self.play("run tools.plugins", 'until "repositories":3', "wait 5", "state", 'click "Plugin/Install"', 'until "fog-tools":"running"', "wait 5", "state",
-                           extra=["--set", "scene.live=false", "--github", f"http://127.0.0.1:{server.server_port}"])
-        self.assertEqual([state["plugins"] for state in states], [{"fog-tools": "available"}, {"fog-tools": "running"}])
-        self.assertEqual(json.loads((self.folder / "plugins/sources.json").read_text(encoding="utf-8")), {"fog-tools": "uzmigames/uz-fog-tools"})
-        kept, removed = self.play(*self.OPEN, self.REMOVE, "wait 5", self.KEEP, "wait 5", "state", self.REMOVE, "wait 5", self.CONFIRM_REMOVE, "wait 5", "state")
-        self.assertEqual((kept["plugins"], removed["plugins"]), ({"fog-tools": "waiting"}, {}))
-        self.assertEqual([path.name for path in (self.folder / "plugins").iterdir()], ["sources.json"])
+        return ["--github", f"http://127.0.0.1:{server.server_port}"]
+
+    def sources(self):
+        return json.loads((self.folder / PLUGINS / "sources.json").read_text(encoding="utf-8"))
+
+    def test_zip_runs_after_the_confirmation_and_is_replaced(self):
+        file = self.zip("good", plugin_zip("from-zip"))
+        folder = self.folder / PLUGINS / "from-zip"
+        for button in ("Add a plugin/Add", "Replace version 2.1.0"):  # the second time it replaces the first
+            review, state = self.add(file, 'until "add":"review"', "wait 5", "state", f'click "{button}"', 'until "from-zip":"running"', "wait 5", "state")
+            self.assertEqual((review["add"], state["plugins"], state["add"]), ("review", {"from-zip": "running"}, "closed"))
+            self.assertEqual(sorted(path.name for path in folder.iterdir()), ["main.py", MANIFEST])
+            (folder / "old.py").write_text("", encoding="utf-8")
+        self.assertEqual(self.sources(), {"from-zip": "good.zip"})
+        self.assertEqual(sorted(path.name for path in folder.parent.iterdir()), ["from-zip", "sources.json"])
+
+    def test_nothing_is_written_before_the_confirmation(self):
+        state = self.add(self.zip("good", plugin_zip("from-zip")), 'until "add":"review"', "wait 5", 'click "Back"', "wait 5", "state")[0]
+        self.assertEqual((state["add"], state["plugins"]), ("ask", {}))
+        self.assertFalse((self.folder / ".nexteditor").exists())
+
+    def test_folder_is_copied_without_what_is_of_git(self):
+        source = self.place / "mine"
+        manifest = json.dumps({"id": "mine", "name": "Mine", "version": "1", "entry": "code/main.py"})
+        for name, text in ((MANIFEST, manifest), ("code/main.py", "editor.log('x')\n"), (".git/config", "x"), ("__pycache__/a.pyc", "x")):
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_text(text, encoding="utf-8")
+        self.add(source, 'until "add":"review"', "wait 5", 'click "Add a plugin/Add"', 'until "mine":"running"')
+        self.assertEqual(sorted(path.name for path in (self.folder / PLUGINS / "mine").iterdir()), ["code", MANIFEST])
+
+    def test_repository_is_added_and_removed(self):
+        state = self.add("https://github.com/someone/word-tools", 'until "add":"review"', "wait 5", 'click "Add a plugin/Add"', 'until "word-tools":"running"', "state", extra=self.github())[0]
+        self.assertEqual((state["plugins"], self.sources()), ({"word-tools": "running"}, {"word-tools": "someone/word-tools"}))
+        kept, removed = self.play_remembering("run tools.plugins", "wait 5", 'click "center/Remove"', "wait 5", 'click "Keep it"', "wait 5", "state", 'click "center/Remove"', "wait 5",
+                                              'click "Remove the plugin/Remove"', "wait 5", "state")
+        self.assertEqual((list(kept["plugins"]), removed["plugins"]), (["word-tools"], {}))
+        self.assertEqual(([path.name for path in (self.folder / PLUGINS).iterdir()], self.sources()), (["sources.json"], {}))
+        self.assertEqual(json.loads(self.allowed().read_text(encoding="utf-8")), {})
+
+    def test_what_is_not_a_plugin_is_refused_with_the_reason(self):
+        cases = [("someone/huge", "too large"), ("someone/nothing", "no public repository"), (self.zip("deep", plugin_zip("x", "deep/inside/")), "no plugin.json"), ("hello", "Write the address"),
+                 (self.zip("broken", b"PK not a zip" * 20), "damaged"), (self.zip("cut", plugin_zip("cut")[40:]), "damaged"),
+                 (self.zip("manifest", plugin_zip("a", manifest={"id": "a", "name": "A", "version": "1"})), "entry"), (self.zip("text", plugin_zip("a", entry="main.txt")), "a .py file"),
+                 (self.zip("outside", plugin_zip("bad", entry="../../bad.py")), "inside the plugin")]
+        github = self.github()
+        for source, reason in cases:
+            with self.subTest(source=str(source), reason=reason):
+                state = self.add(source, "until " + reason, "state", extra=github)[0]
+                self.assertEqual((state["add"], state["plugins"]), ("ask", {}))
+                self.assertIn(reason, state["addProblem"])
+        self.assertFalse((self.folder / ".nexteditor").exists())
+        self.assertEqual(list(self.place.rglob("bad.py")), [])
 
 
 if __name__ == "__main__":

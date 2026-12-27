@@ -1,31 +1,35 @@
 #pragma once
 #include <imgui.h>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace next {
 
-/// Neutral greys, colour only where it means something. The blocks are lighter than what is behind them.
+/// Neutral greys, colour only where it means something. The blocks are lighter than what is behind them. They change only
+/// through SetThemeColors.
 namespace color {
-inline constexpr ImU32 kTitle = IM_COL32(18, 19, 20, 255);
-inline constexpr ImU32 kBackground = IM_COL32(18, 19, 20, 255);
-inline constexpr ImU32 kPanel = IM_COL32(25, 26, 27, 255);
+inline ImU32 kTitle = IM_COL32(18, 19, 20, 255);
+inline ImU32 kBackground = IM_COL32(18, 19, 20, 255);
+inline ImU32 kPanel = IM_COL32(25, 26, 27, 255);
 /// Behind the document tabs.
-inline constexpr ImU32 kStrip = IM_COL32(32, 33, 34, 255);
+inline ImU32 kStrip = IM_COL32(32, 33, 34, 255);
 /// Edge of a block.
-inline constexpr ImU32 kEdge = IM_COL32(40, 41, 42, 255);
-inline constexpr ImU32 kSurface = IM_COL32(37, 38, 39, 255);
-inline constexpr ImU32 kField = IM_COL32(18, 19, 20, 255);
-inline constexpr ImU32 kLine = IM_COL32(50, 51, 52, 255);
-inline constexpr ImU32 kSelection = IM_COL32(52, 53, 55, 255);
-inline constexpr ImU32 kHover = IM_COL32(43, 44, 46, 255);
-inline constexpr ImU32 kText = IM_COL32(229, 229, 229, 255);
-inline constexpr ImU32 kMuted = IM_COL32(160, 160, 160, 255);
-inline constexpr ImU32 kFaint = IM_COL32(128, 128, 128, 255);
-inline constexpr ImU32 kAccent = IM_COL32(238, 238, 238, 255);
-inline constexpr ImU32 kCyan = IM_COL32(122, 203, 211, 255);
-inline constexpr ImU32 kBlue = IM_COL32(137, 185, 239, 255);
-inline constexpr ImU32 kGold = IM_COL32(228, 187, 117, 255);
-inline constexpr ImU32 kRed = IM_COL32(231, 148, 142, 255);
-inline constexpr ImU32 kGreen = IM_COL32(134, 200, 142, 255);
+inline ImU32 kEdge = IM_COL32(40, 41, 42, 255);
+inline ImU32 kSurface = IM_COL32(37, 38, 39, 255);
+inline ImU32 kField = IM_COL32(18, 19, 20, 255);
+inline ImU32 kLine = IM_COL32(50, 51, 52, 255);
+inline ImU32 kSelection = IM_COL32(52, 53, 55, 255);
+inline ImU32 kHover = IM_COL32(43, 44, 46, 255);
+inline ImU32 kText = IM_COL32(229, 229, 229, 255);
+inline ImU32 kMuted = IM_COL32(160, 160, 160, 255);
+inline ImU32 kFaint = IM_COL32(128, 128, 128, 255);
+inline ImU32 kAccent = IM_COL32(238, 238, 238, 255);
+inline ImU32 kCyan = IM_COL32(122, 203, 211, 255);
+inline ImU32 kBlue = IM_COL32(137, 185, 239, 255);
+inline ImU32 kGold = IM_COL32(228, 187, 117, 255);
+inline ImU32 kRed = IM_COL32(231, 148, 142, 255);
+inline ImU32 kGreen = IM_COL32(134, 200, 142, 255);
 } // namespace color
 
 /// Sizes and places of VS Code 1.151, read from its own style sheets, in pixels at 100 percent. Every panel uses these
@@ -67,6 +71,14 @@ inline constexpr float kCorner = 6;
 inline constexpr float kLargeCorner = 8; ///< blocks, menus, dialogs
 } // namespace metric
 
+/// The colours of the logo, an N that goes from cyan through blue to violet, read from the pixels of icon.png. They do not
+/// change with the theme. The panel of the agent has them where the extension of VS Code has the orange of Claude.
+namespace brand {
+inline constexpr ImU32 kCyan = IM_COL32(2, 178, 251, 255);
+inline constexpr ImU32 kBlue = IM_COL32(31, 81, 251, 255);
+inline constexpr ImU32 kViolet = IM_COL32(135, 34, 251, 255);
+} // namespace brand
+
 struct Fonts {
     ImFont* body = nullptr;
     ImFont* bold = nullptr;
@@ -80,6 +92,15 @@ void LoadFonts(const char* iconFont);
 void ApplyTheme(float scale);
 /// The same scale again, when a setting changed. Only between two frames.
 void RefreshTheme();
+
+struct ThemeColor {
+    /// As a mod writes it, such as "panel" for color::kPanel.
+    const char* name;
+    ImU32* value;
+};
+const std::vector<ThemeColor>& ThemeColors();
+/// Gives these colours other values until the next call, and the others the ones of the editor. Between two frames.
+void SetThemeColors(const std::map<std::string, ImU32>& changed);
 
 /// Size in pixels for a length given at 100 percent scale.
 float Px(float length);

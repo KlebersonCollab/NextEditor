@@ -9,7 +9,7 @@
 
 namespace next {
 
-enum class SettingType { Switch, Number, Choice, Keys, Text, Picture };
+enum class SettingType { Switch, Number, Choice, Keys, Text };
 using SettingValue = std::variant<bool, double, std::string>;
 
 /// One thing that can be changed. The screen of settings is built from these, so declaring one is enough to show it.
@@ -24,13 +24,8 @@ struct Setting {
     double step = 1;
     std::string unit;
     std::vector<std::string> options;
-    /// Where the value is in the .uzproject, as "window.title", which the engine reads too. Empty for a setting of the editor.
-    /// Only a project has these.
-    std::string place;
-    /// A picture may be none.
-    bool canBeNone = false;
-    /// Belongs to a study that the editor does not show yet, so the screen leaves it out.
-    bool isStudy = false;
+    /// Counts only from the file of the user: a folder from somebody else must not decide what an agent may do.
+    bool userOnly = false;
 };
 
 struct SettingSection {
@@ -38,7 +33,7 @@ struct SettingSection {
     std::vector<Setting> settings;
 };
 
-/// Where a value comes from. The later ones win.
+/// Where a value comes from: the file that comes with the editor, the user, or the open folder. The later ones win.
 enum class SettingLayer { Default, Editor, Project };
 
 using SettingValues = std::map<std::string, SettingValue, std::less<>>;
@@ -49,10 +44,9 @@ struct SettingLayers {
     bool operator==(const SettingLayers&) const = default;
 };
 
-/// Settings in three layers: the defaults, from a file that comes with the editor; those of the editor, for every project
-/// of this computer; and those of the project, which win over both.
+/// Settings in three layers: the defaults, from a file that comes with the editor; those of the user, for every folder of
+/// this computer; and those of the open folder, which win over both.
 ///
-/// The values of the project that the engine reads too are in the .uzproject. The rest is in a file of the editor.
 /// The files hold only what differs. They are written when something changes, and read again
 /// when another program changes them.
 class Settings {
@@ -61,10 +55,8 @@ public:
     std::string Declare(const std::filesystem::path& defaults);
     /// Adds settings that are born from another list, such as the shortcuts of the commands.
     void Declare(SettingSection section);
-    /// Reads the files of the editor and of the project, and the .uzproject. Call after all are declared. An empty path is none.
-    void Open(const std::filesystem::path& editorFile, const std::filesystem::path& projectFile, const std::filesystem::path& gameFile = {});
-    /// There is a .uzproject for the settings that belong in it.
-    bool HasGame() const { return !m_gameFile.path.empty(); }
+    /// Reads the files of the user and of the open folder. Call after all are declared. An empty path is none.
+    void Open(const std::filesystem::path& userFile, const std::filesystem::path& folderFile);
     /// Fixes a value until the editor closes, over all the layers, from "id=value". Returns false when it is not valid.
     bool Force(std::string_view assignment);
 
@@ -108,13 +100,8 @@ private:
         std::filesystem::file_time_type time{};
         bool isPending = false;
     };
-    /// Of the two files of a project, the one with a problem.
-    const File& FileOf(SettingLayer layer) const { return layer == SettingLayer::Editor ? m_editorFile : m_gameFile.problem.empty() ? m_projectFile : m_gameFile; }
-    SettingLayer LayerOf(const File& file) const { return &file == &m_editorFile ? SettingLayer::Editor : SettingLayer::Project; }
-    /// The setting goes in this file, and not in the other one of its layer.
-    bool Holds(const File& file, const Setting& setting) const { return setting.place.empty() != (&file == &m_gameFile); }
-    /// If the values of this file are not the ones in use.
-    bool HasChanged(const File& file) const;
+    const File& FileOf(SettingLayer layer) const { return layer == SettingLayer::Project ? m_folderFile : m_userFile; }
+    SettingLayer LayerOf(const File& file) const { return &file == &m_folderFile ? SettingLayer::Project : SettingLayer::Editor; }
     void Read(File& file);
     void Write(File& file);
     void ReadChangedFiles();
@@ -124,9 +111,8 @@ private:
     SettingValues m_values;
     SettingValues m_forced;
     SettingLayers m_applied;
-    File m_editorFile;
-    File m_projectFile;
-    File m_gameFile;
+    File m_userFile;
+    File m_folderFile;
     double m_nextLook = 0;
     int m_version = 0;
     int m_reloads = 0;

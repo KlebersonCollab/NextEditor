@@ -1,6 +1,6 @@
-"""MCP server of the UzEngine editor, over stdio, for agents such as Claude.
+"""MCP server of NextEditor, over stdio, for agents such as Claude.
 
-    python editor/python/nexteditor_mcp.py [project]
+    python python/nexteditor_mcp.py [folder]
 
 The editor starts it with --inside for its own agent: then it works only with that editor.
 
@@ -19,27 +19,29 @@ import time
 import nexteditor
 
 FOLDER = Path(__file__).resolve().parent
-PROGRAM = FOLDER.parent / "zig-out/bin/nexteditor.exe"
+PROGRAM = FOLDER.parent / "nexteditor.exe"  # beside its files
+if not PROGRAM.is_file():
+    PROGRAM = FOLDER.parent / "zig-out/bin/nexteditor.exe"  # built from the source
+REPORTS = (Path(os.environ.get("APPDATA", PROGRAM.parent)) / "NextEditor/reports", PROGRAM.parent / "reports-of-checks")
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LONGEST_TEXT = 40000
 STARTS_IN = 60  # seconds
 METHOD_NOT_FOUND, NOT_JSON = -32601, -32700
 
-INSTRUCTIONS = """Controls the UzEngine editor. Start with editor_open, unless the person has the editor open already.
-Look before changing: status, entities, components (names and ranges of the values) and assets. Change the scene with edit, many changes
-in one call, and look at the result with screenshot. For loops and calculations use python, where the module nexteditor does the same.
-The game: play starts it, also with a script of yours, game_input presses keys, game_call calls the functions of uz inside it. For what the
-renderer does wrong use diagnose before changing a shader. What has no tool of its own is done as a person does, with window and window_input.
-Changes to the scene are not in the file until save, and each edit is one step of undo that the person can take back."""
+INSTRUCTIONS = """Controls NextEditor, a code editor. Start with editor_open, unless the person has the editor open already.
+Look before changing: status, documents (what is open and not saved), files and code (the text as it is on the screen). Change a file that is
+open with change_code: each call is one step of undo that the person can take back, and it is not in the file until save. For loops and
+calculations use python, where the module nexteditor does the same. To change the editor itself while it runs, write a mod in .nexteditor/mods/<name>.py of the folder,
+as python/mods/example_mod.py beside the editor shows, and ask for mods to see if it works. What has no tool of its own is done as a person does, with window and
+window_input, and screenshot shows the result. windows lists the other windows of the editor with their conversations, and send_message says something to one of them."""
 
 OWN_TOOLS = [
     {"name": "editor_open",
-     "description": "Connects to the editor that has this project open, or starts one. A hidden editor works without a window, closes with this server and loses what was not saved: use it to try things without disturbing the person.",
-     "inputSchema": {"type": "object", "properties": {"project": {"type": "string", "description": "The .uzproject or its folder. Without it, the editor that is open"}, "hidden": {"type": "boolean"}}, "additionalProperties": False}},
+     "description": "Connects to the editor that has this folder open, or starts one. A hidden editor works without a window, closes with this server and loses what was not saved: use it to try things without disturbing the person.",
+     "inputSchema": {"type": "object", "properties": {"folder": {"type": "string", "description": "Whole path of the folder. Without it, the editor that is open"}, "hidden": {"type": "boolean"}}, "additionalProperties": False}},
     {"name": "python",
-     "description": "Runs Python with the module nexteditor, in a process of its own that starts in the folder of the project. Returns what it prints. Begin with: import nexteditor; ed = nexteditor.connect(). "
-                    "Then ed.add('Point light', name='Lamp', location=[0, 0, 200]), ed.set('Lamp', components={...}), ed.remove(...), ed.entities(type='Static mesh'), ed.get('Lamp'), ed.assets('Mesh'), "
-                    "ed.material(path, set), ed.save(), and every other tool as a method with the same parameters. 'with ed.step(\"Label\"):' makes one step of undo of everything inside.",
+     "description": "Runs Python with the module nexteditor, in a process of its own that starts in the open folder. Returns what it prints. Begin with: import nexteditor; ed = nexteditor.connect(). "
+                    "Then ed.files(search='.py')['files'], ed.read(path), ed.replace(path, old, new), ed.save(), and every other tool as a method with the same parameters.",
      "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}, "seconds": {"type": "number", "description": "Longest time that it may run, 60 by default"}}, "required": ["code"], "additionalProperties": False}},
 ]
 
@@ -50,13 +52,13 @@ def shortened(text):
 
 def crash_of(process, since):
     """The report of an editor that broke, None when it wrote none. Another editor may break at the same time."""
-    reports = [file for folder in ("reports", "reports-of-checks") for file in (PROGRAM.parent / folder / "crashes").glob(f"*_{process}/crash.txt")]
+    reports = [file for folder in REPORTS for file in (folder / "crashes").glob(f"*_{process}/crash.txt")]
     return next((file for file in reports if file.stat().st_mtime >= since), None)
 
 
 class Server:
-    def __init__(self, project=None, inside=False):
-        self.project = project
+    def __init__(self, folder=None, inside=False):
+        self.folder = folder
         self.inside = inside
         self.editor = None
         self.hidden = None
@@ -89,9 +91,9 @@ class Server:
         """The editor of the last call, or the one that is open now."""
         if not self.editor:
             try:
-                self.editor = nexteditor.connect(self.project, client="Agent")
+                self.editor = nexteditor.connect(self.folder, client="Agent")
             except nexteditor.EditorError as problem:
-                raise nexteditor.EditorError(f"{problem}. Use editor_open with the project") from None
+                raise nexteditor.EditorError(f"{problem}. Use editor_open with the folder") from None
         return self.editor
 
     def disconnect(self):
@@ -111,11 +113,11 @@ class Server:
                 time.sleep(0.1)
             raise nexteditor.EditorError(f"{problem}. Open it again with editor_open") from None
 
-    def editor_open(self, project=None, hidden=False):
+    def editor_open(self, folder=None, hidden=False):
         self.take_operations()
-        if project and self.project and not nexteditor.is_same(self.project, project):
+        if folder and not nexteditor.is_same(self.folder, folder):
             self.disconnect()
-        self.project = project or self.project
+        self.folder = folder or self.folder
         try:
             return self.connected().status()
         except nexteditor.EditorError:
@@ -123,7 +125,7 @@ class Server:
         try:
             return self.connected().status()
         except nexteditor.EditorError:
-            if not self.project:
+            if not self.folder:
                 raise
         self.start(hidden)
         return self.editor.status()
@@ -131,12 +133,12 @@ class Server:
     def start(self, hidden):
         if not PROGRAM.is_file():
             raise nexteditor.EditorError(f"The editor is not built. Run 'zig build' in {FOLDER.parent}")
-        if not Path(self.project).exists():
-            raise nexteditor.EditorError(f"There is no project at {self.project}")
+        if not Path(self.folder).is_dir():
+            raise nexteditor.EditorError(f"There is no folder at {self.folder}")
         self.end_hidden()
-        options = ["--hidden", "--size", "1920x1080", "--scale", "1", "--github", "off", "--builder", "own"] if hidden else []
+        options = ["--hidden", "--size", "1920x1080", "--scale", "1", "--github", "off"] if hidden else []
         environment = {name: value for name, value in os.environ.items() if name != "NEXTEDITOR"}
-        process = subprocess.Popen([str(PROGRAM), str(Path(self.project).resolve()), *options], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment,
+        process = subprocess.Popen([str(PROGRAM), str(Path(self.folder).resolve()), *options], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment,
                                    creationflags=0 if hidden else subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
         self.hidden = process if hidden else None
         give_up = time.monotonic() + STARTS_IN
@@ -144,8 +146,14 @@ class Server:
             if process.pid in nexteditor.processes():
                 self.editor = nexteditor.connect(process=process.pid, client="Agent")
                 return
-            if process.poll() is not None:
-                raise nexteditor.EditorError(f"The editor ended at the start with code {process.returncode}. 2 means that the project cannot be opened")
+            if not hidden and process.poll() == 0:  # a window of the person starts again apart from this program, as another process
+                try:
+                    self.editor = nexteditor.connect(folder=self.folder, client="Agent")
+                    return
+                except nexteditor.EditorError:
+                    pass  # it is still opening
+            elif process.poll() is not None:
+                raise nexteditor.EditorError(f"The editor ended at the start with code {process.returncode}. 2 means that it did not understand how it was started, or that the folder cannot be opened")
             time.sleep(0.05)
         raise nexteditor.EditorError("The editor started, but does not take connections. Its settings may not let other programs control it")
 
@@ -156,7 +164,7 @@ class Server:
         folder = None
         try:
             state = self.call_editor("status", {})
-            environment["NEXTEDITOR"], folder = str(state["process"]), state["folder"]
+            environment["NEXTEDITOR"], folder = str(state["process"]), state["folder"] or None
         except nexteditor.EditorError:
             environment.pop("NEXTEDITOR", None)  # a script can also work on files
         try:
@@ -194,7 +202,7 @@ class Server:
         if method == "initialize":
             asked = parameters.get("protocolVersion")
             return {"protocolVersion": asked if asked in VERSIONS else VERSIONS[0], "capabilities": {"tools": {"listChanged": True}},
-                    "serverInfo": {"name": "nexteditor", "title": "UzEngine editor", "version": "1.0.0"}, "instructions": INSTRUCTIONS}
+                    "serverInfo": {"name": "nexteditor", "title": "NextEditor", "version": "1.0.0"}, "instructions": INSTRUCTIONS}
         if method == "ping":
             return {}
         if method == "tools/list":

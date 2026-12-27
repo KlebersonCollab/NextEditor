@@ -10,12 +10,12 @@ Restart the editor to use a new build, and continue as if nothing had happened.
 |-------|---------|---------|
 | Folder, window position and size, maximized | yes | yes |
 | Tabs, their order and the active one | yes | yes |
-| Cursor, selection, scroll and folds of each file | yes | yes |
+| Cursor, selection and scroll of each file | yes | yes |
 | Text that was not saved, including files without a name | yes | yes |
 | Side bar, bottom panel, agent column and their sizes | yes | yes |
 | Agent conversations, account, model and the message being typed | yes, resumed | yes |
 | An agent answer that was in progress | continued with a new message | keeps running |
-| Terminal: folder, shell and the text on screen | yes | yes |
+| Terminal: shell and its last 300 lines, without their colors. It opens in the folder of the editor | yes | yes |
 | Terminal: the program that was running | no | keeps running |
 | Undo history | no | yes |
 
@@ -24,6 +24,22 @@ Phase 2 adds `nexthost.exe`, a process without a window that owns the shells and
 ## Session file
 
 One JSON file per folder in the user profile, written to a new file and then renamed, so it is never half written. It is saved at most one second after a change and once more when the editor closes. Unsaved text goes to files of its own beside it. It holds no credentials.
+
+## Accounts
+
+`assistant.json` keeps the accounts and the open conversations of every folder, and all the windows write it.
+
+| Part of the file | What it is |
+|------------------|------------|
+| `accounts`, `automatic` | The list, and the switch to another account at a limit. The same for every folder |
+| `account` | The last one that the person chose. Only a folder that was never open starts with it |
+| `projects.<folder>.account` | The account of the folder: new conversations and the status bar use it |
+| `projects.<folder>.open[].account` | The account that has the file of the conversation, which goes on there after a restart, with the same session |
+| `projects.<folder>.open[].goesWith` | Another account was chosen, and the conversation goes there with its next message |
+
+- A choice of the person, or the change at a limit, is only for the folder of that window.
+- A window reads the file again and changes only its part each time that it writes. `assistant.json.lock` gives the turn to one window at a time.
+- A file of before has no `projects.<folder>.account`. The folder takes the account of its open conversations, the active one first, and `account` when there is none.
 
 ## The restart
 
@@ -38,13 +54,28 @@ nexteditor.exe   saves the session
   ▼
 nextupdate.exe   waits until the editor has closed (limit: 30 s, then it stops and says why)
                  moves the current build to previous/ and puts the new one in place
-                 starts nexteditor.exe --restore
+                 starts nexteditor.exe <folder> --ready <signal>
                  waits for the signal "I am ready" (limit: 20 s)
+                 opens every window that closed in this way, one after the other. The one that asked
+                 comes last, so that it is in front
   │
   ├── signal came ──► ends
-  └── the editor closed or no signal ──► puts previous/ back, starts it with --restore
+  └── the editor closed or no signal ──► puts previous/ back, starts it again
                                          and with the reason, which the editor shows
 ```
+
+## The other windows
+
+Each window is a process of its own, with a file in `windows/` that has its process id as the name and its folder as the text. The file goes away when the window closes.
+
+| Case | What happens to the other windows |
+|------|-----------------------------------|
+| Restart without a new build | They stay open. Nothing in them stops |
+| Restart into a new build | The updater asks them to close, as the button does. They write their sessions, and the updater opens each one again in its folder, with `--ready`, so that an agent that was working goes on |
+| One of them does not close in 30 s | The build is not changed. The ones that closed open again, and the message says why |
+| A window was killed, or the computer lost its power | Its file stays in `windows/`. The next window of that folder sees it, however it is opened, and the agent goes on with its work. After a person closes the window, the agent waits |
+
+Windows ends everything that an editor started when that editor ends: the shells, Claude Code and what they start. A window that an agent or a terminal opened would end too, so a window that a person can see starts again as a child of the desktop, and the first process ends (`StartApart` in `src/platform/process.cpp`). The hidden editor of an agent stays a child, because it has to end with the agent. The job of the editor does not let children leave it, because Git Bash would then take out everything that it starts.
 
 ## Where a new build comes from
 
@@ -57,7 +88,10 @@ Windows locks a running program, so the build must not write over it. `zig build
 
 ## Done when
 
-- [ ] A test opens files, types without saving, restarts, and finds the same tabs, cursors, scroll and text.
-- [ ] A test gives it a build that ends at once, and the previous one comes back with the reason on the screen.
-- [ ] A test kills the editor and it opens with the session of at most one second before.
+- [x] A test opens files, types without saving, restarts, and finds the same tabs, cursors, scroll and text.
+- [x] A test gives it a build that ends at once, and the previous one comes back with the reason on the screen.
+- [x] A test kills the editor and it opens with the session of at most one second before.
+- [x] A window that was opened from inside of another one stays open when that one restarts, and its agent does not stop.
+- [x] A restart into a new build brings two windows back, and the agents of both go on in the same conversation.
+- [x] A window that was killed goes on with the work of its agent when it is opened by hand.
 - [ ] An agent conversation asks for the restart and continues after it.

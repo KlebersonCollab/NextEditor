@@ -1,0 +1,46 @@
+name: Release
+
+# A tag such as v0.1.0 becomes a release, once every check of the CI passes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.15.2
+      - run: zig build --summary failures
+      - name: Publish the zip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $zip = "nexteditor-$env:TAG-windows-x64.zip"
+          $ErrorActionPreference = "Stop"
+          Copy-Item LICENSE zig-out/bin
+          New-Item -ItemType Directory zig-out/bin/licenses | Out-Null
+          Copy-Item thirdparty/imgui/LICENSE.txt zig-out/bin/licenses/imgui.txt
+          Copy-Item thirdparty/stb/LICENSE zig-out/bin/licenses/stb.txt
+          Copy-Item thirdparty/nlohmann/LICENSE.MIT zig-out/bin/licenses/nlohmann-json.txt
+          Copy-Item assets/icons/LICENSE zig-out/bin/licenses/lucide.txt
+          Copy-Item thirdparty/cpython/LICENSE.txt zig-out/bin/licenses/cpython.txt
+          Compress-Archive zig-out/bin/* $zip
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content "$zip.sha256"
+          gh release create $env:TAG $zip "$zip.sha256" --generate-notes --verify-tag

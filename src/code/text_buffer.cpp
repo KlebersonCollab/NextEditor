@@ -2,8 +2,8 @@
 #include "settings/settings.h"
 #include <algorithm>
 #include <cctype>
-#include <map>
 #include <ranges>
+#include <unordered_map>
 
 namespace next {
 
@@ -18,11 +18,11 @@ bool IsWord(char letter) { return std::isalnum(static_cast<unsigned char>(letter
 int Size(const std::string& line) { return static_cast<int>(line.size()); }
 size_t Index(int value) { return static_cast<size_t>(value); }
 
-std::vector<std::string> SplitLines(std::string_view text) {
+std::vector<std::string> SplitLines(std::string_view text, int tab = IndentSize()) {
     std::vector<std::string> lines(1);
     for (const char letter : text) {
         if (letter == '\n') lines.emplace_back();
-        else if (letter == '\t') lines.back() += OneIndent();
+        else if (letter == '\t') lines.back().append(static_cast<size_t>(tab), ' ');
         else if (letter != '\r') lines.back() += letter;
     }
     return lines;
@@ -37,23 +37,22 @@ std::string JoinLines(const std::vector<std::string>& lines) {
 /// Words and brackets after which the next line goes one step in.
 bool OpensBlock(std::string_view line) {
     while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.remove_suffix(1);
-    for (const std::string_view ending : {"{", "(", "[", ":", " then", " do", "else", "repeat"})
+    for (const std::string_view ending : {"{", "(", "[", ":", " then", " do", "else"})
         if (line.ends_with(ending)) return true;
-    const size_t function = line.rfind("function");
-    return function != std::string_view::npos && line.ends_with(")") && line.find("end", function) == std::string_view::npos;
+    return false;
 }
 
 } // namespace
 
-std::string WithTabsOf(const std::string& text, const std::string& original) {
+std::string WithTabsOf(const std::string& text, const std::string& original, int tab) {
     if (!original.contains('\t')) return text;
-    std::map<std::string, std::string> known;
+    std::unordered_map<std::string, std::string> known;
     bool indentsWithTabs = false;
     for (const auto part : std::views::split(original, '\n')) {
         std::string line(part.begin(), part.end());
         std::erase(line, '\r');
         indentsWithTabs |= line.starts_with('\t');
-        if (line.contains('\t')) known.emplace(SplitLines(line).front(), line);
+        known.emplace(SplitLines(line, tab).front(), line);
     }
     std::vector<std::string> lines = SplitLines(text);
     for (std::string& line : lines) {
@@ -61,8 +60,8 @@ std::string WithTabsOf(const std::string& text, const std::string& original) {
             line = same->second;
             continue;
         }
-        const size_t spaces = std::min(line.find_first_not_of(' '), line.size()), tabs = indentsWithTabs ? spaces / OneIndent().size() : 0;
-        line.replace(0, tabs * OneIndent().size(), std::string(tabs, '\t'));
+        const size_t spaces = std::min(line.find_first_not_of(' '), line.size()), tabs = indentsWithTabs ? spaces / Index(tab) : 0;
+        line.replace(0, tabs * Index(tab), std::string(tabs, '\t'));
     }
     return JoinLines(lines);
 }
@@ -193,6 +192,7 @@ Position TextBuffer::MatchingBracket() const {
 // ─── Changes ────────────────────────────────────────────────────────────────
 
 Position TextBuffer::Splice(Position from, Position to, std::string_view text) {
+    m_firstChanged = std::min(m_firstChanged, from.line);
     std::vector<std::string> added = SplitLines(text);
     const std::string head = m_lines[Index(from.line)].substr(0, Index(from.column));
     const std::string tail = m_lines[Index(to.line)].substr(Index(to.column));

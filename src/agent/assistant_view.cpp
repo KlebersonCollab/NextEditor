@@ -1,5 +1,4 @@
 #include "agent/assistant_view.h"
-#include "agent/agent_place.h"
 #include "agent/assistant.h"
 #include "agent/tool_look.h"
 #include "app/app.h"
@@ -15,6 +14,7 @@
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 #include <ranges>
+#include <tuple>
 
 namespace next {
 namespace {
@@ -26,12 +26,15 @@ constexpr float kSide = 16;
 constexpr float kMostWide = 680;
 constexpr float kTab = 28;
 constexpr float kTabsTop = (metric::kPanelTitle - kTab) / 2 - 1; // in line with the titles of the other panels, which have no edge over them
-constexpr float kShortestTab = 72;
-constexpr float kLongestTab = 180;
 constexpr float kAgentRow = 40; // two lines, as in the lists of VS Code that have a detail
+/// The work has a column of its own from this width of the panel on, with this share of it.
+constexpr float kWideFrom = 760;
+constexpr float kWorkShare = 0.38f;
+constexpr float kNarrowestWork = 300;
+constexpr float kWidestWork = 560;
 constexpr size_t kShownAgents = 4;
+constexpr size_t kKeptFrames = 200;
 constexpr double kAskOthersEvery = 300;
-constexpr ImU32 kOrange = IM_COL32(217, 119, 87, 255);
 constexpr const char* kSite = "https://claude.com/claude-code";
 constexpr const char* kWords[] = {"Working", "Thinking it over", "Looking around", "Putting it together", "Weighing it", "Sketching", "Tinkering", "Following the thread"};
 
@@ -117,6 +120,12 @@ std::string LastAnswer(const Conversation& tab) {
     return last == entries.rend() ? "" : last->text;
 }
 
+/// Under the mouse, what each number is.
+std::string TokenTip(const TokenUse& use) {
+    return std::format("\u2191 New input: {} tokens, with what was written to the cache\n\u2193 Output: {} tokens, with the thinking\nRead again from the cache: {} tokens, for about a tenth of the price", WholeCount(use.input), WholeCount(use.output), WholeCount(use.cache));
+}
+std::string TokenText(const TokenUse& use) { return "\u2191" + ShortCount(use.input) + " \u2193" + ShortCount(use.output); }
+
 } // namespace
 
 std::string ConversationText(const Conversation& tab) {
@@ -132,71 +141,15 @@ std::string ConversationText(const Conversation& tab) {
 
 // ─── The top ────────────────────────────────────────────────────────────────
 
-bool AssistantView::DrawTabMenu(App& app, Assistant& assistant, size_t index) {
-    if (!BeginContextMenu("##tab-menu")) return false;
-    Conversation& tab = *assistant.Tabs()[index];
-    const bool isNow = index == assistant.ActiveIndex();
-    if (MenuEntry("Rename...", icon::kPencil, nullptr, false, !tab.IsNew())) assistant.Show(index), m_page = Page::Chat, m_opensRename = true;
-    if (MenuEntry("Mark as unread", icon::kCircleDot, nullptr, false, !isNow && !tab.hasNews)) tab.hasNews = true;
-    if (MenuEntry("Copy the id", icon::kCopy, nullptr, false, !tab.Session().empty())) CopyId(app, tab);
-    ImGui::Separator();
-    const bool closes = MenuEntry("Close", icon::kX);
-    ImGui::EndPopup();
-    return closes;
-}
-
-void AssistantView::DrawTabs(App& app, Assistant& assistant, float width) {
-    const auto& tabs = assistant.Tabs();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    if (tabs.size() == 1) {
-        const ImVec2 from = ImGui::GetCursorScreenPos();
-        PushText(GetFonts().bold, metric::kSmallText);
-        ImGui::RenderTextEllipsis(draw, {from.x + Px(metric::kGap), from.y + ImFloor((Px(kTab) - ImGui::GetFontSize()) / 2)}, {from.x + width, from.y + Px(kTab)}, from.x + width, TitleOf(*tabs[0]).c_str(), nullptr, nullptr);
-        ImGui::PopFont();
-        ImGui::InvisibleButton("##title", {width, Px(kTab)});
-        NameItem(TitleOf(*tabs[0]));
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !tabs[0]->IsNew()) m_opensRename = true;
-        return;
-    }
-    const float gap = Px(2), each = std::clamp((width - gap * static_cast<float>(tabs.size() - 1)) / static_cast<float>(tabs.size()), Px(kShortestTab), Px(kLongestTab));
-    std::optional<size_t> closed;
-    ImGui::BeginChild("##tabs", {width, Px(kTab)}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_HorizontalScrollbar);
-    if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0) ImGui::SetScrollX(ImGui::GetScrollX() - ImGui::GetIO().MouseWheel * Px(60));
-    draw = ImGui::GetWindowDrawList();
-    for (size_t i = 0; i < tabs.size(); ++i) {
-        const Conversation& tab = *tabs[i];
-        const bool isNow = i == assistant.ActiveIndex();
-        ImGui::PushID(&tab);
-        ImGui::SetCursorPos({static_cast<float>(i) * (each + gap), 0});
-        const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + each, from.y + Px(kTab)};
-        ImGui::SetNextItemAllowOverlap();
-        if (ImGui::InvisibleButton("##tab", {each, Px(kTab)})) assistant.Show(i), m_page = Page::Chat, assistant.wantsFocus = ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] < 2; // the second press opens the name
-        const bool isOver = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlapped);
-        if (isOver && ImGui::IsMouseReleased(ImGuiMouseButton_Middle)) closed = i;
-        if (isOver && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) m_opensRename = true;
-        Tooltip(TitleOf(tab).c_str());
-        if (DrawTabMenu(app, assistant, i)) closed = i;
-        if (isNow || isOver) draw->AddRectFilled(from, to, isNow ? color::kSelection : color::kHover, Px(metric::kSmallCorner));
-        const ImVec2 dot{from.x + Px(11), from.y + Px(kTab) / 2};
-        const bool isAsking = !tab.Questions().empty(), hasDot = isAsking || tab.IsWorking() || (tab.hasNews && !isNow) || tab.IsBlocked();
-        if (tab.IsWorking() && !isAsking) Spinner(dot, Px(4), color::kBlue);
-        else if (hasDot) draw->AddCircleFilled(dot, Px(3.5f), isAsking ? kOrange : tab.IsBlocked() ? color::kGold : color::kGreen);
-        const bool showsClose = isOver || isNow;
-        const float right = to.x - (showsClose ? Px(metric::kAction) : Px(6)), y = from.y + ImFloor((Px(kTab) - ImGui::GetFontSize()) / 2);
-        ImGui::PushStyleColor(ImGuiCol_Text, isNow ? color::kText : color::kMuted);
-        ImGui::RenderTextEllipsis(draw, {from.x + Px(hasDot ? 20 : 8), y}, {right, to.y}, right, TitleOf(tab).c_str(), nullptr, nullptr);
-        ImGui::PopStyleColor();
-        if (showsClose) {
-            ImGui::SetCursorScreenPos({to.x - Px(metric::kAction), from.y + Px(3)});
-            if (ImGui::InvisibleButton("##close", {Px(20), Px(metric::kAction)})) closed = i;
-            draw->AddText({to.x - Px(metric::kAction) + Px(2), y}, ImGui::IsItemHovered() ? color::kText : color::kFaint, icon::kX);
-            Tooltip("Close. The conversation stays in the list");
-        }
-        if (isNow && std::exchange(m_tabShown, i) != i) ImGui::SetScrollHereX(1);
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    if (closed) assistant.Close(*closed);
+void AssistantView::DrawTitle(Assistant& assistant, float width) {
+    const Conversation& tab = assistant.Active();
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    PushText(GetFonts().bold, metric::kSmallText);
+    ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), {from.x + Px(metric::kGap), from.y + ImFloor((Px(kTab) - ImGui::GetFontSize()) / 2)}, {from.x + width, from.y + Px(kTab)}, from.x + width, TitleOf(tab).c_str(), nullptr, nullptr);
+    ImGui::PopFont();
+    ImGui::InvisibleButton("##title", {width, Px(kTab)});
+    NameItem(TitleOf(tab));
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !tab.IsNew()) m_opensRename = true;
 }
 
 void AssistantView::DrawRename(Assistant& assistant) {
@@ -223,20 +176,12 @@ void AssistantView::DrawMenu(App& app, Assistant& assistant) {
     if (MenuEntry("Copy the id", icon::kCopy, nullptr, false, !tab.Session().empty())) CopyId(app, tab);
     if (MenuEntry("Open the last closed one", icon::kHistory, "Ctrl+Shift+T", false, assistant.CanReopen())) assistant.Reopen();
     ImGui::Separator();
-    const std::vector<std::filesystem::path> folders = assistant.Folders();
-    if (folders.size() > 1) {
-        if (MenuEntry("New conversation about the project", icon::kPlus)) assistant.New(folders[0]), m_page = Page::Chat;
-        if (MenuEntry("New conversation about UzEngine", icon::kHammer)) assistant.New(folders[1]), m_page = Page::Chat;
-        ImGui::Separator();
-    }
     if (MenuEntry("Accounts and limits", icon::kUsers)) OpenPage(app, assistant, Page::Accounts);
     if (MenuEntry("MCP servers", icon::kPlug)) OpenPage(app, assistant, Page::Servers);
     if (MenuEntry("Memory of the model", icon::kGauge)) OpenPage(app, assistant, Page::Context);
     ImGui::Separator();
     const bool isFocused = GetSettings().On("agent.focus-view");
     if (MenuEntry("Focus view", isFocused ? icon::kCheck : icon::kEye, "Ctrl+Alt+F")) Do(app, assistant, Composer::Asked{ChatCommand::FocusView, ""});
-    if (const bool isInCenter = assistant.IsInCenter(app); MenuEntry(isInCenter ? "Put it back at the side" : "Put it in the middle of the window", isInCenter ? icon::kPanelRight : icon::kPanelsTopLeft)) assistant.MoveToCenter(app);
-    if (const bool isBeside = IsAgentBeside(app); !assistant.IsInCenter(app) && app.ActiveEditor().HasRight() && MenuEntry(isBeside ? "Give it a column of its own" : "Put it with the details", icon::kPanelRight)) SwapAgentPlace(app);
     if (MenuEntry("Settings", icon::kSettings)) Do(app, assistant, Composer::Asked{ChatCommand::Settings, ""});
     ImGui::EndPopup();
 }
@@ -270,7 +215,7 @@ void AssistantView::DrawAccountRow(App& app, Assistant& assistant) {
             if (each->state == Account::State::Unknown) assistant.shared.accounts.AskStatus(*each);
     }
     const bool isOver = ImGui::IsItemHovered();
-    Tooltip("The account of Claude Code that all the conversations use. Click to go on with another one");
+    Tooltip("The account of Claude Code that the conversations of this project use. Click to go on with another one");
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (isOver) draw->AddRectFilled(from, {from.x + width, from.y + height}, color::kHover);
     draw->AddLine({from.x, from.y + height}, {from.x + width, from.y + height}, color::kEdge);
@@ -292,13 +237,19 @@ void AssistantView::DrawAccountRow(App& app, Assistant& assistant) {
 }
 
 void AssistantView::DrawHeader(App& app, Assistant& assistant) {
-    const float buttons = Px(4 * metric::kAction + 4 * 2), side = Px(metric::kMargin), top = Px(kTabsTop);
+    const float buttons = Px(4 * metric::kAction + 3 * 2), side = Px(metric::kMargin), top = Px(kTabsTop);
     const ImVec2 corner = ImGui::GetCursorPos();
     const float width = ImGui::GetContentRegionAvail().x;
     ImGui::SetCursorPos({corner.x + side, corner.y + top});
-    DrawTabs(app, assistant, width - buttons - 2 * side - Px(metric::kGap));
+    DrawTitle(assistant, width - buttons - 2 * side - Px(metric::kGap));
     const float y = corner.y + top + (Px(kTab) - Px(metric::kAction)) / 2, x = corner.x + width - side - buttons;
     ImGui::SetCursorPos({x, y});
+    const bool isWide = IsWide(width), seesWork = isWide ? !m_hidesWork : m_readsWork;
+    if (IconButton("work", icon::kActivity, seesWork ? "Hide the work" : "Show the work", seesWork)) {
+        if (isWide) m_hidesWork = !m_hidesWork, m_readsWork = false;
+        else m_readsWork = !m_readsWork;
+    }
+    ImGui::SameLine(0, Px(2));
     if (IconButton("history", icon::kHistory, "Conversations of before")) m_history.Open(assistant);
     const ImVec2 under{ImGui::GetWindowPos().x + corner.x + width - side, ImGui::GetItemRectMax().y + Px(metric::kGap)};
     ImGui::SameLine(0, Px(2));
@@ -307,12 +258,6 @@ void AssistantView::DrawHeader(App& app, Assistant& assistant) {
     if (IconButton("menu", icon::kEllipsis, "More")) ImGui::OpenPopup("##menu");
     ImGui::SetNextWindowPos({ImGui::GetItemRectMax().x, under.y}, ImGuiCond_Always, {1, 0});
     DrawMenu(app, assistant);
-    ImGui::SameLine(0, Px(2));
-    if (assistant.IsInCenter(app)) {
-        if (IconButton("side", icon::kPanelRight, "Put it back at the side")) assistant.MoveToCenter(app);
-    } else if (IconButton("hide", icon::kX, "Hide the panel. The work goes on  (Ctrl+L)")) {
-        app.panels.agent = false;
-    }
     m_history.Draw(app, assistant, under.x, under.y, std::min(Px(420), width - 2 * side));
     DrawRename(assistant);
     ImGui::SetCursorPos({corner.x, corner.y + Px(metric::kPanelTitle)});
@@ -320,7 +265,7 @@ void AssistantView::DrawHeader(App& app, Assistant& assistant) {
 
 // ─── The messages ───────────────────────────────────────────────────────────
 
-void AssistantView::DrawWelcome(Assistant& assistant, float width) {
+void AssistantView::DrawWelcome(const App& app, Assistant& assistant, float width) {
     const float left = ImGui::GetCursorPosX();
     ImGui::Dummy({0, Px(24)});
     ImGui::SetCursorPosX(left);
@@ -336,13 +281,14 @@ void AssistantView::DrawWelcome(Assistant& assistant, float width) {
         return;
     }
     PushText(GetFonts().bold, metric::kHeading);
-    ImGui::TextWrapped("What do we make in this project?");
+    ImGui::TextWrapped("What do we make?");
     ImGui::PopFont();
     ImGui::Dummy({0, Px(metric::kGap)});
-    Wrapped("Claude has the whole editor in its hands: the scene, materials, assets, scripts, plugins, Python, the running game and the engine itself.", color::kMuted);
+    Wrapped(app.HasFolder() ? "Claude reads and changes the files of this folder, runs commands and sees what is open in the editor."
+                            : "No folder is open, so Claude works in your own folder of this computer. Open one to work on a project.", color::kMuted);
     ImGui::Dummy({0, Px(metric::kMargin)});
-    constexpr const char* kIdeas[] = {"Add a row of street lamps along the wall and light the scene for the night", "Play the game, walk to the door and tell me why it does not open", "Make a wet stone material and put it on the floor"};
-    for (const char* idea : kIdeas) {
+    constexpr const char* kIdeas[] = {"Explain how this project is organized", "Run the tests and fix what fails", "Look for bugs in the file that is open"};
+    for (const char* idea : kIdeas | std::views::take(app.HasFolder() ? std::ssize(kIdeas) : 0)) {
         ImGui::PushID(idea);
         const float wrap = ImGui::GetContentRegionAvail().x - Px(20), height = ImGui::CalcTextSize(idea, nullptr, false, wrap).y + Px(14);
         const ImVec2 from = ImGui::GetCursorScreenPos();
@@ -364,12 +310,12 @@ void AssistantView::DrawWorking(const Conversation& tab, float left) {
     ImGui::Dummy({0, Px(6)});
     const ImVec2 from = ImGui::GetCursorScreenPos();
     const float line = ReadingLine();
-    Spinner({from.x + left - ImGui::GetCursorPosX() + Px(12.5f), from.y + line / 2}, Px(5), kOrange);
+    Spinner({from.x + left - ImGui::GetCursorPosX() + Px(12.5f), from.y + line / 2}, Px(5), brand::kCyan);
     const double seconds = tab.WorkingSeconds();
     const std::string status = tab.IsStopping() ? "Stopping" : tab.Status() == "compacting" ? "Making the memory smaller" : kWords[static_cast<size_t>(seconds / 12) % std::size(kWords)];
     ImGui::SetCursorPosX(left + Px(30));
     ImGui::AlignTextToFramePadding();
-    Tinted((status + "...").c_str(), kOrange);
+    Tinted((status + "...").c_str(), brand::kCyan);
     ImGui::SameLine(0, Px(metric::kMargin));
     Tinted((TimeText(seconds) + (GetSettings().On("agent.escape-stops") ? "   Esc to stop" : "")).c_str(), color::kFaint);
 }
@@ -396,14 +342,14 @@ void AssistantView::DrawPinned(Place& place, const std::vector<ChatEntry>& entri
     std::optional<size_t> last;
     float end = top - ImGui::GetScrollY();
     for (size_t i = 0; i < entries.size() && end <= 0; ++i) {
-        end += EntryView::HeightOf(entries[i]);
+        end += EntryView::HeightOf(entries[i], EntryShow::Chat);
         if (entries[i].kind == Kind::Person && end <= 0) last = i;
     }
     if (!last || entries[*last].text.empty()) return;
     const ImVec2 corner = ImGui::GetWindowPos(), from{corner.x + left, corner.y + Px(metric::kGap)}, to{from.x + width, from.y + Px(kTab)};
     ImGui::SetCursorScreenPos(from);
     ImGui::BeginChild("##pinned", {width, Px(kTab)}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (ImGui::InvisibleButton("##message", {width, Px(kTab)})) place.goal = *last;
+    if (ImGui::InvisibleButton("##message", {width, Px(kTab)})) place.goal = last;
     NameItem("Your message");
     Tooltip("Your message. Click to go to it");
     ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -430,7 +376,7 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
     ImGui::SetCursorPos({left, Px(metric::kMargin)});
     std::vector<ChatEntry>& entries = tab.Lines().Entries();
     if (tab.IsReading()) Muted("Reading the conversation...");
-    else if (entries.empty()) DrawWelcome(assistant, width);
+    else if (entries.empty()) DrawWelcome(app, assistant, width);
     if (tab.IsCut() && !tab.IsReading()) {
         ImGui::SetCursorPosX(left);
         if (TextButton(icon::kHistory, "Show the messages from before")) tab.ReadAll(), place.isAtEnd = false;
@@ -438,6 +384,7 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
     ImGui::SetCursorPosX(left);
     const float top = ImGui::GetCursorPosY();
     EntryView view(app, place.page, m_pictures);
+    view.show = EntryShow::Chat;
     const EntryAction action = view.Draw(entries, width, tab.IsWorking());
     if (tab.IsWorking() && tab.Questions().empty()) DrawWorking(tab, left);
     ImGui::Dummy({0, Px(20)});
@@ -448,7 +395,7 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
         else draft += (draft.empty() || draft.ends_with('\n') ? "" : "\n") + QuoteOf(text);
         assistant.wantsFocus = true;
     }
-    if (place.goal) ImGui::SetScrollY(top + EntryView::TopOf(entries, *std::exchange(place.goal, {}))), place.isAtEnd = false;
+    if (place.goal) ImGui::SetScrollY(top + EntryView::TopOf(entries, *std::exchange(place.goal, {}), EntryShow::Chat)), place.isAtEnd = false;
     else if (place.isAtEnd) ImGui::SetScrollHereY(1);
     DrawPinned(place, entries, left, width, top);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) ImGui::OpenPopup("##copy");
@@ -470,7 +417,7 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
 void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
     Conversation& tab = assistant.Active();
     Accounts& accounts = assistant.shared.accounts;
-    const Account& used = accounts.InUse();
+    const Account& used = tab.GoesOnWith();
     if (const double now = ImGui::GetTime(); now >= m_askOthersAt) { // to offer only those that have room
         m_askOthersAt = now + kAskOthersEvery;
         for (const auto& account : accounts.All())
@@ -507,7 +454,7 @@ void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
 
 void AssistantView::DrawLoginCard(Assistant& assistant) {
     Accounts& accounts = assistant.shared.accounts;
-    Account& used = accounts.InUse();
+    Account& used = assistant.Active().GoesOnWith();
     const Card card("##login", ImGui::GetContentRegionAvail().x, color::kGold);
     Wrapped(used.isLoggingIn ? "Finish the login of " + used.name + " in the window that opened." : used.name + " is not logged in.", color::kText);
     if (used.isLoggingIn) return;
@@ -551,35 +498,56 @@ void AssistantView::DrawTodos(const Conversation& tab, Place& place, float width
     }
 }
 
-void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width) {
-    const float height = Px(kAgentRow), side = Px(6), stop = Px(metric::kAction), text = Px(20);
+void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width, Place* place) {
+    const float height = Px(kAgentRow), side = Px(6), stop = Px(metric::kAction), text = Px(24), buttons = (place ? 2 : 1) * stop + (place ? Px(2) : 0);
     const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + width, from.y + height};
     const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
+    const std::string name = entry ? AgentNameOf(entry->tool) : agent.name;
     const std::string doing = DoingOf(app, agent, entry), time = TimeText(static_cast<double>(std::max<int64_t>(0, Now() - agent.started)));
+    const bool isShown = place && place->workOwner == name;
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    ImGui::BeginDisabled(!entry);
-    const bool isPressed = ImGui::InvisibleButton("##open", {width - stop - Px(metric::kGap), height});
+    ImGui::BeginDisabled(!entry && !place);
+    const bool isPressed = ImGui::InvisibleButton("##open", {width - buttons - Px(metric::kGap), height});
     ImGui::EndDisabled();
     NameItem(agent.name);
-    Tooltip((agent.name + (agent.kind.empty() || agent.kind == agent.name ? "" : "  (" + agent.kind + ")") + "\n" + doing + (entry ? "\nClick to see its conversation" : "")).c_str());
-    if (ImGui::IsItemHovered()) draw->AddRectFilled({from.x - side, from.y}, {to.x + side, to.y}, color::kHover, Px(metric::kSmallCorner));
-    if (isPressed) m_agent = agent.tool, m_agentPlace = {}, m_page = Page::Agent;
-    const float right = to.x - stop - Px(metric::kGap), first = from.y + Px(2), second = first + Px(metric::kLine);
-    Spinner({from.x + Px(6), first + Px(metric::kLine) / 2}, Px(4), agent.isStopping ? color::kFaint : kOrange);
+    const std::string click = place ? isShown ? "\nClick to see the steps of all" : "\nClick to see only its steps" : entry ? "\nClick to see its conversation" : "";
+    const TokenUse use = tab.Lines().TokensOf(agent.tool);
+    const std::string tokens = use.input + use.output + use.cache > 0 ? TokenText(use) : "";
+    Tooltip((agent.name + (agent.kind.empty() || agent.kind == agent.name ? "" : "  (" + agent.kind + ")") + "\n" + doing + (tokens.empty() ? "" : "\n" + TokenTip(use)) + click).c_str());
+    if (ImGui::IsItemHovered() || isShown) draw->AddRectFilled({from.x - side, from.y}, {to.x + side, to.y}, isShown ? color::kSelection : color::kHover, Px(metric::kSmallCorner));
+    if (isPressed && place) place->workOwner = isShown ? std::nullopt : std::optional<std::string>(name), place->workIsAtEnd = true;
+    else if (isPressed) m_agent = agent.tool, m_agentPlace = {}, m_page = Page::Agent;
+    const float right = to.x - buttons - Px(metric::kGap), first = from.y + Px(2), second = first + Px(metric::kLine);
+    // Its face, with a line that turns around it while it works.
+    const ImVec2 face{from.x + Px(9), first + Px(metric::kLine) / 2};
+    DrawFace(draw, face, Px(15), FaceOf(name), agent.isStopping ? 0.4f : 1);
+    if (!agent.isStopping) {
+        const float turn = static_cast<float>(std::fmod(ImGui::GetTime() * 5, 2 * IM_PI));
+        draw->PathArcTo(face, Px(10), turn, turn + 1.8f);
+        draw->PathStroke(brand::kCyan, 0, Px(1.5f));
+    }
     PushText(nullptr, metric::kSmallText);
     const float timeFrom = right - ImGui::CalcTextSize(time.c_str()).x;
     draw->AddText({timeFrom, first + ImFloor((Px(metric::kLine) - ImGui::GetFontSize()) / 2)}, color::kFaint, time.c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, doing.starts_with("Waits") ? color::kGold : color::kMuted);
-    ImGui::RenderTextEllipsis(draw, {from.x + text, second}, {right, to.y}, right, doing.c_str(), nullptr, nullptr);
+    const float tokensFrom = right - ImGui::CalcTextSize(tokens.c_str()).x, doingTo = tokens.empty() ? right : tokensFrom - Px(metric::kGap);
+    ImGui::RenderTextEllipsis(draw, {from.x + text, second}, {doingTo, to.y}, doingTo, doing.c_str(), nullptr, nullptr);
+    draw->AddText({tokensFrom, second}, color::kFaint, tokens.c_str());
     ImGui::PopStyleColor();
     ImGui::PopFont();
     ImGui::RenderTextEllipsis(draw, {from.x + text, first + ImFloor((Px(metric::kLine) - ImGui::GetFontSize()) / 2)}, {timeFrom - Px(metric::kMargin), second}, timeFrom - Px(metric::kMargin), agent.name.c_str(), nullptr, nullptr);
-    ImGui::SetCursorScreenPos({to.x - stop, from.y + ImFloor((height - stop) / 2)});
+    ImGui::SetCursorScreenPos({to.x - buttons, from.y + ImFloor((height - stop) / 2)});
+    if (place) {
+        ImGui::BeginDisabled(!entry);
+        if (IconButton("conversation", icon::kMessageSquare, "See its conversation")) m_agent = agent.tool, m_agentPlace = {}, m_page = Page::Agent;
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, Px(2));
+    }
     if (IconButton("stop", icon::kSquare, "Stop this agent", false, !agent.isStopping)) tab.StopTask(std::string(agent.task));
     ImGui::SetCursorScreenPos({from.x, to.y});
 }
 
-void AssistantView::DrawAgents(App& app, Conversation& tab, float width) {
+void AssistantView::DrawAgents(App& app, Conversation& tab, float width, float rows, Place* place) {
     const std::vector<RunningAgent>& agents = tab.Lines().Agents();
     if (agents.empty()) return;
     const Card card("##agents", width);
@@ -589,7 +557,8 @@ void AssistantView::DrawAgents(App& app, Conversation& tab, float width) {
     ImGui::PopFont();
     ImGui::Dummy({0, Px(metric::kGap)});
     // The rows go as far as the edge of the card at both sides, for the color under the mouse.
-    const float side = Px(6), inner = ImGui::GetContentRegionAvail().x, shown = static_cast<float>(std::min(agents.size(), kShownAgents)) * Px(kAgentRow);
+    const float side = Px(6), inner = ImGui::GetContentRegionAvail().x;
+    const float shown = rows > 0 ? std::max(rows, Px(kAgentRow)) : static_cast<float>(std::min(agents.size(), kShownAgents)) * Px(kAgentRow);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() - side);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(side, 0));
     ImGui::BeginChild("##rows", {inner + 2 * side, shown}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
@@ -597,7 +566,7 @@ void AssistantView::DrawAgents(App& app, Conversation& tab, float width) {
     const float room = ImGui::GetContentRegionAvail().x;
     for (size_t i = 0; i < agents.size(); ++i) {
         ImGui::PushID(agents[i].task.c_str());
-        DrawAgentRow(app, tab, agents[i], room);
+        DrawAgentRow(app, tab, agents[i], room, place);
         ImGui::PopID();
     }
     ImGui::Dummy({0, 0});
@@ -611,36 +580,236 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
     ImGui::SetCursorPosX(left);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(6), Px(6)));
     ImGui::BeginChild("##bottom", {width, 0}, ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    const Account& used = assistant.shared.accounts.InUse();
+    const Account& used = tab.GoesOnWith();
     if (tab.WillLeave()) {
         const Card card("##leaving", width);
         Wrapped("This one goes on with " + used.name + " when the answer and its agents end.", color::kMuted, metric::kSmallText);
         if (TextButton(icon::kRefreshCw, "Change now")) tab.FollowAccount(app, true);
         Tooltip("Stops the answer, and Claude goes on from there with the other account");
     }
-    DrawTodos(tab, place, width);
-    DrawAgents(app, tab, width);
-    if (tab.Questions().empty()) {
+    if (!m_hasColumn) DrawTodos(tab, place, width), DrawAgents(app, tab, width);
+    const bool isAsked = !tab.Questions().empty();
+    if (!isAsked) {
         if (assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
         else if (tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
         else if (assistant.HasProgram() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
         else if (tab.CanContinue()) DrawAgainCard(app, tab);
         Do(app, assistant, m_composer.Draw(app, assistant, m_pictures, width));
     }
-    m_question.Draw(app, tab, width);
+    m_question.Draw(app, tab, width, m_hasKeys);
+    if (isAsked && tab.Questions().empty() && m_hasKeys) assistant.wantsFocus = true; // the box of the message comes back, for the next one
     ImGui::Dummy({0, Px(6)});
     ImGui::EndChild();
     ImGui::PopStyleVar();
     m_bottom = ImGui::GetCursorPosY() - top;
 }
 
+bool AssistantView::IsWide(float width) { return width >= Px(kWideFrom); }
+
+void AssistantView::DrawWorkFilter(Conversation& tab, Place& place, float width) {
+    std::vector<ChatEntry>& entries = tab.Lines().Entries();
+    const std::vector<std::string> names = AgentsIn(entries);
+    if (place.workOwner && !place.workOwner->empty() && std::ranges::find(names, *place.workOwner) == names.end()) place.workOwner.reset(); // it was taken back
+    // For the checks: what the work shows, with whose step each row is, and the faces.
+    constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem", "relayed"};
+    std::string rows, faces = "\"main\":" + Quoted(MainFace().Code());
+    for (const EntryRow& row : EntryView::RowsOf(entries, EntryShow::Work, place.workOwner)) {
+        const ChatEntry& entry = *row.entry;
+        const std::string what = entry.kind == Kind::Tool ? "tool " + entry.tool.name : std::string(kKinds[static_cast<int>(entry.kind)]) + " " + entry.text.substr(0, entry.text.find('\n'));
+        rows += (rows.empty() ? "" : ",") + Quoted((row.agent ? AgentNameOf(row.agent->tool) : "main") + ": " + what);
+    }
+    for (const std::string& name : names) faces += "," + Quoted(name) + ":" + Quoted(FaceOf(name).Code());
+    m_workState = ",\"agentWorkOwner\":" + (place.workOwner ? Quoted(place.workOwner->empty() ? "main" : *place.workOwner) : std::string("null")) + ",\"agentWorkRows\":[" + rows + "],\"agentFaces\":{" + faces + "}";
+    if (names.empty()) return;
+    // One chip for each: its face and its name.
+    const float left = ImGui::GetCursorPosX();
+    ImGui::Dummy({0, Px(metric::kGap)});
+    ImGui::SetCursorPosX(left);
+    const float height = Px(20), face = Px(14), pad = Px(6), gap = Px(4), end = ImGui::GetCursorScreenPos().x + width;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    PushText(nullptr, metric::kSmallText);
+    const auto chip = [&](const std::string& label, const std::optional<std::string>& owner, const AgentFace* look, const std::string& tip, const std::string& more, bool isFirst) {
+        const float textWidth = std::min(ImGui::CalcTextSize(label.c_str()).x, Px(110)), chipWidth = pad + (look ? face + Px(4) : 0) + textWidth + pad;
+        if (!isFirst && ImGui::GetItemRectMax().x + gap + chipWidth <= end) ImGui::SameLine(0, gap);
+        else if (!isFirst) ImGui::SetCursorPosX(left);
+        const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + chipWidth, from.y + height};
+        const bool isOn = place.workOwner == owner;
+        ImGui::PushID(label.c_str());
+        if (ImGui::InvisibleButton("##owner", {chipWidth, height})) place.workOwner = owner, place.workIsAtEnd = true;
+        ImGui::PopID();
+        NameItem(tip);
+        Tooltip((tip + more).c_str());
+        const bool isOver = ImGui::IsItemHovered();
+        draw->AddRectFilled(from, to, isOn ? color::kSelection : isOver ? color::kHover : IM_COL32_BLACK_TRANS, Px(metric::kSmallCorner));
+        if (isOn) draw->AddRect(from, to, color::kLine, Px(metric::kSmallCorner));
+        float x = from.x + pad;
+        if (look) DrawFace(draw, {x + face / 2, from.y + height / 2}, face, *look), x += face + Px(4);
+        const float textTop = from.y + ImFloor((height - ImGui::GetFontSize()) / 2);
+        ImGui::PushStyleColor(ImGuiCol_Text, isOn || isOver ? color::kText : color::kMuted);
+        ImGui::RenderTextEllipsis(draw, {x, textTop}, {x + textWidth + 1, to.y}, x + textWidth + 1, label.c_str(), nullptr, nullptr);
+        ImGui::PopStyleColor();
+    };
+    const AgentFace main = MainFace();
+    chip("All", std::nullopt, nullptr, "Show the steps of all", "", true);
+    chip("Main", std::string(), &main, "Show the steps of this conversation", "", false);
+    for (const std::string& name : names) {
+        const AgentFace look = FaceOf(name);
+        const auto running = std::ranges::find_if(tab.Lines().Agents(), [&](const RunningAgent& agent) {
+            const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
+            return (entry ? AgentNameOf(entry->tool) : agent.name) == name;
+        });
+        const std::string doing = running == tab.Lines().Agents().end() ? "It ended" : running->doing.empty() ? "Working" : running->doing;
+        chip(name, name, &look, "Show the steps of " + name, "\n" + doing, false);
+    }
+    ImGui::PopFont();
+    ImGui::Dummy({0, Px(metric::kGap)});
+}
+
+void AssistantView::DrawWork(App& app, Assistant& assistant, Place& place, float height) {
+    Conversation& tab = assistant.Active();
+    { // the filter stays over the steps while they scroll
+        const float start = ImGui::GetCursorPosY(), room = ImGui::GetContentRegionAvail().x, width = std::min(room - 2 * Px(metric::kMargin), Px(kMostWide));
+        const float x = ImGui::GetCursorPosX();
+        ImGui::SetCursorPosX(x + ImFloor((room - width) / 2));
+        DrawWorkFilter(tab, place, width);
+        ImGui::SetCursorPosX(x);
+        height = std::max(Px(60), height - (ImGui::GetCursorPosY() - start));
+    }
+    std::vector<ChatEntry>& entries = tab.Lines().Entries();
+    const bool isEmpty = std::ranges::none_of(entries, [](const ChatEntry& entry) { return entry.kind == Kind::Tool || entry.kind == Kind::Thinking; });
+    // The bar keeps its room also while there is nothing to scroll, so that the steps never change their width by themselves.
+    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize, width = std::min(room - 2 * Px(metric::kMargin), Px(kMostWide)), left = ImFloor((room - width) / 2), above = Px(metric::kGap), below = Px(20);
+    EntryView view(app, place.workPage, m_pictures);
+    view.show = EntryShow::Work;
+    view.owner = place.workOwner;
+    view.agents = &tab.Lines().Agents();
+    // ImGui moves a window that scrolls in the frame after the one that asks for it. A result that came would push everything
+    // for a frame, so the steps are measured first, and the window begins at its place with its whole height.
+    const ImGuiWindow* window = place.workWindow ? ImGui::FindWindowByID(place.workWindow) : nullptr;
+    const bool isOver = window && GImGui->HoveredWindow && ImGui::IsWindowChildOf(GImGui->HoveredWindow, const_cast<ImGuiWindow*>(window), false, false);
+    const bool wentUp = isOver && ImGui::GetIO().MouseWheel > 0, isDragging = window && ImGui::GetActiveID() == ImGui::GetWindowScrollbarID(const_cast<ImGuiWindow*>(window), ImGuiAxis_Y);
+    if (wentUp || isDragging) place.workIsAtEnd = false;
+    if (!isEmpty) {
+        const float scroll = !window ? 0 : window->ScrollTarget.y < FLT_MAX ? window->ScrollTarget.y : window->Scroll.y; // the wheel of this frame waits in the target
+        const EntryView::Heights heights = view.Measure(entries, width, tab.IsWorking(), scroll - above, scroll - above + height);
+        if (heights.isFolded) place.workIsAtEnd = false; // the person reads what was opened
+        ImGui::SetNextWindowContentSize({0, ImFloor(above + heights.all + below)});
+        if (place.workIsAtEnd) ImGui::SetNextWindowScroll({-1, above + heights.all + below}); // as far as it goes
+        else if (heights.above != 0 && !heights.isFolded) ImGui::SetNextWindowScroll({-1, std::max(0.0f, scroll + heights.above)});
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::BeginChild("##work", {0, height}, ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    place.workWindow = ImGui::GetCurrentWindow()->ID;
+    if (!wentUp && !isDragging && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - Px(4)) place.workIsAtEnd = true;
+    place.workPage.Begin();
+    ImGui::SetCursorPos({left, above});
+    if (isEmpty) {
+        Wrapped(tab.IsWorking() ? "Claude is starting." : "What Claude does for your messages shows here: the tools it uses and what it thinks.", color::kFaint, metric::kSmallText);
+        ImGui::SetCursorPosX(left);
+    }
+    const float top = ImGui::GetCursorPosY();
+    const EntryAction action = view.Draw(entries, width, tab.IsWorking());
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + below);
+    ImGui::Dummy({0, 0});
+    const WorkFrame now{ImGui::GetFrameCount(), static_cast<int>(ImGui::GetItemRectMax().y - ImGui::GetCurrentWindow()->InnerRect.Max.y), view.firstSeen, static_cast<int>(view.firstTop)};
+    if (m_workFrames.empty() || std::tie(m_workFrames.back().below, m_workFrames.back().first, m_workFrames.back().top) != std::tie(now.below, now.first, now.top)) m_workFrames.push_back(now);
+    if (m_workFrames.size() > kKeptFrames) m_workFrames.erase(m_workFrames.begin());
+    place.workPage.End();
+    if (place.workGoal) {
+        if (place.workOwner && !place.workOwner->empty()) place.workOwner.reset(); // the turn is among the steps of the conversation
+        ImGui::SetScrollY(top + EntryView::TopOf(entries, *std::exchange(place.workGoal, {}), EntryShow::Work, place.workOwner)), place.workIsAtEnd = false;
+    }
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) ImGui::OpenPopup("##copy-work");
+    if (BeginMenuPopup("##copy-work")) {
+        if (MenuEntry("Copy", icon::kCopy, "Ctrl+C", false, place.workPage.HasSelection())) place.workPage.Copy();
+        if (MenuEntry("Select all")) place.workPage.SelectAll();
+        ImGui::EndPopup();
+    }
+    ImGui::EndChild();
+    Do(app, assistant, action);
+}
+
+void AssistantView::DrawWorkColumn(App& app, Assistant& assistant, Place& place) {
+    Conversation& tab = assistant.Active();
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    ImGui::BeginChild("##work-column", {0, 0}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::GetWindowDrawList()->AddLine(from, {from.x, from.y + ImGui::GetWindowHeight()}, color::kEdge);
+    const float side = Px(metric::kMargin), width = ImGui::GetContentRegionAvail().x - 2 * side;
+    ImGui::SetCursorPos({side, Px(metric::kGap)});
+    PushText(GetFonts().bold, metric::kSmallText);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Work");
+    ImGui::PopFont();
+    if (tab.IsWorking()) {
+        ImGui::SameLine(0, Px(metric::kMargin));
+        PushText(nullptr, metric::kSmallText);
+        ImGui::AlignTextToFramePadding();
+        Tinted(TimeText(tab.WorkingSeconds()).c_str(), color::kFaint);
+        ImGui::PopFont();
+    }
+    if (const TokenUse use = tab.Lines().TokensOf(""); use.input + use.output + use.cache > 0) {
+        ImGui::SameLine(0, Px(metric::kMargin));
+        PushText(nullptr, metric::kSmallText);
+        ImGui::AlignTextToFramePadding();
+        Tinted(TokenText(use).c_str(), color::kFaint);
+        NameItem("Tokens of the conversation");
+        Tooltip(("This conversation, without its agents\n" + TokenTip(use)).c_str());
+        ImGui::PopFont();
+    }
+    ImGui::SameLine(side + width - Px(metric::kAction));
+    if (IconButton("hide-work", icon::kX, "Hide the work")) m_hidesWork = true, m_readsWork = false;
+    ImGui::PushID(&tab);
+    // The agents above and the steps of this conversation below, with a line between them that moves.
+    const float split = Px(6), rest = ImGui::GetContentRegionAvail().y - split;
+    ImGui::SetCursorPosX(side);
+    if (tab.Lines().Agents().empty()) {
+        PushText(nullptr, metric::kSmallText);
+        Tinted("No agent is working", color::kFaint);
+        ImGui::PopFont();
+    } else {
+        const float card = ImFloor(rest * m_agentsShare), inner = card - ImGui::GetTextLineHeight() - Px(metric::kGap + 2 * metric::kMargin + 2);
+        ImGui::BeginChild("##agents-part", {width, card}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        DrawAgents(app, tab, width, inner, &place);
+        ImGui::EndChild();
+        const ImVec2 line = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##split", {width, split});
+        NameItem("Line between the agents and the steps");
+        const bool isMoving = ImGui::IsItemActive();
+        if (isMoving && rest > 0) m_agentsShare = std::clamp(m_agentsShare + ImGui::GetIO().MouseDelta.y / rest, 0.15f, 0.85f);
+        if (isMoving || ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        ImGui::GetWindowDrawList()->AddLine({line.x, line.y + split / 2}, {line.x + width, line.y + split / 2}, isMoving || ImGui::IsItemHovered() ? color::kBlue : color::kEdge);
+    }
+    ImGui::SetCursorPosX(side);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(6), Px(6)));
+    ImGui::BeginGroup();
+    DrawTodos(tab, place, width);
+    ImGui::EndGroup();
+    ImGui::PopStyleVar();
+    DrawWork(app, assistant, place, ImGui::GetContentRegionAvail().y);
+    ImGui::PopID();
+    ImGui::EndChild();
+}
+
 void AssistantView::DrawChat(App& app, Assistant& assistant) {
     Place& place = m_places[&assistant.Active()];
     HandleKeys(app, assistant, place);
+    // The chat in the middle, and what Claude does in a column at its right when there is room for both.
+    const float whole = ImGui::GetContentRegionAvail().x;
+    m_hasColumn = IsWide(whole) && !m_hidesWork;
+    const float column = m_hasColumn ? std::clamp(ImFloor(whole * kWorkShare), Px(kNarrowestWork), Px(kWidestWork)) : 0;
+    const ImVec2 corner = ImGui::GetCursorPos();
+    ImGui::BeginChild("##chat", {whole - column, 0}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const float height = std::max(Px(60), ImGui::GetContentRegionAvail().y - m_bottom - Px(metric::kGap));
     ImGui::PushID(&assistant.Active());
-    DrawMessages(app, assistant, place, std::max(Px(60), ImGui::GetContentRegionAvail().y - m_bottom - Px(metric::kGap)));
+    if (!m_hasColumn && m_readsWork) DrawWork(app, assistant, place, height);
+    else DrawMessages(app, assistant, place, height);
     ImGui::PopID();
     DrawBottom(app, assistant, m_places[&assistant.Active()]); // a fork made another conversation the active one
+    ImGui::EndChild();
+    if (!m_hasColumn) return;
+    ImGui::SetCursorPos({corner.x + whole - column, corner.y});
+    DrawWorkColumn(app, assistant, m_places[&assistant.Active()]);
 }
 
 // ─── The other pages ────────────────────────────────────────────────────────
@@ -653,7 +822,7 @@ void AssistantView::DrawPageTitle(const char* title) {
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImFloor((Px(metric::kAction) - ImGui::GetFontSize()) / 2));
     ImGui::TextUnformatted(title);
     ImGui::PopFont();
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) m_page = Page::Chat;
+    if (m_hasKeys && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) m_page = Page::Chat;
 }
 
 void AssistantView::DrawServers(App& app, Assistant& assistant) {
@@ -717,7 +886,7 @@ void AssistantView::DrawRewind(App& app, Assistant& assistant) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(metric::kMargin)));
     ImGui::BeginChild("##rewind", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    Wrapped("Choose the message to go back to. Files are those that Claude changed with its own tools. The scene goes back with the undo of the editor.", color::kMuted, metric::kSmallText);
+    Wrapped("Choose the message to go back to. Files are those that Claude changed with its own tools.", color::kMuted, metric::kSmallText);
     EntryAction action;
     const std::vector<ChatEntry>& entries = tab.Lines().Entries();
     for (size_t i = entries.size(); i-- > 0;) {
@@ -826,15 +995,18 @@ void AssistantView::Do(App& app, Assistant& assistant, const EntryAction& action
     case Do::RewindFiles: tab.RewindFiles(app, action.index, false); break;
     case Do::RewindBoth: tab.RewindFiles(app, action.index, true), assistant.wantsFocus = true; break;
     case Do::StopTask: tab.StopTask(action.text); break;
+    case Do::ShowWork: m_places[&tab].workGoal = action.index, m_hidesWork = false, m_readsWork = !m_hasColumn; break;
+    case Do::ShowMessage: m_places[&tab].goal = action.index, m_readsWork = false; break;
     }
 }
 
 void AssistantView::HandleKeys(App& app, Assistant& assistant, Place& place) {
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
+    if (!m_hasKeys || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
     Conversation& tab = assistant.Active();
     const std::vector<ChatEntry>& entries = tab.Lines().Entries();
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && GetSettings().On("agent.escape-stops") && tab.IsWorking() && tab.Questions().empty() && !m_composer.HasList()) tab.Stop(), m_composer.Focus();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C) && place.page.HasSelection()) place.page.Copy();
+    else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C) && place.workPage.HasSelection()) place.workPage.Copy();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_T)) assistant.Reopen();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_F)) Do(app, assistant, Composer::Asked{ChatCommand::FocusView, ""});
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) assistant.Show((assistant.ActiveIndex() + 1) % assistant.Tabs().size());
@@ -847,15 +1019,19 @@ void AssistantView::HandleKeys(App& app, Assistant& assistant, Place& place) {
 }
 
 /// The field of the message goes away when a question or another page takes its place, and ImGui then gives the keyboard to
-/// some other panel. It stays in this one.
+/// some other panel. It stays in this one. Esc too: ImGui would use it to go from here to the block around this window.
 void AssistantView::KeepKeys() {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     const ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
     if (focused && !focused->Active && ImGui::IsWindowChildOf(const_cast<ImGuiWindow*>(focused), window, false, false)) ImGui::FocusWindow(window);
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetActiveID() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) ImGui::SetKeyOwner(ImGuiKey_Escape, window->ID);
 }
 
 void AssistantView::Draw(App& app, Assistant& assistant) {
     m_pictures.Update();
+    // A window of its own, to know if the keyboard is here. The rest of the workbench is in the same window as this one.
+    ImGui::BeginChild("##agent-panel", {0, 0}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    m_hasKeys = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     m_from = ImGui::GetWindowPos(), m_to = {m_from.x + ImGui::GetWindowWidth(), m_from.y + ImGui::GetWindowHeight()}, m_seen = ImGui::GetFrameCount();
     if (m_page == Page::Chat || m_page == Page::Rewind) {
         DrawHeader(app, assistant);
@@ -870,13 +1046,17 @@ void AssistantView::Draw(App& app, Assistant& assistant) {
     case Page::Agent: DrawAgent(app, assistant); break;
     }
     KeepKeys();
+    ImGui::EndChild();
     if (std::exchange(m_wasChat, m_page == Page::Chat) != m_wasChat && m_wasChat) assistant.wantsFocus = true;
 }
 
 std::string AssistantView::State() const {
     constexpr const char* kPages[] = {"chat", "accounts", "servers", "context", "rewind", "agent"};
     const std::string lines = m_page == Page::Agent ? ",\"agentPageLines\":[" + m_agentLines + "]" : "";
-    return "\"agentPage\":" + Quoted(kPages[static_cast<int>(m_page)]) + lines + "," + m_composer.State() + "," + m_question.State();
+    const char* work = m_hasColumn ? "column" : m_readsWork ? "page" : "hidden";
+    std::string frames;
+    for (const WorkFrame& each : m_workFrames) frames += std::format("{}[{},{},{},{}]", frames.empty() ? "" : ",", each.frame, each.below, each.first, each.top);
+    return "\"agentWorkFrames\":[" + frames + "],\"agentPage\":" + Quoted(kPages[static_cast<int>(m_page)]) + lines + ",\"agentWork\":" + Quoted(work) + (m_hasColumn || m_readsWork ? m_workState : "") + "," + m_composer.State() + "," + m_question.State();
 }
 
 } // namespace next

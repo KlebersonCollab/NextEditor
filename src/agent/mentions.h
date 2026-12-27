@@ -41,7 +41,9 @@ private:
     double m_nextRead = 0;
 };
 
-/// The best ones for what was written after "@": files and folders, entities of the scene, the log, the open document.
+/// How a file or folder is named in a message, so that Claude Code finds it.
+std::string MentionOf(const std::string& path);
+/// The best ones for what was written after "@": files and folders, the selected code and the log.
 std::vector<Mention> FindMentions(App& app, const MentionFiles& files, std::string_view query, size_t most);
 
 } // namespace next

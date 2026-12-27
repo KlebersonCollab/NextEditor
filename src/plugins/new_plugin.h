@@ -1,11 +1,12 @@
 #pragma once
+#include "plugins/plugins.h"
 #include <string>
 
 namespace next {
 
 class App;
 
-/// Dialog that makes a plugin in the project, with a command and a panel that work, and opens its code.
+/// Dialog that makes a plugin, with a command and a panel that work, and opens its code.
 class NewPlugin {
 public:
     void Open() { m_open = true; }
@@ -17,7 +18,7 @@ private:
 
     bool m_open = false;
     bool m_visible = false;
-    bool m_isPython = false;
+    PluginPlace m_place = PluginPlace::Folder;
     std::string m_name;
     std::string m_problem;
 };

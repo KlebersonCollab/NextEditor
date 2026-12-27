@@ -1,11 +1,10 @@
 #include "plugins/plugin_source.h"
+#include "platform/files.h"
 #include "platform/web.h"
 #include "platform/zip.h"
 #include <algorithm>
 #include <cctype>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <json.hpp>
 #include <ranges>
 
@@ -15,8 +14,8 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr size_t kLargestText = 4u << 20;
-constexpr size_t kLargestZip = 16u << 20;
-constexpr size_t kPageSize = 100;
+/// Of a whole plugin, as a .zip or as a folder.
+constexpr size_t kLargestPlugin = 16u << 20;
 
 std::string Field(const Json& json, const char* name) {
     const auto found = json.find(name);
@@ -25,11 +24,6 @@ std::string Field(const Json& json, const char* name) {
 
 bool IsPlain(std::string_view text) {
     return !text.empty() && std::ranges::all_of(text, [](unsigned char c) { return c < 128 && (std::isalnum(c) || c == '-' || c == '_' || c == '.'); });
-}
-
-std::string Lower(std::string text) {
-    std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text;
 }
 
 /// If a path stays inside the folder that it is unpacked to, on Windows.
@@ -48,9 +42,7 @@ std::string RootOf(const std::map<std::string, std::string>& files) {
     return std::ranges::all_of(files, [&](const auto& file) { return file.first.starts_with(folder); }) ? folder : "";
 }
 
-std::optional<PluginPackage> ReadPackage(std::string_view bytes, std::string& problem) {
-    const std::map<std::string, std::string> files = ReadZip(bytes, problem);
-    if (!problem.empty()) return {};
+std::optional<PluginPackage> ReadPackage(const std::map<std::string, std::string>& files, std::string& problem) {
     const std::string root = RootOf(files);
     const auto manifest = files.find(root + kPluginManifest);
     if (manifest == files.end()) return problem = std::format("It is not a plugin: there is no {} at its root", kPluginManifest), std::nullopt;
@@ -66,9 +58,14 @@ std::optional<PluginPackage> ReadPackage(std::string_view bytes, std::string& pr
     return package;
 }
 
+std::optional<PluginPackage> UnpackPlugin(std::string_view bytes, std::string& problem) {
+    const std::map<std::string, std::string> files = ReadZip(bytes, problem);
+    return problem.empty() ? ReadPackage(files, problem) : std::nullopt;
+}
+
 std::string ProblemOf(int status) {
     if (status == 0) return "GitHub did not answer. Check the connection";
-    if (status == 403 || status == 429) return "GitHub limits how often its list is read. Try again later";
+    if (status == 403 || status == 429) return "GitHub limits how often it is read. Try again later";
     return std::format("GitHub answered with error {}", status);
 }
 
@@ -85,7 +82,7 @@ std::optional<PluginPackage> ReadManifest(std::string_view text, std::string& pr
     package.entry = Field(json, "entry");
     if (!IsPlain(package.id) || package.id.starts_with('.') || package.id.ends_with('.')) return problem = std::format("{} needs an \"id\" with only letters, numbers and - _ .", kPluginManifest), std::nullopt;
     if (package.name.empty() || package.version.empty()) return problem = std::format("{} needs a \"name\" and a \"version\"", kPluginManifest), std::nullopt;
-    if (!package.entry.ends_with(".lua") && !package.entry.ends_with(".py")) return problem = std::format("{} needs an \"entry\", a .lua or .py file", kPluginManifest), std::nullopt;
+    if (!package.entry.ends_with(".py")) return problem = std::format("{} needs an \"entry\", a .py file", kPluginManifest), std::nullopt;
     if (!IsInside(package.entry)) return problem = std::format("{} needs an \"entry\" inside the plugin", kPluginManifest), std::nullopt;
     return package;
 }
@@ -102,60 +99,48 @@ std::string RepositoryOf(std::string_view text) {
     return IsPlain(owner) && IsPlain(name) ? std::format("{}/{}", owner, name) : "";
 }
 
-OfficialList GitHub::ReadOfficial() const {
-    OfficialList list;
-    if (isOff) return list.problem = ProblemOf(0), list;
-    for (size_t page = 1, found = kPageSize; found == kPageSize; ++page) {
-        const WebAnswer answer = ReadWeb(std::format("{}/users/{}/repos?per_page={}&page={}", api, kOfficialAccount, kPageSize, page), kLargestText);
-        const Json repositories = Json::parse(answer.body, nullptr, false);
-        if (answer.status != 200 || !repositories.is_array()) return list.problem = ProblemOf(answer.status), list;
-        found = repositories.size();
-        for (const Json& repository : repositories) {
-            const std::string name = Field(repository, "name");
-            if (!IsPlain(name)) continue;
-            ++list.repositories;
-            const std::string source = std::format("{}/{}", kOfficialAccount, name);
-            const WebAnswer manifest = ReadWeb(std::format("{}/{}/HEAD/{}", raw, source, kPluginManifest), kLargestText);
-            if (manifest.status == 404) continue;
-            std::string problem = manifest.status == 200 ? "" : ProblemOf(manifest.status);
-            std::optional<PluginPackage> package = problem.empty() ? ReadManifest(manifest.body, problem) : std::nullopt;
-            if (!package) {
-                list.problem = std::format("{}: {}", name, problem);
-                continue;
-            }
-            package->origin = PluginOrigin::Official;
-            package->source = source;
-            list.plugins.push_back(std::move(*package));
-        }
-    }
-    return list;
-}
-
 PluginDownload GitHub::Download(const std::string& repository) const {
     // The manifest comes first: what is not a plugin can be very large.
     const WebAnswer manifest = isOff ? WebAnswer{} : ReadWeb(std::format("{}/{}/HEAD/{}", raw, repository, kPluginManifest), kLargestText);
-    if (manifest.status == 404) return {{}, std::format("There is no public repository with a {} at its root there. A private one can be added as a .zip", kPluginManifest)};
+    if (manifest.status == 404) return {{}, std::format("There is no public repository with a {} at its root there. A private one can be added as a folder or a .zip", kPluginManifest)};
     if (manifest.status != 200) return {{}, ProblemOf(manifest.status)};
-    const WebAnswer answer = ReadWeb(std::format("{}/{}/zip/HEAD", archive, repository), kLargestZip);
-    if (answer.isTooLarge) return {{}, std::format("The repository is too large for a plugin: more than {} MB", kLargestZip >> 20)};
+    const WebAnswer answer = ReadWeb(std::format("{}/{}/zip/HEAD", archive, repository), kLargestPlugin);
+    if (answer.isTooLarge) return {{}, std::format("The repository is too large for a plugin: more than {} MB", kLargestPlugin >> 20)};
     if (answer.status != 200) return {{}, ProblemOf(answer.status)};
     PluginDownload result;
-    result.package = ReadPackage(answer.body, result.problem);
-    if (!result.package) return result;
-    result.package->origin = Lower(repository).starts_with(std::string(kOfficialAccount) + "/") ? PluginOrigin::Official : PluginOrigin::GitHub;
-    result.package->source = repository;
+    result.package = UnpackPlugin(answer.body, result.problem);
+    if (result.package) result.package->source = repository;
     return result;
 }
 
 std::optional<PluginPackage> ReadPluginZip(const std::filesystem::path& file, std::string& problem) {
-    std::ifstream stream(file, std::ios::binary);
-    if (!stream) return problem = "The file could not be opened", std::nullopt;
-    const std::string bytes{std::istreambuf_iterator<char>(stream), {}};
-    std::optional<PluginPackage> package = ReadPackage(bytes, problem);
-    if (!package) return {};
-    package->origin = PluginOrigin::Zip;
-    const std::u8string name = file.filename().u8string();
-    package->source.assign(name.begin(), name.end());
+    const std::string bytes = ReadFile(file);
+    if (bytes.empty()) return problem = "The file could not be opened", std::nullopt;
+    std::optional<PluginPackage> package = UnpackPlugin(bytes, problem);
+    if (package) package->source = PathText(file.filename());
+    return package;
+}
+
+std::optional<PluginPackage> ReadPluginFolder(const std::filesystem::path& folder, std::string& problem) {
+    std::error_code failure;
+    if (!std::filesystem::is_regular_file(folder / kPluginManifest, failure)) return problem = std::format("It is not a plugin: there is no {} in the folder", kPluginManifest), std::nullopt;
+    std::map<std::string, std::string> files;
+    size_t size = 0;
+    for (auto entry = std::filesystem::recursive_directory_iterator(folder, failure); !failure && entry != std::filesystem::recursive_directory_iterator(); entry.increment(failure)) {
+        const std::string name = PathText(entry->path().filename());
+        if (name.starts_with('.') || name == "__pycache__") { // of git, and what Python makes again
+            entry.disable_recursion_pending();
+            continue;
+        }
+        if (!entry->is_regular_file(failure)) continue;
+        size += entry->file_size(failure);
+        if (failure) break;
+        if (size > kLargestPlugin) return problem = std::format("The folder is too large for a plugin: more than {} MB", kLargestPlugin >> 20), std::nullopt;
+        files[PathText(entry->path().lexically_relative(folder))] = ReadFile(entry->path());
+    }
+    if (failure) return problem = "The folder could not be read: " + failure.message(), std::nullopt;
+    std::optional<PluginPackage> package = ReadPackage(files, problem);
+    if (package) package->source = PathText(folder.filename());
     return package;
 }
 

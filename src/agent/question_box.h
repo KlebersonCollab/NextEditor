@@ -13,7 +13,8 @@ class App;
 class QuestionBox {
 public:
     /// Draws the first question that waits. Nothing is drawn when there is none.
-    void Draw(App& app, Conversation& tab, float width);
+    /// `hasKeys` is if the keyboard is in the panel, so that its keys answer.
+    void Draw(App& app, Conversation& tab, float width, bool hasKeys);
     /// The choices of now, for the checks.
     std::string State() const;
 
@@ -44,6 +45,7 @@ private:
 
     std::string m_shown;
     double m_since = 0;
+    bool m_hasKeys = false;
     bool m_isOnField = false;
 
     std::string m_title;

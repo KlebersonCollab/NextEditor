@@ -1,5 +1,7 @@
 #include "platform/disk_text.h"
 #include "platform/files.h"
+#include <cstdint>
+#include <format>
 
 namespace next {
 namespace {
@@ -23,7 +25,13 @@ void DiskText::Open(std::filesystem::path file, bool isText) {
     std::error_code missing;
     m_time = std::filesystem::last_write_time(m_file, missing);
     m_text = ReadFile(m_file);
-    m_isWarned = false;
+    m_isWarned = m_isOlder = false;
+}
+
+std::string DiskText::Version() const {
+    uint64_t number = 14695981039346656037ull; // FNV-1a, the same on every run
+    for (const char letter : m_text) number = (number ^ static_cast<unsigned char>(letter)) * 1099511628211ull;
+    return std::format("{:016x}", number);
 }
 
 bool DiskText::HasChanged(double now) {
@@ -38,14 +46,14 @@ bool DiskText::HasChanged(double now) {
 
 bool DiskText::IsAsRead() const {
     std::error_code missing;
-    return std::filesystem::exists(m_file, missing) && ReadFile(m_file) == m_text;
+    return !m_isOlder && std::filesystem::exists(m_file, missing) && ReadFile(m_file) == m_text;
 }
 
 std::string DiskText::Write(std::string text) {
     std::error_code missing;
     if (std::filesystem::exists(m_file, missing)) {
         const std::string there = ReadFile(m_file);
-        const bool isOther = there != m_text;
+        const bool isOther = m_isOlder || there != m_text;
         if (isOther && !(m_isWarned && there == m_other)) {
             m_isWarned = true;
             m_other = there;
@@ -56,7 +64,7 @@ std::string DiskText::Write(std::string text) {
     if (const std::string problem = WriteWhole(m_file, text); !problem.empty()) return problem;
     m_text = std::move(text);
     m_time = std::filesystem::last_write_time(m_file, missing);
-    m_isWarned = false;
+    m_isWarned = m_isOlder = false;
     return "";
 }
 

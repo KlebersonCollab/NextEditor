@@ -1,7 +1,9 @@
 #pragma once
 #include <compare>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace next {
@@ -10,8 +12,8 @@ namespace next {
 int IndentSize();
 
 /// The same text with the tabs that `original` had. A buffer holds spaces instead, so without this a line that nobody
-/// touched would change in the file.
-std::string WithTabsOf(const std::string& text, const std::string& original);
+/// touched would change in the file. `tab` is how many spaces a tab became when the text was loaded.
+std::string WithTabsOf(const std::string& text, const std::string& original, int tab);
 
 /// A place between two characters. `column` counts bytes, and never falls inside a character of more than one byte.
 struct Position {
@@ -72,6 +74,8 @@ public:
     int Revision() const { return m_revision; }
     bool IsDirty() const { return m_revision != m_savedRevision; }
     void MarkSaved() { m_savedRevision = m_revision; }
+    /// The first line that changed since the last call, or a number after the last line when none did.
+    int TakeFirstChanged() { return std::exchange(m_firstChanged, std::numeric_limits<int>::max()); }
 
 private:
     struct Change {
@@ -99,6 +103,7 @@ private:
     int m_revision = 0;
     int m_savedRevision = 0;
     int m_lastRevision = 0;
+    int m_firstChanged = 0;
 };
 
 } // namespace next

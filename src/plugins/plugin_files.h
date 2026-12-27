@@ -9,13 +9,10 @@
 
 namespace next {
 
-/// Folder of the plugins of a project. Each one has a folder of its own there.
-inline constexpr const char* kPluginFolder = "plugins";
-
-/// A folder of a project with a manifest.
+/// A folder with a manifest, among the plugins.
 struct PluginFolder {
-    /// From the folder of the project, such as plugins/fog-tools.
-    std::string path;
+    /// Its name.
+    std::string name;
     /// What the manifest says. The files are not read.
     PluginPackage package;
     /// Why it cannot run, empty when it can.
@@ -24,19 +21,23 @@ struct PluginFolder {
     uint64_t version = 0;
 };
 
-/// The plugins that are in the folder of a project.
-std::vector<PluginFolder> ReadPluginFolders(const std::filesystem::path& project);
+/// The plugins of a folder that has one folder for each.
+std::vector<PluginFolder> ReadPluginFolders(const std::filesystem::path& plugins);
 /// Writes the files of a package to a folder that does not exist yet. Returns what went wrong, and leaves nothing then.
 std::string WritePlugin(const std::filesystem::path& folder, const PluginPackage& package);
-/// Writes down where a plugin came from, for everyone in the project. An empty source forgets it.
-std::string WritePluginSource(const std::filesystem::path& project, const std::string& folder, const std::string& source);
+/// Writes down, beside the folder of a plugin, where it came from. An empty source forgets it.
+std::string WritePluginSource(const std::filesystem::path& folder, const std::string& source);
+/// A file that starts the plugin again when it changes. The data that a plugin keeps in its own folder does not.
+bool IsPluginCode(const std::filesystem::path& file);
+/// A number that differs when a file of code was written, added or taken out, in a folder or for one file.
+uint64_t VersionOfCode(const std::filesystem::path& path);
 
 /// A new plugin with one command and one panel. The id comes from the name. Empty, with the reason, when it cannot be made.
-std::optional<PluginPackage> MakePlugin(const std::filesystem::path& templates, const std::string& name, bool isPython, std::string& problem);
-/// "Fog tools" as "fog-tools".
+std::optional<PluginPackage> MakePlugin(const std::filesystem::path& templates, const std::string& name, std::string& problem);
+/// "Word tools" as "word-tools".
 std::string PluginIdOf(std::string_view name);
 
-/// The plugins that the person allowed on this computer, and which of them are on. A project of someone else can bring
+/// The plugins that the person allowed on this computer, and which of them are on. A folder of someone else can bring
 /// plugins, and none of them runs before the person says so here.
 class PluginPermissions {
 public:

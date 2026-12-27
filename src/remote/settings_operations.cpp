@@ -5,7 +5,7 @@
 #include <format>
 #include <stdexcept>
 
-/// The settings of the editor and of the project, the same ones that the screen of settings shows.
+/// The settings of the user and of the open folder, the same ones that the screen of settings shows.
 namespace next {
 namespace {
 
@@ -14,17 +14,16 @@ Json ToJson(const SettingValue& value) {
     return std::visit([](const auto& any) { return Json(any); }, value);
 }
 
-const char* NameOf(SettingLayer layer) { return layer == SettingLayer::Project ? "project" : layer == SettingLayer::Editor ? "editor" : "default"; }
+const char* NameOf(SettingLayer layer) { return layer == SettingLayer::Project ? "folder" : layer == SettingLayer::Editor ? "user" : "default"; }
 
 Json Describe(const Setting& setting) {
-    constexpr const char* kTypes[] = {"switch", "number", "choice", "keys", "text", "picture"};
+    constexpr const char* kTypes[] = {"switch", "number", "choice", "keys", "text"};
     const Settings& settings = GetSettings();
     Json each = {{"id", setting.id}, {"title", setting.title}, {"detail", setting.detail}, {"type", kTypes[static_cast<int>(setting.type)]}, {"value", ToJson(settings.Value(setting.id))}, {"from", NameOf(settings.Origin(setting.id))}};
     if (each["from"] != "default") each["default"] = ToJson(setting.standard);
     if (setting.type == SettingType::Number) each["minimum"] = ShortNumber(static_cast<float>(setting.minimum)), each["maximum"] = ShortNumber(static_cast<float>(setting.maximum));
     if (!setting.unit.empty()) each["unit"] = setting.unit;
     if (setting.type == SettingType::Choice) each["options"] = setting.options;
-    if (!setting.place.empty()) each["game"] = true; // it is in the .uzproject, which the engine reads too
     return each;
 }
 
@@ -33,7 +32,7 @@ std::optional<Json> ListSettings(App&, RemoteCall& call) {
     Json sections = Json::object();
     for (const SettingSection& section : GetSettings().Sections())
         for (const Setting& setting : section.settings) {
-            if (setting.isStudy || !Plain(section.title + setting.id + setting.title + setting.detail).contains(search)) continue;
+            if (!Plain(section.title + setting.id + setting.title + setting.detail).contains(search)) continue;
             sections[section.title].push_back(Describe(setting));
         }
     return sections;
@@ -59,15 +58,17 @@ SettingValue Fit(const Setting& setting, const Json& value) {
 
 const Setting& SettingNamed(const std::string& id) {
     const Setting* setting = GetSettings().Find(id);
-    if (!setting || setting->isStudy) throw std::runtime_error("There is no setting " + id + ". The operation settings lists them");
+    if (!setting) throw std::runtime_error("There is no setting " + id + ". The operation settings lists them");
     if (id.starts_with("agent.") || id.starts_with("remote.")) throw std::runtime_error("Only the person changes " + id + ", because it says what agents may do");
     if (id == "terminal.shell") throw std::runtime_error("Only the person chooses the program of the terminal");
     return *setting;
 }
 
-std::optional<Json> ChangeSettings(App&, RemoteCall& call) {
+std::optional<Json> ChangeSettings(App& app, RemoteCall& call) {
     Settings& settings = GetSettings();
-    const std::string of = call.Get<std::string>("of", "");
+    const std::string of = call.Get<std::string>("of", "user");
+    if (of != "user" && of != "folder") throw std::runtime_error("of has to be user or folder");
+    if (of == "folder" && !app.HasFolder()) throw std::runtime_error("No folder is open");
     struct Change {
         const Setting* setting;
         SettingLayer layer;
@@ -76,9 +77,8 @@ std::optional<Json> ChangeSettings(App&, RemoteCall& call) {
     std::vector<Change> changes;
     for (const auto& [id, value] : call.parameters["values"].items()) {
         const Setting& setting = SettingNamed(id);
-        const bool isGame = !setting.place.empty();
-        if (isGame && of == "editor") throw std::runtime_error(id + " belongs to the project, not to the editor");
-        const SettingLayer layer = isGame || of == "project" ? SettingLayer::Project : SettingLayer::Editor;
+        const SettingLayer layer = of == "folder" ? SettingLayer::Project : SettingLayer::Editor;
+        if (layer == SettingLayer::Project && setting.userOnly) throw std::runtime_error(id + " counts only from the settings of the user");
         if (!settings.Problem(layer).empty()) throw std::runtime_error("The file of these settings cannot be read, so nothing is written over it: " + settings.Problem(layer));
         changes.push_back({&setting, layer, value.is_null() ? std::nullopt : std::optional(Fit(setting, value))});
     }
@@ -94,11 +94,11 @@ std::optional<Json> ChangeSettings(App&, RemoteCall& call) {
 
 std::vector<RemoteOperation> SettingOperations() {
     return {
-        {"settings", "The settings of the editor and of the project (its name, window, first scene, package, Steam, keys of the commands and all the others): value, where it comes from, limits and options.",
-         R"({"search": {"type": "string", "description": "Part of the title, of the id or of the section, such as package or window"}})", {}, RemoteEffect::Reads, ListSettings},
+        {"settings", "The settings of the editor, with the keys of the commands: value, where it comes from, limits and options.",
+         R"({"search": {"type": "string", "description": "Part of the title, of the id or of the section, such as terminal or shortcut"}})", {}, RemoteEffect::Reads, ListSettings},
         {"set_settings", "Changes settings by their id, all of them or none when one is wrong. They count at once, and are written to the file by themselves. What the agents may do is changed only by the person.",
-         R"({"values": {"type": "object", "description": "Such as {\"project.title\": \"My game\"}. null goes back to the value of below"},
-             "of": {"type": "string", "enum": ["editor", "project"], "description": "For every project of this computer, which is the usual, or only for this one. The settings of the game are always of the project"}})",
+         R"({"values": {"type": "object", "description": "Such as {\"code.text-size\": 15}. null goes back to the value of below"},
+             "of": {"type": "string", "enum": ["user", "folder"], "description": "For every folder of this computer, which is the usual, or only for the open one"}})",
          {"values"}, RemoteEffect::Changes, ChangeSettings},
     };
 }

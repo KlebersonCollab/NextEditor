@@ -1,0 +1,6 @@
+# Copy the chat from the installed Claude Code extension, and measure with the real CLI
+**Source**: manual
+**Date**: 2026-12-27
+**Technique**: native-editor
+**Check**: Before a chat change: compare with the newest anthropic.claude-code-* folder in the VS Code extensions, and time one message sent during a long command with the real claude.exe, not only with tests/fake_claude.py
+Cause: the chat came from the engine's copy of an old extension, with a list of waiting messages above the box, and the fake Claude of the tests agreed with it, so tests passed while the operator's messages were not read. A message sent in the middle of a turn is read only when the running command ends (5.4 s for a 4 s command), and priority:now changes nothing. Fix: read webview/index.js of the installed extension (2.1.358 here) before writing or changing chat behaviour. To have a message read at once, send control request {subtype:interrupt, send_now:true, message_uuid}: read in 0.3 to 0.4 s, background agents go on, but the running command and the turn are cut, so the message must ask Claude to go back to that work.

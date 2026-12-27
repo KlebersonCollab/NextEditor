@@ -10,8 +10,7 @@ namespace next {
 
 class App;
 
-/// One action of the editor, declared once. Menu, search, keyboard and --step all read this list. Those that belong only
-/// to the studies are not in it while a project is open.
+/// One action of the editor, declared once. Menu, search, keyboard and --step all read this list.
 struct Command {
     const char* id;
     const char* title;

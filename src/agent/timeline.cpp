@@ -21,6 +21,33 @@ std::string Between(const std::string& text, const std::string& name) {
     return from == std::string::npos || to == std::string::npos || to < from ? "" : text.substr(from + open.size(), to - from - open.size());
 }
 
+/// All the text of a message, in one string.
+std::string AllText(const Json& content) {
+    if (content.is_string()) return content.get<std::string>();
+    std::string text;
+    if (content.is_array())
+        for (const Json& part : content)
+            if (TextOf(part, "type") == "text") text += (text.empty() ? "" : "\n") + TextOf(part, "text");
+    return text;
+}
+
+/// Who sent a message that came as one of the person and that the person did not write, empty when the person wrote it.
+std::string SenderOf(const Json& message, const std::string& text) {
+    const Json& origin = PartOf(message, "origin");
+    std::string kind = TextOf(origin, "kind");
+    constexpr std::string_view kOthers[] = {"Another Claude session", "<agent-message", "<cross-session-message", "[Subagent hand-back]"};
+    const bool isOther = kind == "peer" || std::ranges::any_of(kOthers, [&](std::string_view start) { return text.starts_with(start); });
+    if (const size_t at = text.find("<agent-message from=\""); isOther && at != std::string::npos) {
+        const size_t from = at + std::string_view("<agent-message from=\"").size();
+        return text.substr(from, text.find('"', from) - from);
+    }
+    if (isOther) return TextOf(origin, "from").empty() ? "Another session" : TextOf(origin, "from");
+    if (kind == "task-notification" || text.starts_with("<task-notification>")) return "Task";
+    if (text.starts_with("[SYSTEM NOTIFICATION")) return "Claude Code";
+    if (!kind.empty() && FlagOf(message, "isMeta")) return kind;
+    return "";
+}
+
 /// Without the codes that colour the text of a terminal.
 std::string WithoutColors(const std::string& text) {
     std::string plain;
@@ -105,6 +132,15 @@ ChatEntry& Timeline::Add(Kind kind, std::string text) {
     return entry;
 }
 
+TokenUse Timeline::TokensOf(const std::string& tool) const {
+    const auto found = m_tokens.find(tool);
+    return found == m_tokens.end() ? TokenUse() : found->second.Total();
+}
+
+void Timeline::CountTokens(const std::string& tool, const Json& message) {
+    if (PartOf(message, "usage").is_object()) m_tokens[tool].Take(TextOf(message, "id"), PartOf(message, "usage"));
+}
+
 ChatEntry* Timeline::FindTool(const std::string& id) { return id.empty() ? nullptr : FindIn(m_entries, id); }
 
 ChatEntry& Timeline::ToolOf(const std::string& id, const std::string& name, const Json& input) {
@@ -126,7 +162,12 @@ std::vector<ChatEntry>& Timeline::PlaceOf(const Json& message) {
 void Timeline::TakePiece(const Json& event) {
     const std::string type = TextOf(event, "type");
     const int index = static_cast<int>(NumberOf(event, "index"));
-    if (type == "message_start") return m_live.clear();
+    if (type == "message_start") {
+        m_writing = TextOf(PartOf(event, "message"), "id");
+        CountTokens("", PartOf(event, "message"));
+        return m_live.clear();
+    }
+    if (type == "message_delta") return m_tokens[""].Take(m_writing, PartOf(event, "usage"));
     if (type == "content_block_start") {
         const Json& block = PartOf(event, "content_block");
         const std::string kind = TextOf(block, "type");
@@ -233,7 +274,7 @@ struct Written {
     std::vector<Attachment> attachments;
 
     void Take(const std::string& piece) {
-        if (piece.starts_with(kSeenStart) || piece == kGoOn || std::ranges::any_of(kHidden, [&](std::string_view start) { return piece.starts_with(start); })) return;
+        if (piece.starts_with(kSeenStart) || piece == kGoOn || piece == kAfterRestart || std::ranges::any_of(kHidden, [&](std::string_view start) { return piece.starts_with(start); })) return;
         if (!piece.starts_with("<editor_context ")) return void(text += (text.empty() ? "" : "\n") + piece);
         const size_t name = piece.find("name=\""), end = piece.find("\">");
         if (name == std::string::npos || end == std::string::npos) return;
@@ -254,13 +295,34 @@ Written ReadWritten(const Json& content) {
 
 } // namespace
 
-void Timeline::TakePerson(const Json& message, const Json& content) {
+void Timeline::TakePerson(const Json& message, const Json& whole) {
     const std::string id = TextOf(message, "uuid");
-    const auto isShown = [&](const ChatEntry& entry) { return entry.kind == Kind::Person && entry.id == id; };
-    if ((!id.empty() && std::ranges::any_of(m_entries, isShown)) || FlagOf(message, "isMeta") || FlagOf(message, "isCompactSummary")) return;
+    const auto isShown = [&](const ChatEntry& entry) { return (entry.kind == Kind::Person || entry.kind == Kind::Relayed) && entry.id == id; };
+    if (!id.empty() && std::ranges::any_of(m_entries, isShown)) return;
+    // Claude Code writes all the messages that waited as one, so what came from another window can be in one with what the person wrote.
+    Json content = whole;
+    if (content.is_array() && content.size() > 1) {
+        bool hasRelayed = false;
+        for (const Json& part : whole) {
+            const std::string text = TextOf(part, "text");
+            if (!text.starts_with(kFromWindow)) continue;
+            ChatEntry& entry = Add(Kind::Relayed, text);
+            entry.from = SenderOf(Json::object(), text), hasRelayed = true;
+        }
+        if (hasRelayed) content.erase(std::remove_if(content.begin(), content.end(), [](const Json& part) { return TextOf(part, "text").starts_with(kFromWindow); }), content.end());
+        if (content.empty()) return void(m_entries.back().id = id);
+    }
+    const std::string all = AllText(content);
+    const auto relay = [&](std::string from) {
+        ChatEntry& entry = Add(Kind::Relayed, all);
+        entry.id = id, entry.from = std::move(from);
+    };
+    if (std::string from = SenderOf(message, all); !from.empty()) return relay(std::move(from));
+    if (FlagOf(message, "isMeta") || FlagOf(message, "isCompactSummary")) return;
     Written written = ReadWritten(content);
     std::string& text = written.text;
-    if (text.empty() && written.attachments.empty()) return;
+    // Only a reminder, such as that of the editor about the agents that ended with the process: the person reads it in the work.
+    if (text.empty() && written.attachments.empty()) return all.starts_with("<system-reminder>") ? relay("Notice") : void();
     if (text.starts_with(kInterrupted)) return void(Add(Kind::Notice, "Interrupted"));
     if (const std::string said = Between(text, "local-command-stdout") + Between(text, "local-command-stderr"); !said.empty()) return void(Add(Kind::Local, WithoutColors(said)));
     if (text.contains("<local-command-stdout>")) return;
@@ -348,7 +410,10 @@ Timeline::News Timeline::Take(const Json& message, bool isPast) {
         return news;
     }
     const size_t before = m_entries.size();
-    if (type == "assistant") TakeAssistant(message, PlaceOf(message), news);
+    if (type == "assistant") {
+        CountTokens(TextOf(message, "parent_tool_use_id"), PartOf(message, "message"));
+        TakeAssistant(message, PlaceOf(message), news);
+    }
     else if (type == "user") TakeUser(message, isInner, news);
     else if (type == "system") TakeSystem(message, isPast);
     if (const int64_t time = isPast ? TimeOf(TextOf(message, "timestamp")) : 0)

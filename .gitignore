@@ -38,3 +38,5 @@ CLAUDE.local.md
 /zig-out/
 /app/
 __pycache__/
+.ruff_cache/
+/.tools/

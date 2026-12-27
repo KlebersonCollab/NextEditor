@@ -84,8 +84,25 @@ const LiveTexture* PictureShelf::Get(const Host& host, const std::string& base64
     return kept.texture->View() ? kept.texture.get() : nullptr;
 }
 
+const LiveTexture* PictureShelf::GetFile(const Host& host, const std::filesystem::path& file) {
+    std::error_code problem;
+    const auto written = std::filesystem::last_write_time(file, problem);
+    if (problem) return nullptr;
+    Kept& kept = m_files[file];
+    kept.seen = ImGui::GetFrameCount();
+    if (!kept.texture || kept.texture->IsLost() || kept.written != written) {
+        kept.texture = std::make_unique<LiveTexture>(), kept.written = written;
+        const std::string bytes = ReadFile(file);
+        int width = 0, height = 0;
+        if (const Pixels pixels = ReadPixels({bytes.begin(), bytes.end()}, width, height)) kept.texture->Update(host, pixels.get(), static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    }
+    return kept.texture->View() ? kept.texture.get() : nullptr;
+}
+
 void PictureShelf::Update() {
-    std::erase_if(m_kept, [](const auto& each) { return ImGui::GetFrameCount() - each.second.seen > kForgetAfter; });
+    const auto isOld = [](const auto& each) { return ImGui::GetFrameCount() - each.second.seen > kForgetAfter; };
+    std::erase_if(m_kept, isOld);
+    std::erase_if(m_files, isOld);
 }
 
 } // namespace next

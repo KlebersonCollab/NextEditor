@@ -1,8 +1,8 @@
 #include "platform/process.h"
-#include <windows.h>
 #include <algorithm>
-#include <format>
-#include <functional>
+#include <iterator>
+#include <thread>
+#include <windows.h>
 
 namespace next {
 namespace {
@@ -76,6 +76,51 @@ private:
     bool m_isHeld = false;
 };
 
+/// Starts a program without a window, which waits until ResumeThread. It inherits only these ends of its pipes, not the ones
+/// of its siblings.
+bool CreateHidden(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables, HANDLE input, HANDLE output, HANDLE errors,
+                  PROCESS_INFORMATION& information) {
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> storage(size);
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof startup;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = input;
+    startup.StartupInfo.hStdOutput = output;
+    startup.StartupInfo.hStdError = errors;
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
+    HANDLE inherited[] = {input, output, errors};
+    const size_t count = errors == output ? 2 : 3; // Windows refuses the same one twice
+    UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, count * sizeof(HANDLE), nullptr, nullptr);
+    std::wstring command = CommandLineOf(program, arguments);
+    const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                                        VariablesFor(variables), folder.empty() ? nullptr : folder.c_str(), &startup.StartupInfo, &information);
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
+    return started != FALSE;
+}
+
+/// Takes what is in a pipe now. Never waits.
+bool Drain(HANDLE pipe, std::string& text) {
+    bool hasMore = false;
+    char block[8192];
+    for (DWORD available = 0, read = 0; PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && available; hasMore = true) {
+        if (!ReadFile(pipe, block, std::min<DWORD>(available, sizeof block), &read, nullptr)) break;
+        text.append(block, read);
+    }
+    return hasMore;
+}
+
+/// A program of the variable PATH. The current folder is left out, because it can be one that the person only opened to read.
+std::filesystem::path FindProgram(const wchar_t* name) {
+    std::wstring folders(32767, L'\0');
+    folders.resize(GetEnvironmentVariableW(L"PATH", folders.data(), static_cast<DWORD>(folders.size())));
+    wchar_t path[MAX_PATH] = {};
+    const DWORD size = folders.empty() ? 0 : SearchPathW(folders.c_str(), name, nullptr, MAX_PATH, path, nullptr);
+    return size && size < MAX_PATH ? std::filesystem::path(path) : std::filesystem::path();
+}
+
 } // namespace
 
 std::wstring CommandLineOf(const std::filesystem::path& program, const std::vector<std::string>& arguments) {
@@ -118,7 +163,6 @@ struct ChildProcess::State {
     HANDLE output = nullptr;
     DWORD id = 0;
     std::string pending;
-    Precedence precedence;
 
     ~State() {
         if (process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) TerminateProcess(process, 1);
@@ -138,25 +182,8 @@ bool ChildProcess::Start(const std::filesystem::path& program, const std::vector
     HANDLE childInput = nullptr, childOutput = nullptr;
     if (!CreatePipeFor(childInput, m_state->input, true) || !CreatePipeFor(m_state->output, childOutput, false)) return false;
 
-    // The child inherits only its own two pipes, not the ones of its siblings.
-    SIZE_T size = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-    std::vector<unsigned char> storage(size);
-    STARTUPINFOEXW startup{};
-    startup.StartupInfo.cb = sizeof startup;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = childInput;
-    startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = childOutput;
-    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
-    HANDLE inherited[] = {childInput, childOutput};
-    UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof inherited, nullptr, nullptr);
-
-    std::wstring command = CommandLineOf(program, arguments);
     PROCESS_INFORMATION information{};
-    const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                                        VariablesFor(variables), folder.empty() ? nullptr : folder.c_str(), &startup.StartupInfo, &information);
-    DeleteProcThreadAttributeList(startup.lpAttributeList);
+    const bool started = CreateHidden(program, arguments, folder, variables, childInput, childOutput, childOutput, information);
     Close(childInput);
     Close(childOutput);
     if (!started) {
@@ -187,14 +214,6 @@ void ChildProcess::Adopt(void* process, void* thread, unsigned long id) {
     CloseHandle(thread);
     m_state->process = process;
     m_state->id = id;
-}
-
-void ChildProcess::ComeFirst(bool isInUse) {
-    if (m_state) m_state->precedence.Keep(m_state->process, isInUse);
-}
-
-void ChildProcess::StandBack() const {
-    if (m_state) SetPriorityClass(m_state->process, BELOW_NORMAL_PRIORITY_CLASS);
 }
 
 void ChildProcess::Send(const std::vector<std::string>& fields) {
@@ -247,31 +266,40 @@ unsigned long ChildProcess::ExitCode() const {
 
 unsigned long ChildProcess::Id() const { return m_state ? m_state->id : 0; }
 
-void ChildProcess::AskToClose() const {
-    EnumWindows(
-        [](HWND window, LPARAM id) -> BOOL {
-            DWORD owner = 0;
-            GetWindowThreadProcessId(window, &owner);
-            if (owner == static_cast<DWORD>(id)) PostMessageW(window, WM_CLOSE, 0, 0);
-            return TRUE;
-        },
-        static_cast<LPARAM>(Id()));
-}
-
 void ChildProcess::Kill() { m_state.reset(); }
 
-bool Turn::Take(const std::string& name) {
-    Give();
-    // Windows only takes short names, without the marks of a path.
-    m_handle = CreateMutexW(nullptr, FALSE, std::format(L"Local\\UzEditor-{:016x}", std::hash<std::string>()(name)).c_str());
-    if (!m_handle || GetLastError() != ERROR_ALREADY_EXISTS) return m_handle != nullptr;
-    Give();
-    return false;
-}
-
-void Turn::Give() {
-    if (m_handle) CloseHandle(m_handle);
-    m_handle = nullptr;
+ProgramResult RunProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::string& input, const std::wstring& variables) {
+    constexpr DWORD kLookEvery = 5; // milliseconds
+    ProgramResult result;
+    HANDLE childInput = nullptr, toChild = nullptr, output = nullptr, childOutput = nullptr, errors = nullptr, childErrors = nullptr;
+    PROCESS_INFORMATION information{};
+    result.started = CreatePipeFor(childInput, toChild, true) && CreatePipeFor(output, childOutput, false) && CreatePipeFor(errors, childErrors, false) &&
+                     CreateHidden(program, arguments, folder, variables, childInput, childOutput, childErrors, information);
+    Close(childInput), Close(childOutput), Close(childErrors);
+    if (result.started) {
+        EndWithEditor(information.hProcess);
+        ResumeThread(information.hThread);
+        // Apart, because a long text waits until the program reads it, and the program may wait until somebody reads its own.
+        std::thread writer([&] {
+            for (size_t from = 0; from < input.size();) {
+                DWORD written = 0;
+                if (!WriteFile(toChild, input.data() + from, static_cast<DWORD>(std::min<size_t>(input.size() - from, kPipeSize)), &written, nullptr)) break;
+                from += written;
+            }
+            Close(toChild);
+        });
+        // Until the program ends, and not until its pipes do: what it left running in the background can hold them for hours.
+        for (bool isRunning = true; isRunning;) {
+            const bool hasOutput = Drain(output, result.output), hasErrors = Drain(errors, result.errors);
+            isRunning = WaitForSingleObject(information.hProcess, hasOutput || hasErrors ? 0 : kLookEvery) == WAIT_TIMEOUT;
+        }
+        Drain(output, result.output), Drain(errors, result.errors);
+        writer.join();
+        GetExitCodeProcess(information.hProcess, &result.code);
+    }
+    Close(information.hThread), Close(information.hProcess);
+    Close(toChild), Close(output), Close(errors);
+    return result;
 }
 
 bool OpenProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments) {
@@ -283,6 +311,38 @@ bool OpenProgram(const std::filesystem::path& program, const std::vector<std::st
     CloseHandle(information.hThread);
     CloseHandle(information.hProcess);
     return true;
+}
+
+bool StartApart() {
+    BOOL isInJob = FALSE;
+    if (!IsProcessInJob(GetCurrentProcess(), nullptr, &isInJob) || !isInJob) return false;
+    DWORD desktop = 0;
+    GetWindowThreadProcessId(GetShellWindow(), &desktop);
+    HANDLE parent = OpenProcess(PROCESS_CREATE_PROCESS, FALSE, desktop);
+    if (!parent) return false;
+    // A process is born in the jobs of its parent. To let children leave the job of the editor would let go of those of an
+    // agent too, because Git Bash takes every child out of a job that allows it.
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> storage(size);
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof startup;
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
+    UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof parent, nullptr, nullptr);
+    std::wstring command = GetCommandLineW();
+    PROCESS_INFORMATION information{};
+    const BOOL started = CreateProcessW(OwnProgram().c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &information);
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
+    CloseHandle(parent);
+    if (!started) return false;
+    // When the desktop is in a job too, this one stays, instead of starting again without end.
+    const bool isApart = IsProcessInJob(information.hProcess, nullptr, &isInJob) && !isInJob;
+    if (isApart) AllowSetForegroundWindow(information.dwProcessId), ResumeThread(information.hThread);
+    else TerminateProcess(information.hProcess, EXIT_FAILURE);
+    CloseHandle(information.hThread);
+    CloseHandle(information.hProcess);
+    return isApart;
 }
 
 void ComeFirst(bool isInUse) {
@@ -299,10 +359,11 @@ std::filesystem::path OwnProgram() {
 }
 
 std::filesystem::path FindPython() {
-    wchar_t path[MAX_PATH] = {};
-    if (!SearchPathW(nullptr, L"python.exe", nullptr, MAX_PATH, path, nullptr)) return {};
+    const std::filesystem::path python = FindProgram(L"python.exe");
     // The entry that Windows puts in WindowsApps only opens the store.
-    return std::wstring_view(path).find(L"WindowsApps") == std::wstring_view::npos ? std::filesystem::path(path) : std::filesystem::path();
+    return python.wstring().contains(L"WindowsApps") ? std::filesystem::path() : python;
 }
+
+std::filesystem::path FindGit() { return FindProgram(L"git.exe"); }
 
 } // namespace next

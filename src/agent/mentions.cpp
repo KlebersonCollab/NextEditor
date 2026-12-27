@@ -32,7 +32,7 @@ int Distance(const std::string& path, std::string_view query) {
     const int length = static_cast<int>(path.size());
     if (const size_t at = lower.find(query, name); at != std::string::npos) return (at == name ? 0 : 200) + length;
     if (lower.contains(query)) return 600 + length;
-    // The letters in order, as in "swcpp" for "scene/scene_view.cpp".
+    // The letters in order, as in "cvcpp" for "code/code_view.cpp".
     size_t at = 0;
     for (const char letter : query) {
         at = lower.find(letter, at);
@@ -63,6 +63,8 @@ std::string LogText(const App& app) {
 }
 
 } // namespace
+
+std::string MentionOf(const std::string& path) { return path.contains(' ') ? "@\"" + path + "\"" : "@" + path; }
 
 void MentionFiles::Read() {
     m_nextRead = ImGui::GetTime() + kReadEvery;
@@ -96,19 +98,16 @@ std::vector<Mention> FindMentions(App& app, const MentionFiles& files, std::stri
     const auto add = [&](int distance, Mention mention) {
         if (distance >= 0) found.emplace_back(distance, std::move(mention));
     };
-    const auto written = [](const std::string& path) { return path.contains(' ') ? "@\"" + path + "\" " : "@" + path + " "; };
     std::set<std::string> folders;
     for (const std::string& file : files.All()) {
         const size_t cut = file.rfind('/');
         const std::string folder = cut == std::string::npos ? "" : file.substr(0, cut);
-        if (const int distance = Distance(file, wanted); distance >= 0) add(distance, {icon::kFileText, file.substr(cut == std::string::npos ? 0 : cut + 1), folder, written(file), {}});
+        if (const int distance = Distance(file, wanted); distance >= 0) add(distance, {icon::kFileText, file.substr(cut == std::string::npos ? 0 : cut + 1), folder, MentionOf(file) + " ", {}});
         if (!folder.empty() && folders.insert(folder).second)
-            if (const int distance = Distance(folder, wanted); distance >= 0) add(distance + 1, {icon::kFolder, folder.substr(folder.rfind('/') == std::string::npos ? 0 : folder.rfind('/') + 1), folder + "/", written(folder + "/"), {}});
+            if (const int distance = Distance(folder, wanted); distance >= 0) add(distance + 1, {icon::kFolder, folder.substr(folder.rfind('/') == std::string::npos ? 0 : folder.rfind('/') + 1), folder + "/", MentionOf(folder + "/") + " ", {}});
     }
-    if (!wanted.empty())
-        for (const Entity& entity : app.scene.entities)
-            if (const int distance = Distance(entity.name, wanted); distance >= 0)
-                add(distance + 50, {icon::kBox, entity.name, std::format("entity {} of the open scene", entity.id), "", TextAttachment(entity.name, std::format("The entity {} of the open scene, called \"{}\". The tool entities of nexteditor reads it.", entity.id, entity.name))});
+    if (std::optional<Attachment> selection = app.chat.Selection(app); selection && Distance("selection", wanted) >= 0)
+        found.emplace_back(wanted.empty() ? -1 : Distance("selection", wanted), Mention{icon::kFileCode, "Selection", selection->name, "", *selection}); // first of all, before anything is written
     if (const int distance = Distance("output log", wanted); distance >= 0) add(wanted.empty() ? 1000 : distance, {icon::kScrollText, "Output log", "the last messages of the editor", "", TextAttachment("Output log", LogText(app))});
     const size_t shown = std::min(most, found.size());
     std::ranges::partial_sort(found, found.begin() + static_cast<std::ptrdiff_t>(shown), std::less(), [](const auto& each) { return each.first; });

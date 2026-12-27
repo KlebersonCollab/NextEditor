@@ -1,0 +1,380 @@
+"""Checks the mods: Python inside of the editor, which changes it while it runs.
+
+Build first (zig build), then: python scripts/test.py mods
+"""
+import textwrap
+import time
+import unittest
+
+from editor import FolderTest, nexteditor, wait_until
+
+
+class ModTest(FolderTest):
+    """What the classes here share. It has no test of its own."""
+
+    def mod(self, name, code):
+        """Writes a mod of the user."""
+        file = self.store / "mods" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(textwrap.dedent(code), encoding="utf-8", newline="\n")
+        return file
+
+    def named(self, editor, name):
+        return next((mod for mod in editor.mods() if mod["name"] == name), {})
+
+    def wait_mod(self, editor, name, **wanted):
+        """Waits until the mod has these values, where a text only has to be a part."""
+        def is_there():
+            mod = self.named(editor, name)
+            return mod if all(value in mod.get(key, "") if isinstance(value, str) else mod.get(key) == value for key, value in wanted.items()) else None
+        return wait_until(is_there, 20, f"{name} never had {wanted}: it is {self.named(editor, name)}")
+
+    def wait_said(self, editor, text, since=0):
+        return wait_until(lambda: [line for line in editor.log(since=since, limit=500)["messages"] if text in line], 20, f"the log never had {text}")
+
+    def names(self, editor):
+        """All that can be pressed, as "panel/name"."""
+        return {f"{panel}/{item[0]}" for panel, items in editor.window()["panels"].items() for item in items}
+
+
+class LoadTest(ModTest):
+    def test_command_panel_and_events(self):
+        self.write("a.txt", "one\n")
+        self.mod("tools.py", """
+            import editor
+            from editor import ui
+
+            def draw():
+                ui.value("Clicks", editor.state.get("clicks", 0))
+                if ui.button("Add"):
+                    editor.state["clicks"] = editor.state.get("clicks", 0) + 1
+                    print("clicks", editor.state["clicks"])
+                with ui.child("list", height=60):
+                    for name in ("same", "same"):
+                        ui.button(name)
+
+            editor.panel("Tools of mine", draw)
+            editor.command("tools.shout", "Shout", lambda: print("shouted in", editor.folder.split("/")[-1]))
+            for event in ("open", "close", "save", "document"):
+                editor.on(event, lambda path, event=event: print(event, path))
+        """)
+        ed = self.start()
+        mod = self.wait_mod(ed, "tools", state="running")
+        self.assertEqual((mod["commands"], mod["panels"]), (["tools.shout"], ["Tools of mine"]))
+        self.assertNotIn("error", mod)
+        self.assertIn("Tools of mine/Add", self.names(ed))
+        ed.window_input(steps=['click "Tools of mine/Add"', 'click "Tools of mine/Add"', 'click "Tools of mine/same:2"'])
+        self.wait_said(ed, "clicks 2")
+        self.assertIn("shouted in folder", str(ed.command("tools.shout")["messages"]))
+        self.assertIn("tools.shout", [command["id"] for command in ed.commands()])
+        ed.open(path="a.txt")
+        self.wait_said(ed, "open a.txt"), self.wait_said(ed, "document a.txt")
+        ed.replace("a.txt", "one", "two", save=True)
+        self.wait_said(ed, "save a.txt")
+        ed.close_document(path="a.txt")
+        self.wait_said(ed, "close a.txt"), self.wait_said(ed, "document None")
+        ed.command("tools/panel/Tools of mine")
+        self.assertNotIn("Tools of mine/Add", self.names(ed))
+        self.assertNotIn("error", self.named(ed, "tools"))
+
+    def test_folder_with_modules_reloads_all_of_them(self):
+        self.mod("big/__init__.py", "from .words import WORD\nprint('the word is', WORD)\n")
+        words = self.mod("big/words.py", "WORD = 'first'\n")
+        ed = self.start()
+        self.wait_said(ed, "the word is first")
+        words.write_text("WORD = 'second'\n", encoding="utf-8")
+        self.wait_said(ed, "the word is second")
+
+    def test_without_mods_python_does_not_start(self):
+        ed = self.start()
+        self.assertEqual(ed.mods(), [])
+        logs = "".join(file.read_text(encoding="utf-8") for file in (self.store / "reports/logs").glob("*.log"))
+        self.assertNotIn("Python started", logs)
+
+    def test_new_mod_works(self):
+        ed = self.start()
+        ed.command("mods.new")
+        file = self.store / "mods/new_mod.py"
+        self.assertTrue(file.is_file())
+        self.assertEqual(ed.status()["document"], file.as_posix())
+        mod = self.wait_mod(ed, "new_mod", state="running", panels=["My mod"])
+        ed.window_input(steps=["until My mod/Click me", 'click "My mod/Click me"'])
+        self.assertNotIn("error", self.named(ed, "new_mod"))
+        ed.window_input(steps=['double "center/new_mod.py"'])
+        ed.change_code(path=file.as_posix(), text=file.read_text(encoding="utf-8").replace("Click me", "Press me"), save=True)
+        self.assertIn("My mod/Press me", self.names(ed))
+        ed.command("mods.new")
+        self.wait_mod(ed, "new_mod_2", state="running")
+        self.assertEqual(mod["commands"], ["mod_new_mod.upper"])
+
+
+class DocumentTest(ModTest):
+    def test_change_is_one_step_of_undo(self):
+        self.write("a.txt", "ação one\ntwo\n")
+        self.mod("words.py", """
+            import editor
+
+            def change():
+                document = editor.document()
+                document.anchor, document.cursor = (1, 1), (1, 1)
+                document.anchor = (1, 1)
+                document.cursor = (1, 5)
+                print("place", document.anchor, document.cursor, document.language)
+
+            def select():
+                document = editor.document()
+                document.cursor = (1, 5)
+                document.anchor = (1, 1)
+                print("selected", document.selection, document.anchor, document.cursor)
+                document.selection = "ACTION"
+
+            def whole():
+                document = editor.document()
+                document.text = document.text + "three\\n"
+
+            editor.command("words.change", "Change", change)
+            editor.command("words.select", "Select", select)
+            editor.command("words.whole", "Whole", whole)
+            editor.on("selection", lambda path: print("moved in", path))
+        """)
+        ed = self.start()
+        self.wait_mod(ed, "words", state="running")
+        ed.open(path="a.txt")
+        self.assertIn("place (1, 5) (1, 5) ", str(ed.command("words.change")["messages"]))
+        self.assertIn("selected ação (1, 1) (1, 5)", str(ed.command("words.select")["messages"]))
+        self.assertEqual(ed.read("a.txt"), "ACTION one\ntwo\n\n")
+        self.assertEqual(ed.status()["undo"], "Change by words")
+        self.wait_said(ed, "moved in a.txt")
+        ed.command("words.whole")
+        self.assertEqual(ed.read("a.txt"), "ACTION one\ntwo\nthree\n\n")
+        ed.undo(), ed.undo()
+        self.assertEqual(ed.read("a.txt"), "ação one\ntwo\n\n")
+        self.assertNotIn("error", self.named(ed, "words"))
+
+    def test_operations_with_several_frames(self):
+        self.write("a.txt", "one\n"), self.write("b.txt", "two\n")
+        self.mod("ask.py", """
+            import editor
+
+            def now():
+                print("in front", editor.call("status")["document"])
+                try:
+                    editor.call("files")
+                except editor.Error as error:
+                    print("refused:", error)
+                editor.call("files", then=lambda answer: print("files", sorted(answer["files"])))
+                print("open gives", editor.call("open", path="b.txt")["document"])
+                editor.call("command", id="view.bottom")
+
+            editor.command("ask.now", "Ask", now)
+        """)
+        ed = self.start()
+        self.wait_mod(ed, "ask", state="running")
+        ed.command("ask.now")
+        self.wait_said(ed, "files ['a.txt', 'b.txt']")
+        said = str(ed.log(limit=500)["messages"])
+        for text in ("in front None", "refused: files takes several frames. Pass then=", "open gives b.txt"):
+            self.assertIn(text, said)
+        self.assertIn("bottom/Output", self.names(ed))
+
+
+class ReloadTest(ModTest):
+    def test_state_survives_and_the_old_version_leaves(self):
+        code = """
+            import editor
+            from editor import ui
+            editor.state["runs"] = editor.state.get("runs", 0) + 1
+            print("run", editor.state["runs"], editor.theme["panel"])
+            editor.theme["panel"] = "#402030"
+            editor.command("a.first", "First", lambda: None)
+            editor.panel("First panel", lambda: ui.button("One"))
+            editor.on("unload", lambda: print("the first one ends"))
+        """
+        file = self.mod("a.py", code)
+        ed = self.start()
+        self.wait_said(ed, "run 1 #191a1b")
+        self.assertIn("First panel/One", self.names(ed))
+        start = time.monotonic()
+        file.write_text("import editor\nprint('run', editor.state['runs'] + 1, editor.theme['panel'])\neditor.command('a.second', 'Second', print)\n", encoding="utf-8")
+        self.wait_said(ed, "run 2")
+        self.assertLess(time.monotonic() - start, 1.5)
+        mod = self.wait_mod(ed, "a", state="running")
+        self.assertEqual((mod["commands"], mod["panels"]), (["a.second"], []))
+        self.wait_said(ed, "the first one ends")
+        self.assertNotIn("First panel/One", self.names(ed))
+        with self.assertRaises(nexteditor.EditorError):
+            ed.command("a.first")
+        file.write_text("import editor\nprint('panel is', editor.theme['panel'])\n", encoding="utf-8")
+        self.wait_said(ed, "panel is #191a1b")
+        file.unlink()
+        wait_until(lambda: ed.mods() == [], 10, "the mod did not leave with its file")
+
+    def test_error_keeps_the_old_version_and_names_the_line(self):
+        good = "import editor\neditor.command('b.hello', 'Hello', lambda: print('still here'))\n"
+        file = self.mod("b.py", good)
+        ed = self.start()
+        self.wait_mod(ed, "b", state="running")
+        for broken, line, text in (("import editor\n\ndef draw(:\n", 3, "SyntaxError"), (good + "editor.command('c', 'C', missing)\n", 3, "NameError: name 'missing' is not defined"),
+                                   ("import editor\neditor.on('never', print)\n", 2, "There is no event never")):
+            with self.subTest(text):
+                file.write_text(broken, encoding="utf-8")
+                mod = self.wait_mod(ed, "b", error=text)
+                self.assertTrue(mod["error"].startswith(f"{file.as_posix()}:{line}: "), mod["error"])
+                self.assertEqual((mod["state"], mod["runsVersionOfBefore"], mod["commands"]), ("running", True, ["b.hello"]))
+                self.assertIn("still here", str(ed.command("b.hello")["messages"]))
+                self.wait_said(ed, f"({file.as_posix()}:{line})")
+        ed.window_input(steps=["wait 1"])
+        file.write_text(good, encoding="utf-8")
+        wait_until(lambda: "error" not in self.named(ed, "b"), 10, "the error stayed")
+
+    def test_page_shows_the_error_and_opens_the_line(self):
+        file = self.mod("c.py", "x = 1\ny = 2\nraise ValueError('of mine')\n")
+        # Steps, because the page of the plugins is only for the person.
+        state = self.play_remembering("run tools.plugins", "see center/c", 'click "center/c"', "see center/Open code", 'click "center/Open code"', "wait 10", "state")[-1]
+        self.assertEqual((state["document"], state["line"]), (file.as_posix(), 3))
+        self.assertEqual(state["firstProblem"], "ValueError: of mine")
+
+
+class SafetyTest(ModTest):
+    def test_error_in_a_callback_stops_only_it(self):
+        self.mod("d.py", """
+            import editor
+            from editor import ui
+
+            def draw():
+                ui._editor.ui_begin_child("open", 0, 0)
+                ui.button("Before")
+                nothing.here
+
+            editor.panel("Breaks", draw)
+            editor.panel("Works", lambda: ui.button("Fine"))
+            editor.on("frame", lambda: 1 / 0)
+            editor.command("d.exit", "Exit", lambda: exit_now())
+
+            def exit_now():
+                raise SystemExit
+        """)
+        ed = self.start()
+        mod = self.wait_mod(ed, "d", error="ZeroDivisionError")
+        self.assertEqual(mod["state"], "running")
+        time.sleep(0.5)
+        said = [line for line in ed.log(limit=500)["messages"] if "ERROR" in line]
+        self.assertEqual(len(said), 2, said)
+        self.assertIn("d.py:8: NameError", str(said))
+        names = self.names(ed)
+        self.assertIn("Works/Fine", names)
+        self.assertIn("Breaks/Open code", names)
+        self.assertIn("SystemExit", str(ed.command("d.exit")["messages"]))
+        self.assertEqual(ed.status()["project"], "folder")
+
+    def check_ends(self, body, seconds=8):
+        file = self.mod("loop.py", f"import time\nimport editor\n\ndef run():\n{textwrap.indent(textwrap.dedent(body).strip(), '    ')}\n\neditor.command('loop.run', 'Run', run)\neditor.panel('Loop', lambda: None)\n")
+        ed = self.start()
+        self.wait_mod(ed, "loop", state="running")
+        start = time.monotonic()
+        ed.command("loop.run")
+        self.assertLess(time.monotonic() - start, seconds)
+        mod = self.wait_mod(ed, "loop", state="failed", error="It did not come back in 2 s")
+        self.assertRegex(mod["error"], r"loop.py:\d+: ", ed.log(limit=500))
+        self.assertEqual((mod["commands"], mod["panels"]), ([], []))
+        file.write_text("import editor\nprint('mended')\n", encoding="utf-8")
+        self.wait_said(ed, "mended")
+        self.assertNotIn("error", self.wait_mod(ed, "loop", state="running"))
+
+    def test_endless_loop_is_ended(self):
+        self.check_ends("""
+            while True:
+                pass
+        """)
+
+    def test_sleep_is_ended(self):
+        self.check_ends("time.sleep(600)")
+
+    def test_loop_that_catches_everything_is_ended(self):
+        self.check_ends("""
+            while True:
+                try:
+                    time.sleep(0.001)
+                except:
+                    pass
+        """)
+
+    def test_wrong_values_are_errors_of_the_mod(self):
+        calls = ("ui.text_at(float('nan'), 0, 'x')", "ui.rect(0, 0, 9, 9, 'nothing')", "ui.rect(0, 0, 9, 9, '#12')", "ui.button('no panel')", "ui.text_at(0, 0, 'x', size=[])", "ui.image_at(0, 0, 'none.png')",
+                 "editor.call('code', path='../x')", "editor.call('code', wrong=1)", "editor.document().text")
+        lines = "\n".join(f"tried(lambda: {call})" for call in calls)
+        self.mod("e.py", "import editor\nfrom editor import ui\n\ndef tried(call):\n    try:\n        call()\n        print('no error')\n    except (editor.Error, AttributeError) as error:\n        print('told:', error)\n\n"
+                         f"def frame():\n{textwrap.indent(lines, '    ')}\n    raise ValueError('end')\n\neditor.on('frame', frame)\ntry:\n    ui.text('too early')\nexcept editor.Error as error:\n    print('early:', error)\n")
+        ed = self.start()
+        self.wait_mod(ed, "e", error="ValueError: end")
+        said = str(ed.log(limit=500)["messages"])
+        self.assertNotIn("no error", said)
+        self.assertEqual(said.count("told:"), len(calls), said)
+        self.assertIn("early: ui draws only inside of a panel", said)
+
+    def test_thread_can_print_and_not_draw(self):
+        self.mod("f.py", """
+            import threading
+            import editor
+
+            def work():
+                print("from the thread")
+                try:
+                    editor.call("status")
+                except editor.Error as error:
+                    print("thread:", error)
+
+            threading.Thread(target=work, daemon=True).start()
+        """)
+        ed = self.start()
+        self.wait_said(ed, "from the thread")
+        self.wait_said(ed, "thread: Only the thread of the window")
+
+
+class PermissionTest(ModTest):
+    def test_mod_of_the_folder_waits_for_the_person(self):
+        self.write(".nexteditor/mods/team.py", "print('team runs')\n")
+        ed = self.start()
+        self.assertEqual(self.wait_mod(ed, "team")["state"], "waiting")
+        self.wait_said(ed, "team waits for you to allow it")
+        ed.command("mods.reload")
+        self.assertEqual(self.named(ed, "team")["state"], "waiting")
+        ed.command("tools.plugins")
+        with self.assertRaises(nexteditor.EditorError):
+            ed.window_input(steps=['click "Allow and start"'])
+        ed.close()
+        # The steps stand for the person, and the answer stays for the next time.
+        state = self.play_remembering("run tools.plugins", "see Allow and start", 'click "Allow and start"', "until team is running", "state")[-1]
+        self.assertIn("team runs", state["lines"])
+        ed = self.start()
+        self.wait_said(ed, "team runs")
+
+    def test_turned_off_stays_off(self):
+        self.mod("g.py", "print('g runs')\n")
+        self.play_remembering("run tools.plugins", "see Turn off", 'click "Turn off"', "until g turned off")
+        ed = self.start()
+        self.assertEqual(self.wait_mod(ed, "g")["state"], "off")
+
+    def test_setting_leaves_them_stopped(self):
+        self.mod("h.py", "print('h runs')\n")
+        ed = self.start("--set", "mods.start=false")
+        self.assertEqual(self.wait_mod(ed, "h")["state"], "off")
+
+    def test_after_a_crash_they_wait(self):
+        self.mod("k.py", "print('k runs')\n")
+        crash = self.place / "crash"
+        crash.mkdir()
+        (crash / "crash.txt").write_text("What:    on purpose\nWhere:   nowhere\n", encoding="utf-8")
+        ed = self.start("--after-crash", str(crash))
+        self.wait_said(ed, "The editor closed by an error, so the mods wait")
+        self.assertEqual(self.wait_mod(ed, "k")["state"], "off")
+        ed.window_input(steps=["wait 1"])
+        self.assertNotIn("k runs", str(ed.log(limit=500)["messages"]))
+
+    def test_hidden_editor_without_a_store_has_no_mods_of_the_user(self):
+        ed = self.start(remembers=False)
+        self.assertEqual(ed.mods(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

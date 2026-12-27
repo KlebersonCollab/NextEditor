@@ -14,37 +14,9 @@ namespace fs = std::filesystem;
 /// Beside the folders of the plugins: where each one came from.
 constexpr const char* kSources = "sources.json";
 
-std::string SourcesFile(const fs::path& project) { return PathText(project / kPluginFolder / kSources); }
-
 Json ReadObject(const fs::path& file) {
     Json json = Json::parse(ReadFile(file), nullptr, false);
     return json.is_object() ? json : Json::object();
-}
-
-/// Data that a plugin keeps in its own folder does not start it again.
-bool IsCode(const fs::path& file) {
-    const std::string extension = PathText(file.extension());
-    return extension == ".lua" || extension == ".py" || PathText(file.filename()) == kPluginManifest;
-}
-
-/// A number that differs when a file was written, added or taken out. FNV-1a over the names and times.
-uint64_t VersionOf(const fs::path& folder) {
-    std::vector<std::pair<std::string, long long>> files;
-    std::error_code problem;
-    for (auto entry = fs::recursive_directory_iterator(folder, problem); !problem && entry != fs::recursive_directory_iterator(); entry.increment(problem))
-        if (IsCode(entry->path())) files.emplace_back(PathText(entry->path()), entry->last_write_time(problem).time_since_epoch().count());
-    std::ranges::sort(files);
-    uint64_t mark = 14695981039346656037ull;
-    const auto add = [&](std::string_view bytes) {
-        for (const unsigned char byte : bytes) mark = (mark ^ byte) * 1099511628211ull;
-    };
-    for (const auto& [name, time] : files) add(name), add(std::to_string(time));
-    return mark;
-}
-
-PluginOrigin OriginOf(const std::string& source) {
-    if (source.starts_with(std::string(kOfficialAccount) + "/")) return PluginOrigin::Official;
-    return source.contains('/') ? PluginOrigin::GitHub : PluginOrigin::Zip;
 }
 
 void Replace(std::string& text, std::string_view what, std::string_view with) {
@@ -53,24 +25,40 @@ void Replace(std::string& text, std::string_view what, std::string_view with) {
 
 } // namespace
 
-std::vector<PluginFolder> ReadPluginFolders(const fs::path& project) {
+uint64_t VersionOfCode(const fs::path& path) {
+    std::vector<std::pair<std::string, long long>> files;
+    std::error_code problem;
+    if (fs::is_regular_file(path, problem)) files.emplace_back("", fs::last_write_time(path, problem).time_since_epoch().count());
+    else for (auto entry = fs::recursive_directory_iterator(path, problem); !problem && entry != fs::recursive_directory_iterator(); entry.increment(problem))
+        if (IsPluginCode(entry->path())) files.emplace_back(PathText(entry->path()), entry->last_write_time(problem).time_since_epoch().count());
+    std::ranges::sort(files);
+    uint64_t mark = 14695981039346656037ull; // FNV-1a over the names and times
+    const auto add = [&](std::string_view bytes) {
+        for (const unsigned char byte : bytes) mark = (mark ^ byte) * 1099511628211ull;
+    };
+    for (const auto& [name, time] : files) add(name), add(std::to_string(time));
+    return mark;
+}
+
+bool IsPluginCode(const fs::path& file) { return file.extension() == ".py" || file.filename() == kPluginManifest; }
+
+std::vector<PluginFolder> ReadPluginFolders(const fs::path& plugins) {
     std::vector<PluginFolder> found;
     std::error_code problem;
-    const Json sources = ReadObject(PathFrom(SourcesFile(project)));
-    for (const auto& entry : fs::directory_iterator(project / kPluginFolder, problem)) {
+    const Json sources = ReadObject(plugins / kSources);
+    for (const auto& entry : fs::directory_iterator(plugins, problem)) {
         const std::string name = PathText(entry.path().filename());
         if (name.starts_with('.') || !fs::is_regular_file(entry.path() / kPluginManifest, problem)) continue;
         PluginFolder folder;
-        folder.path = std::format("{}/{}", kPluginFolder, name);
-        folder.version = VersionOf(entry.path());
+        folder.name = name;
+        folder.version = VersionOfCode(entry.path());
         if (std::optional<PluginPackage> package = ReadManifest(ReadFile(entry.path() / kPluginManifest), folder.problem)) folder.package = std::move(*package);
         else folder.package.id = folder.package.name = name, folder.package.entry = kPluginManifest;
         if (folder.problem.empty() && !fs::is_regular_file(entry.path() / PathFrom(folder.package.entry), problem)) folder.problem = std::format("{} names {}, which is not there", kPluginManifest, folder.package.entry);
         if (const auto source = sources.find(name); source != sources.end() && source->is_string()) folder.package.source = source->get<std::string>();
-        folder.package.origin = OriginOf(folder.package.source);
         found.push_back(std::move(folder));
     }
-    std::ranges::sort(found, {}, &PluginFolder::path);
+    std::ranges::sort(found, {}, &PluginFolder::name);
     return found;
 }
 
@@ -82,10 +70,10 @@ std::string WritePlugin(const fs::path& folder, const PluginPackage& package) {
     return problem;
 }
 
-std::string WritePluginSource(const fs::path& project, const std::string& folder, const std::string& source) {
-    const fs::path file = PathFrom(SourcesFile(project));
+std::string WritePluginSource(const fs::path& folder, const std::string& source) {
+    const fs::path file = folder.parent_path() / kSources;
     Json sources = ReadObject(file);
-    const std::string name = folder.substr(folder.rfind('/') + 1);
+    const std::string name = PathText(folder.filename());
     if (source.empty() && !sources.contains(name)) return "";
     if (source.empty()) sources.erase(name);
     else sources[name] = source;
@@ -101,18 +89,18 @@ std::string PluginIdOf(std::string_view name) {
     return id;
 }
 
-std::optional<PluginPackage> MakePlugin(const fs::path& templates, const std::string& name, bool isPython, std::string& problem) {
+std::optional<PluginPackage> MakePlugin(const fs::path& templates, const std::string& name, std::string& problem) {
     PluginPackage package;
     package.id = PluginIdOf(name);
     if (package.id.empty()) return problem = "The name needs letters or numbers", std::nullopt;
     package.name = name;
     package.version = "0.1.0";
-    package.entry = isPython ? "main.py" : "main.lua";
+    package.entry = "main.py";
     std::string code = ReadFile(templates / package.entry);
     if (code.empty()) return problem = std::format("{} did not come with the editor", PathText(templates / package.entry)), std::nullopt;
     Replace(code, "{id}", package.id);
     package.files[package.entry] = std::move(code);
-    package.files[kPluginManifest] = JsonText({{"id", package.id}, {"name", name}, {"description", "Counts the entities of the scene"}, {"version", package.version}, {"entry", package.entry}});
+    package.files[kPluginManifest] = JsonText({{"id", package.id}, {"name", name}, {"description", "Counts the lines of the open file and lists its TODOs"}, {"version", package.version}, {"entry", package.entry}});
     return package;
 }
 
@@ -136,7 +124,7 @@ std::optional<bool> PluginPermissions::Of(const fs::path& folder) const {
 }
 
 std::string PluginPermissions::Set(const fs::path& folder, std::optional<bool> isOn) {
-    Read(); // the editor of another project may have written to it
+    Read(); // another editor may have written to it
     if (isOn) m_known[PathText(folder)] = *isOn;
     else m_known.erase(PathText(folder));
     if (m_file.empty()) return "";

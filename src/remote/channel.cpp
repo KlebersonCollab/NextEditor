@@ -1,6 +1,9 @@
 #include "remote/channel.h"
 #include "platform/process.h"
+#include <algorithm>
 #include <chrono>
+#include <cwchar>
+#include <filesystem>
 #include <thread>
 #include <utility>
 #include <windows.h>
@@ -10,7 +13,10 @@
 namespace next {
 namespace {
 
+constexpr std::wstring_view kPipes = L"\\\\.\\pipe\\", kPipeName = L"NextEditor-";
 constexpr DWORD kPipeSize = 1 << 16;
+/// Milliseconds that another editor has to give a place in its pipe.
+constexpr DWORD kPipeWait = 2000;
 /// A line longer than this is a mistake.
 constexpr size_t kLongestLine = 1 << 24;
 constexpr const char* kNoAnswer = R"({"error":"The editor did not answer in time. It may be busy, or waiting for the person"})";
@@ -33,10 +39,13 @@ std::wstring OnlyThisUser() {
 HANDLE CreatePipeOf(const std::wstring& name, const std::wstring& rule, bool isFirst) {
     SECURITY_ATTRIBUTES security{sizeof security, nullptr, FALSE};
     if (rule.empty() || !ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.c_str(), SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) return INVALID_HANDLE_VALUE;
-    const HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | (isFirst ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0), PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, kPipeSize, kPipeSize, 0, &security);
+    // Bytes, and calls that wait, are what a pipe has when nothing is said.
+    const HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | (isFirst ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0), PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, kPipeSize, kPipeSize, 0, &security);
     LocalFree(security.lpSecurityDescriptor);
     return pipe;
 }
+
+std::wstring PipeOf(unsigned long process) { return std::wstring(kPipes) + std::wstring(kPipeName) + std::to_wstring(process); }
 
 bool WriteAll(HANDLE pipe, const std::string& text) {
     for (size_t from = 0; from < text.size();) {
@@ -97,8 +106,10 @@ struct RemoteChannel::State {
     void Serve(HANDLE pipe) {
         ++clients;
         std::string pending;
+        ULONG process = 0;
+        GetNamedPipeClientProcessId(pipe, &process);
         while (std::optional<std::string> line = ReadLine(pipe, pending)) {
-            const auto request = std::make_shared<RemoteRequest>(std::move(*line));
+            const auto request = std::make_shared<RemoteRequest>(std::move(*line), process);
             if (!Add(request) || !WriteAll(pipe, request->Wait(patience).value_or(kNoAnswer) + "\n")) break;
             FlushFileBuffers(pipe);
             request->MarkSent();
@@ -119,7 +130,7 @@ RemoteChannel::~RemoteChannel() {
 bool RemoteChannel::Open(std::function<void()> arrived) {
     m_state = std::make_shared<State>();
     m_state->arrived = std::move(arrived);
-    const std::wstring name = L"\\\\.\\pipe\\UzEngine-Editor-" + std::to_wstring(OwnId()), rule = OnlyThisUser();
+    const std::wstring name = PipeOf(OwnId()), rule = OnlyThisUser();
     const HANDLE first = CreatePipeOf(name, rule, true);
     if (first == INVALID_HANDLE_VALUE) return false;
     std::thread([state = m_state, name, rule, first] {
@@ -140,6 +151,50 @@ std::vector<std::shared_ptr<RemoteRequest>> RemoteChannel::Take() {
 int RemoteChannel::Clients() const { return m_state ? m_state->clients.load() : 0; }
 void RemoteChannel::SetPatience(double seconds) {
     if (m_state) m_state->patience = seconds;
+}
+
+// ─── The other editors ──────────────────────────────────────────────────────
+
+std::vector<unsigned long> ListeningEditors() {
+    std::vector<unsigned long> found;
+    WIN32_FIND_DATAW pipe{};
+    const HANDLE search = FindFirstFileW((std::wstring(kPipes) + L"*").c_str(), &pipe);
+    if (search == INVALID_HANDLE_VALUE) return found;
+    do {
+        const std::wstring_view name = pipe.cFileName;
+        if (!name.starts_with(kPipeName)) continue;
+        const unsigned long process = std::wcstoul(pipe.cFileName + kPipeName.size(), nullptr, 10);
+        if (process && PipeOf(process).ends_with(name) && !std::ranges::contains(found, process)) found.push_back(process);
+    } while (FindNextFileW(search, &pipe));
+    FindClose(search);
+    std::ranges::sort(found);
+    return found;
+}
+
+bool IsEditor(unsigned long process) {
+    const HANDLE opened = process ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process) : nullptr;
+    if (!opened) return false;
+    wchar_t program[32767] = {};
+    DWORD size = static_cast<DWORD>(std::size(program));
+    const bool isKnown = QueryFullProcessImageNameW(opened, 0, program, &size);
+    CloseHandle(opened);
+    return isKnown && _wcsicmp(std::filesystem::path(program).filename().c_str(), OwnProgram().filename().c_str()) == 0;
+}
+
+std::optional<std::string> AskEditor(unsigned long process, const std::string& line) {
+    const std::wstring name = PipeOf(process);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (const ULONGLONG giveUp = GetTickCount64() + kPipeWait;;) {
+        pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        if (pipe != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_PIPE_BUSY || GetTickCount64() > giveUp) return std::nullopt;
+        WaitNamedPipeW(name.c_str(), 100);
+    }
+    std::string pending;
+    std::optional<std::string> answer;
+    if (WriteAll(pipe, line + "\n")) answer = ReadLine(pipe, pending);
+    CloseHandle(pipe);
+    return answer;
 }
 
 } // namespace next

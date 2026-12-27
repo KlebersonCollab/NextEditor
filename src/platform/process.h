@@ -11,7 +11,7 @@ namespace next {
 std::string JoinFields(const std::vector<std::string>& fields);
 std::vector<std::string> SplitFields(std::string_view line);
 
-/// A program started by the editor: the game, a script or a plugin. It lives in a process of its own, so a crash or an
+/// A program started by the editor: an agent, a script or a plugin. It lives in a process of its own, so a crash or an
 /// endless loop there never reaches the editor. Windows ends it when the editor ends, however the editor ends.
 class ChildProcess {
 public:
@@ -36,12 +36,6 @@ public:
     /// Exit code of a program that ended, 0 while it runs.
     unsigned long ExitCode() const;
     unsigned long Id() const;
-    /// See the function below. To call in every frame.
-    void ComeFirst(bool isInUse);
-    /// The other programs are served before this one and before what it starts from now on.
-    void StandBack() const;
-    /// Asks its windows to close, as the X of the title does.
-    void AskToClose() const;
     void Kill();
 
 private:
@@ -52,20 +46,15 @@ private:
     std::unique_ptr<State> m_state;
 };
 
-/// Something that only one program of this person does at a time. It is free again when that program ends, however it ends.
-class Turn {
-public:
-    Turn() = default;
-    ~Turn() { Give(); }
-    Turn(const Turn&) = delete;
-    Turn& operator=(const Turn&) = delete;
-    /// False when another one has it.
-    bool Take(const std::string& name);
-    void Give();
-
-private:
-    void* m_handle = nullptr;
+struct ProgramResult {
+    unsigned long code = 1;
+    std::string output;
+    std::string errors;
+    bool started = false;
 };
+/// Runs a program without a window until it ends. Not on the thread of the interface. Its variables are those of the editor,
+/// or these when there are some, as Start takes them.
+ProgramResult RunProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::string& input = {}, const std::wstring& variables = {});
 
 /// The line that starts a program, as the programs of Windows take it apart.
 std::wstring CommandLineOf(const std::filesystem::path& program, const std::vector<std::string>& arguments);
@@ -73,15 +62,19 @@ std::wstring CommandLineOf(const std::filesystem::path& program, const std::vect
 void EndWithEditor(void* process);
 /// Opens a program that goes on when the editor ends. Returns false when it did not start.
 bool OpenProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments);
+/// Windows ends what was started from inside of an editor, by an agent or in a terminal, together with that editor. So this
+/// program starts again, with the same arguments, as if the desktop had opened it. Returns if it did, and then this one ends.
+bool StartApart();
 /// This program, to start itself as a child.
 std::filesystem::path OwnProgram();
 unsigned long OwnId();
-/// While the person uses the editor, Windows serves this process before the usual ones and at full speed. Without it a build
-/// that takes every processor stops the view of the scene for up to seconds while the camera moves. Other programs that watch
-/// over the computer slow down what has no window, as the engine of the view, so it is said again each second. To call in
-/// every frame.
+/// While the person uses the editor, Windows serves this process before the usual ones and at full speed, so that a build that
+/// takes every processor does not stop the typing. Said again each second, because other programs that watch over the
+/// computer change it. To call in every frame.
 void ComeFirst(bool isInUse);
 /// Python of the computer, empty when there is none.
 std::filesystem::path FindPython();
+/// Git of the computer, empty when there is none.
+std::filesystem::path FindGit();
 
 } // namespace next

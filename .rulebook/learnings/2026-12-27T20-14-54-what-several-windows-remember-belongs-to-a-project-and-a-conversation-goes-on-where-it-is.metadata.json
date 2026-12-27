@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-27T20-14-54-what-several-windows-remember-belongs-to-a-project-and-a-conversation-goes-on-where-it-is",
+  "title": "What several windows remember belongs to a project, and a conversation goes on where it is",
+  "content": "assistant.json had one account for all the folders, so the last window that chose won at the next start, and Conversation::Start took that account and not the one written with the conversation, which made a fork (--fork-session): a new session whose stopped agents could not be resumed. Fix: projects.<folder>.account for the window, Conversation::GoesOnWith for each conversation, and FileTurn (assistant.json.lock) around reading and writing the file, where each window changes only its part.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-27T20:14:54.624Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-27T20:14:54.624Z",
+  "technique": "native-editor",
+  "check": "tests/test_agent.py ProjectAccountTest: two hidden editors with one store, different accounts, both restarted; account and session have to be the same",
+  "proven": true
+}

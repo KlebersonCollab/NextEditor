@@ -1,7 +1,7 @@
 #include "app/hands.h"
 #include "ui/item_names.h"
+#include "ui/key_names.h"
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <optional>
 #include <sstream>
@@ -12,21 +12,6 @@ namespace {
 constexpr int kDragFrames = 8;
 constexpr std::string_view kWithPlace[] = {"click", "double", "right", "drag", "drag-right", "drag-middle", "press-right", "release-right", "move"};
 constexpr std::string_view kOthers[] = {"wheel", "hold", "release", "key", "type"};
-
-std::string InLowerCase(std::string text) {
-    for (char& letter : text) letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
-    return text;
-}
-
-ImGuiKey KeyNamed(const std::string& name) {
-    const std::string wanted = InLowerCase(name);
-    if (wanted == "ctrl") return ImGuiMod_Ctrl;
-    if (wanted == "shift") return ImGuiMod_Shift;
-    if (wanted == "alt") return ImGuiMod_Alt;
-    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
-        if (InLowerCase(ImGui::GetKeyName(static_cast<ImGuiKey>(key))) == wanted) return static_cast<ImGuiKey>(key);
-    return ImGuiKey_None;
-}
 
 /// Reads a position, or the name of an item in quotes. Returns what is wrong with it.
 std::string ReadPlace(std::istringstream& words, ImVec2& place) {

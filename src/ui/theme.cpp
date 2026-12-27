@@ -1,5 +1,4 @@
 #include "ui/theme.h"
-#include "ui/blocks.h"
 #include "settings/settings.h"
 #include <filesystem>
 #include <string>
@@ -139,7 +138,7 @@ void ApplyTheme(float scale) {
     style.PopupBorderSize = 1;
     style.TabBarBorderSize = 0;
     style.TabBarOverlineSize = 0;
-    style.DockingSeparatorSize = BlockGap();
+    style.DockingSeparatorSize = metric::kGap;
     style.WindowMenuButtonPosition = ImGuiDir_None;
     style.SeparatorTextBorderSize = 1;
     style.ScaleAllSizes(scale);
@@ -151,6 +150,28 @@ void ApplyTheme(float scale) {
 
 void RefreshTheme() {
     if (g_version != GetSettings().Version()) ApplyTheme(g_scale);
+}
+
+const std::vector<ThemeColor>& ThemeColors() {
+    static const std::vector<ThemeColor> colors = {
+        {"title", &color::kTitle},     {"background", &color::kBackground}, {"panel", &color::kPanel}, {"strip", &color::kStrip}, {"edge", &color::kEdge},
+        {"surface", &color::kSurface}, {"field", &color::kField},           {"line", &color::kLine},   {"selection", &color::kSelection}, {"hover", &color::kHover},
+        {"text", &color::kText},       {"muted", &color::kMuted},           {"faint", &color::kFaint}, {"accent", &color::kAccent}, {"cyan", &color::kCyan},
+        {"blue", &color::kBlue},       {"gold", &color::kGold},             {"red", &color::kRed},     {"green", &color::kGreen}};
+    return colors;
+}
+
+void SetThemeColors(const std::map<std::string, ImU32>& changed) {
+    static const std::vector<ImU32> own = [] {
+        std::vector<ImU32> values;
+        for (const ThemeColor& each : ThemeColors()) values.push_back(*each.value);
+        return values;
+    }();
+    for (size_t i = 0; i < own.size(); ++i) {
+        const auto found = changed.find(ThemeColors()[i].name);
+        *ThemeColors()[i].value = found == changed.end() ? own[i] : found->second;
+    }
+    g_version = -1; // the next frame gives them to ImGui too
 }
 
 float Px(float length) { return length * ImGui::GetStyle().FontScaleDpi; }

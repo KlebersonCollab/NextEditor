@@ -53,18 +53,18 @@ NextEditor is in **early development**. There is no release yet, and formats and
 
 | Area | Status |
 |------|--------|
-| Window, theme, fonts, icons | Code in the repository, being adapted |
-| Workbench (activity bar, side bar, tabs, panels) | In progress |
-| Text editor | Basic version in the repository; Monaco-class features planned |
-| Terminal (ConPTY, WSL) | Code in the repository, being adapted |
-| Claude agent and accounts | Code in the repository, being adapted |
-| Plugins, Python, MCP | Code in the repository, being adapted |
-| Explorer and search in files | Planned |
-| Git and diff view | Planned |
-| Update and reopen (`nextupdate.exe`) | Planned |
+| Window, theme, fonts, icons | Works |
+| Workbench (activity bar, side bar, tabs, panels) | Works; editor groups planned |
+| Text editor | Basic version works; Monaco-class features planned |
+| Terminal (ConPTY, WSL) | Works |
+| Claude agent and accounts | Works |
+| Update and reopen (`nextupdate.exe`) | Works with local builds; releases planned |
+| Explorer and search in files | Basic version works |
+| Git | Changes, stage and commit work; diff view and history planned |
+| Plugins, Python, MCP | Being adapted |
 | Other AI providers | Planned |
 
-**Active work:** the first build that opens a folder, edits files and talks to Claude. Phases and order: [`docs/roadmap.md`](docs/roadmap.md).
+**Active work:** building the editor from inside itself. Phases and order: [`docs/roadmap.md`](docs/roadmap.md).
 
 ## AI Agents and Accounts
 
@@ -72,7 +72,7 @@ NextEditor starts the official command-line program of each provider and talks t
 
 | Provider | Program | Protocol | Status |
 |----------|---------|----------|--------|
-| **Claude** | `claude` | stream-json | Being adapted |
+| **Claude** | `claude` | stream-json | Works |
 | **Gemini** | `gemini --acp` | [Agent Client Protocol](https://agentclientprotocol.com/) | Planned |
 | **OpenAI Codex** | `codex app-server` | JSON-RPC | Planned |
 | **Kimi** | `kimi acp` | Agent Client Protocol | Planned |
@@ -81,6 +81,7 @@ NextEditor starts the official command-line program of each provider and talks t
 Any other agent that speaks the Agent Client Protocol will be added with a few lines of configuration, not with code.
 
 - **Accounts** — each account has its own folder, so logins never mix
+- **One account for each project** — the account chosen in a window belongs to the folder of that window. It comes back with it, and no other window changes. A folder without a choice starts with the last account that was chosen
 - **Changing account** — the same conversation goes on under the other account of that provider
 - **Changing provider** — the conversation is kept by the editor in a neutral form and handed to the next AI, with the files that were touched and the open task
 
@@ -114,6 +115,8 @@ A starting point for a plugin is in [`plugin_template/`](plugin_template/).
 | [`settings/`](settings/) | Default settings, with every option described |
 | [`assets/`](assets/) | Program icon and interface icons |
 | [`tests/`](tests/) | Tests that drive the real editor from Python |
+| [`scripts/`](scripts/) | Lint, tests and the other checks |
+| [`bin/`](bin/) | The command `next` for terminals |
 | [`docs/`](docs/) | Vision, architecture, decisions, specs and roadmap |
 | [`thirdparty/`](thirdparty/) | Vendored libraries |
 
@@ -127,14 +130,15 @@ src/
 ├── agent/      AI agents: link, accounts, conversations, timeline
 ├── terminal/   Terminal emulator over ConPTY
 ├── plugins/    Plugin host, manifest, permissions
+├── git/        Changes, stage, commit
+├── rulebook/   Rulebook of the folder, lessons and memory
+├── update/     nextupdate.exe and the search for a new build
 ├── remote/     Control channel used by Python, MCP and the tests
 ├── settings/   Settings files and the settings page
 └── platform/   Window, files, processes, clipboard, crash reports
 ```
 
 ## Getting Started
-
-> The build is being put together. The steps below are the intended ones and start to work with the first build.
 
 ### Prerequisites
 
@@ -149,14 +153,25 @@ src/
 ```bash
 git clone https://github.com/andrehrferreira/nexteditor.git
 cd nexteditor
-zig build -Doptimize=ReleaseFast
+zig build
 ```
 
 ### Run
 
 ```bash
-zig-out/bin/nexteditor.exe path/to/your/project
+zig-out/bin/nextupdate.exe
 ```
+
+This copies the build to `app/current/` and opens it. The editor in use never runs from the folder of the builds, so after the next `zig build` it shows **Restart to update** in the status bar.
+
+To open a folder from a terminal, as with `code .`, run this once and open a new terminal:
+
+```bash
+app/current/nexteditor.exe --register
+next .
+```
+
+`--register` also puts "Open with NextEditor" in the menu of the Explorer, and `--unregister` takes both back.
 
 ## Architecture
 
@@ -182,7 +197,9 @@ The repository is set up so AI agents can work on it end to end:
 
 ## Quality
 
-- **Zero warnings** — `-Wall -Wextra -Werror` in all of our own code
+- **Zero warnings** — `-Wall -Wextra -Werror` in all of our own code, and `clang-tidy` for mistakes
+- **One command for every check** — `python scripts/setup.py` prepares the tools and the git hooks, and `python scripts/gate.py` runs the build, the lint and the tests
+- **Continuous integration** — build, tests and lint on each push; a search for secrets, known flaws in the packages, and CodeQL
 - **Tests on the real program** — the suites in [`tests/`](tests/) open the editor and use it through the control channel
 - **Looks are checked by picture** — a change to the interface is verified on a screenshot, not only by a test
 

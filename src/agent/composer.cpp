@@ -25,8 +25,8 @@ constexpr float kLongestField = 200;
 constexpr float kFooterPadding = 5;
 constexpr size_t kMostMentions = 50;
 constexpr ImU32 kBox = IM_COL32(37, 38, 39, 255);
-constexpr ImU32 kSend = IM_COL32(217, 119, 87, 255);
-constexpr ImU32 kSendHover = IM_COL32(228, 139, 108, 255);
+constexpr ImU32 kSend = brand::kBlue;
+constexpr ImU32 kSendHover = brand::kViolet;
 
 struct Native {
     ChatCommand command;
@@ -55,7 +55,6 @@ constexpr Native kNatives[] = {
     {ChatCommand::Accounts, "Model", icon::kUser, "Accounts and limits", "login", "Log in, log out, choose the one in use"},
     {ChatCommand::Servers, "Customize", icon::kPlug, "MCP servers", "mcp", "What is connected, on and off"},
     {ChatCommand::FocusView, "Customize", icon::kEye, "Focus view", "focus", "Only what you wrote and the answers"},
-    {ChatCommand::Center, "Customize", icon::kPanelsTopLeft, "Open in the middle", "window", "As a document, or back at the side"},
     {ChatCommand::Settings, "Customize", icon::kSettings, "Settings", "config", ""},
 };
 /// Other words of Claude Code for the same.
@@ -457,18 +456,21 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     DrawModelMenu(assistant);
 
     const AgentMode& mode = ModeOf(tab.Mode());
-    const std::string modeText = Labeled(tab.Mode() == "plan" ? icon::kListTodo : tab.Mode() == "acceptEdits" ? icon::kPencil : tab.Mode() == "bypassPermissions" ? icon::kTriangleAlert : icon::kShieldCheck, mode.title);
-    const float send = Px(metric::kField), right = send + FooterWidth(modeText) + Px(8);
+    const char* modeIcon = tab.Mode() == "plan" ? icon::kListTodo : tab.Mode() == "acceptEdits" ? icon::kPencil : tab.Mode() == "bypassPermissions" ? icon::kTriangleAlert : icon::kShieldCheck;
+    std::string modeText = Labeled(modeIcon, mode.title);
+    const float send = Px(metric::kField);
+    ImGui::SameLine();
+    // In a narrow group the icon alone says the mode, as the text would go under the button that sends.
+    if (ImGui::GetCursorPosX() + FooterWidth(modeText) + Px(8) > left + width - send - pad) modeText = modeIcon;
+    const float right = send + FooterWidth(modeText) + Px(8);
     // What goes with the message by itself, in what is left between the two sides.
     const std::optional<Attachment> selection = assistant.Selection(app);
     if (!selection) assistant.hidesSelection = false;
-    const Entity* entity = app.Selected();
     const bool attaches = GetSettings().On("agent.attach"), isHidden = !attaches || (selection && assistant.hidesSelection);
-    const Document& document = assistant.WorkedOn(app);
-    const std::string sees = Labeled(isHidden ? icon::kEyeOff : icon::kEye, selection ? std::format("{} selected", selection->name.substr(selection->name.rfind('/') == std::string::npos ? 0 : selection->name.rfind('/') + 1)) : &document == &app.documents.front() && entity ? entity->name : document.file);
-    ImGui::SameLine();
+    const Document* document = assistant.WorkedOn(app);
+    const std::string sees = Labeled(isHidden ? icon::kEyeOff : icon::kEye, selection ? std::format("{} selected", selection->name.substr(selection->name.rfind('/') == std::string::npos ? 0 : selection->name.rfind('/') + 1)) : document ? document->file : std::string());
     const float room = left + width - right - ImGui::GetCursorPosX() - Px(34);
-    if (room > Px(44)) {
+    if (document && room > Px(44)) {
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
         const std::string shown = FooterWidth(sees) <= room ? sees : isHidden ? icon::kEyeOff : icon::kEye;
         if (FooterButton("sees", shown, isHidden ? "Claude does not know what is open or selected. Click to tell it" : "Claude knows what is open and selected with each message. Click to keep it out", isHidden ? color::kFaint : color::kMuted)) {
@@ -496,40 +498,13 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     draw->AddRectFilled(from, {from.x + send, from.y + send}, !stops && !canSend ? color::kSelection : isOver ? kSendHover : kSend, Px(5));
     if (stops) draw->AddRectFilled({from.x + send * 0.33f, from.y + send * 0.33f}, {from.x + send * 0.67f, from.y + send * 0.67f}, IM_COL32_WHITE, Px(1));
     else draw->AddText({from.x + (send - ImGui::CalcTextSize(icon::kArrowUp).x) / 2, from.y + ImFloor((send - ImGui::GetFontSize()) / 2)}, canSend ? IM_COL32_WHITE : color::kFaint, icon::kArrowUp);
-    Tooltip(stops ? GetSettings().On("agent.escape-stops") ? "Stop  (Esc)" : "Stop" : tab.IsWorking() ? "Put it in line  (Enter)" : "Send  (Enter)");
+    Tooltip(stops ? GetSettings().On("agent.escape-stops") ? "Stop  (Esc)" : "Stop" : "Send  (Enter)");
     if (pressed && stops) tab.Stop();
     else if (pressed) asked = Send(app, assistant), m_wantsFocus = true;
     ImGui::PopStyleVar();
     ImGui::SetCursorPos({left, top + send + pad});
     ImGui::Dummy({0, 0});
     return asked;
-}
-
-void Composer::DrawQueue(Assistant& assistant, float width) {
-    Conversation& tab = assistant.Active();
-    std::optional<size_t> taken;
-    bool writesAgain = false;
-    for (size_t i = 0; i < tab.Queue().size(); ++i) {
-        const Conversation::Queued& message = tab.Queue()[i];
-        ImGui::PushID(static_cast<int>(i));
-        const ImVec2 from = ImGui::GetCursorScreenPos();
-        const float row = Px(metric::kField), y = from.y + ImFloor((row - ImGui::GetFontSize()) / 2), left = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY(), buttons = Px(2 * metric::kAction + 6), end = from.x + width - buttons;
-        ImGui::GetWindowDrawList()->AddRectFilled(from, {from.x + width, from.y + row}, kBox, Px(metric::kSmallCorner));
-        ImGui::GetWindowDrawList()->AddText({from.x + Px(metric::kMargin), y}, color::kFaint, icon::kCornerDownRight);
-        const std::string text = message.draft.text.empty() ? std::format("{} attached", message.draft.attachments.size()) : message.draft.text.substr(0, message.draft.text.find('\n'));
-        ImGui::PushStyleColor(ImGuiCol_Text, color::kMuted);
-        ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), {from.x + Px(metric::kMargin + 22), y}, {end, from.y + row}, end, text.c_str(), nullptr, nullptr);
-        ImGui::PopStyleColor();
-        ImGui::SetCursorPos({left + width - buttons, top + (row - ImGui::GetFrameHeight()) / 2});
-        if (IconButton("edit", icon::kPencil, "Write it again")) taken = i, writesAgain = true;
-        ImGui::SameLine(0, Px(2));
-        if (IconButton("remove", icon::kX, "Take it out of the line")) taken = i;
-        ImGui::SetCursorPos({left, top + row + Px(metric::kGap)});
-        ImGui::PopID();
-    }
-    if (!taken) return;
-    if (writesAgain) tab.GiveBack(tab.Queue()[*taken].draft), m_wantsFocus = true;
-    tab.TakeBack(*taken);
 }
 
 Composer::Asked Composer::Draw(App& app, Assistant& assistant, PictureShelf& pictures, float width) {
@@ -540,7 +515,6 @@ Composer::Asked Composer::Draw(App& app, Assistant& assistant, PictureShelf& pic
         if (other.command != ChatCommand::None) asked = std::move(other);
     };
     HandlePaste(app, assistant);
-    DrawQueue(assistant, width);
     FillList(app, assistant);
     const ImVec2 from = ImGui::GetCursorScreenPos();
     if (m_hasList) keep(DrawList(assistant, from.x, from.y, width));

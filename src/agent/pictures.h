@@ -23,6 +23,8 @@ class PictureShelf {
 public:
     /// Null when it is not a picture.
     const LiveTexture* Get(const Host& host, const std::string& base64);
+    /// The same for a file, read again when it changes.
+    const LiveTexture* GetFile(const Host& host, const std::filesystem::path& file);
     /// Once per frame. Lets go of what nobody saw for a while.
     void Update();
 
@@ -30,8 +32,10 @@ private:
     struct Kept {
         std::unique_ptr<LiveTexture> texture;
         int seen = 0;
+        std::filesystem::file_time_type written;
     };
     std::map<size_t, Kept> m_kept;
+    std::map<std::filesystem::path, Kept> m_files;
 };
 
 } // namespace next

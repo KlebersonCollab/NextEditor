@@ -18,6 +18,8 @@ namespace fs = std::filesystem;
 
 constexpr uintmax_t kEnd = 256 * 1024;
 constexpr size_t kLongestTitle = 120;
+/// Letters of a title made from a message, as a tab and the list have room for.
+constexpr size_t kShortTitle = 40;
 
 /// The folder of a conversation has the whole path of its project in its name, so the file can pass the 260 letters of
 /// Windows. What starts like this has no such end.
@@ -87,7 +89,7 @@ struct Titles {
         else if (isStart && first.empty()) first = PromptOf(record);
     }
     bool HasName() const { return !given.empty() || !made.empty(); }
-    std::string Best() const { return TitleFrom(!given.empty() ? given : !made.empty() ? made : !first.empty() ? first : last); }
+    std::string Best() const { return !given.empty() || !made.empty() ? TitleFrom(!given.empty() ? given : made) : ShortTitle(!first.empty() ? first : last); }
 };
 
 /// The name that Claude Code gives to the folder of the conversations of a folder.
@@ -190,6 +192,26 @@ fs::path FindConversation(const fs::path& account, const std::string& session) {
         if (fs::is_regular_file(file, missing)) return file;
     }
     return {};
+}
+
+std::string ShortTitle(std::string_view text) {
+    std::string line;
+    for (const char letter : text) {
+        if (letter == '\n' && !line.empty()) break;
+        if (static_cast<unsigned char>(letter) > ' ' || (letter == ' ' && !line.empty())) line += letter;
+    }
+    size_t end = 0, letters = 0, space = 0;
+    for (; end < line.size() && letters < kShortTitle; ++end) {
+        if ((static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) continue; // the rest of a letter
+        if (line[end] == ' ') space = end;
+        ++letters;
+    }
+    while (end < line.size() && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) ++end;
+    if (end >= line.size()) return line;
+    // Up to the last whole word, unless that leaves almost nothing.
+    std::string title = line.substr(0, line[end] == ' ' || space < kShortTitle / 2 ? end : space);
+    while (!title.empty() && std::string_view(" .,;:-").contains(title.back())) title.pop_back();
+    return title + "\u2026";
 }
 
 ReadConversation ReadTranscript(const fs::path& path, uintmax_t largest) {

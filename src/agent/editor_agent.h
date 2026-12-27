@@ -1,21 +1,22 @@
 #pragma once
 #include "app/editor.h"
+#include <string>
+#include <utility>
 
 namespace next {
 
-/// The assistant in the middle of the window, as a document. While it is open there, the panel at the side is not drawn.
+/// One conversation of the assistant as a tab of the workbench, with a panel of its own.
 class AgentEditor : public Editor {
 public:
-    explicit AgentEditor(App&) {}
+    /// `tab` is the name of the tab, such as "agent:3".
+    explicit AgentEditor(std::string tab) : m_tab(std::move(tab)) {}
 
     const char* Kind() const override { return "Agent"; }
-    bool HasRight() const override { return false; }
-    void BuildLayout(ImGuiID space, ImVec2 size) override;
     void Draw(App& app) override;
     bool CanSave() const override { return false; }
-};
 
-/// Name of its document.
-inline constexpr const char* kAgentDocument = "Agent";
+private:
+    std::string m_tab;
+};
 
 } // namespace next

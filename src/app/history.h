@@ -27,7 +27,7 @@ public:
     }
     /// The same, as part of the step before when that one is of the same group and nothing came between them.
     void EditTogether(const std::string& group, std::string label, const std::function<void(T&)>& change) {
-        if (!group.empty() && group == m_group && m_revision == m_groupRevision && !m_undo.empty() && m_recording) {
+        if (!group.empty() && group == m_group && m_revision == m_groupRevision && !m_undo.empty()) {
             change(m_value);
             m_redo.clear();
             m_revision = ++m_lastRevision;
@@ -53,8 +53,6 @@ public:
     void Undo() { Restore(m_undo, m_redo); }
     void Redo() { Restore(m_redo, m_undo); }
 
-    /// Turned off while the game runs: those changes are temporary and leave no step.
-    void Record(bool on) { m_recording = on; }
     /// Forgets the input of this frame after the value was replaced from outside.
     void Rebase() { m_frameStart = m_value; }
 
@@ -79,14 +77,13 @@ private:
     };
 
     void Push(std::string label, T before) {
-        if (!m_recording) return;
         m_undo.push_back({std::move(label), std::move(before), m_revision});
         while (m_undo.size() > static_cast<size_t>(GetSettings().Number("history.steps"))) m_undo.erase(m_undo.begin());
         m_redo.clear();
         m_revision = ++m_lastRevision;
     }
     void Restore(std::vector<Step>& from, std::vector<Step>& to) {
-        if (from.empty() || !m_recording) return;
+        if (from.empty()) return;
         Step step = std::move(from.back());
         from.pop_back();
         to.push_back({step.label, std::move(m_value), m_revision});
@@ -99,7 +96,6 @@ private:
     T m_beforeChange;
     std::vector<Step> m_undo;
     std::vector<Step> m_redo;
-    bool m_recording = true;
     int m_revision = 0;
     int m_savedRevision = 0;
     int m_lastRevision = 0;

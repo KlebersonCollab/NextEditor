@@ -1,6 +1,7 @@
 #pragma once
 #include "platform/later.h"
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,10 @@ struct GitState {
     int behind = 0;
     bool hasUpstream = false;
     std::vector<GitChange> changes;
+    /// For each folder with changes inside, from the root with "/": the letter that it shows, U before M before ? and A.
+    std::map<std::string, char, std::less<>> folders;
+    /// What git ignores, from the root with "/": files, and folders that it ignores whole. Sorted.
+    std::vector<std::string> ignored;
 };
 
 /// The repository of the open folder, through the program git. Nothing here waits: the work runs on other threads and
@@ -47,6 +52,9 @@ public:
     const GitState& State() const { return m_state; }
     /// The letter of a file by its whole path, 0 when it has no change.
     char StatusOf(const std::filesystem::path& file) const;
+    /// What the explorer shows of a file or a folder by its whole path: the letter of its change, the strongest one
+    /// inside a folder, ! for what git ignores, and 0 for nothing.
+    char MarkOf(const std::filesystem::path& path) const;
 
     // Each one runs git and then looks again. Problem() says what went wrong with the last one.
     void Stage(const std::vector<std::string>& paths);

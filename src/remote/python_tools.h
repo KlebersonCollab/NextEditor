@@ -7,16 +7,16 @@ namespace next {
 
 class App;
 
-/// A script of the folder "tools" of a project. The menu Tools lists it, and it controls the editor with the module nexteditor.
+/// A script of the folder ".nexteditor/tools" of the open folder. The menu Tools lists it, and it controls the editor with the module nexteditor.
 struct PythonTool {
-    /// From the folder of the project, such as tools/ring_of_crates.py. It is also the id of its command.
+    /// From the open folder, such as .nexteditor/tools/count_lines.py. It is also the id of its command.
     std::string path;
     std::string title;
     /// First line of the text at its start.
     std::string detail;
 };
 
-/// The tools of the project. Each run has a process of its own, and what it prints goes to the log.
+/// The tools of the open folder. Each run has a process of its own, and what it prints goes to the log.
 class PythonTools {
 public:
     /// What is in the folder. Looks again about once per second.
@@ -24,7 +24,7 @@ public:
     /// Looks at the folder now, because the file may be new.
     const PythonTool* Find(const App& app, std::string_view path);
     bool IsRunning(const std::string& path) const;
-    /// Runs a tool, or stops it when it is running. Returns false when the project has no such tool.
+    /// Runs a tool, or stops it when it is running. Returns false when there is no such tool.
     bool Run(App& app, std::string_view path);
     /// Passes on what the tools said.
     void Update(App& app);

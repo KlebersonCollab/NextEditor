@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import unittest
 
-SOURCE = Path(__file__).resolve().parent / "src"
+SOURCE = Path(__file__).resolve().parent.parent / "src"
 MAKERS = {"ui/widgets.cpp", "ui/theme.cpp"}
 INSTEAD = {
     r"ImGui::PushFont\(": "PushText",

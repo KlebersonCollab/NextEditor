@@ -1,21 +1,33 @@
 #pragma once
-#include "code/code_view.h"
 #include "app/editor.h"
-#include "platform/process.h"
+#include "code/code_view.h"
 #include "platform/disk_text.h"
+#include "platform/process.h"
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace next {
 
-/// Editor of a file of text. Save writes the file of a project, and only keeps the new version in memory in the studies.
+/// What the saved session keeps of a file that is open.
+struct CodeState {
+    Position cursor;
+    /// Where the selection began, equal to the cursor when nothing is selected.
+    Position anchor;
+    /// In lines from the top, so that it does not depend on the scale.
+    float scroll = 0;
+    /// The text, only when it is not saved.
+    std::optional<std::string> unsaved;
+    /// Version of the file that it was written over.
+    std::string version;
+};
+
+/// Editor of a file of text.
 class CodeEditor : public Editor {
 public:
     CodeEditor(App& app, std::string path);
 
     const char* Kind() const override { return "Code"; }
-    bool HasRight() const override { return false; }
-    void BuildLayout(ImGuiID space, ImVec2 size) override;
     void BeginFrame(App& app, float seconds) override;
     void Draw(App& app) override;
 
@@ -23,65 +35,76 @@ public:
     const std::string* RedoLabel() const override { return m_buffer.RedoLabel(); }
     void Undo(App&) override { m_buffer.Undo(); }
     void Redo(App&) override { m_buffer.Redo(); }
+    /// A file that is not shown as text has nothing to save.
+    bool CanSave() const override { return m_refusal.empty(); }
     bool IsDirty() const override { return m_buffer.IsDirty(); }
     void Save(App& app) override;
     /// Saving loses nothing that another program wrote.
-    bool CanSaveAlone() const { return m_disk.IsAsRead(); }
-    bool CanDuplicate() const override { return true; }
-    void Duplicate(App&) override { m_buffer.DuplicateLines(); }
+    bool CanSaveAlone() const { return CanSave() && m_disk.IsAsRead(); }
+    std::string Status() const override;
     std::string State() const override;
+
+    CodeState Keep() const;
+    /// Takes a state of before. A place that is no longer in the file goes to the nearest one. `unsaved` becomes the text, not
+    /// saved yet.
+    void Restore(const CodeState& state);
 
     /// Lines count from 1.
     void GoToLine(int line) { m_view.GoTo(line); }
     TextBuffer& Buffer() { return m_buffer; }
+    const TextBuffer& Buffer() const { return m_buffer; }
     const std::vector<CodeProblem>& Problems() const { return m_problems; }
-    const std::vector<Symbol>& Symbols() const { return m_symbols; }
+    /// Functions and types of the file, looked for when somebody asks.
+    const std::vector<Symbol>& Symbols() const;
     const std::string& Path() const { return m_path; }
     std::string File() const { return m_path.substr(m_path.find_last_of('/') + 1); }
     const Language& Speech() const { return m_language; }
 
 private:
+    /// Takes the text of the disk, or why it is not shown.
+    void Load(const std::filesystem::path& file);
+    /// What the buffer gets of the text of the disk.
+    std::string_view TextOfDisk() const;
     /// Reads the file again when another program changed it and nothing here would be lost.
     void FollowFile(App& app);
-    void Check(App& app);
+    void Check();
     void ReadPythonCheck();
-    void DrawCode(App& app);
-    void DrawBar(App& app);
-    void DrawStatus();
-    void DrawGoToLine();
+    void TakeShortcuts(App& app);
+    void Run(App& app);
+    void DrawGoToLine(ImVec2 top);
 
     std::string m_path;
     const Language& m_language;
     DiskText m_disk;
-    TextBuffer m_buffer;
+    TextBuffer m_buffer{""};
     CodeView m_view;
+    /// Why the file is not shown, and more about it. Empty when it is.
+    std::string m_refusal;
+    std::string m_refusalDetail;
+    /// Spaces that each tab of the file became.
+    int m_tab = 4;
+    bool m_hasTabs = false;
+    bool m_hasReturns = false;
+    /// The three bytes that some programs put before a text in UTF-8. The person does not see them.
+    bool m_hasMark = false;
+
     std::vector<CodeProblem> m_problems;
     std::vector<CodeProblem> m_checked;
-    std::vector<Symbol> m_symbols;
+    mutable std::vector<Symbol> m_symbols;
+    mutable int m_symbolsRevision = -1;
     int m_checkedRevision = -1;
     int m_seenRevision = 0;
+    /// Letters in the selection, counted when it changes.
+    long long m_selected = 0;
+    Position m_seenCursor;
+    Position m_seenAnchor;
     /// Last frame in which this document was the active one.
     int m_lastFrame = -10;
     float m_quietSeconds = 0;
     ChildProcess m_python;
     std::string m_pythonAnswer;
     bool m_openGoTo = false;
-    int m_goTo = 1;
+    std::string m_goTo;
 };
-
-// ─── Panels around the code, shared by all the files ────────────────────────
-
-void DrawExplorer(App& app, const std::string& current, const char* title);
-void DrawOutline(CodeEditor& editor);
-void DrawProblems(App& app, CodeEditor& editor);
-/// Runs a script in a process of its own and shows what it prints in the terminal.
-void RunInTerminal(App& app, const std::string& path, const std::string& text);
-/// What that script printed, in the panel Terminal. There is none before the first one runs.
-bool HasScriptOutput();
-std::string ScriptName();
-void ReadScriptOutput();
-void DrawScriptOutput(App& app, float width);
-/// The same for the checks.
-std::string TerminalState();
 
 } // namespace next

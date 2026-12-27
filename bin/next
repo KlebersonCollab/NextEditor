@@ -1,0 +1,3 @@
+#!/bin/sh
+# Opens NextEditor from a terminal such as Git Bash: next .
+"$(dirname "$0")/../nexteditor.exe" "$@" >/dev/null 2>&1 &

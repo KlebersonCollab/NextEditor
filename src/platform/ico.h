@@ -1,6 +1,5 @@
 #pragma once
 #include <filesystem>
-#include <string>
 #include <vector>
 
 namespace next {
@@ -15,8 +14,5 @@ struct Pixels {
 bool IsIco(const std::filesystem::path& file);
 /// The largest image of an .ico file, as Windows shows it.
 Pixels ReadIco(const std::filesystem::path& file);
-/// An .ico file with every size that Windows asks for, made from another picture. One that is not square gets empty sides.
-/// Empty when the picture cannot be read.
-std::string MakeIco(const std::filesystem::path& picture);
 
 } // namespace next

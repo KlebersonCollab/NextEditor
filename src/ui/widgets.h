@@ -73,7 +73,7 @@ bool TreeRow(const char* id, const char* icon, const char* text, ImU32 tint, ImG
 bool BeginMenuPopup(const char* id);
 bool BeginContextMenu(const char* id = nullptr);
 /// Same, for a menu in a bar. Ends with ImGui::EndMenu.
-bool BeginMenuOf(const char* name);
+bool BeginMenuOf(const char* name, bool enabled = true);
 bool MenuEntry(const char* label, const char* icon = nullptr, const char* keys = nullptr, bool selected = false, bool enabled = true);
 void Muted(const char* text);
 /// A muted line inside of a section, in line with the names of its fields.

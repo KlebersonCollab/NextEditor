@@ -29,7 +29,6 @@ std::optional<SettingValue> Fit(const Setting& setting, const Json& value) {
         break;
     case SettingType::Keys:
     case SettingType::Text:
-    case SettingType::Picture:
         if (value.is_string()) return value.get<std::string>();
         break;
     }
@@ -42,36 +41,19 @@ Json ToJson(const SettingValue& value) {
 }
 
 Setting ReadSetting(const Json& from) {
-    constexpr std::string_view kTypes[] = {"switch", "number", "choice", "keys", "text", "picture"};
+    constexpr std::string_view kTypes[] = {"switch", "number", "choice", "keys", "text"};
     Setting setting;
     setting.id = from.at("id"), setting.title = from.at("title"), setting.detail = from.at("detail");
-    setting.isStudy = from.value("study", false);
-    setting.place = from.value("place", ""), setting.canBeNone = from.value("none", false);
     const auto type = std::ranges::find(kTypes, from.at("type").get<std::string>());
     if (type == std::end(kTypes)) throw std::runtime_error(setting.id + " has an unknown type");
     setting.type = static_cast<SettingType>(type - std::begin(kTypes));
     if (setting.type == SettingType::Number) setting.minimum = from.at("minimum"), setting.maximum = from.at("maximum"), setting.step = from.at("step"), setting.unit = from.at("unit");
     if (setting.type == SettingType::Choice) setting.options = from.at("options").get<std::vector<std::string>>();
+    setting.userOnly = from.value("userOnly", false);
     const std::optional<SettingValue> standard = Fit(setting, from.at("default"));
     if (!standard) throw std::runtime_error(setting.id + " has a default that does not fit its type");
     setting.standard = *standard;
     return setting;
-}
-
-/// "window.title" as the way to it in the file.
-Json::json_pointer PointerTo(const std::string& place) {
-    std::string way = "/" + place;
-    std::ranges::replace(way, '.', '/');
-    return Json::json_pointer(way);
-}
-
-/// Takes the value out, and the group around it when nothing else is there.
-void Remove(Json& all, const std::string& place) {
-    const Json::json_pointer way = PointerTo(place);
-    if (!all.contains(way)) return;
-    Json& group = all[way.parent_pointer()];
-    group.erase(way.back());
-    if (group.empty() && !way.parent_pointer().empty()) Remove(all, place.substr(0, place.rfind('.')));
 }
 
 } // namespace
@@ -87,10 +69,7 @@ std::string Settings::Declare(const std::filesystem::path& defaults) {
     try {
         for (const Json& from : Json::parse(ReadFile(defaults)).at("sections")) {
             SettingSection section{from.at("title"), {}};
-            for (const Json& setting : from.at("settings")) {
-                section.settings.push_back(ReadSetting(setting));
-                section.settings.back().isStudy |= from.value("study", false);
-            }
+            for (const Json& setting : from.at("settings")) section.settings.push_back(ReadSetting(setting));
             Declare(std::move(section));
         }
     } catch (const std::exception& problem) {
@@ -120,14 +99,17 @@ const SettingValue& Settings::Value(std::string_view id) const {
 }
 
 const SettingValue& Settings::ValueIn(SettingLayer layer, const Setting& setting) const {
-    if (layer == SettingLayer::Project)
+    if (layer == SettingLayer::Project && !setting.userOnly)
         if (const auto own = layers.project.find(setting.id); own != layers.project.end()) return own->second;
     if (layer != SettingLayer::Default)
         if (const auto own = layers.editor.find(setting.id); own != layers.editor.end()) return own->second;
     return setting.standard;
 }
 
-SettingLayer Settings::Origin(std::string_view id) const { return layers.project.contains(id) ? SettingLayer::Project : layers.editor.contains(id) ? SettingLayer::Editor : SettingLayer::Default; }
+SettingLayer Settings::Origin(std::string_view id) const {
+    const Setting* setting = Find(id);
+    return layers.project.contains(id) && !(setting && setting->userOnly) ? SettingLayer::Project : layers.editor.contains(id) ? SettingLayer::Editor : SettingLayer::Default;
+}
 
 int Settings::Choice(std::string_view id) const {
     const std::string& chosen = Text(id); // says so when the setting is not declared
@@ -151,7 +133,7 @@ bool Settings::Force(std::string_view assignment) {
     if (!setting) return false;
     const std::string text(assignment.substr(equal + 1));
     Json value = Json::parse(text, nullptr, false);
-    if (value.is_discarded() || setting->type == SettingType::Choice || setting->type == SettingType::Keys || setting->type == SettingType::Text || setting->type == SettingType::Picture) value = text;
+    if (value.is_discarded() || setting->type == SettingType::Choice || setting->type == SettingType::Keys || setting->type == SettingType::Text) value = text;
     const std::optional<SettingValue> fitted = Fit(*setting, value);
     if (!fitted) return false;
     m_forced[setting->id] = *fitted;
@@ -161,11 +143,10 @@ bool Settings::Force(std::string_view assignment) {
 
 // ─── Files ──────────────────────────────────────────────────────────────────
 
-void Settings::Open(const std::filesystem::path& editorFile, const std::filesystem::path& projectFile, const std::filesystem::path& gameFile) {
-    m_editorFile.path = editorFile;
-    m_projectFile.path = projectFile;
-    m_gameFile.path = gameFile;
-    for (File* file : {&m_editorFile, &m_projectFile, &m_gameFile}) Read(*file);
+void Settings::Open(const std::filesystem::path& userFile, const std::filesystem::path& folderFile) {
+    m_userFile.path = userFile;
+    m_folderFile.path = folderFile;
+    for (File* file : {&m_userFile, &m_folderFile}) Read(*file);
     Apply();
 }
 
@@ -184,47 +165,33 @@ void Settings::Read(File& file) {
         return;
     }
     SettingValues& values = Of(LayerOf(file));
-    std::erase_if(values, [&](const auto& known) { return Holds(file, *Find(known.first)); });
-    const auto take = [&](const std::string& name, const Setting* setting, const Json& value) {
+    values.clear();
+    for (const auto& [id, value] : all.items()) {
+        const Setting* setting = Find(id);
         const std::optional<SettingValue> fitted = setting ? Fit(*setting, value) : std::nullopt;
-        if (fitted) values[setting->id] = *fitted;
-        else WriteLog("warning", "Settings", std::format("{}: {} {}", file.path.filename().string(), name, setting ? "has a value that does not fit" : "is not known"));
-    };
-    if (&file != &m_gameFile) {
-        for (const auto& [id, value] : all.items()) {
-            const Setting* setting = Find(id);
-            take(id, setting && Holds(file, *setting) ? setting : nullptr, value);
-        }
-        return;
+        if (fitted) values[id] = *fitted;
+        else WriteLog("warning", "Settings", std::format("{}: {} {}", file.path.filename().string(), id, setting ? "has a value that does not fit" : "is not known"));
     }
-    for (const SettingSection& section : m_sections)
-        for (const Setting& setting : section.settings)
-            if (!setting.place.empty() && all.contains(PointerTo(setting.place))) take(setting.place, &setting, all[PointerTo(setting.place)]);
 }
 
 /// What this version does not know, or could not use, stays in the file.
 void Settings::Write(File& file) {
     file.isPending = false;
     if (file.path.empty() || !file.problem.empty()) return;
-    const bool isGame = &file == &m_gameFile;
     const SettingValues& values = Of(LayerOf(file));
     Json all = Json::parse(file.text);
-    for (const SettingSection& section : m_sections) {
-        for (const Setting& setting : section.settings) {
-            if (!Holds(file, setting)) continue;
-            const Json::json_pointer way = isGame ? PointerTo(setting.place) : Json::json_pointer() / setting.id;
-            if (const auto value = values.find(setting.id); value != values.end()) all[way] = ToJson(value->second);
-            else if (all.contains(way) && Fit(setting, all[way])) isGame ? Remove(all, setting.place) : static_cast<void>(all.erase(setting.id));
-        }
-    }
-    file.text = all.dump(isGame ? 2 : 4) + "\n"; // each as its file is born
+    for (const SettingSection& section : m_sections)
+        for (const Setting& setting : section.settings)
+            if (const auto value = values.find(setting.id); value != values.end()) all[setting.id] = ToJson(value->second);
+            else if (all.contains(setting.id) && Fit(setting, all[setting.id])) all.erase(setting.id);
+    file.text = all.dump(4) + "\n";
     if (const std::string problem = WriteWhole(file.path, file.text); !problem.empty()) WriteLog("error", "Settings", file.path.filename().string() + " could not be written: " + problem);
     std::error_code missing;
     file.time = std::filesystem::last_write_time(file.path, missing);
 }
 
 void Settings::ReadChangedFiles() {
-    for (File* file : {&m_editorFile, &m_projectFile, &m_gameFile}) {
+    for (File* file : {&m_userFile, &m_folderFile}) {
         std::error_code missing;
         if (file->path.empty() || file->isPending || std::filesystem::last_write_time(file->path, missing) == file->time) continue;
         Read(*file);
@@ -233,22 +200,14 @@ void Settings::ReadChangedFiles() {
     }
 }
 
-bool Settings::HasChanged(const File& file) const {
-    const auto own = [&](const SettingLayers& from) {
-        SettingValues values = LayerOf(file) == SettingLayer::Project ? from.project : from.editor;
-        std::erase_if(values, [&](const auto& known) { return !Holds(file, *Find(known.first)); });
-        return values;
-    };
-    return own(layers) != own(m_applied);
-}
-
 void Settings::Update(double now, bool isIdle) {
     if (layers != m_applied) {
-        for (File* file : {&m_editorFile, &m_projectFile, &m_gameFile}) file->isPending |= HasChanged(*file);
+        m_userFile.isPending |= layers.editor != m_applied.editor;
+        m_folderFile.isPending |= layers.project != m_applied.project;
         Apply();
     }
     if (!isIdle) return;
-    for (File* file : {&m_editorFile, &m_projectFile, &m_gameFile})
+    for (File* file : {&m_userFile, &m_folderFile})
         if (file->isPending) Write(*file);
     if (now < m_nextLook) return;
     m_nextLook = now + kLookEvery;

@@ -30,6 +30,8 @@ public:
     bool IsOver(ImVec2 point) const { return m_seen + 1 >= ImGui::GetFrameCount() && point.x >= m_from.x && point.y >= m_from.y && point.x < m_to.x && point.y < m_to.y; }
     /// Puts "@" in the message, or what is selected in the editor.
     void Mention(Assistant& assistant) { m_composer.OpenList(assistant, "@"); }
+    /// The page of the accounts and their limits.
+    void OpenAccounts(App& app, Assistant& assistant) { OpenPage(app, assistant, Page::Accounts); }
     std::string State() const;
 
 private:
@@ -46,22 +48,37 @@ private:
         bool showsTodos = false;
         /// What is quoted goes to a question beside the conversation, and not to the next message.
         bool asksAside = false;
+        /// The same for the work beside the chat.
+        TextPage workPage;
+        bool workIsAtEnd = true;
+        /// The window of the steps, known after its first frame.
+        ImGuiID workWindow = 0;
+        std::optional<size_t> workGoal;
+        /// Whose steps the work shows: all when empty, "" for those of the conversation, or the name of one agent.
+        std::optional<std::string> workOwner;
     };
 
     void DrawHeader(App& app, Assistant& assistant);
-    void DrawTabs(App& app, Assistant& assistant, float width);
+    /// The name of the conversation, which a double click changes.
+    void DrawTitle(Assistant& assistant, float width);
     void DrawMenu(App& app, Assistant& assistant);
-    /// What the right button offers on a tab. True when it has to close.
-    bool DrawTabMenu(App& app, Assistant& assistant, size_t index);
     void DrawRename(Assistant& assistant);
     void DrawAccountRow(App& app, Assistant& assistant);
     void DrawAccountMenu(App& app, Assistant& assistant);
 
     void DrawChat(App& app, Assistant& assistant);
     void DrawMessages(App& app, Assistant& assistant, Place& place, float height);
+    /// The column at the right of the chat, with what Claude does: its steps, agents and list.
+    void DrawWorkColumn(App& app, Assistant& assistant, Place& place);
+    /// The steps of all the turns, one title for each message of the person.
+    void DrawWork(App& app, Assistant& assistant, Place& place, float height);
+    /// Over the steps: all of them, those of the conversation, or those of one agent.
+    void DrawWorkFilter(Conversation& tab, Place& place, float width);
+    /// If the work has room for a column of its own, at this width of the panel.
+    static bool IsWide(float width);
     /// The message whose answer is being read, over the top of it when it is out of sight.
     void DrawPinned(Place& place, const std::vector<ChatEntry>& entries, float left, float width, float top);
-    void DrawWelcome(Assistant& assistant, float width);
+    void DrawWelcome(const App& app, Assistant& assistant, float width);
     void DrawWorking(const Conversation& tab, float left);
     void DrawJump(Place& place, ImVec2 from, ImVec2 to);
     /// The part under the messages: what has to be decided first, and then the box to write.
@@ -72,8 +89,10 @@ private:
     void DrawAgainCard(App& app, Conversation& tab);
     void DrawTodos(const Conversation& tab, Place& place, float width);
     /// The agents that work now: what each one does, for how long, and a button to stop it.
-    void DrawAgents(App& app, Conversation& tab, float width);
-    void DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width);
+    /// `rows` is the height of the list, 0 for a few rows.
+    /// With a place, a click on an agent shows only its steps in the work, and a button opens its conversation.
+    void DrawAgents(App& app, Conversation& tab, float width, float rows = 0, Place* place = nullptr);
+    void DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width, Place* place);
 
     void DrawPageTitle(const char* title);
     void DrawServers(App& app, Assistant& assistant);
@@ -95,18 +114,38 @@ private:
     HistoryList m_history;
     PictureShelf m_pictures;
     Page m_page = Page::Chat;
+    /// In a wide panel, the person closed the column of the work.
+    bool m_hidesWork = false;
+    /// In a narrow one, the work takes the place of the chat.
+    bool m_readsWork = false;
+    /// The work had a column of its own when it was drawn last.
+    bool m_hasColumn = false;
+    /// Share of the column that the agents have over the steps, which the person moves with the line between them.
+    float m_agentsShare = 0.5f;
     /// The use of the tool that started the agent whose conversation is open.
     std::string m_agent;
     /// What is in it, for the checks of the editor.
     std::string m_agentLines;
     Place m_agentPlace;
+    /// What the work shows and the faces of who did it, for the checks of the editor.
+    std::string m_workState;
+    /// For the checks: how the work moved on the screen, one line for each frame that is unlike the one before it.
+    struct WorkFrame {
+        int frame = 0;
+        /// From the end of the steps to the end of the window, 0 for a list that shows its end.
+        int below = 0;
+        uint64_t first = 0;
+        int top = 0;
+    };
+    std::vector<WorkFrame> m_workFrames;
     bool m_wasChat = true;
+    /// The keyboard is in the panel, and not in another part of the window.
+    bool m_hasKeys = false;
     double m_askOthersAt = 0;
     /// Height of what is under the messages, as it was in the frame before.
     float m_bottom = 120;
     bool m_opensRename = false;
     std::string m_name;
-    size_t m_tabShown = 0;
     ImVec2 m_from;
     ImVec2 m_to;
     int m_seen = -10;

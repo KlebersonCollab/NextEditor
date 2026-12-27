@@ -10,13 +10,13 @@
 namespace next {
 namespace {
 
-constexpr const char* kFolder = "tools";
+constexpr const char* kFolder = ".nexteditor/tools";
 constexpr const char* kSource = "Tools";
 constexpr double kLookEvery = 1;
 /// The text at the start of a script is near its top.
 constexpr int kLinesToTheText = 10;
 
-/// "tools/ring_of_crates.py" as "Ring of crates".
+/// "count_lines.py" as "Count lines".
 std::string TitleOf(const std::filesystem::path& file) {
     std::string title = PathText(file.stem());
     std::ranges::replace(title, '_', ' ');
@@ -44,7 +44,7 @@ std::string DetailOf(const std::filesystem::path& file) {
 } // namespace
 
 const std::vector<PythonTool>& PythonTools::All(const App& app) {
-    if (!app.info || ImGui::GetTime() < m_nextLook) return m_all;
+    if (!app.HasFolder() || ImGui::GetTime() < m_nextLook) return m_all;
     m_nextLook = ImGui::GetTime() + kLookEvery;
     m_all.clear();
     std::error_code problem;
@@ -79,8 +79,8 @@ bool PythonTools::Run(App& app, std::string_view path) {
     if (python.empty()) return app.Notify(LogLevel::Error, kSource, "Python was not found on this computer"), true;
     Running run;
     run.path = tool->path, run.title = tool->title, run.started = ImGui::GetTime();
-    // -B leaves no folders with compiled files in the project.
-    if (!run.process.Start(python, {"-X", "utf8", "-u", "-B", PathText(app.Resolve(tool->path))}, app.info->folder)) return app.Notify(LogLevel::Error, kSource, run.title + " could not be started"), true;
+    // -B leaves no folders with compiled files there.
+    if (!run.process.Start(python, {"-X", "utf8", "-u", "-B", PathText(app.Resolve(tool->path))}, app.folder)) return app.Notify(LogLevel::Error, kSource, run.title + " could not be started"), true;
     run.process.SendAllAndClose({});
     app.Log(LogLevel::Info, kSource, std::format("{} started in process {}", run.title, run.process.Id()));
     m_running.push_back(std::move(run));
@@ -92,8 +92,8 @@ void PythonTools::Take(App& app, Running& tool, const std::string& line) {
     if (line.starts_with("Traceback ") || line.starts_with(kFile)) tool.isFailing = true; // an error of syntax has no first line
     if (!tool.isFailing) return app.Log(LogLevel::Info, kSource, line);
     if (const size_t end = line.find(kLine); line.starts_with(kFile) && end != std::string::npos) {
-        // The person wants the line of the project, not the one inside a module that it called.
-        const std::string file = PathText(PathFrom(line.substr(kFile.size(), end - kFile.size())).lexically_relative(app.info->folder));
+        // The person wants the line of the folder, not the one inside a module that it called.
+        const std::string file = PathText(PathFrom(line.substr(kFile.size(), end - kFile.size())).lexically_relative(app.folder));
         if (!file.empty() && !file.starts_with("..")) tool.file = file, tool.line = std::atoi(line.c_str() + end + kLine.size());
     }
     if (line.empty() || line.starts_with(' ') || line.starts_with("Traceback ")) return app.Log(LogLevel::Info, kSource, line);

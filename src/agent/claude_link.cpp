@@ -1,6 +1,8 @@
 #include "agent/claude_link.h"
 #include "platform/files.h"
 #include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <cwctype>
 #include <format>
 #include <random>
@@ -12,11 +14,10 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* kRole =
-    "You run inside the UzEngine editor, and the person reads you in a panel beside the scene. The MCP server nexteditor is this very editor: with it you do everything that the person can do there and in the running game. "
-    "Look at the state before you change it, put many changes in one call of edit with a short label, and look at the result with screenshot when it can be seen. "
-    "Scenes, materials and animations change through the tools of the editor; scripts, shaders and other text files through your own tools. "
-    "Each change of the scene is a step of undo and stays out of the file until save. When something has no tool of its own, use window_input and screenshot on the window of the editor. "
-    "A message can start with a line between brackets that says what is open and selected in the editor.";
+    "You run inside NextEditor, a code editor, and the person reads you in a panel beside the code. Read and change files with your own tools. "
+    "The MCP server nexteditor is this very editor: it tells what is open, what is not saved and what its log says, and it runs the commands that the person has there. "
+    "Name a file of the project as a Markdown link, such as [main.cpp:12](src/main.cpp#L12), and a click opens it in the editor. "
+    "A message can start with a line between brackets that says what is open in the editor.";
 
 /// Variables that belong to the Claude Code that started the editor, or that would choose another account.
 constexpr std::wstring_view kOthers[] = {L"CLAUDE", L"ANTHROPIC"};
@@ -51,6 +52,25 @@ std::string PlainPath(const fs::path& path) {
     return text.starts_with("//?/") ? text.substr(4) : text;
 }
 
+/// Start of the folders of the extension of Claude Code for VS Code, before the version.
+constexpr const char* kExtension = "anthropic.claude-code-";
+
+/// "2.1.358" as its numbers. Empty is not known, and older than any other.
+using ProgramVersion = std::vector<int>;
+
+/// The numbers at the start of the text, such as those of "2.1.358-win32-x64".
+ProgramVersion VersionOf(std::string_view text) {
+    ProgramVersion version;
+    for (size_t at = 0; at < text.size() && std::isdigit(static_cast<unsigned char>(text[at]));) {
+        int number = 0;
+        for (; at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])); ++at) number = number * 10 + (text[at] - '0');
+        version.push_back(number);
+        if (at < text.size() && text[at] == '.') ++at;
+        else break;
+    }
+    return version;
+}
+
 void Add(std::vector<std::string>& arguments, const char* name, const std::string& value) {
     if (!value.empty()) arguments.insert(arguments.end(), {name, value});
 }
@@ -69,7 +89,6 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
     Add(arguments, "--permission-mode", start.mode);
     if (start.canBypass) arguments.emplace_back("--allow-dangerously-skip-permissions");
     if (start.suggests) arguments.emplace_back("--prompt-suggestions");
-    for (const fs::path& folder : start.moreFolders) Add(arguments, "--add-dir", PathText(folder));
     if (start.goesOn) Add(arguments, "--resume", start.session);
     else Add(arguments, "--session-id", start.session);
     if (!start.from.empty()) Add(arguments, "--resume", PlainPath(start.from)), arguments.emplace_back("--fork-session");
@@ -104,14 +123,27 @@ double NumberOf(const Json& json, const char* name, double standard) {
 std::string OneLine(const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); }
 
 fs::path ClaudeLink::Find() {
-    wchar_t path[MAX_PATH] = {};
-    if (SearchPathW(nullptr, L"claude.exe", nullptr, MAX_PATH, path, nullptr)) return path;
-    // Where its installer puts it, also when the editor was opened by a program that does not know the new PATH.
-    wchar_t home[MAX_PATH] = {};
-    if (!GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH)) return {};
-    const fs::path own = fs::path(home) / ".local/bin/claude.exe";
+    std::vector<std::pair<fs::path, ProgramVersion>> found;
     std::error_code problem;
-    return fs::is_regular_file(own, problem) ? own : fs::path();
+    wchar_t path[MAX_PATH] = {}, home[MAX_PATH] = {};
+    const fs::path user = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH) ? fs::path(home) : fs::path();
+    // Where its installer puts it, also when the editor was opened by a program that does not know the new PATH. The
+    // installer keeps each version that it took in a folder named after it, and the program is a copy of the newest.
+    const fs::path own = user.empty() ? fs::path() : user / ".local/bin/claude.exe";
+    ProgramVersion installed;
+    if (!user.empty())
+        for (const fs::directory_entry& entry : fs::directory_iterator(user / ".local/share/claude/versions", problem)) installed = std::max(installed, VersionOf(PathText(entry.path().filename())));
+    const auto add = [&](const fs::path& program, ProgramVersion version) {
+        if (fs::is_regular_file(program, problem) && std::ranges::none_of(found, [&](const auto& other) { return fs::equivalent(other.first, program, problem); })) found.emplace_back(program, std::move(version));
+    };
+    if (SearchPathW(nullptr, L"claude.exe", nullptr, MAX_PATH, path, nullptr)) add(path, fs::equivalent(path, own, problem) ? installed : ProgramVersion());
+    if (!own.empty()) add(own, installed);
+    // The extension for VS Code brings its own copy, which is often newer than the one of the terminal.
+    if (!user.empty())
+        for (const fs::directory_entry& entry : fs::directory_iterator(user / ".vscode/extensions", problem))
+            if (const std::string name = PathText(entry.path().filename()); name.starts_with(kExtension)) add(entry.path() / "resources/native-binary/claude.exe", VersionOf(name.substr(std::strlen(kExtension))));
+    const auto newest = std::ranges::max_element(found, [](const auto& a, const auto& b) { return a.second < b.second; }); // the first of the same version
+    return newest == found.end() ? fs::path() : newest->first;
 }
 
 std::string ClaudeLink::Start(const ClaudeStart& start) {

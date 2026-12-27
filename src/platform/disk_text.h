@@ -17,7 +17,11 @@ public:
     bool HasChanged(double now);
     /// Takes the version that is in the file now.
     void Read() { Open(m_file, m_isText); }
-    /// The file is still the version that was read here.
+    /// A short name for the version that was read, to compare in another session.
+    std::string Version() const;
+    /// The text of the document was written over an older version than the one that was read, so the first Write says so.
+    void ComesFromOlder() { m_isOlder = true; }
+    /// The file is still the version that the document was written over.
     bool IsAsRead() const;
     /// Writes the text with the ends of line that the file had. When another program changed the file, the first call only
     /// says so and the second one replaces it. Returns why nothing was written, empty when it was.
@@ -31,6 +35,7 @@ private:
     /// Version of another program that the person was told about.
     std::string m_other;
     bool m_isWarned = false;
+    bool m_isOlder = false;
     bool m_isText = true;
 };
 

@@ -102,6 +102,8 @@ public:
     const std::filesystem::path& Folder() const { return m_folder; }
     const std::string& Session() const { return m_session; }
     const std::string& Title() const { return m_title; }
+    /// The first message, whole, for where the title is too short to tell it.
+    std::string Prompt() const;
     void Rename(const std::string& title);
     /// The conversations that went on as this one, with another account or from an earlier message.
     const std::vector<std::string>& Earlier() const { return m_earlier; }
@@ -109,7 +111,8 @@ public:
     const std::string& AccountId() const { return m_account; }
     bool IsNew() const { return m_timeline.Entries().empty() && m_session.empty() && !IsReading(); }
     Json Saved() const;
-    void Restore(const Json& saved);
+    /// `goesOn` is for the start after a restart or a crash: a conversation that was working then goes on by itself.
+    void Restore(const Json& saved, bool goesOn = false);
 
     /// Takes one from the list. Its messages are read on another thread.
     void Open(const PastConversation& past);
@@ -120,16 +123,20 @@ public:
 
     // ─── The work ────────────────────────────────────────────────────────
     void Update(App& app);
-    /// Sends a message, or puts it in line while something is being answered.
+    /// Shows a message and sends it. In the middle of an answer Claude Code reads it as soon as it can.
     void Say(App& app, Draft draft);
-    /// Ends the turn. What waited in line goes back to `draft`.
+    /// A message of a conversation in the window of another project, `from`. The person did not write it: Claude is told so, and on
+    /// the screen it is not one of the person. It goes in line as those do. False when Claude Code does not start.
+    bool Relay(App& app, const std::string& from, const std::string& text);
+    /// Ends the turn, and what the person wrote meanwhile is read after it. When Claude Code does not listen in time, a second
+    /// time ends its process with its agents.
     void Stop();
     /// Sends the request that did not end once more, without repeating what was already done.
     void Continue(App& app) { Repeat(app, ""); }
+    /// The account of its next message: the one that it was with when the editor closed, or else the one in use.
+    Account& GoesOnWith() const;
     /// The account in use is another one now. What is being answered ends first, unless it has to be `now`.
     void FollowAccount(App& app, bool now);
-    /// Takes a message out of the line.
-    void TakeBack(size_t index);
     /// Ends the process. The next message starts another one.
     void Rest() { CloseProcess(); }
 
@@ -141,6 +148,8 @@ public:
     bool IsBlocked() const { return m_isBlocked; }
     /// The last request ended with a problem and can be sent again.
     bool CanContinue() const { return !m_isWorking && !m_open.empty(); }
+    /// The editor ended in the middle of its work, and nothing was sent since then.
+    bool WasCutOff() const { return m_wasCutOff; }
     double WorkingSeconds() const;
     /// It changed while the person looked at another one.
     bool hasNews = false;
@@ -179,8 +188,10 @@ public:
         std::string id;
         Json content;
         Draft draft;
-        /// Not in the hands of Claude Code any more, because the account changes.
+        /// Not in the hands of Claude Code any more, because the account changes or its process was ended.
         bool isHeld = false;
+        /// Project of the window that sent it, empty for the person.
+        std::string from = {};
     };
     const std::vector<Queued>& Queue() const { return m_queue; }
     const ContextUse& Context() const { return m_context; }
@@ -206,9 +217,10 @@ private:
     void AskAbilities();
     void Send(App& app, std::vector<Queued> messages);
     void Take(App& app, const Json& message);
-    void TakePast(ReadConversation read);
+    void TakePast(const ReadConversation& read);
     void BeginTurn();
-    void TakeLifecycle(const Json& message);
+    /// Claude Code began to read a message that was sent in the middle of an answer.
+    void TakeReplay(const Json& message);
     void TakeLimit(const Json& info);
     void TakeRequest(App& app, const Json& message);
     void TakeResult(const Json& result);
@@ -220,6 +232,8 @@ private:
     void CloseProcess();
     /// Shows messages that go out now.
     void Show(const Queued& message);
+    /// Shows a message and sends it, or keeps it for the next account.
+    void Deliver(App& app, Queued message);
     /// Continue, with a word about what changed.
     void Repeat(App& app, const std::string& notice);
     /// Leaves the process of the old account and does what waited for that.
@@ -233,6 +247,7 @@ private:
     std::filesystem::path m_folder;
     ClaudeLink m_process;
     Timeline m_timeline;
+    AgentFiles m_agentFiles;
     Later<ReadConversation> m_reading;
     bool m_isCut = false;
 
@@ -240,6 +255,8 @@ private:
     std::string m_session;
     std::string m_account;
     std::filesystem::path m_file;
+    /// The account that it came back with, until the person chooses one in this project.
+    std::optional<std::string> m_goesWith;
     std::vector<std::string> m_earlier;
     std::string m_title;
     bool m_isNamed = false;
@@ -255,9 +272,15 @@ private:
 
     /// The messages of the turn of now, or of the one that did not end.
     std::vector<Queued> m_open;
+    /// Shown and sent in the middle of an answer, and not read yet, in order.
     std::vector<Queued> m_queue;
     /// Agents that ended with their process in the middle of the work. The next message tells it to Claude.
     std::vector<std::string> m_lostAgents;
+    /// The editor ended in the middle of its work, so it goes on when its messages are read.
+    bool m_goesOnAfterStart = false;
+    bool m_wasCutOff = false;
+    /// From other windows, for when the messages of before are read: the project and the whole text.
+    std::vector<std::pair<std::string, std::string>> m_relayed;
     std::vector<Question> m_questions;
     bool m_isWorking = false;
     bool m_didSomething = false;
@@ -266,6 +289,8 @@ private:
     bool m_isLimited = false;
     bool m_leaves = false;
     bool m_goesOnThere = false;
+    /// It was told to stop and did not in time, so only the person ends its process.
+    bool m_isStuck = false;
     double m_workingSince = 0;
     double m_stopBy = 0;
 
