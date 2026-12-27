@@ -616,7 +616,7 @@ class AccountTest(AgentTest):
         self.two_accounts(used=0.4, plan="team")
         read = self.panel('until "agentLimits":1')[-1]
         self.assertEqual(read["agentStatus"], "Main \u00b7 Team \u00b7 40%")
-        changed = self.panel('click "Account in use"', "wait 20", 'click "Studio"', 'until "agentAccount":"Studio"')[-1]
+        changed = self.panel('click "Account in use"', "see Studio", 'click "Studio"', 'until "agentAccount":"Studio"')[-1]
         self.assertEqual(changed["agentAccount"], "Studio")
 
     def test_files_of_the_first_account_stay_as_they_are(self):
@@ -760,7 +760,7 @@ class LastAccountTest(SeveralAccounts):
     def test_with_all_at_the_limit_it_stops_and_says_when_the_first_returns(self):
         soon = int(time.time()) + 1800
         self.accounts(studio={"used": 1, "returns": soon + 1800}, house={"used": 1, "returns": soon})
-        names, stopped = self.talk("say One.|limit|say Two.", 'until "agentBlocked":true', 'until "agentLimits":3', "wait 300", "names")
+        names, stopped = self.talk("say One.|limit|say Two.", 'until "agentBlocked":true', 'until "agentLimits":3', "see Try again with this one", "names")
         self.assertEqual((stopped["agentAccount"], stopped["agentBlocked"], stopped["agentAnswering"]), ("Main", True, False))
         self.assertEqual((self.sent("studio"), self.sent("house")), (0, 0))
         self.assertIn("Try again with this one", [each[1] for each in names["names"]])
@@ -795,7 +795,7 @@ class LastAccountTest(SeveralAccounts):
         self.accounts(studio={"expired": True}, house={"used": 0.7})
         self.assertEqual(self.talk("say One.|limit", 'until I know', ENDS)[-1]["agentAccount"], "House")
         self.accounts(studio={"expired": True})
-        names, stopped = self.talk("say One.|limit", 'until "Studio out"', "wait 300", "names")
+        names, stopped = self.talk("say One.|limit", 'until "Studio out"', "see Log in", "names")
         self.assertEqual((stopped["agentAccount"], stopped["agentAnswering"], stopped["agentBlocked"]), ("Studio", False, False))
         self.assertIn("Log in", [each[1] for each in names["names"]])
         self.assertIn("problem: OAuth token has expired · Please run /login", stopped["agentLines"])
@@ -803,7 +803,7 @@ class LastAccountTest(SeveralAccounts):
 
 class ProjectAccountTest(SeveralAccounts):
     """Each folder has its account. Two editors run at the same time here, each in its folder, with the same file for what they remember."""
-    STUDIO = 'click "Account in use"', "wait 20", 'click "Studio"', 'until "agentAccount":"Studio"', "run agent.focus", "wait 5"
+    STUDIO = 'click "Account in use"', "see Studio", 'click "Studio"', 'until "agentAccount":"Studio"', "run agent.focus", "wait 5"
     WHERE = *say("remember | options"), 'until "agentLast":"model', ENDS
 
     def setUp(self):
@@ -850,7 +850,7 @@ class ProjectAccountTest(SeveralAccounts):
         store = self.stored()
         store["accounts"][0]["folder"], store["account"] = "", self.path(".claude-accounts/studio")
         self.settle(store)
-        main = 'click "Account in use"', "wait 20", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5"
+        main = 'click "Account in use"', "see Main", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5"
         # It is chosen, and the editor closes before the next message.
         self.both((*say("say Red."), ENDS, *main, "wait 80"), (*say("say Blue."), ENDS, "wait 400"))
         self.assertEqual([self.project(self.folder)["account"], self.project(self.folder)["open"][0]["goesWith"], self.stored()["account"]], ["", "", ""])
