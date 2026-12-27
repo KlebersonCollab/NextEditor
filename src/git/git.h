@@ -1,0 +1,71 @@
+#pragma once
+#include "platform/later.h"
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace next {
+
+/// One file in the state of the repository.
+struct GitChange {
+    bool operator==(const GitChange&) const = default;
+
+    /// From the root of the repository, with "/".
+    std::string path;
+    /// Name before, for one that was renamed.
+    std::string from;
+    /// Letter of git: M, A, D, R, C, U for a conflict and ? for one that git does not know yet.
+    char status = 'M';
+    bool isStaged = false;
+};
+
+struct GitState {
+    bool operator==(const GitState&) const = default;
+
+    /// Empty when the folder is in no repository.
+    std::filesystem::path root;
+    /// Name of the branch, or the start of the commit when there is none.
+    std::string branch;
+    /// Commits that only this side or only the other one has.
+    int ahead = 0;
+    int behind = 0;
+    bool hasUpstream = false;
+    std::vector<GitChange> changes;
+};
+
+/// The repository of the open folder, through the program git. Nothing here waits: the work runs on other threads and
+/// its result is taken by Update.
+class Git {
+public:
+    void Open(const std::filesystem::path& folder);
+    /// Looks at the repository again now and then. Call once per frame.
+    void Update(double now);
+    /// Looks again as soon as it can.
+    void Refresh() { m_nextLook = 0; }
+
+    bool IsRepository() const { return !m_state.root.empty(); }
+    const GitState& State() const { return m_state; }
+    /// The letter of a file by its whole path, 0 when it has no change.
+    char StatusOf(const std::filesystem::path& file) const;
+
+    // Each one runs git and then looks again. Problem() says what went wrong with the last one.
+    void Stage(const std::vector<std::string>& paths);
+    void Unstage(const std::vector<std::string>& paths);
+    /// Takes back the changes of these files. One that git does not know goes to the Recycle Bin by who calls this.
+    void Discard(const std::vector<std::string>& paths);
+    void Commit(const std::string& message);
+    bool IsWorking() const { return m_action.IsWorking(); }
+    const std::string& Problem() const { return m_problem; }
+
+private:
+    void Run(std::vector<std::string> arguments, std::string input = {});
+
+    std::filesystem::path m_folder;
+    GitState m_state;
+    Later<GitState> m_looking;
+    Later<std::string> m_action;
+    std::string m_problem;
+    double m_nextLook = 0;
+};
+
+} // namespace next

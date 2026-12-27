@@ -1,0 +1,136 @@
+#include "platform/crash_report.h"
+#include "platform/crash_codes.h"
+#include "platform/process.h"
+#include <algorithm>
+#include <atomic>
+#include <csignal>
+#include <cstdlib>
+#include <cwchar>
+#include <exception>
+#include <format>
+#include <fstream>
+#include <stdexcept>
+#include <vector>
+#include <windows.h>
+
+namespace next {
+namespace {
+
+constexpr DWORD kLongestReport = 30000;
+/// Stack kept free so that a stack overflow can still be reported.
+constexpr ULONG kReservedStack = 64 * 1024;
+constexpr std::size_t kCommandSize = 4096;
+
+// Ready before anything breaks: after a crash nothing here allocates memory.
+HANDLE g_log = INVALID_HANDLE_VALUE;
+wchar_t g_program[MAX_PATH];
+wchar_t g_logPath[MAX_PATH];
+wchar_t g_project[MAX_PATH];
+wchar_t g_command[kCommandSize];
+bool g_quiet = false;
+std::atomic_flag g_broken;
+
+LONG WINAPI ReportCrash(EXCEPTION_POINTERS* exception) {
+    // A C++ exception that nobody catches goes on to std::terminate, which knows its message.
+    if (exception->ExceptionRecord->ExceptionCode == kCppThrow) return EXCEPTION_CONTINUE_EXECUTION;
+    if (g_broken.test_and_set()) Sleep(INFINITE); // another thread is already being reported
+    swprintf(g_command, kCommandSize, L"\"%ls\" --crash-report \"%lu %lu %llu %d\" --log \"%ls\" --project \"%ls\"", g_program, GetCurrentProcessId(), GetCurrentThreadId(),
+             static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(exception)), g_quiet ? 1 : 0, g_logPath, g_project);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof startup;
+    PROCESS_INFORMATION reporter{};
+    if (CreateProcessW(g_program, g_command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &reporter)) {
+        AllowSetForegroundWindow(reporter.dwProcessId);
+        WaitForSingleObject(reporter.hProcess, kLongestReport); // it ends this process when the report is written
+    }
+    TerminateProcess(GetCurrentProcess(), exception->ExceptionRecord->ExceptionCode);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+[[noreturn]] void ReportException() {
+    std::string text = "without a message";
+    try {
+        if (const std::exception_ptr current = std::current_exception()) std::rethrow_exception(current);
+    } catch (const std::exception& problem) {
+        text = problem.what();
+    } catch (...) {
+    }
+    WriteLog("error", "Crash", "C++ exception that nobody caught: " + text);
+    RaiseException(kUncaughtException, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+    std::abort();
+}
+
+void ReportAbort(int) { RaiseException(kAborted, EXCEPTION_NONCONTINUABLE, 0, nullptr); }
+
+/// Set by nobody, so that the compiler cannot know that the calls never end.
+volatile bool g_stopsCalling = false;
+
+int CallForever(int depth) {
+    volatile char block[1024] = {};
+    block[static_cast<std::size_t>(depth) % sizeof block] = 1;
+    return g_stopsCalling ? depth : CallForever(depth + 1) + block[0];
+}
+
+} // namespace
+
+void StartCrashReports(const std::filesystem::path& folder, bool quiet) {
+    g_quiet = quiet;
+    std::error_code problem;
+    std::filesystem::create_directories(folder / "logs", problem);
+
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    const std::filesystem::path log = folder / "logs" / std::format("editor_{:04}-{:02}-{:02}_{:02}-{:02}-{:02}_{}.log", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, GetCurrentProcessId());
+    wcsncpy(g_logPath, log.c_str(), MAX_PATH - 1);
+    wcsncpy(g_program, OwnProgram().c_str(), MAX_PATH - 1);
+    g_log = CreateFileW(g_logPath, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    SetThreadStackGuarantee([] { static ULONG size = kReservedStack; return &size; }());
+    SetUnhandledExceptionFilter(ReportCrash);
+    std::set_terminate(ReportException);
+    std::signal(SIGABRT, ReportAbort);
+}
+
+void OpenAgainAfterCrash(const std::filesystem::path& project) { wcsncpy(g_project, project.c_str(), MAX_PATH - 1); }
+
+void KeepNewestLogs(const std::filesystem::path& folder, int count) {
+    std::error_code ignored;
+    std::vector<std::filesystem::path> logs;
+    for (const auto& entry : std::filesystem::directory_iterator(folder / "logs", ignored))
+        if (entry.path().extension() == ".log" && entry.path().filename().wstring().starts_with(L"editor_")) logs.push_back(entry.path());
+    std::ranges::sort(logs, std::greater{});
+    for (std::size_t i = static_cast<std::size_t>(count); i < logs.size(); ++i) std::filesystem::remove(logs[i], ignored);
+}
+
+void WriteLog(std::string_view level, std::string_view source, std::string_view text) {
+    if (g_log == INVALID_HANDLE_VALUE) return;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    const std::string line = std::format("{:02}:{:02}:{:02}.{:03}  {:<7}  {:<9}  {}\r\n", now.wHour, now.wMinute, now.wSecond, now.wMilliseconds, level, source, text);
+    DWORD written = 0;
+    WriteFile(g_log, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+}
+
+void CrashOnPurpose(std::string_view kind) {
+    if (kind == "exception") throw std::runtime_error("exception on purpose");
+    if (kind == "abort") std::abort();
+    if (kind == "stack") CallForever(0);
+    volatile int* volatile nowhere = nullptr;
+    *nowhere = 1;
+}
+
+std::optional<CrashSummary> ReadCrashSummary(const std::filesystem::path& folder) {
+    std::ifstream file(folder / "crash.txt");
+    if (!file) return std::nullopt;
+    CrashSummary summary{folder, "", ""};
+    for (std::string line; std::getline(file, line);) {
+        if (line.starts_with(kWhat)) summary.what = line.substr(kWhat.size());
+        if (line.starts_with(kWhere)) {
+            summary.where = line.substr(kWhere.size());
+            break;
+        }
+    }
+    return summary;
+}
+
+} // namespace next

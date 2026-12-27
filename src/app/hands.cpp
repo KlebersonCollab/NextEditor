@@ -1,0 +1,117 @@
+#include "app/hands.h"
+#include "ui/item_names.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <optional>
+#include <sstream>
+
+namespace next {
+namespace {
+
+constexpr int kDragFrames = 8;
+constexpr std::string_view kWithPlace[] = {"click", "double", "right", "drag", "drag-right", "drag-middle", "press-right", "release-right", "move"};
+constexpr std::string_view kOthers[] = {"wheel", "hold", "release", "key", "type"};
+
+std::string InLowerCase(std::string text) {
+    for (char& letter : text) letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+    return text;
+}
+
+ImGuiKey KeyNamed(const std::string& name) {
+    const std::string wanted = InLowerCase(name);
+    if (wanted == "ctrl") return ImGuiMod_Ctrl;
+    if (wanted == "shift") return ImGuiMod_Shift;
+    if (wanted == "alt") return ImGuiMod_Alt;
+    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
+        if (InLowerCase(ImGui::GetKeyName(static_cast<ImGuiKey>(key))) == wanted) return static_cast<ImGuiKey>(key);
+    return ImGuiKey_None;
+}
+
+/// Reads a position, or the name of an item in quotes. Returns what is wrong with it.
+std::string ReadPlace(std::istringstream& words, ImVec2& place) {
+    if ((words >> std::ws).peek() != '"') return words >> place.x >> place.y ? "" : "a place is two numbers, or a name in quotes";
+    words.get();
+    std::string name;
+    std::getline(words, name, '"');
+    const std::optional<ImVec2> found = FindItem(name);
+    if (!found) return "nothing on the window is named " + name;
+    place = *found;
+    return "";
+}
+
+/// "ctrl+z": modifiers go down first and everything goes up again in the next frame.
+std::string SendKeys(const std::string& keys) {
+    std::istringstream parts(keys);
+    std::string part;
+    std::vector<ImGuiKey> pressed;
+    while (std::getline(parts, part, '+')) {
+        pressed.push_back(KeyNamed(part));
+        if (pressed.back() == ImGuiKey_None) return "there is no key " + part;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    for (const ImGuiKey key : pressed) io.AddKeyEvent(key, true);
+    for (const ImGuiKey key : pressed) io.AddKeyEvent(key, false);
+    return "";
+}
+
+} // namespace
+
+bool Hands::Knows(std::string_view verb) { return std::ranges::contains(kWithPlace, verb) || std::ranges::contains(kOthers, verb); }
+
+void Hands::Queue(ImVec2 place, int down) { m_moves.push_back({place.x, place.y, down, m_button}); }
+
+std::string Hands::Begin(const std::string& step) {
+    std::istringstream words(step);
+    std::string verb, rest;
+    words >> verb;
+    if (!std::ranges::contains(kWithPlace, verb)) std::getline(words >> std::ws, rest);
+    if (verb == "wheel") return ImGui::GetIO().AddMouseWheelEvent(0, static_cast<float>(std::atof(rest.c_str()))), "";
+    if (verb == "key") return SendKeys(rest);
+    if (verb == "type") return ImGui::GetIO().AddInputCharactersUTF8(rest.c_str()), "";
+    if (verb == "hold" || verb == "release") {
+        const ImGuiKey key = KeyNamed(rest);
+        if (key == ImGuiKey_None) return "there is no key " + rest;
+        ImGui::GetIO().AddKeyEvent(key, verb == "hold");
+        std::erase(m_held, key);
+        if (verb == "hold") m_held.push_back(key);
+        return "";
+    }
+    ImVec2 from, to;
+    const bool isDrag = verb.starts_with("drag");
+    if (const std::string problem = ReadPlace(words, from); !problem.empty()) return problem;
+    if (const std::string problem = isDrag ? ReadPlace(words, to) : ""; !problem.empty()) return problem;
+    m_button = verb.ends_with("right") ? ImGuiMouseButton_Right : verb == "drag-middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
+    Queue(from, -1);
+    if (verb == "press-right") Queue(from, 1);
+    if (verb == "release-right") Queue(from, 0);
+    for (int i = 0; i < (verb == "double" ? 2 : verb == "click" || verb == "right" ? 1 : 0); ++i) Queue(from, 1), Queue(from, 0);
+    if (!isDrag) return "";
+    Queue(from, 1);
+    for (int i = 1; i <= kDragFrames; ++i) Queue({from.x + (to.x - from.x) * static_cast<float>(i) / kDragFrames, from.y + (to.y - from.y) * static_cast<float>(i) / kDragFrames}, -1);
+    Queue(to, 0);
+    return "";
+}
+
+bool Hands::Advance() {
+    if (m_moves.empty()) return false;
+    const Move move = m_moves.front();
+    m_moves.erase(m_moves.begin());
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(move.x, move.y);
+    if (move.down < 0) return true;
+    io.AddMouseButtonEvent(move.button, move.down == 1);
+    m_pressed = move.down ? move.button : -1;
+    return true;
+}
+
+void Hands::LetGo() {
+    m_moves.clear();
+    ImGuiIO& io = ImGui::GetIO();
+    if (m_pressed >= 0) io.AddMouseButtonEvent(m_pressed, false);
+    for (const ImGuiKey key : m_held) io.AddKeyEvent(key, false);
+    m_pressed = -1;
+    m_held.clear();
+}
+
+} // namespace next

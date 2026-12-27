@@ -1,0 +1,63 @@
+# Architecture
+
+This is the target design. What already works is in the [README](../README.md#project-status).
+
+## Modules
+
+| Folder | Does | Depends on |
+|--------|------|------------|
+| `platform/` | Window, Direct3D 11, files, processes, clipboard, crash reports | Windows |
+| `ui/` | Theme, widgets, workbench, command palette | platform, Dear ImGui |
+| `settings/` | Settings files (default, user, folder) and their page | platform |
+| `code/` | Text buffer, text view, highlighting | ui, settings |
+| `terminal/` | Terminal emulator over ConPTY | platform, ui |
+| `git/` | State of the repository, stage, commit, diff | platform |
+| `agent/` | Link to each AI, accounts, conversations, timeline | platform, ui, settings |
+| `plugins/` | Plugin processes, manifest, permissions | platform, settings |
+| `remote/` | Control channel for Python, MCP and the tests | app |
+| `app/` | Documents, commands, session, program start | all of them |
+
+## Processes
+
+```
+nextupdate.exe ── swaps the build and starts ──► nexteditor.exe
+                                                   ├── AI programs (claude, codex, gemini, ...)
+                                                   ├── shells (ConPTY)
+                                                   ├── plugins (python, one process each)
+                                                   ├── language servers
+                                                   └── git
+Python / MCP client ── control channel ──────────► nexteditor.exe
+```
+
+Whatever can hang or crash runs outside the editor. If one of those programs dies, its tab says so and the editor goes on.
+
+## Workbench
+
+The layout is fixed, like in VS Code, and drawn by `ui/`:
+
+```
+┌───────────────────── title bar ─────────────────────┐
+│ activity │ side bar │ tabs                 │ agent  │
+│ bar      │          │ breadcrumbs          │ column │
+│          │          │ editor               │        │
+│          │          ├──────────────────────┤        │
+│          │          │ problems · output ·  │        │
+│          │          │ terminal             │        │
+└───────────────────── status bar ────────────────────┘
+```
+
+Every open thing is a document with an `Editor` object: a text file, the settings, a plugin page, an agent conversation. The workbench knows only that interface, so undo, save and the unsaved mark work the same way everywhere.
+
+## Threads
+
+The interface runs on one thread. Work that can take time (reading folders, git, search, processes) runs on others and its result is taken at the start of a frame. A frame never waits for a disk or a process.
+
+## Files on disk
+
+| What | Where |
+|------|-------|
+| Default settings | `settings/editor-default.json`, beside the program |
+| User settings | user profile |
+| Folder settings | `.nexteditor/` inside the folder |
+| Session (see [update-and-reopen](specs/update-and-reopen.md)) | user profile, one per folder |
+| Login of each AI | the folder of that AI's own program; the editor never reads it |

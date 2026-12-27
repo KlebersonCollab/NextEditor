@@ -1,0 +1,9 @@
+# Decisions
+
+| # | Decision | Status |
+|---|----------|--------|
+| [0001](0001-cpp-imgui-d3d11.md) | C++23, Dear ImGui and Direct3D 11, built with Zig | Accepted |
+| [0002](0002-fixed-workbench.md) | A fixed workbench instead of free docking | Accepted |
+| [0003](0003-agent-providers.md) | One link per protocol, one timeline for all AIs | Accepted |
+| [0004](0004-python-plugins.md) | Plugins in Python, each in its own process | Accepted |
+| [0005](0005-separate-updater.md) | A second program updates and reopens the editor | Accepted |

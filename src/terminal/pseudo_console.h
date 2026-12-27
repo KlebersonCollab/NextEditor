@@ -1,0 +1,35 @@
+#pragma once
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace next {
+
+/// A program of the console, such as PowerShell, that believes it runs in a terminal. What it writes comes with the
+/// sequences of a terminal, and what is sent to it is as if somebody typed. It ends with the editor.
+/// @ref Microsoft "Creating a Pseudoconsole session"
+class PseudoConsole {
+public:
+    PseudoConsole();
+    ~PseudoConsole();
+    PseudoConsole(PseudoConsole&&) noexcept;
+    PseudoConsole& operator=(PseudoConsole&&) noexcept;
+
+    /// Returns what went wrong, empty when nothing did.
+    std::string Start(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, int columns, int rows);
+    void Write(std::string_view text);
+    /// What came since the last call. Never waits.
+    std::string Read();
+    void Resize(int columns, int rows);
+    bool IsRunning() const;
+    unsigned long ExitCode() const;
+    unsigned long Id() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> m_state;
+};
+
+} // namespace next

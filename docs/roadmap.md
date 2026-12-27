@@ -1,0 +1,14 @@
+# Roadmap
+
+Each phase ends with something that can be used. The checklists live in `.rulebook/tasks/`, one folder per task.
+
+| Phase | Result | Tasks |
+|-------|--------|-------|
+| **1. Base** | A window like VS Code that opens a folder, edits, runs a terminal and talks to Claude | `phase1_workbench-base` |
+| **2. Restart** | Update and reopen without losing anything | `phase2_update-and-reopen` |
+| **3. Daily work** | Enough to leave VS Code | `phase3_code-editor`, `phase3_explorer-and-search`, `phase3_git-and-diff` |
+| **4. Any AI** | Other AIs, accounts of each, and a switch that keeps the context | `phase4_agent-providers`, `phase4_mcp-and-plugins` |
+| **5. Deeper** | Language servers, editor groups, processes that survive a restart | `phase5_language-servers`, `phase5_editor-groups`, `phase5_surviving-processes` |
+| **6. Public** | First public release | `phase6_first-release` |
+
+Phase 2 comes this early on purpose: from there on, the editor is built from inside itself.

@@ -1,0 +1,82 @@
+#include "ui/item_names.h"
+#include "ui/widgets.h"
+#include <cctype>
+#include <charconv>
+#include <format>
+#include <imgui_internal.h>
+#include <vector>
+
+namespace {
+
+struct Item {
+    std::string panel;
+    std::string name;
+    ImVec2 middle;
+};
+std::vector<Item> g_items;
+std::string g_row;
+
+/// What a person reads: without the part of the id, the icon before it and the keys after it.
+std::string_view ReadName(std::string_view label) {
+    if (label.starts_with("##")) return label;
+    label = label.substr(0, label.find("##"));
+    while (!label.empty() && (static_cast<unsigned char>(label[0]) == 0xEE || static_cast<unsigned char>(label[0]) == 0xEF)) label.remove_prefix(std::min<size_t>(3, label.size())); // icons are in the private letters
+    label = label.substr(0, label.find('\n'));
+    while (label.starts_with(' ')) label.remove_prefix(1);
+    label = label.substr(0, label.find("  "));
+    while (label.ends_with(' ')) label.remove_suffix(1);
+    return label;
+}
+
+void Note(std::string_view label) {
+    const ImGuiContext& context = *GImGui;
+    const ImGuiWindow* window = context.CurrentWindow;
+    const std::string_view name = ReadName(label);
+    if (!window || name.empty()) return;
+    ImRect seen = context.LastItemData.Rect;
+    seen.ClipWith(window->ClipRect);
+    if (seen.GetWidth() <= 1 || seen.GetHeight() <= 1) return;
+    const ImGuiWindow* panel = window->RootWindow ? window->RootWindow : window;
+    const auto add = [&](std::string_view as) { g_items.push_back({std::string(ReadName(panel->Name)), std::string(as), seen.GetCenter()}); };
+    add(name);
+    if (name.starts_with("##") && !g_row.empty()) add(g_row);
+}
+
+} // namespace
+
+// What ImGui calls for each item. @ref Cornut "Dear ImGui Test Engine", imgui_te_engine.cpp
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext*, ImGuiID, const ImRect&, const ImGuiLastItemData*) {}
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext* context, ImGuiID id, const char* label, ImGuiItemStatusFlags) {
+    if (label && context->LastItemData.ID == id) Note(label);
+}
+void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}
+const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return nullptr; }
+
+namespace next {
+
+void NoteItems() { ImGui::GetCurrentContext()->TestEngineHookItems = true; }
+void ForgetItems() { g_items.clear(), g_row.clear(); }
+void NameRow(std::string_view label) { g_row = label; }
+void NameItem(std::string_view name) {
+    if (ImGui::GetCurrentContext()->TestEngineHookItems) Note(name);
+}
+
+std::optional<ImVec2> FindItem(std::string_view name) {
+    int which = 1;
+    if (const size_t mark = name.rfind(':'); mark != std::string_view::npos && std::from_chars(name.data() + mark + 1, name.data() + name.size(), which).ec == std::errc()) name = name.substr(0, mark);
+    std::vector<ImVec2> found;
+    for (const Item& item : g_items) {
+        if (item.name != name && item.panel + "/" + item.name != name) continue;
+        if (found.empty() || found.back().x != item.middle.x || found.back().y != item.middle.y) found.push_back(item.middle); // one item can have two names
+    }
+    if (which < 1 || static_cast<size_t>(which) > found.size()) return std::nullopt;
+    return found[static_cast<size_t>(which) - 1];
+}
+
+std::string ItemNames() {
+    std::string text;
+    for (const Item& item : g_items) text += std::format("{}[{},{},{:.0f},{:.0f}]", text.empty() ? "" : ",", Quoted(item.panel), Quoted(item.name), item.middle.x, item.middle.y);
+    return "[" + text + "]";
+}
+
+} // namespace next

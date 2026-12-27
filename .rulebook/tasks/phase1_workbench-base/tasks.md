@@ -1,0 +1,17 @@
+## 1. Implementation
+- [ ] 1.1 build.zig that builds nexteditor.exe with warnings as errors
+- [ ] 1.2 app: App, documents, commands and program start without scene, game or project code
+- [ ] 1.3 ui: workbench with title bar, activity bar, side bar, tabs, bottom panel, agent column and status bar
+- [ ] 1.4 code: open, edit and save any text file of the folder
+- [ ] 1.5 terminal: default shell, PowerShell, cmd, Git Bash and WSL
+- [ ] 1.6 agent: Claude conversations and accounts working in the open folder
+- [ ] 1.7 settings: defaults and page without engine options
+- [ ] 1.8 plugins and remote: remove the scene protocol, keep commands, panels and the control channel
+- [ ] 1.9 basic explorer with the folder tree
+- [ ] 1.10 tests that open the real editor pass
+- [ ] 1.11 screenshot shown to the operator
+
+## 2. Tail (docs + tests — check or waive with tailWaiver)
+- [ ] 2.1 Update or create documentation covering the implementation (user-visible change: a `rulebook changelog add` fragment, never CHANGELOG.md edits)
+- [ ] 2.2 Write tests covering the new behavior
+- [ ] 2.3 Run tests and confirm they pass
