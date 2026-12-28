@@ -238,7 +238,7 @@ class WindowTest(KeptTest):
 
     def test_only_a_window_of_this_person_comes_in(self):
         _, name, line, _ = self.start()
-        self.assertEqual(self.rule_of(line), f"D:P(A;;FA;;;{self.own_user()})")  # nobody else, not even an administrator
+        self.assertEqual(self.rule_of(line), self.as_windows_writes(f"D:P(A;;FA;;;{self.own_user()})"))  # nobody else, not even an administrator
         with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
             _, name = self.keeper(owner=other.pid)  # this process is neither an editor nor started by that one
             stranger = self.line(name)
@@ -252,6 +252,15 @@ class WindowTest(KeptTest):
         windows = ctypes.WinDLL("advapi32")
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(line.pipe.fileno()))
         self.assertEqual(windows.GetSecurityInfo(handle, 6, 4, None, None, None, None, ctypes.byref(security)), 0)
+        self.assertTrue(windows.ConvertSecurityDescriptorToStringSecurityDescriptorW(security, 1, 4, ctypes.byref(text), None))
+        return text.value
+
+    def as_windows_writes(self, rule):
+        """The same rule as Windows writes it, which has two letters for some accounts: LA for the Administrator of this computer, who runs
+        the tests in the CI."""
+        security, text = ctypes.c_void_p(), wintypes.LPWSTR()
+        windows = ctypes.WinDLL("advapi32")
+        self.assertTrue(windows.ConvertStringSecurityDescriptorToSecurityDescriptorW(rule, 1, ctypes.byref(security), None))
         self.assertTrue(windows.ConvertSecurityDescriptorToStringSecurityDescriptorW(security, 1, 4, ctypes.byref(text), None))
         return text.value
 

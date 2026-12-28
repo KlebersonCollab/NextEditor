@@ -24,6 +24,7 @@ for name in [each for each in os.environ if each.startswith("GIT_")]:
 os.environ["GIT_CEILING_DIRECTORIES"] = str(FOLDERS)  # the folder of a test is not in the repository around it
 # Nothing here reaches the person: no window, no accounts, no GitHub, and no rulebook in the folders of the tests.
 HIDDEN = ["--hidden", "--scale", "1", "--size", "1600x1000", "--github", "off", "--set", "rulebook.install=Never"]
+LONGEST_WORDS = 6000  # of the state in the message of a test that failed
 LOST = ("nothing on the window", "never saw", "unknown step", "there is no key", "command not available")
 
 
@@ -62,7 +63,7 @@ def play(*steps, folder=None, extra=(), seconds=90):
     states = [json.loads(line) for line in done.stdout.split("\n") if line.startswith("{")]  # splitlines also cuts inside of a text
     lost = [state["error"] for state in states if state.get("error", "").startswith(LOST)]
     if lost:
-        raise AssertionError("; ".join(lost))
+        raise AssertionError("; ".join(lost) + f"\nThe last that it said: {states[-1]}"[-LONGEST_WORDS:])
     return states
 
 
