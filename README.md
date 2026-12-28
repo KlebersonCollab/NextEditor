@@ -12,13 +12,16 @@ A native code editor that looks and works like VS Code, built around AI agents. 
 
 VS Code is a great editor, but it runs on a browser engine, and it slows down when several AI agent tabs are open at once. NextEditor keeps the layout, colours and shortcuts you already know and rebuilds the part that hurts in C++23: the editor, the terminal, git and the agent panel are native code in one process. It is not a full VS Code clone. It covers the basics well and grows as real needs appear.
 
+![NextEditor on an example project: the explorer with git colors, a TypeScript file, a conversation with Claude, six agents at work with their faces, current step and tokens, and the account with its usage in the status bar](docs/images/editor.png)
+
 ## Contents
 
 - [Key Features](#key-features)
+- [Changelog](CHANGELOG.md)
 - [Project Status](#project-status)
 - [AI Agents and Accounts](#ai-agents-and-accounts)
 - [Update and Reopen](#update-and-reopen)
-- [Plugins, Python and MCP](#plugins-python-and-mcp)
+- [Mods, Plugins, Python and MCP](#mods-plugins-python-and-mcp)
 - [Repository Layout](#repository-layout)
 - [Getting Started](#getting-started)
 - [Architecture](#architecture)
@@ -31,20 +34,24 @@ VS Code is a great editor, but it runs on a browser engine, and it slows down wh
 
 ## Key Features
 
-This is what NextEditor is being built to do. [Project Status](#project-status) says how far each part is.
+What works today:
 
-- **The VS Code look** — activity bar, side bar, tabs, bottom panel, status bar and command palette, with the same metrics, dark theme and shortcuts
-- **A Monaco-class text editor** — multiple cursors, folding, find and replace with regular expressions, minimap, bracket matching, syntax highlighting and language servers, all configurable
-- **Native AI agent tabs** — the Claude Code experience (timeline, diffs, permissions, questions, mentions, history) without a web view
-- **Many AIs, many accounts** — several accounts per provider, and a switch from one to another in the middle of a conversation without losing the context
-- **Git built in** — changes, stage, commit, branches, history and a side-by-side diff
-- **Restart without losing your place** — a second program swaps in the new build and reopens the editor exactly where it was
-- **Plugins in Python** — each plugin runs in its own process, so a broken plugin cannot take the editor down
-- **MCP both ways** — agents in the editor use your MCP servers, and the editor is itself an MCP server that an agent can drive
+- **The VS Code look**: activity bar, side bar, bottom panel, status bar and command palette, with a dark theme and familiar shortcuts
+- **Files and chats side by side**: a conversation is a tab like a file, and editor groups split the window right or down
+- **See the agents work**: a column beside the chat lists each agent with its own face, its steps and its tokens in and out, and stops one with a click
+- **Accounts and limits**: each project keeps its Claude account, and the status bar shows the plan and how much of the limit is used
+- **Claude across windows**: a conversation in one project can ask the one in another window to go on
+- **Code, terminal and git**: syntax colors, find, minimap, terminals, git marks in the explorer, stage and commit
+- **SSH keys**: type the passphrase once, and git push, pull and fetch work for 24 hours. It is kept only in memory
+- **Mods in Python**: a `.py` file adds commands, panels and colors, and runs again when you save it, without a restart
+- **Feels like home**: import your settings from VS Code, and restart into a new build with everything where it was
+- **MCP**: the editor is itself an MCP server that an agent can drive
+
+Coming next: limits for what agents use of the computer, panels of mods as tabs, and other AI providers. What changed so far is in the [changelog](CHANGELOG.md).
 
 ## Project Status
 
-NextEditor is in **early development**. There is no release yet, and formats and settings can change at any time.
+NextEditor is in **early development**. There is no release yet: for now you [build it from the source](#getting-started). A ready zip and an installer (MSI) are planned. Formats and settings can change at any time.
 
 | Platform | Status |
 |----------|--------|
@@ -54,15 +61,17 @@ NextEditor is in **early development**. There is no release yet, and formats and
 | Area | Status |
 |------|--------|
 | Window, theme, fonts, icons | Works |
-| Workbench (activity bar, side bar, tabs, panels) | Works; editor groups planned |
+| Workbench (activity bar, side bar, tabs, editor groups, panels) | Works |
 | Text editor | Basic version works; Monaco-class features planned |
 | Terminal (ConPTY, WSL) | Works |
-| Claude agent and accounts | Works |
+| Claude agent, accounts and the work of its agents | Works |
+| SSH key vault, settings import from VS Code | Works |
 | Update and reopen (`nextupdate.exe`) | Works with local builds; releases planned |
 | Explorer and search in files | Basic version works |
 | Git | Changes, stage and commit work; diff view and history planned |
-| Plugins, Python, MCP | Being adapted |
-| Other AI providers | Planned |
+| Mods in Python, the editor as an MCP server | Works |
+| Plugins in separate processes | Being adapted |
+| Other AI providers, choice of model by task, assistant | Planned |
 
 **Active work:** building the editor from inside itself. Phases and order: [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -83,7 +92,7 @@ Any other agent that speaks the Agent Client Protocol will be added with a few l
 - **Accounts** — each account has its own folder, so logins never mix
 - **One account for each project** — the account chosen in a window belongs to the folder of that window. It comes back with it, and no other window changes. A folder without a choice starts with the last account that was chosen
 - **Changing account** — the same conversation goes on under the other account of that provider
-- **Changing provider** — the conversation is kept by the editor in a neutral form and handed to the next AI, with the files that were touched and the open task
+- **Changing provider** (planned): the conversation is kept by the editor in a neutral form and handed to the next AI, with the files that were touched and the open task
 
 ## Update and Reopen
 
@@ -96,11 +105,12 @@ NextEditor is meant to be used to build NextEditor, so restarting it has to cost
 
 The design, and what survives a restart in each phase, is in [`docs/specs/update-and-reopen.md`](docs/specs/update-and-reopen.md).
 
-## Plugins, Python and MCP
+## Mods, Plugins, Python and MCP
 
+- **Mods** are single Python files that run inside the editor. Start from [`python/mods/example_mod.py`](python/mods/example_mod.py); all they can do is in [`docs/specs/mods.md`](docs/specs/mods.md).
 - **Plugins** are folders with a manifest and a `main.py`. They add commands, panels and widgets, and ask for each permission they need.
 - **Python** is a first-class tool: the `nexteditor` module controls a running editor from any script.
-- **MCP servers** are added to the agents from the editor's settings.
+- **MCP servers** of your Claude Code are listed in the chat, where each one is turned off or connected again.
 - **The editor as an MCP server** — [`python/nexteditor_mcp.py`](python/nexteditor_mcp.py) lets an agent open files, run commands and look at the screen.
 
 A starting point for a plugin is in [`plugin_template/`](plugin_template/).
@@ -128,13 +138,14 @@ src/
 ├── ui/         Workbench, theme, widgets, command palette
 ├── code/       Text buffer, text view, syntax highlighting
 ├── agent/      AI agents: link, accounts, conversations, timeline
+├── mods/       Python inside the editor
 ├── terminal/   Terminal emulator over ConPTY
 ├── plugins/    Plugin host, manifest, permissions
-├── git/        Changes, stage, commit
+├── git/        Changes, stage, commit, SSH key vault
 ├── rulebook/   Rulebook of the folder, lessons and memory
 ├── update/     nextupdate.exe and the search for a new build
 ├── remote/     Control channel used by Python, MCP and the tests
-├── settings/   Settings files and the settings page
+├── settings/   Settings files, the settings page, import from VS Code
 └── platform/   Window, files, processes, clipboard, crash reports
 ```
 
@@ -145,7 +156,7 @@ src/
 - Windows 10/11 x64
 - [Zig 0.15.2](https://ziglang.org/download/0.15.2/release-notes.html), which is also the C++ compiler
 - [Git](https://git-scm.com/)
-- [Python 3.11+](https://www.python.org/), for plugins, MCP and the tests
+- [Python 3.11+](https://www.python.org/), for the editor tools of the agents, plugins and the tests
 - The command-line program of each AI you want to use, already logged in
 
 ### Build
@@ -155,6 +166,8 @@ git clone https://github.com/andrehrferreira/nexteditor.git
 cd nexteditor
 zig build
 ```
+
+The first build needs the internet: Zig downloads what it needs, such as the Python that runs the mods.
 
 ### Run
 
