@@ -1,5 +1,7 @@
 #include "agent/draw_markdown.h"
+#include "platform/host.h"
 #include "ui/icons.h"
+#include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <format>
@@ -8,14 +10,11 @@
 namespace next {
 namespace {
 
-constexpr float kBetweenBlocks = 8;
-constexpr float kBetweenItems = 4;
-constexpr float kListIndent = 20;
-constexpr float kQuoteIndent = 12;
 constexpr float kBoxPadding = 8;
 constexpr float kCellPadding = 8;
 constexpr float kLeastColumn = 48;
-constexpr float kHeadings[] = {18, 16, 14, 13, 13, 13};
+constexpr float kUnderTitle = 6;
+constexpr float kBetweenPictures = 4;
 constexpr ImU32 kBox = IM_COL32(31, 32, 33, 255);
 constexpr ImU32 kAdded = IM_COL32(70, 149, 74, 51);
 constexpr ImU32 kRemoved = IM_COL32(200, 72, 66, 51);
@@ -28,7 +27,10 @@ ImFont* FaceOf(const MarkSpan& span, bool isBold) {
 
 std::vector<TextPiece> PiecesOf(const MarkText& text, float size, ImU32 tint, bool isBold) {
     std::vector<TextPiece> pieces;
-    for (const MarkSpan& span : text) pieces.push_back({span.text, span.link.empty() ? tint : color::kBlue, FaceOf(span, isBold), span.isCode ? size - 1 : size, span.isCode, span.isStruck, span.link});
+    for (const MarkSpan& span : text) {
+        const bool isLabel = !span.picture.empty(); // of a picture that is not here
+        pieces.push_back({span.text, !span.link.empty() ? color::kBlue : isLabel ? color::kMuted : tint, FaceOf(span, isBold), span.isCode || isLabel ? size - 1 : size, span.isCode || isLabel, span.isStruck, span.link});
+    }
     return pieces;
 }
 
@@ -36,6 +38,101 @@ float WidthOf(const std::vector<TextPiece>& pieces) {
     float width = 0;
     for (const TextPiece& piece : pieces) width += piece.face->CalcTextSizeA(TextPx(piece.size), FLT_MAX, 0, piece.text.data(), piece.text.data() + piece.text.size()).x + (piece.hasPlate ? Px(8) : 0);
     return width;
+}
+
+float PartOf(MarkBlock::Side side) { return side == MarkBlock::Side::Right ? 1.0f : side == MarkBlock::Side::Middle ? 0.5f : 0.0f; }
+
+const Picture* PictureOf(const MarkLook& look, const MarkSpan& span) { return look.picture && !span.picture.empty() ? look.picture(span.picture) : nullptr; }
+
+/// The size that the author gave, or the one of the picture, but never wider than the room.
+ImVec2 SizeOf(const MarkSpan& span, const Picture& picture, float room) {
+    const float shape = static_cast<float>(picture.height) / static_cast<float>(std::max(picture.width, 1));
+    float width = span.width > 1 ? Px(span.width) : span.width > 0 ? room * span.width : span.height > 1 ? Px(span.height) / shape : Px(static_cast<float>(picture.width));
+    float height = span.width > 1 && span.height > 1 ? Px(span.height) : width * shape;
+    if (width > room) height *= room / width, width = room;
+    return {std::max(ImFloor(width), 1.0f), std::max(ImFloor(height), 1.0f)};
+}
+
+/// Width of a text in one line, or of its widest picture.
+float WidthOf(const MarkText& text, float size, bool isBold, const MarkLook& look, float room) {
+    MarkText words;
+    float widest = 0;
+    for (const MarkSpan& span : text) {
+        if (const Picture* picture = PictureOf(look, span)) widest = std::max(widest, SizeOf(span, *picture, room).x);
+        else words.push_back(span);
+    }
+    return std::max(widest, WidthOf(PiecesOf(words, size, 0, isBold)));
+}
+
+bool IsBlank(const MarkSpan& span) { return span.text.find_first_not_of(" \n") == std::string::npos; }
+
+/// Pictures that follow each other, side by side for as long as there is room. Returns the link of the one that was pressed.
+std::string DrawPictures(const MarkText& text, float room, float part, const MarkLook& look) {
+    struct Placed {
+        const MarkSpan* span;
+        const Picture* picture;
+        ImVec2 size;
+    };
+    std::vector<std::vector<Placed>> rows(1);
+    float used = 0;
+    for (const MarkSpan& span : text) {
+        const Picture* picture = PictureOf(look, span);
+        if (!picture) continue;
+        const ImVec2 size = SizeOf(span, *picture, room);
+        if (!rows.back().empty() && used + size.x > room) rows.emplace_back(), used = 0;
+        rows.back().push_back({&span, picture, size});
+        used += size.x + Px(kBetweenPictures);
+    }
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    float y = start.y;
+    std::string pressed;
+    for (const std::vector<Placed>& row : rows) {
+        float width = -Px(kBetweenPictures), height = 0;
+        for (const Placed& each : row) width += each.size.x + Px(kBetweenPictures), height = std::max(height, each.size.y);
+        float x = start.x + ImFloor((room - width) * part);
+        for (const Placed& each : row) {
+            const ImVec2 from(x, y + height - each.size.y);
+            ImGui::SetCursorScreenPos(from);
+            ImGui::Dummy(each.size);
+            NameItem(each.span->text);
+            const bool isOver = ImGui::IsItemHovered() && !each.span->link.empty();
+            if (ImGui::IsItemVisible()) ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(each.picture->view), from, {from.x + each.size.x, from.y + each.size.y});
+            if (isOver) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (isOver && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) pressed = each.span->link;
+            x += each.size.x + Px(kBetweenPictures);
+        }
+        y += height + (&row == &rows.back() ? 0 : Px(kBetweenPictures));
+    }
+    ImGui::SetCursorScreenPos({start.x, y});
+    ImGui::Dummy({0, 0});
+    return pressed;
+}
+
+/// Text with its pictures, which have rows of their own between the words.
+std::string DrawSpans(TextPage& page, const MarkLook& look, const MarkText& text, float size, ImU32 tint, bool isBold, float room, float part) {
+    const auto isShown = [&](const MarkSpan& span) { return PictureOf(look, span) != nullptr; };
+    const auto words = [&](const MarkText& spans) {
+        page.Align(part);
+        return page.Draw(PiecesOf(spans, size, tint, isBold), room, ReadingLine(size));
+    };
+    if (std::ranges::none_of(text, isShown)) return words(text);
+    std::string pressed;
+    const float left = ImGui::GetCursorPosX();
+    for (size_t at = 0; at < text.size();) {
+        const bool isPicture = isShown(text[at]);
+        size_t end = at;
+        while (end < text.size() && (isShown(text[end]) == isPicture || (isPicture && IsBlank(text[end])))) ++end;
+        MarkText run(text.begin() + static_cast<std::ptrdiff_t>(at), text.begin() + static_cast<std::ptrdiff_t>(end));
+        at = end;
+        if (!isPicture) { // what is next to a picture has no break of its own
+            std::string &first = run.front().text, &last = run.back().text;
+            first.erase(0, std::min(first.find_first_not_of(" \n"), first.size()));
+            last.erase(last.find_last_not_of(" \n") + 1);
+        }
+        ImGui::SetCursorPosX(left);
+        if (std::string link = isPicture ? DrawPictures(run, room, part, look) : words(run); !link.empty()) pressed = std::move(link);
+    }
+    return pressed;
 }
 
 /// The pieces of a line of code by its colours.
@@ -97,13 +194,13 @@ void ScrollBox(TextPage& page, const char* id, size_t count, float textWidth, fl
     ImGui::EndChild();
 }
 
-float DrawTable(TextPage& page, const MarkBlock& block, float width, std::string& pressed) {
+float DrawTable(TextPage& page, const MarkLook& look, const MarkBlock& block, float width, std::string& pressed) {
     const size_t columns = block.rows.empty() ? 0 : block.rows.front().size();
     if (!columns) return 0;
     const float pad = Px(kCellPadding), left = ImGui::GetCursorPosX();
     std::vector<float> widths(columns, 0);
     for (const std::vector<MarkText>& row : block.rows)
-        for (size_t i = 0; i < std::min(columns, row.size()); ++i) widths[i] = std::max(widths[i], WidthOf(PiecesOf(row[i], metric::kText, color::kText, &row == &block.rows.front())) + 1);
+        for (size_t i = 0; i < std::min(columns, row.size()); ++i) widths[i] = std::max(widths[i], WidthOf(row[i], look.text, &row == &block.rows.front(), look, width) + 1);
     float wanted = 0;
     for (const float each : widths) wanted += each + 2 * pad;
     if (wanted > width) { // the wide ones give way first
@@ -127,12 +224,9 @@ float DrawTable(TextPage& page, const MarkBlock& block, float width, std::string
         float x = left, bottom = y;
         const bool isHead = r == 0;
         for (size_t i = 0; i < std::min(columns, block.rows[r].size()); ++i) {
-            const std::vector<TextPiece> pieces = PiecesOf(block.rows[r][i], metric::kText, color::kText, isHead);
-            const float text = std::min(WidthOf(pieces), widths[i]), spare = widths[i] - text;
-            const MarkBlock::Side side = i < block.sides.size() ? block.sides[i] : MarkBlock::Side::Left;
-            ImGui::SetCursorPos({x + pad + (side == MarkBlock::Side::Right ? spare : side == MarkBlock::Side::Middle ? spare / 2 : 0), y + Px(4)});
+            ImGui::SetCursorPos({x + pad, y + Px(4)});
             if (i) page.Join("\t");
-            if (std::string link = page.Draw(pieces, widths[i] + 1); !link.empty()) pressed = std::move(link);
+            if (std::string link = DrawSpans(page, look, block.rows[r][i], look.text, color::kText, isHead, widths[i] + 1, PartOf(i < block.sides.size() ? block.sides[i] : MarkBlock::Side::Left)); !link.empty()) pressed = std::move(link);
             bottom = std::max(bottom, ImGui::GetCursorPosY() + Px(4));
             x += widths[i] + 2 * pad;
         }
@@ -209,58 +303,87 @@ void DrawDiff(TextPage& page, const char* id, const std::vector<DiffLine>& lines
     });
 }
 
+std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock* before, const MarkBlock& block, float width, bool* isOpen) {
+    const float left = ImGui::GetCursorPosX(), above = ImGui::GetCursorScreenPos().y;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const bool isItem = block.kind == MarkBlock::Kind::Item;
+    if (before) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + Px(isItem && before->kind == MarkBlock::Kind::Item ? look.betweenItems : block.kind == MarkBlock::Kind::Heading ? look.beforeHeading : look.between));
+    const float quote = Px(look.quoteIndent) * static_cast<float>(block.quotes), indent = quote + Px(look.listIndent) * static_cast<float>(block.depth), room = std::max(width - indent, Px(kLeastColumn));
+    ImGui::SetCursorPosX(left + indent);
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    std::string link;
+    const auto text = [&](float size, ImU32 tint, bool isBold, float space) { link = DrawSpans(page, look, block.text, size, tint, isBold, space, PartOf(block.side)); };
+    switch (block.kind) {
+    case MarkBlock::Kind::Heading:
+        text(look.headings[static_cast<size_t>(std::clamp(block.level, 1, 6) - 1)], color::kText, true, room);
+        if (look.hasTitleLines && block.level <= 2) {
+            const float y = ImGui::GetCursorScreenPos().y + Px(kUnderTitle);
+            draw->AddRectFilled({from.x, y}, {from.x + room, y + 1}, color::kLine);
+            ImGui::Dummy({0, Px(kUnderTitle) + 1});
+        }
+        break;
+    case MarkBlock::Kind::Item:
+    case MarkBlock::Kind::Paragraph: {
+        const float line = ReadingLine(look.text), center = from.y + line / 2;
+        const bool isBullet = block.marker == "-" || block.marker == "*" || block.marker == "+" || block.marker == "\xE2\x80\xA2";
+        if (isItem && block.ticked >= 0) {
+            const float half = Px(6), x = from.x - Px(12);
+            draw->AddRect({x - half, center - half}, {x + half, center + half}, color::kFaint, Px(2));
+            if (block.ticked) draw->AddText(GetFonts().body, TextPx(metric::kTinyText), {x - Px(6), center - TextPx(metric::kTinyText) / 2 - Px(1)}, color::kText, icon::kCheck);
+        } else if (isItem && isBullet) {
+            if (block.depth > 1) draw->AddCircle({from.x - Px(10), center}, Px(2.5f), color::kMuted);
+            else draw->AddCircleFilled({from.x - Px(10), center}, Px(2.5f), color::kMuted);
+        } else if (isItem && !block.marker.empty()) {
+            const float size = look.text / metric::kText * ImGui::GetFontSize(), markerWidth = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, block.marker.c_str()).x;
+            draw->AddText(ImGui::GetFont(), size, {from.x - markerWidth - Px(5), from.y + ImFloor((line - size) / 2)}, color::kMuted, block.marker.c_str());
+        }
+        text(look.text, block.quotes ? color::kMuted : color::kText, false, room);
+        break;
+    }
+    case MarkBlock::Kind::Code: {
+        DrawCode(page, "##code", {.lines = &block.lines, .tokens = &block.tokens}, room);
+        const ImVec2 to = ImGui::GetItemRectMax();
+        std::string whole;
+        if (ImGui::IsMouseHoveringRect(from, to))
+            for (const std::string& line : block.lines) whole += line + "\n";
+        CopyCorner("##copy", from, to, whole);
+        break;
+    }
+    case MarkBlock::Kind::Table: DrawTable(page, look, block, room, link); break;
+    case MarkBlock::Kind::Rule:
+        draw->AddRectFilled({from.x, from.y + Px(4)}, {from.x + room, from.y + Px(4) + 1}, color::kLine);
+        ImGui::Dummy({0, Px(8)});
+        break;
+    case MarkBlock::Kind::Details: {
+        const float line = ReadingLine(look.text);
+        std::string name;
+        for (const MarkSpan& span : block.text) name += span.text;
+        ImGui::SetNextItemAllowOverlap();
+        if (ImGui::InvisibleButton("##details", {room, line}) && isOpen) *isOpen = !*isOpen;
+        NameItem(name);
+        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        draw->AddText({from.x, from.y + ImFloor((line - ImGui::GetFontSize()) / 2)}, color::kMuted, isOpen && *isOpen ? icon::kChevronDown : icon::kChevronRight);
+        ImGui::SetCursorScreenPos({from.x + Px(metric::kTwistie), from.y});
+        text(look.text, color::kText, false, room - Px(metric::kTwistie));
+        break;
+    }
+    }
+    const float bottom = ImGui::GetCursorScreenPos().y;
+    for (int q = 0; q < block.quotes; ++q) {
+        const float x = from.x - indent + Px(look.quoteIndent) * static_cast<float>(q);
+        draw->AddRectFilled({x, look.joinsQuotes && before && before->quotes > q ? above : from.y}, {x + Px(3), bottom}, color::kLine);
+    }
+    return link;
+}
+
 std::string DrawMarkdown(TextPage& page, const std::vector<MarkBlock>& blocks, float width) {
+    static const MarkLook look;
     std::string pressed;
     const float left = ImGui::GetCursorPosX();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
     for (size_t i = 0; i < blocks.size(); ++i) {
-        const MarkBlock& block = blocks[i];
-        const bool isItem = block.kind == MarkBlock::Kind::Item;
-        if (i) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + Px(isItem && blocks[i - 1].kind == MarkBlock::Kind::Item ? kBetweenItems : block.kind == MarkBlock::Kind::Heading ? kBetweenBlocks * 1.5f : kBetweenBlocks));
         ImGui::PushID(static_cast<int>(i));
-        const float quote = Px(kQuoteIndent) * static_cast<float>(block.quotes), indent = quote + Px(kListIndent) * static_cast<float>(block.depth), room = std::max(width - indent, Px(kLeastColumn));
-        ImGui::SetCursorPosX(left + indent);
-        const ImVec2 from = ImGui::GetCursorScreenPos();
-        std::string link;
-        const auto text = [&](float size, ImU32 tint, bool isBold) { link = page.Draw(PiecesOf(block.text, size, tint, isBold), room, ReadingLine(size)); };
-        switch (block.kind) {
-        case MarkBlock::Kind::Heading: text(kHeadings[std::clamp(block.level, 1, 6) - 1], color::kText, true); break;
-        case MarkBlock::Kind::Item:
-        case MarkBlock::Kind::Paragraph: {
-            const float line = ReadingLine(), center = from.y + line / 2;
-            const bool isBullet = block.marker == "-" || block.marker == "*" || block.marker == "+" || block.marker == "\xE2\x80\xA2";
-            if (isItem && block.ticked >= 0) {
-                const float half = Px(6), x = from.x - Px(12);
-                draw->AddRect({x - half, center - half}, {x + half, center + half}, color::kFaint, Px(2));
-                if (block.ticked) draw->AddText(GetFonts().body, TextPx(metric::kTinyText), {x - Px(6), center - TextPx(metric::kTinyText) / 2 - Px(1)}, color::kText, icon::kCheck);
-            } else if (isItem && isBullet) {
-                if (block.depth > 1) draw->AddCircle({from.x - Px(10), center}, Px(2.5f), color::kMuted);
-                else draw->AddCircleFilled({from.x - Px(10), center}, Px(2.5f), color::kMuted);
-            } else if (isItem && !block.marker.empty()) {
-                const float markerWidth = ImGui::CalcTextSize(block.marker.c_str()).x;
-                draw->AddText({from.x - markerWidth - Px(5), from.y + ImFloor((line - ImGui::GetFontSize()) / 2)}, color::kMuted, block.marker.c_str());
-            }
-            text(metric::kText, block.quotes ? color::kMuted : color::kText, false);
-            break;
-        }
-        case MarkBlock::Kind::Code: {
-            DrawCode(page, "##code", {.lines = &block.lines, .tokens = &block.tokens}, room);
-            const ImVec2 to = ImGui::GetItemRectMax();
-            std::string whole;
-            if (ImGui::IsMouseHoveringRect(from, to))
-                for (const std::string& line : block.lines) whole += line + "\n";
-            CopyCorner("##copy", from, to, whole);
-            break;
-        }
-        case MarkBlock::Kind::Table: DrawTable(page, block, room, link); break;
-        case MarkBlock::Kind::Rule:
-            draw->AddRectFilled({from.x, from.y + Px(4)}, {from.x + room, from.y + Px(4) + 1}, color::kLine);
-            ImGui::Dummy({0, Px(8)});
-            break;
-        }
-        if (!link.empty()) pressed = std::move(link);
-        const float bottom = ImGui::GetCursorScreenPos().y;
-        for (int q = 0; q < block.quotes; ++q) draw->AddRectFilled({from.x - indent + Px(kQuoteIndent) * static_cast<float>(q), from.y}, {from.x - indent + Px(kQuoteIndent) * static_cast<float>(q) + Px(3), bottom}, color::kLine);
+        ImGui::SetCursorPosX(left);
+        if (std::string link = DrawMarkBlock(page, look, i ? &blocks[i - 1] : nullptr, blocks[i], width); !link.empty()) pressed = std::move(link);
         ImGui::PopID();
     }
     return pressed;

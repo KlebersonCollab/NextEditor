@@ -60,6 +60,9 @@ public:
     void CloseNow();
     /// Asked before the window closes, by whatever way. Empty when it always may.
     std::function<bool()> mayClose;
+    /// Called when Windows shuts down, restarts or logs off. It has to write everything before it returns, because Windows may end
+    /// the process right after that. The window closes then, without a question.
+    std::function<void()> sessionEnds;
     /// Name in the task bar.
     void SetTitle(const std::string& title) const;
 

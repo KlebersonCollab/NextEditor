@@ -100,8 +100,8 @@ void DrawModDetails(App& app, Mod& mod) {
     }
     if (Section("What it adds")) {
         for (const ModPanelState& panel : Mods::PanelsOf(mod)) {
-            bool isOpen = panel.isOpen;
-            if (Checkbox(("Panel: " + panel.title).c_str(), &isOpen)) Mods::ShowPanel(mod, panel.title, isOpen);
+            bool isOpen = app.mods.IsOpen(panel);
+            if (Checkbox(("Panel: " + panel.title).c_str(), &isOpen)) app.mods.ShowPanel(panel, isOpen);
         }
         std::string chosen;
         for (const ModCommand& command : app.mods.Commands())

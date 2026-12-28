@@ -35,6 +35,7 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
         const auto isIn = [&](std::string_view part) { return name.contains(part); };
         if (isIn("/##panel_") && IsInFront(app, BottomTab::Terminal)) return "Commands for the terminal go through your own tool for them, where the person can see and allow them";
         if (isIn("/##documentSettings_")) return "Settings are changed with the operation set_settings, or by the person";
+        if (isIn("/##document" + std::string(kPullDocument)) || isIn("/##document" + std::string(kRepositoriesDocument) + "_")) return "Pull requests are for the person: a click there can merge one";
         if (isIn("/##documentPlugins_")) return "Plugins are for the operation plugin, and only the person allows one to run";
     }
     return "";

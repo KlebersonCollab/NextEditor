@@ -1,9 +1,11 @@
 #include "ui/item_names.h"
+#include "app/app.h"
 #include "ui/widgets.h"
 #include <cctype>
 #include <charconv>
 #include <format>
 #include <imgui_internal.h>
+#include <map>
 #include <vector>
 
 namespace {
@@ -14,6 +16,8 @@ struct Item {
     ImVec2 middle;
 };
 std::vector<Item> g_items;
+/// Names of the blocks of the workbench whose windows have another one.
+std::map<ImGuiID, std::string> g_blocks;
 std::string g_row;
 /// Where the row is. A list that opens over it has rows of its own.
 const ImGuiWindow* g_rowWindow = nullptr;
@@ -31,12 +35,19 @@ std::string_view ReadName(std::string_view label) {
 }
 
 /// The part of the window that an item is in: "side", "center", "bottom", "agent" or "activity" for the blocks of the
-/// workbench, and the name of the window for the others.
+/// workbench, the title for a panel of a mod, and the name of the window for the others.
 std::string PanelOf(const ImGuiWindow* window) {
+    const std::string mark = "/##document" + std::string(next::kPanelDocument);
+    if (std::string_view(window->Name).contains(mark)) {
+        while (window->ParentWindow && std::string_view(window->ParentWindow->Name).contains(mark)) window = window->ParentWindow;
+        const std::string_view name = window->Name, panel = name.substr(name.find(mark) + mark.size());
+        return next::PanelTitle(panel.substr(0, panel.rfind('_')));
+    }
     const ImGuiWindow* root = window->RootWindow ? window->RootWindow : window;
     while (window != root && window->ParentWindow != root) window = window->ParentWindow;
     const std::string_view name = window->Name, start = "##workbench/##";
     if (window == root || !name.starts_with(start)) return std::string(ReadName(root->Name));
+    if (const auto block = g_blocks.find(window->ID); block != g_blocks.end()) return block->second;
     return std::string(name.substr(start.size(), name.rfind('_') - start.size()));
 }
 
@@ -67,7 +78,8 @@ const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return 
 namespace next {
 
 void NoteItems() { ImGui::GetCurrentContext()->TestEngineHookItems = true; }
-void ForgetItems() { g_items.clear(), g_row.clear(); }
+void ForgetItems() { g_items.clear(), g_blocks.clear(), g_row.clear(); }
+void NameBlock(std::string_view name) { g_blocks[ImGui::GetCurrentWindowRead()->ID] = name; }
 void NameRow(std::string_view label) { g_row = label, g_rowWindow = ImGui::GetCurrentWindowRead(); }
 void NameItem(std::string_view name) {
     if (ImGui::GetCurrentContext()->TestEngineHookItems) Note(name);

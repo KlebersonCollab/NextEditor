@@ -28,6 +28,8 @@ struct Account {
     std::string name;
     /// Offered when a limit ends.
     bool isOn = true;
+    /// The person made it here and never logged in with it.
+    bool isNew = false;
 
     State state = State::Unknown;
     /// Who it is and with which plan, or what went wrong.
@@ -49,7 +51,9 @@ struct Account {
     ClaudeLink usage;
     bool isAskingStatus = false;
     bool isAskingUsage = false;
+    /// The login waits for the person, in a window of its own and in their browser.
     bool isLoggingIn = false;
+    bool isLoggingOut = false;
 
     /// Name of it in the file of the editor.
     std::string Id() const;
@@ -92,7 +96,10 @@ public:
 
     void AskStatus(Account& account);
     void AskUsage(Account& account);
+    /// Opens the login or the logout of Claude Code. One that still waits ends first, so this opens its page again too.
     void Login(Account& account, bool isLogin);
+    /// Ends a login that waits. A new account leaves the list, and any other stays as it was.
+    void CancelLogin(Account& account);
     /// What an answer told about the limits of its account.
     void TakeLimit(Account& account, const Json& info);
     /// The same for the answer to get_usage.

@@ -14,25 +14,48 @@ inline constexpr const char* kCurrentFolder = "current";
 /// In the folder of what the editor remembers: a file for each window, named by its process, with the folder that is open.
 inline constexpr const char* kWindowsFolder = "windows";
 
-/// Says, while it exists, what this window has open. The updater reads it to open every window again.
+/// Says, while it exists, what this window has open. The updater reads it to open every window again, and so does the next window
+/// that a person opens, for the ones that ended without closing: killed, or with the computer.
 class WindowEntry {
 public:
-    WindowEntry(const std::filesystem::path& store, const std::filesystem::path& folder);
+    /// How this window starts.
+    struct Start {
+        /// A person opened it, so every window that was cut off comes back with it. Not so for one that comes back itself.
+        bool isOfPerson = false;
+        /// Nobody asked for a folder, so one that was cut off goes before the one of the last time.
+        bool isAnyFolder = false;
+        /// No other window may have this folder open, because the two would write over the session of each other.
+        bool isOnly = false;
+        /// In a check nobody sees the windows.
+        bool isHidden = false;
+        /// Arguments that the windows that come back get too.
+        std::vector<std::string> carried;
+    };
+
+    explicit WindowEntry(std::filesystem::path store) : m_store(std::move(store)) {}
     ~WindowEntry();
     WindowEntry(const WindowEntry&) = delete;
     WindowEntry& operator=(const WindowEntry&) = delete;
 
+    /// Takes the folder for this window, or another one when any will do. Returns false when a window has it already, which is
+    /// in front then. Waits until the windows that come back are on the screen, so that this one opens over them.
+    bool Take(std::filesystem::path& folder, const Start& start);
+    /// The last window of this folder ended without closing, so its agents go on with their work.
+    bool WasCutOff() const { return m_wasCutOff; }
+    /// Windows ends the session, and not the person this window: it comes back the next time.
+    void Keep() { m_isKept = true; }
+
 private:
+    std::filesystem::path m_store;
     std::filesystem::path m_file;
+    bool m_wasCutOff = false;
+    bool m_isKept = false;
 };
 
-/// Brings the window that has this folder open to the front, because two windows would write over the session of each other.
-/// Returns if there is one.
-bool ShowWindowOf(const std::filesystem::path& store, const std::filesystem::path& folder);
-
-/// Returns if the last window of this folder ended without closing, as when its process was killed or the computer lost its
-/// power, and forgets it. To ask before this window has its own entry.
-bool WasCutOff(const std::filesystem::path& store, const std::filesystem::path& folder);
+/// Forgets a window that crashed and that the person does not want again, so that it does not come back with the next one.
+void ForgetWindow(const std::filesystem::path& store, unsigned long process);
+/// Brings the window of this process to the front. False when nobody can see it, or Windows does not let it come.
+bool ShowOwnWindow();
 
 /// Looks for a newer build, and restarts the editor into it.
 class Updates {

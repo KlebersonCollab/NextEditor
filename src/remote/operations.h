@@ -1,5 +1,6 @@
 #pragma once
-#include "platform/json_text.h"
+#include "platform/log_level.h"
+#include "remote/parameters.h"
 #include <functional>
 #include <optional>
 #include <string>
@@ -8,7 +9,6 @@
 namespace next {
 
 class App;
-enum class LogLevel;
 
 /// What an operation knows about the request. One that has to wait returns nothing, and is called again in the next frame.
 struct RemoteCall {
@@ -62,7 +62,7 @@ const std::vector<RemoteOperation>& RemoteOperations();
 /// The same list for the programs outside: name, description, schema of the input, and if it only reads.
 Json DescribeOperations();
 /// Throws when a parameter is unknown, missing or of another type.
-void CheckParameters(const RemoteOperation& operation, const Json& parameters);
+inline void CheckParameters(const RemoteOperation& operation, const Json& parameters) { CheckParameters(operation.name, operation.parameters, operation.required, parameters); }
 
 // ─── The groups of the list ─────────────────────────────────────────────────
 
@@ -71,6 +71,8 @@ std::vector<RemoteOperation> DocumentOperations();
 std::vector<RemoteOperation> SettingOperations();
 std::vector<RemoteOperation> WindowOperations();
 std::vector<RemoteOperation> MessageOperations();
+std::vector<RemoteOperation> HostOperations();
+std::vector<RemoteOperation> PushOperations();
 
 // ─── Shared by them ─────────────────────────────────────────────────────────
 
@@ -78,7 +80,5 @@ std::vector<RemoteOperation> MessageOperations();
 Json MessagesSince(const App& app, long long number, LogLevel lowest, size_t limit);
 /// Letters and digits in lower case, so that "text_size" finds "Text size".
 std::string Plain(std::string_view name);
-/// "a, b and c", for a message that lists what can be used.
-std::string Listed(const std::vector<std::string>& names);
 
 } // namespace next

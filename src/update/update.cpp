@@ -3,7 +3,11 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/process.h"
+#include <algorithm>
 #include <chrono>
+#include <format>
+#include <functional>
+#include <optional>
 #include <windows.h>
 
 namespace next {
@@ -15,6 +19,10 @@ constexpr double kLookEvery = 2;
 /// A build that was written just now may not have all of its files yet.
 constexpr std::chrono::seconds kSettled{2};
 constexpr const char* kUpdater = "nextupdate.exe";
+constexpr ULONGLONG kLongestStart = 10000; // milliseconds
+constexpr DWORD kLongestTurn = 5000, kBetweenLooks = 20; // milliseconds
+/// Clocks of Windows for files and for processes can differ by a moment. In its unit, 100 nanoseconds.
+constexpr uint64_t kClocksDiffer = 20'000'000;
 
 /// Folder that holds current/, empty when this program does not run from there, such as in a check.
 fs::path AppFolder() {
@@ -40,51 +48,170 @@ HWND WindowOf(unsigned long process) {
     return nullptr;
 }
 
-/// The process that wrote an entry, or 0 when its window has another folder.
-unsigned long EditorOf(const fs::path& entry, const fs::path& folder) {
-    const std::string opened = ReadFile(entry);
+/// What a window wrote about itself.
+struct Entry {
+    fs::path file;
+    unsigned long process = 0;
+    /// Empty when the window has no folder.
+    fs::path folder;
+    uint64_t written = 0;
+};
+
+uint64_t TimeOf(const FILETIME& time) { return static_cast<uint64_t>(time.dwHighDateTime) << 32 | time.dwLowDateTime; }
+
+/// The entries of all the windows, the newest first.
+std::vector<Entry> EntriesOf(const fs::path& folder) {
+    std::vector<Entry> entries;
+    std::error_code problem;
+    for (const fs::directory_entry& each : fs::directory_iterator(folder, problem)) {
+        const std::string name = PathText(each.path().filename());
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (name.find_first_not_of("0123456789") != std::string::npos || !GetFileAttributesExW(each.path().c_str(), GetFileExInfoStandard, &data)) continue; // half written, or gone
+        entries.push_back({each.path(), std::strtoul(name.c_str(), nullptr, 10), PathFrom(ReadFile(each.path())), TimeOf(data.ftLastWriteTime)});
+    }
+    std::ranges::sort(entries, std::greater(), &Entry::written);
+    return entries;
+}
+
+/// Returns if the window that wrote the entry is still there. Windows gives the number of a process that ended to another program,
+/// and to another editor too, which began after the entry.
+bool IsThere(const Entry& entry) {
+    const HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.process);
+    if (!process) return false;
+    wchar_t program[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    FILETIME began{}, other{};
+    const bool isThere = WaitForSingleObject(process, 0) == WAIT_TIMEOUT && GetProcessTimes(process, &began, &other, &other, &other) && TimeOf(began) <= entry.written + kClocksDiffer &&
+                         QueryFullProcessImageNameW(process, 0, program, &size) && _wcsicmp(fs::path(program).filename().c_str(), OwnProgram().filename().c_str()) == 0;
+    CloseHandle(process);
+    return isThere;
+}
+
+bool IsSameFolder(const fs::path& one, const fs::path& other) {
     std::error_code isGone;
-    if (folder.empty() ? !opened.empty() : !fs::equivalent(PathFrom(opened), folder, isGone)) return 0;
-    return std::strtoul(PathText(entry.filename()).c_str(), nullptr, 10);
+    return one.empty() || other.empty() ? one.empty() && other.empty() : fs::equivalent(one, other, isGone);
 }
 
-} // namespace
-
-WindowEntry::WindowEntry(const fs::path& store, const fs::path& folder) {
-    if (store.empty()) return;
-    m_file = store / kWindowsFolder / std::to_string(OwnId());
-    WriteWhole(m_file, PathText(folder));
+/// Returns if the window is in front now.
+bool BringForward(HWND window) {
+    if (!window || !IsWindowVisible(window)) return false;
+    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+    return SetForegroundWindow(window) != FALSE;
 }
 
-WindowEntry::~WindowEntry() {
-    std::error_code problem;
-    if (!m_file.empty()) fs::remove(m_file, problem);
-}
-
-bool ShowWindowOf(const fs::path& store, const fs::path& folder) {
-    if (store.empty() || folder.empty()) return false;
-    std::error_code problem;
-    for (const fs::directory_entry& entry : fs::directory_iterator(store / kWindowsFolder, problem)) {
-        // The entry of an editor that was killed stays, so the window itself has to be there.
-        const unsigned long process = EditorOf(entry.path(), folder);
-        const HWND window = process ? WindowOf(process) : nullptr;
-        if (!window || !IsWindowVisible(window)) continue;
-        if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
-        SetForegroundWindow(window);
+/// Brings the window of another process to the front, also when it is only about to appear. False when it closes, or never comes.
+bool ShowWindowOf(const Entry& entry, bool isHidden) {
+    for (const ULONGLONG giveUp = GetTickCount64() + kLongestStart; IsThere(entry) && GetTickCount64() < giveUp; Sleep(kBetweenLooks)) {
+        const HWND window = WindowOf(entry.process);
+        if (!window || !(isHidden || IsWindowVisible(window))) continue;
+        BringForward(window);
         return true;
     }
     return false;
 }
 
-bool WasCutOff(const fs::path& store, const fs::path& folder) {
-    if (store.empty()) return false;
-    std::vector<fs::path> left;
+/// Windows that open again, each one a process that says when it is on the screen.
+class Returning {
+public:
+    Returning() = default;
+    Returning(const Returning&) = delete;
+    Returning& operator=(const Returning&) = delete;
+    ~Returning() {
+        for (const Each& each : m_all) CloseHandle(each.ready), CloseHandle(each.process);
+    }
+
+    /// Opens a folder in a window. Returns its process, 0 when it did not start.
+    unsigned long Open(const fs::path& folder, std::vector<std::string> arguments) {
+        const std::string name = std::format("NextEditorReady-{}-{}", OwnId(), m_all.size());
+        const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, PathFrom(name).c_str());
+        arguments.insert(arguments.end(), {"--ready", name, folder.empty() ? "--empty" : PathText(folder)});
+        // Its folder is not the one of the program, which would then be locked for the next update.
+        const HANDLE process = OpenApart(OwnProgram(), arguments, OwnProgram().root_path());
+        if (!process) return CloseHandle(ready), 0;
+        m_all.push_back({ready, process});
+        return GetProcessId(process);
+    }
+
+    /// Until each one is on the screen or ended, but not for ever.
+    void Wait() const {
+        const ULONGLONG giveUp = GetTickCount64() + kLongestStart;
+        for (const Each& each : m_all) {
+            const HANDLE both[] = {each.ready, each.process};
+            const ULONGLONG now = GetTickCount64();
+            WaitForMultipleObjects(2, both, FALSE, now < giveUp ? static_cast<DWORD>(giveUp - now) : 0);
+        }
+    }
+
+private:
+    struct Each {
+        HANDLE ready = nullptr;
+        HANDLE process = nullptr;
+    };
+    std::vector<Each> m_all;
+};
+
+} // namespace
+
+WindowEntry::~WindowEntry() {
     std::error_code problem;
-    for (const fs::directory_entry& entry : fs::directory_iterator(store / kWindowsFolder, problem))
-        if (const unsigned long process = EditorOf(entry.path(), folder); process && !WindowOf(process)) left.push_back(entry.path());
-    for (const fs::path& entry : left) fs::remove(entry, problem);
-    return !left.empty();
+    if (!m_file.empty() && !m_isKept) fs::remove(m_file, problem);
 }
+
+bool WindowEntry::Take(fs::path& folder, const Start& start) {
+    if (m_store.empty()) return true;
+    const fs::path all = m_store / kWindowsFolder;
+    std::error_code problem;
+    for (unsigned long hung = 0;;) { // a process that has the folder, and never shows its window
+        Returning returning;
+        std::optional<Entry> owner;
+        {
+            // One window at a time looks at the entries and writes them, so that two that start together never open a folder twice.
+            const FileTurn turn(all, kLongestTurn);
+            std::vector<Entry> open, left;
+            for (Entry& entry : EntriesOf(all)) {
+                const bool isThere = IsThere(entry);
+                if (isThere && entry.process == OwnId()) continue; // the window that brought this one back wrote it
+                (isThere ? open : left).push_back(std::move(entry));
+            }
+            const auto isGone = [&](const Entry& entry) { return !entry.folder.empty() && !fs::is_directory(entry.folder, problem); };
+            const auto isOpen = [&](const Entry& entry) { return std::ranges::any_of(open, [&](const Entry& other) { return IsSameFolder(other.folder, entry.folder); }); };
+            if (start.isAnyFolder)
+                if (const auto last = std::ranges::find_if(left, [&](const Entry& entry) { return !isGone(entry) && !isOpen(entry); }); last != left.end()) folder = last->folder;
+            if (start.isOnly && !folder.empty())
+                if (const auto found = std::ranges::find_if(open, [&](const Entry& entry) { return entry.process != hung && IsSameFolder(entry.folder, folder); }); found != open.end()) owner = *found;
+            if (!owner) {
+                m_file = all / std::to_string(OwnId());
+                WriteWhole(m_file, PathText(folder));
+                open.push_back({m_file, OwnId(), folder, 0});
+            }
+            for (const Entry& entry : left) {
+                const bool isOwn = !owner && IsSameFolder(entry.folder, folder);
+                if (isOwn) m_wasCutOff = true;
+                if (!isOwn && !start.isOfPerson) continue; // it waits for a window that a person opens
+                if (!isGone(entry) && !isOpen(entry)) {
+                    // The new process has its entry before the old one goes away, so that it comes back even if this one is killed now.
+                    const unsigned long process = returning.Open(entry.folder, start.carried);
+                    if (!process) continue;
+                    const fs::path file = all / std::to_string(process);
+                    WriteWhole(file, PathText(entry.folder));
+                    open.push_back({file, process, entry.folder, 0});
+                }
+                if (std::ranges::none_of(open, [&](const Entry& other) { return other.file == entry.file; })) fs::remove(entry.file, problem); // Windows may give its number again just now
+            }
+        }
+        returning.Wait();
+        if (!owner) return true;
+        if (ShowWindowOf(*owner, start.isHidden)) return false;
+        hung = owner->process;
+    }
+}
+
+void ForgetWindow(const fs::path& store, unsigned long process) {
+    std::error_code problem;
+    fs::remove(store / kWindowsFolder / std::to_string(process), problem);
+}
+
+bool ShowOwnWindow() { return BringForward(WindowOf(OwnId())); }
 
 void Updates::Open(const fs::path& store, std::vector<std::string> carried) {
     m_store = store;
@@ -120,6 +247,7 @@ void Updates::Restart(App& app) {
         if (HasNew()) arguments.insert(arguments.end(), {"--from", PathText(m_build)});
     }
     if (!OpenProgram(updater, arguments)) return app.Notify(LogLevel::Error, "Update", PathText(updater) + " could not be started");
+    app.link.leaves = HasNew() ? "update" : "restart";
     app.remote.CloseSoon(); // the agent that asked gets its answer first
 }
 

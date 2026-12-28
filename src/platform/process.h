@@ -11,6 +11,9 @@ namespace next {
 std::string JoinFields(const std::vector<std::string>& fields);
 std::vector<std::string> SplitFields(std::string_view line);
 
+/// Windows ends this process when the editor ends, however the editor ends.
+void EndWithEditor(void* process);
+
 /// A program started by the editor: an agent, a script or a plugin. It lives in a process of its own, so a crash or an
 /// endless loop there never reaches the editor. Windows ends it when the editor ends, however the editor ends.
 class ChildProcess {
@@ -21,8 +24,10 @@ public:
     ChildProcess& operator=(ChildProcess&&) noexcept;
 
     /// The program runs in "folder", or in the one of the editor when it is empty. The same for its variables, which
-    /// Windows takes as NAME=value, each one ended by a zero.
-    bool Start(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder = {}, const std::wstring& variables = {});
+    /// Windows takes as NAME=value, each one ended by a zero. `hold` puts it in the job that ends it, before it runs.
+    bool Start(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder = {}, const std::wstring& variables = {}, void (*hold)(void* process) = EndWithEditor);
+    /// The same, and what the program starts is ended together with it by Kill, such as the hooks of a git push.
+    bool StartWithChildren(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder = {}, const std::wstring& variables = {});
     /// The program gets a window of a terminal, where the person types. Nothing of it can be read here.
     bool StartInTerminal(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::wstring& variables = {});
     void Send(const std::vector<std::string>& fields);
@@ -39,8 +44,9 @@ public:
     void Kill();
 
 private:
+    bool Begin(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables, bool withChildren, void (*hold)(void* process));
     /// Starts what is suspended, as a child of the editor.
-    void Adopt(void* process, void* thread, unsigned long id);
+    void Adopt(void* process, void* thread, unsigned long id, void (*hold)(void* process));
 
     struct State;
     std::unique_ptr<State> m_state;
@@ -52,19 +58,22 @@ struct ProgramResult {
     std::string errors;
     bool started = false;
 };
+/// Variables for Start and RunProgram: those of the editor without the ones with these names, and then these, as NAME=value.
+std::wstring VariablesWith(const std::vector<std::wstring>& without, const std::vector<std::wstring>& more);
 /// Runs a program without a window until it ends. Not on the thread of the interface. Its variables are those of the editor,
 /// or these when there are some, as Start takes them.
 ProgramResult RunProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::string& input = {}, const std::wstring& variables = {});
 
 /// The line that starts a program, as the programs of Windows take it apart.
 std::wstring CommandLineOf(const std::filesystem::path& program, const std::vector<std::string>& arguments);
-/// Windows ends this process when the editor ends, however the editor ends.
-void EndWithEditor(void* process);
 /// Opens a program that goes on when the editor ends. Returns false when it did not start.
 bool OpenProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments);
 /// Windows ends what was started from inside of an editor, by an agent or in a terminal, together with that editor. So this
 /// program starts again, with the same arguments, as if the desktop had opened it. Returns if it did, and then this one ends.
 bool StartApart();
+/// Starts a program that goes on when this one ends, also when this one was opened by an agent or in a terminal of an editor, as
+/// StartApart does. Returns its process, to close with CloseHandle, and null when it did not start.
+void* OpenApart(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder);
 /// This program, to start itself as a child.
 std::filesystem::path OwnProgram();
 unsigned long OwnId();

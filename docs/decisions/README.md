@@ -8,3 +8,4 @@
 | [0004](0004-python-plugins.md) | Plugins in Python, each in its own process | Accepted |
 | [0005](0005-separate-updater.md) | A second program updates and reopens the editor | Accepted |
 | [0006](0006-mods-inside-the-editor.md) | Mods in Python inside the editor | Accepted |
+| [0007](0007-one-host-for-the-user.md) | One host process for the user, and a keeper for each program that must survive | Proposed |

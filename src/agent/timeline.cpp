@@ -31,6 +31,9 @@ std::string AllText(const Json& content) {
     return text;
 }
 
+/// Whether Claude Code wrote it for itself, such as the summary of what was compacted. The file of the conversation says what it is, and the stream only this.
+bool IsOfClaudeCode(const Json& message) { return FlagOf(message, "isMeta") || FlagOf(message, "isCompactSummary") || FlagOf(message, "isSynthetic"); }
+
 /// Who sent a message that came as one of the person and that the person did not write, empty when the person wrote it.
 std::string SenderOf(const Json& message, const std::string& text) {
     const Json& origin = PartOf(message, "origin");
@@ -44,7 +47,7 @@ std::string SenderOf(const Json& message, const std::string& text) {
     if (isOther) return TextOf(origin, "from").empty() ? "Another session" : TextOf(origin, "from");
     if (kind == "task-notification" || text.starts_with("<task-notification>")) return "Task";
     if (text.starts_with("[SYSTEM NOTIFICATION")) return "Claude Code";
-    if (!kind.empty() && FlagOf(message, "isMeta")) return kind;
+    if (!kind.empty() && IsOfClaudeCode(message)) return kind;
     return "";
 }
 
@@ -102,8 +105,6 @@ void ForgetTasks(std::vector<ChatEntry>& entries) {
     }
 }
 
-bool IsAgentTool(const std::string& name) { return name == "Agent" || name == "Task"; }
-
 /// What an agent was told is part of its conversation. It is told by more than one message.
 void AddOrder(ToolUse& tool, const std::string& order) {
     const auto isIt = [&](const ChatEntry& entry) { return entry.kind == Kind::Person && entry.text == order; };
@@ -113,6 +114,15 @@ void AddOrder(ToolUse& tool, const std::string& order) {
 }
 
 } // namespace
+
+bool IsOfAgent(const ToolUse& tool) { return tool.name == "Agent" || tool.name == "Task" || !tool.agent.empty(); }
+
+std::string AgentNameOf(const ToolUse& tool) {
+    if (!tool.agent.empty()) return tool.agent;
+    for (const char* name : {"name", "description", "subagent_type"})
+        if (std::string text = TextOf(tool.input, name); !text.empty()) return text;
+    return "Agent";
+}
 
 std::string AnswerText(const Json& content) {
     if (content.is_string()) return WithoutColors(content.get<std::string>());
@@ -143,6 +153,11 @@ void Timeline::CountTokens(const std::string& tool, const Json& message) {
 
 ChatEntry* Timeline::FindTool(const std::string& id) { return id.empty() ? nullptr : FindIn(m_entries, id); }
 
+const std::string& Timeline::BegunBy(const std::string& id) const {
+    const auto again = m_calledAgain.find(id);
+    return again == m_calledAgain.end() ? id : again->second;
+}
+
 ChatEntry& Timeline::ToolOf(const std::string& id, const std::string& name, const Json& input) {
     ChatEntry* found = FindTool(id);
     ChatEntry& entry = found ? *found : Add(Kind::Tool, "");
@@ -153,7 +168,7 @@ ChatEntry& Timeline::ToolOf(const std::string& id, const std::string& name, cons
 }
 
 std::vector<ChatEntry>& Timeline::PlaceOf(const Json& message) {
-    ChatEntry* tool = FindTool(TextOf(message, "parent_tool_use_id"));
+    ChatEntry* tool = FindTool(BegunBy(TextOf(message, "parent_tool_use_id")));
     return tool ? tool->tool.steps : m_entries;
 }
 
@@ -244,6 +259,8 @@ void Timeline::TakeResult(const Json& part, const Json& message, News& news) {
     news.didSomething = true;
     news.changedFiles |= tool.state == State::Done && (tool.name == "Edit" || tool.name == "Write" || tool.name == "NotebookEdit" || tool.name == "Bash");
     if (tool.state == State::Done) FollowTodos(tool);
+    // The file of the conversation says it too, so an agent that is called again after a restart is known by who began it.
+    if (const std::string agent = TextOf(tool.details, "agentId"); !agent.empty() && IsOfAgent(tool)) m_begun.try_emplace(agent, tool.id);
 }
 
 void Timeline::FollowTodos(const ToolUse& tool) {
@@ -318,7 +335,7 @@ void Timeline::TakePerson(const Json& message, const Json& whole) {
         entry.id = id, entry.from = std::move(from);
     };
     if (std::string from = SenderOf(message, all); !from.empty()) return relay(std::move(from));
-    if (FlagOf(message, "isMeta") || FlagOf(message, "isCompactSummary")) return;
+    if (IsOfClaudeCode(message)) return;
     Written written = ReadWritten(content);
     std::string& text = written.text;
     // Only a reminder, such as that of the editor about the agents that ended with the process: the person reads it in the work.
@@ -343,7 +360,8 @@ void Timeline::TakeUser(const Json& message, bool isInner, News& news) {
             if (TextOf(part, "type") == "tool_result") TakeResult(part, message, news), isAnswer = true;
     if (isAnswer) return;
     if (!isInner) return TakePerson(message, content);
-    if (ChatEntry* agent = FindTool(TextOf(message, "parent_tool_use_id"))) AddOrder(agent->tool, ReadWritten(content).text);
+    if (IsOfClaudeCode(message) && SenderOf(message, AllText(content)).empty()) return;
+    if (ChatEntry* agent = FindTool(BegunBy(TextOf(message, "parent_tool_use_id")))) AddOrder(agent->tool, ReadWritten(content).text);
 }
 
 void Timeline::TakeAgent(const Json& message, const std::string& subtype, bool isOver) {
@@ -352,16 +370,19 @@ void Timeline::TakeAgent(const Json& message, const std::string& subtype, bool i
     auto agent = std::ranges::find(m_agents, task, &RunningAgent::task);
     if (subtype == "task_started" && agent == m_agents.end()) {
         std::string& begun = m_begun[task];
-        if (begun.empty()) begun = TextOf(message, "tool_use_id");
+        const std::string caller = TextOf(message, "tool_use_id");
+        if (!FindTool(begun)) begun = caller;
+        else if (!caller.empty() && caller != begun) m_calledAgain[caller] = begun;
         ChatEntry* entry = FindTool(begun);
-        const bool isAgent = type.empty() ? entry && IsAgentTool(entry->tool.name) : type == "local_agent" || type == "local_workflow" || type == "in_process_teammate" || type == "remote_agent";
+        const bool isAgent = type.empty() ? entry && IsOfAgent(entry->tool) : type == "local_agent" || type == "local_workflow" || type == "in_process_teammate" || type == "remote_agent";
         if (!isAgent || FlagOf(message, "skip_transcript")) return;
         const Json input = entry ? entry->tool.input : Json::object();
         RunningAgent& made = m_agents.emplace_back();
         made.task = task, made.tool = begun, made.started = Now();
-        made.name = TextOf(input, "name").empty() ? told : TextOf(input, "name");
         made.kind = TextOf(message, "subagent_type").empty() ? TextOf(input, "subagent_type") : TextOf(message, "subagent_type");
-        if (made.name.empty()) made.name = made.kind.empty() ? "Agent" : made.kind;
+        // A message to it has no name in its input, only the words that Claude Code tells.
+        if (entry && !IsOfAgent(entry->tool)) entry->tool.agent = !told.empty() ? told : made.kind;
+        made.name = entry && IsOfAgent(entry->tool) ? AgentNameOf(entry->tool) : !told.empty() ? told : made.kind.empty() ? "Agent" : made.kind;
         if (entry) AddOrder(entry->tool, TextOf(input, "prompt")), ++entry->revision;
         agent = m_agents.end() - 1;
     }
@@ -411,7 +432,7 @@ Timeline::News Timeline::Take(const Json& message, bool isPast) {
     }
     const size_t before = m_entries.size();
     if (type == "assistant") {
-        CountTokens(TextOf(message, "parent_tool_use_id"), PartOf(message, "message"));
+        CountTokens(BegunBy(TextOf(message, "parent_tool_use_id")), PartOf(message, "message"));
         TakeAssistant(message, PlaceOf(message), news);
     }
     else if (type == "user") TakeUser(message, isInner, news);
@@ -449,7 +470,7 @@ void Timeline::CutFrom(size_t index) {
 }
 
 void Timeline::Clear() {
-    m_entries.clear(), m_todos.clear(), m_live.clear(), m_agents.clear(), m_begun.clear();
+    m_entries.clear(), m_todos.clear(), m_live.clear(), m_agents.clear(), m_begun.clear(), m_calledAgain.clear();
     m_last.clear();
 }
 

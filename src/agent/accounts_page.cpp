@@ -34,6 +34,7 @@ void Wrapped(const std::string& text, ImU32 tint, float size = metric::kSmallTex
 
 std::string AccountStateText(const Account& account) {
     if (account.isLoggingIn) return "Finish the login in the window that opened";
+    if (account.isLoggingOut) return "Logging out...";
     switch (account.state) {
     case Account::State::Unknown: return account.isAskingStatus ? "Asking Claude Code..." : "Not asked yet";
     case Account::State::Out: return "Not logged in";
@@ -58,6 +59,16 @@ void DrawLimit(const AccountLimit& limit, float width) {
     if (used > 0) draw->AddRectFilled({from.x, bar}, {from.x + std::max(Px(kBarHeight), width * static_cast<float>(used)), bar + Px(kBarHeight)}, tint, Px(2));
     ImGui::PopFont();
     ImGui::Dummy({width, line + Px(3 + kBarHeight + 3)});
+}
+
+bool DrawWaitingLogin(Assistant& assistant, Account& account) {
+    if (TextButton(icon::kRefreshCw, "Open again")) assistant.shared.accounts.Login(account, true);
+    Tooltip("Ends the login that waits and opens its page in the browser once more");
+    ImGui::SameLine();
+    const bool isCanceled = TextButton(icon::kX, "Cancel");
+    Tooltip(account.isNew ? "Ends the login and takes this new account out of the list" : "Ends the login. The account stays as it was");
+    if (isCanceled) assistant.shared.accounts.CancelLogin(account), assistant.shared.hasChanged = true;
+    return isCanceled;
 }
 
 bool DrawAutomatic(Assistant& assistant, const char* label) {
@@ -120,13 +131,15 @@ void AccountsPage::DrawButtons(App& app, Assistant& assistant, Account& account,
         if (TextButton(icon::kX, "Cancel")) m_isLeaving = false;
         return;
     }
-    if (account.isLoggingIn) return;
-    if (account.state != Account::State::In) {
+    if (account.isLoggingIn) {
+        if (DrawWaitingLogin(assistant, account)) return;
+        ImGui::SameLine();
+    } else if (account.state != Account::State::In) {
         if (TextButton(icon::kLogIn, "Log in", account.state == Account::State::Out)) accounts.Login(account, true);
         Tooltip("Opens the login of Claude Code itself, in a window of its own. The editor never sees the password or the key");
         ImGui::SameLine();
     }
-    if (!isUsed && account.state != Account::State::Out) {
+    if (!isUsed && !account.isLoggingIn && account.state != Account::State::Out) {
         if (TextButton(icon::kCheck, "Use this one", account.state == Account::State::In)) assistant.UseAccount(app, account, false);
         ImGui::SameLine();
     }
@@ -139,7 +152,7 @@ void AccountsPage::DrawButtons(App& app, Assistant& assistant, Account& account,
     if (MenuEntry("Move down", icon::kArrowDown, nullptr, false, index + 1 < accounts.All().size())) accounts.Move(index, index + 1), assistant.shared.hasChanged = true;
     ImGui::Separator();
     if (account.state == Account::State::In && MenuEntry("Log out...", icon::kLogOut)) m_isLeaving = true, m_leaving = account.Id();
-    if (account.state != Account::State::In && MenuEntry("Log in again...", icon::kLogIn)) accounts.Login(account, true);
+    if (account.state != Account::State::In && !account.isLoggingIn && MenuEntry("Log in again...", icon::kLogIn)) accounts.Login(account, true);
     if (MenuEntry("Open its folder", icon::kFolderOpen)) app.host.OpenFolder(accounts.FolderOf(account));
     const bool canForget = accounts.All().size() > 1 && !isUsed;
     if (MenuEntry("Take it out of this list", icon::kX, nullptr, false, canForget)) accounts.Forget(account), assistant.shared.hasChanged = true;
@@ -158,7 +171,7 @@ void AccountsPage::DrawOne(App& app, Assistant& assistant, size_t index) {
     DrawName(assistant, account);
     const bool isOut = account.state == Account::State::Out || account.state == Account::State::Failed;
     Wrapped(AccountStateText(account), account.isLoggingIn ? color::kBlue : isOut ? color::kGold : color::kMuted);
-    if (account.isLoggingIn) app.host.Wake();
+    if (account.isLoggingIn || account.isLoggingOut) app.host.Wake();
     if (account.state == Account::State::In) {
         ImGui::Dummy({0, Px(2)});
         for (const AccountLimit& limit : account.limits) DrawLimit(limit, ImGui::GetContentRegionAvail().x);

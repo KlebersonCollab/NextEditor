@@ -1,8 +1,10 @@
 #include "app/app.h"
 #include "app/commands.h"
 #include "app/panels.h"
+#include "code/editor_preview.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "pulls/pulls_screen.h"
 #include "settings/settings.h"
 #include "ui/bars.h"
 #include "ui/file_icons.h"
@@ -89,6 +91,7 @@ void DrawActivityBar(App& app) {
     side("side.files", icon::kFiles, SideView::Files);
     side("side.search", icon::kSearch, SideView::Search);
     side("side.changes", icon::kGitBranch, SideView::Changes, app.git.State().changes.size());
+    side("side.pulls", icon::kGitPullRequest, SideView::Pulls, app.pulls.NewCount());
     if (ActivityButton("tools.plugins", icon::kPuzzle, TitleWithKeys("tools.plugins").c_str(), document == "Plugins")) RunCommand(app, "tools.plugins");
     if (ActivityButton("tools.learning", icon::kLightbulb, TitleWithKeys("tools.learning").c_str(), document == "Learning")) RunCommand(app, "tools.learning");
     if (ActivityButton("tools.agent", icon::kBot, TitleWithKeys("tools.agent").c_str(), app.chat.IsSeen())) RunCommand(app, "tools.agent");
@@ -134,9 +137,6 @@ struct TabRequest {
     std::optional<std::pair<size_t, Side>> split;
 };
 
-/// What the tab reads: the title of a conversation, the name of the rest.
-std::string LabelOf(const App& app, const Document& document) { return document.IsChat() ? app.chat.TabTitle(document.Name()) : document.file; }
-
 void DrawTabMenu(App& app, size_t index, const std::vector<size_t>& tabs, TabRequest& request) {
     if (!BeginContextMenu()) return;
     const Document& document = app.documents[index];
@@ -162,7 +162,7 @@ void DrawTab(App& app, const std::vector<size_t>& tabs, size_t place, bool isFro
     const size_t index = tabs[place];
     const Document& document = app.documents[index];
     const bool isDirty = app.IsDirty(document);
-    const std::string label = LabelOf(app, document);
+    const std::string label = app.TitleOf(document);
     const float padding = Px(10), image = Px(metric::kTwistie), close = Px(20);
     const ImVec2 text = ImGui::CalcTextSize(label.c_str());
     // A title longer than the row is cut, so that the button that closes the tab stays in sight.
@@ -189,7 +189,7 @@ void DrawTab(App& app, const std::vector<size_t>& tabs, size_t place, bool isFro
     if (isHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) request.close = index;
     const Conversation* chat = document.IsChat() ? app.chat.Find(document.Name()) : nullptr;
     if (chat) NameItem(document.Name()); // the title changes, the name stays
-    Tooltip(chat ? chat->Prompt().c_str() : document.Name().c_str());
+    Tooltip(chat ? chat->Prompt().c_str() : document.IsPanel() ? (label + ", a panel of a mod").c_str() : document.IsPreview() ? ("Preview of " + document.Previewed()).c_str() : document.Name().c_str());
     DrawTabMenu(app, index, tabs, request);
     if (isFocused && app.selectDocumentTab) ImGui::SetScrollHereX(0.5f);
 
@@ -225,7 +225,9 @@ void DrawTabs(App& app, int group, float width, float height, GroupFrame& frame)
     const std::vector<size_t> tabs = app.TabsOf(group);
     const GroupNode* node = FindGroup(app.groups, group);
     const bool isFocused = group == app.activeGroup;
-    const float actions = Px(kCommandWidth);
+    const auto front = std::ranges::find_if(tabs, [&](size_t tab) { return node && app.documents[tab].Name() == node->active; });
+    const bool isPreview = front != tabs.end() && app.documents[*front].IsPreview(), canPreview = isPreview || (front != tabs.end() && IsMarkdown(app.documents[*front].path));
+    const float actions = Px(kCommandWidth) * (canPreview ? 2 : 1);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kStrip);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild("##tabs", {width - actions, height}, 0, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -242,6 +244,11 @@ void DrawTabs(App& app, int group, float width, float height, GroupFrame& frame)
     const ImVec2 corner = ImGui::GetItemRectMin();
     ImGui::GetWindowDrawList()->AddRectFilled({corner.x + width - actions, corner.y}, {corner.x + width, corner.y + height}, color::kStrip);
     ImGui::SetCursorScreenPos({corner.x + width - actions + Px(metric::kGap) / 2, corner.y + (height - Px(metric::kAction)) * 0.5f});
+    if (canPreview) {
+        const char* command = isPreview ? "markdown.preview" : "markdown.preview-side";
+        if (IconButton("preview", isPreview ? icon::kFileCode : icon::kEye, isPreview ? "Show Source" : TitleWithKeys(command).c_str())) app.FocusGroup(group), RunCommand(app, command);
+        ImGui::SetCursorScreenPos({corner.x + width - Px(kCommandWidth) + Px(metric::kGap) / 2, corner.y + (height - Px(metric::kAction)) * 0.5f});
+    }
     if (IconButton("split", icon::kPanelRight, TitleWithKeys("view.split-right").c_str())) app.FocusGroup(group), RunCommand(app, "view.split-right");
     ImGui::SetCursorScreenPos({corner.x, corner.y + height});
     if (request.swap) std::swap(app.documents[request.swap->first], app.documents[request.swap->second]), app.SettleGroups();
@@ -312,7 +319,7 @@ void DrawGroup(App& app, int group, const Editor*& begun, GroupFrame& frame) {
         ImGui::SetCursorPos({1, y + Px(metric::kPath)});
     }
     ImGui::PopStyleVar();
-    if (front == app.documents.end()) return app.documents.empty() ? DrawStartPage(app) : DrawEmptyGroup(app, group);
+    if (front == app.documents.end()) return std::ranges::all_of(app.documents, &Document::IsPanel) ? DrawStartPage(app) : DrawEmptyGroup(app, group);
     if (group == app.activeGroup) BeginDocument(app, begun);
     app.EditorOf(static_cast<size_t>(front - app.documents.begin()));
     const std::shared_ptr<Editor> editor = front->editor; // drawing can open or close a document
@@ -344,10 +351,13 @@ void DrawGroupEdge(GroupNode& node, size_t index, ImVec2 place, ImVec2 size, flo
 /// A group in its block, or the children of a branch side by side or one under the other.
 void DrawGroups(App& app, GroupNode& node, ImVec2 place, ImVec2 size, const Editor*& begun, GroupFrame& frame) {
     if (node.IsGroup()) {
-        const std::string block = frame.count++ == 0 ? std::string("##center") : std::format("##center{}", frame.count);
+        // The window of ImGui has the number of the group, so that it keeps its keyboard and its scroll when another one comes before it.
+        const std::string block = std::format("##group{}", node.group), name = ++frame.count == 1 ? "center" : std::format("center{}", frame.count);
         const ImVec2 corner = ImGui::GetWindowPos();
         frame.groups.push_back({node.group, {{corner.x + place.x, corner.y + place.y}, {corner.x + place.x + size.x, corner.y + place.y + size.y}}, {}});
-        if (BeginBlock(block.c_str(), place, size)) DrawGroup(app, node.group, begun, frame);
+        const bool isVisible = BeginBlock(block.c_str(), place, size);
+        NameBlock(name);
+        if (isVisible) DrawGroup(app, node.group, begun, frame);
         ImGui::EndChild();
         return;
     }
@@ -423,7 +433,7 @@ void FinishGroups(App& app, const GroupFrame& frame) {
 // ─── Blocks ─────────────────────────────────────────────────────────────────
 
 void DrawSide(App& app) {
-    constexpr struct { const char* title; void (*draw)(App&); } kViews[] = {{"EXPLORER", DrawExplorer}, {"SEARCH", DrawSearch}, {"SOURCE CONTROL", DrawChanges}};
+    constexpr struct { const char* title; void (*draw)(App&); } kViews[] = {{"EXPLORER", DrawExplorer}, {"SEARCH", DrawSearch}, {"SOURCE CONTROL", DrawChanges}, {"PULL REQUESTS", DrawPulls}};
     const auto& view = kViews[static_cast<int>(app.panels.view)];
     const float height = Px(metric::kPanelTitle);
     ImGui::SetCursorPos({Px(metric::kWideMargin), (height - ImGui::GetFontSize()) * 0.5f});
@@ -495,6 +505,7 @@ void DrawBlocks(App& app, const Editor*& begun) {
         x += gap;
     }
     const float center = viewport->WorkSize.x - x - gap, documentHeight = height - (hasBottom ? Px(bottomHeight) + gap : 0);
+    app.groupsWidth = center / unit;
     GroupFrame frame;
     DrawGroups(app, app.groups, {x, 0}, {center, documentHeight}, begun, frame);
     if (hasBottom) {
@@ -543,6 +554,7 @@ bool IsInFront(const App& app, BottomTab tab) { return app.panels.bottom && app.
 
 void DrawWorkbench(App& app) {
     LogActions();
+    app.mods.BeginDraw(app);
     const Editor* begun = nullptr;
     BeginDocument(app, begun);
     HandleShortcuts(app);

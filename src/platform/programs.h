@@ -1,0 +1,34 @@
+#pragma once
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace next {
+
+/// One program that runs now.
+struct Program {
+    unsigned long id = 0;
+    unsigned long parent = 0;
+    /// Such as "zig.exe".
+    std::string name;
+    /// Time of processor that it used since it started, in seconds.
+    double worked = 0;
+    /// Memory that Windows promised to it, in bytes.
+    unsigned long long memory = 0;
+    unsigned long threads = 0;
+    /// What its threads do, such as "2 run, 5 wait for a processor". Empty when they only wait for something to do.
+    std::string state;
+};
+
+/// All the programs of the computer, in one reading of Windows that opens none of them.
+std::vector<Program> ReadPrograms();
+/// The line that started a program. Empty when Windows does not say it. It can have secrets: see HideSecrets.
+std::string CommandOf(void* process);
+/// The program that started this one, 0 when Windows does not say it.
+unsigned long ParentOf(void* process);
+
+std::string Utf8(std::wstring_view text);
+/// The text in one line, without the marks that Windows puts around a date.
+std::string OneLine(std::string text);
+
+} // namespace next

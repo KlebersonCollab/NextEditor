@@ -75,7 +75,6 @@ bool IsOwnPython(const ToolUse& tool) { return IsOwnTool(tool.name) && tool.name
 /// If an agent did something besides getting its order.
 bool HasSteps(const ToolUse& tool) { return std::ranges::any_of(tool.steps, [](const ChatEntry& step) { return step.kind != Kind::Person; }); }
 bool OnlyLooks(const ToolUse& tool) { return tool.name == "Read" || tool.name == "Grep" || tool.name == "Glob"; }
-bool IsAgentTool(const std::string& name) { return name == "Agent" || name == "Task"; }
 
 ImU32 DotTint(const ChatEntry& entry) {
     if (entry.kind == Kind::Problem) return color::kRed;
@@ -151,13 +150,13 @@ void AddRows(std::vector<EntryRow>& rows, std::vector<ChatEntry>& steps, size_t 
     for (ChatEntry& step : steps) {
         if (step.kind == Kind::Person) continue; // what it was told
         rows.push_back({&step, index, &agent});
-        if (step.kind == Kind::Tool && IsAgentTool(step.tool.name)) AddRows(rows, step.tool.steps, index, step);
+        if (step.kind == Kind::Tool && IsOfAgent(step.tool)) AddRows(rows, step.tool.steps, index, step);
     }
 }
 
 void AddNames(std::vector<std::string>& names, const std::vector<ChatEntry>& entries) {
     for (const ChatEntry& entry : entries) {
-        if (entry.kind != Kind::Tool || !IsAgentTool(entry.tool.name) || !HasSteps(entry.tool)) continue;
+        if (entry.kind != Kind::Tool || !IsOfAgent(entry.tool) || !HasSteps(entry.tool)) continue;
         if (std::string name = AgentNameOf(entry.tool); std::ranges::find(names, name) == names.end()) names.push_back(std::move(name));
         AddNames(names, entry.tool.steps);
     }
@@ -234,12 +233,6 @@ void DrawFace(ImDrawList* draw, ImVec2 center, float size, const AgentFace& face
     }
     if (face.extra == 2)
         for (const float side : {-1.0f, 1.0f}) draw->AddCircleFilled({c.x + side * r * 0.62f, c.y + r * 0.25f}, r * 0.13f, tinted(IM_COL32(255, 255, 255, 110)));
-}
-
-std::string AgentNameOf(const ToolUse& tool) {
-    for (const char* name : {"name", "description", "subagent_type"})
-        if (std::string text = TextOf(tool.input, name); !text.empty()) return text;
-    return "Agent";
 }
 
 std::vector<std::string> AgentsIn(const std::vector<ChatEntry>& entries) {
@@ -509,7 +502,7 @@ void EntryView::DrawTool(ChatEntry& entry, float width) {
         ImGui::SetCursorPosX(left);
         DrawThumbnails(tool.pictures, width);
     }
-    if (isInWork && IsAgentTool(tool.name) && !isOpen) return; // what it does now, and the button that stops it, are in the list of the agents
+    if (isInWork && IsOfAgent(tool) && !isOpen) return; // what it does now, and the button that stops it, are in the list of the agents
     if (!tool.progress.empty() && (tool.state == State::Working || !tool.task.empty())) {
         ImGui::SetCursorPosX(left);
         m_page.Draw({{.text = tool.progress, .tint = color::kMuted, .size = metric::kSmallText}}, width);
@@ -759,7 +752,7 @@ std::vector<EntryRow> EntryView::RowsOf(std::vector<ChatEntry>& entries, EntrySh
     const bool hasOwn = show != EntryShow::Work || !owner || owner->empty();
     for (size_t i = 0; i < entries.size(); ++i) {
         if (hasOwn && !IsHidden(entries[i], show)) rows.push_back({&entries[i], i, nullptr});
-        if (show == EntryShow::Work && entries[i].kind == Kind::Tool && IsAgentTool(entries[i].tool.name)) AddRows(steps, entries[i].tool.steps, i, entries[i]);
+        if (show == EntryShow::Work && entries[i].kind == Kind::Tool && IsOfAgent(entries[i].tool)) AddRows(steps, entries[i].tool.steps, i, entries[i]);
     }
     if (owner) std::erase_if(steps, [&](const EntryRow& row) { return AgentNameOf(row.agent->tool) != *owner; });
     if (steps.empty()) return rows;

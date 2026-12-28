@@ -33,6 +33,12 @@ struct AssistantPlaces {
     bool goesOn = false;
 };
 
+/// A window that talks to this one: its folder, and the name of its editor, such as "UzEditor".
+struct OtherWindow {
+    std::filesystem::path folder;
+    std::string editor;
+};
+
 /// The assistant of a folder: the accounts, the conversations that are open and the ones of before. The language model is
 /// the Claude Code of the person. Nothing here draws.
 class Assistant {
@@ -40,6 +46,8 @@ public:
     Assistant();
     ~Assistant();
     void Open(const App& app, const AssistantPlaces& places);
+    /// Writes the conversations that are open, when they changed. `isLast` is when the editor closes, and nothing can be written later.
+    void Save(bool isLast = false);
     void Update(App& app);
     /// Draws the conversation of a tab of the workbench, by the name of the tab, with the panel of its own.
     void Draw(App& app, std::string_view tab);
@@ -128,17 +136,17 @@ public:
     void UseAccount(App& app, const Account& account, bool now, const std::string& why = {});
     /// Shows the panel with the page of the accounts and their limits.
     void ShowAccounts(App& app);
-    // ─── Other windows of the editor ─────────────────────────────────────
-    /// Why no message goes between this window and that of another folder, empty when it may. Without a folder, only what counts
-    /// for this one.
-    std::string WhyNoMessages(const std::filesystem::path& other = {}) const;
+    // ─── Other windows ───────────────────────────────────────────────────
+    /// Why no message goes between this window and another one, empty when it may. Without the other one, only what counts for
+    /// this one. Each editor keeps the folders that the person trusts in it, so a window of UzEditor answers for its own.
+    std::string WhyNoMessages(const OtherWindow& other = {}) const;
     /// The open conversations for the others: title, session, name of the account and what each one does.
     Json Describe() const;
     /// Gives a message of another window to a conversation, the active one without a `session`. `inARow` is how many went between
     /// the two windows since the person wrote in the other one, with this. Throws std::runtime_error with the reason of a no.
-    Json TakeMessage(App& app, const std::filesystem::path& folder, const std::string& project, const std::string& text, const std::string& session, int inARow);
-    /// Messages that went between this window and that of a folder since the person wrote in one of them.
-    int& InARow(const std::filesystem::path& folder);
+    Json TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow);
+    /// Messages that went between this window and another one since the person wrote in one of them.
+    int& InARow(const OtherWindow& other);
 
     /// Another account is being looked for, because the one in use reached its limit.
     bool IsLookingForAccount() const { return m_change.IsLooking(); }
@@ -164,8 +172,6 @@ private:
         bool wasAsking = false;
     };
     Note& NoteOf(const std::string& session);
-    /// `isLast` is when the editor closes, and nothing can be written later.
-    void Save(bool isLast = false);
     void UseAccountOf(const Json& project, const Json& store);
     void ReadStore();
     /// A conversation that is not shown in the list of the tabs yet. New() is this one shown.

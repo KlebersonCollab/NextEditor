@@ -2,8 +2,10 @@
 
 Build first (zig build), then: python -m unittest test_update.py
 """
+import ctypes
 import json
 import os
+from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -17,6 +19,7 @@ from test_agent import SEND, AgentTest, agent
 
 # Without --size, which would choose the size and leave the place to Windows.
 UNSIZED = [each for i, each in enumerate(HIDDEN) if each != "--size" and (i == 0 or HIDDEN[i - 1] != "--size")]
+CLOSE, QUERY_END, END = 0x10, 0x11, 0x16  # messages of Windows to a window
 NOT_COPIED = shutil.ignore_patterns("*.pdb", "reports-of-checks")
 
 
@@ -25,6 +28,22 @@ def end(process):
         os.kill(process, signal.SIGTERM)
     except OSError:
         pass  # it closed by itself
+
+
+def send(process, message, wide=0):
+    """Sends a message to the window of an editor and waits for the answer."""
+    user, window, owner, answer = ctypes.WinDLL("user32"), None, ctypes.c_ulong(), ctypes.c_size_t()
+    user.FindWindowExW.restype = ctypes.c_void_p
+    user.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user.SendMessageTimeoutW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+    while window := user.FindWindowExW(None, window, "NextEditor", None):
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == process:
+            if not user.SendMessageTimeoutW(window, message, wide, 0, 0, 10000, ctypes.byref(answer)):
+                raise AssertionError(f"the editor {process} did not answer to the message {message:#x}")
+            return answer.value
+    raise AssertionError(f"the editor {process} has no window")
 
 
 class InstalledTest(FolderTest):
@@ -88,6 +107,15 @@ class InstalledTest(FolderTest):
     def newer_build(self):
         self.put(self.build, hours_ago=1)
 
+    def session_file(self, folder=None):
+        """The file of the session of a folder, with the name that the editor gives it."""
+        folder = folder or self.folder
+        path = folder.resolve().as_posix().lower()
+        number = 14695981039346656037
+        for letter in path.encode("utf-8"):
+            number = ((number ^ letter) * 1099511628211) % 2**64
+        return self.store / "sessions" / f"{folder.name}-{number:016x}.json"
+
     def leave_unsaved(self, editor):
         editor.change_code(path="notes.txt", changes=[{"old": "two", "new": "not saved"}], show=True)
 
@@ -125,14 +153,6 @@ class UpdateTest(InstalledTest):
         editor.command("app.restart")
         self.assertIn("not saved", self.opened_again([editor]).read("notes.txt"))
         self.assertFalse((self.place / "app/previous").exists())
-
-    def session_file(self):
-        """The file of the session of the folder, with the name that the editor gives it."""
-        path = self.folder.resolve().as_posix().lower()
-        number = 14695981039346656037
-        for letter in path.encode("utf-8"):
-            number = ((number ^ letter) * 1099511628211) % 2**64
-        return self.store / "sessions" / f"{self.folder.name}-{number:016x}.json"
 
     def test_window_comes_back_in_the_same_place_with_its_tabs(self):
         """The file is as the builds from before the
@@ -257,6 +277,249 @@ class WorkingWindowsTest(InstalledTest, AgentTest):
         again = self.open(self.other, extra=self.options()[:4])
         self.went_on(self.other, session)
         self.assertEqual([entry.name for entry in (self.store / "windows").iterdir() if entry.name == str(second.process)], [], again.status())
+
+    def test_both_go_on_after_the_computer_went_down(self):
+        editors = self.open_both()
+        sessions = [self.kept(folder)["session"] for folder in (self.folder, self.other)]
+        for editor in editors:
+            self.close(editor)
+        process = subprocess.Popen([str(self.current / "nexteditor.exe"), *UNSIZED, *self.options("--apart")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        for folder in (self.folder, self.other):
+            self.opened_first(folder)
+        for folder, session in zip((self.folder, self.other), sessions, strict=True):
+            self.went_on(folder, session)
+
+
+class ReturnTest(InstalledTest):
+    """Windows that ended without a person who closed them. The next one that a person opens brings all of them back. A window of a
+    person has the option --apart here, because nobody sees the windows of a check."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.end_all)
+        self.folders = {}
+        for i, name in enumerate(("killed", "crashed", "shut down", "closed")):
+            self.folders[name] = folder = self.place / name
+            folder.mkdir()
+            for file in ("a.txt", "b.txt"):
+                (folder / file).write_text(name, encoding="utf-8")
+            place = [100 + 40 * i, 60 + 30 * i, 1500 + 20 * i, 900 + 10 * i]
+            tabs = [{"name": name, "cursor": [0, i], "scroll": 0} for name in ("a.txt", "b.txt")]
+            panels = {"side": True, "bottom": False, "view": 0, "tab": 2, "sideWidth": 280 + i, "bottomHeight": 260}
+            file = self.session_file(folder)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"window": {"place": place, "maximized": i == 1}, "panels": panels, "openFolders": [], "active": i % 2, "tabs": tabs}), encoding="utf-8")
+
+    def entries(self):
+        """What each window says that it has open, by its process."""
+        folder, entries = self.store / "windows", {}
+        for file in folder.iterdir() if folder.exists() else ():
+            try:
+                if file.name.isdigit():
+                    entries[int(file.name)] = file.read_text(encoding="utf-8")
+            except (FileNotFoundError, PermissionError):
+                pass  # it is closing, or being written
+        return entries
+
+    def end_all(self):
+        for process in set(self.entries()) & set(nexteditor.processes()):
+            end(process)
+        wait_until(lambda: not set(self.entries()) & set(nexteditor.processes()), 10)
+        time.sleep(0.2)  # Windows still holds their files for a moment
+
+    def begin(self, folder=None, *extra):
+        """A window that a person opens, or without a folder the icon. Its first process may end at once, when it opens apart."""
+        line = [str(self.current / "nexteditor.exe"), *([str(folder)] if folder else []), *UNSIZED, "--settings", str(self.store), *extra]
+        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def person(self, folder=None):
+        return self.begin(folder, "--apart")
+
+    def window(self, folder):
+        process = self.begin(folder)
+        return connect(process.pid, self)
+
+    def are_open(self, *folders):
+        """Waits until exactly these folders are open, each one in a window that answers. Returns the editors, by folder."""
+        wanted = sorted(folder.resolve().as_posix() if folder else "" for folder in folders)
+
+        def look():
+            running = set(nexteditor.processes())
+            entries = self.entries()
+            return set(entries) <= running and sorted(entries.values()) == wanted
+        wait_until(look, 40, "not open as expected")
+        time.sleep(1)  # one more would come now
+        self.assertTrue(look(), self.entries())
+        editors = {}
+        for process in self.entries():
+            editor = connect(process, self)
+            editors[editor.status()["folder"] or ""] = editor
+        self.assertEqual(sorted(Path(each).resolve().as_posix() if each else "" for each in editors), wanted)
+        return {folder: next(editor for name, editor in editors.items() if nexteditor.is_same(name, folder) or (not name and not folder)) for folder in folders}
+
+    def is_gone(self, process):
+        wait_until(lambda: process not in nexteditor.processes(), 20, "it did not close")
+        time.sleep(0.3)
+
+    def end_each_in_its_way(self):
+        """Four windows. Returns how each of the three that come back looked."""
+        crashed = self.begin(self.folders["crashed"], "--step", "wait 200", "--step", "until \"document\":\"b.txt\"", "--step", "wait 200", "--step", "break memory")
+        killed, down, closed = (self.window(self.folders[name]) for name in ("killed", "shut down", "closed"))
+        looks = {name: editor.window() for name, editor in (("killed", killed), ("shut down", down))}
+        time.sleep(1.5)  # the session is written once in a second
+        crashed.wait(60)
+        send(closed.process, CLOSE)
+        self.is_gone(closed.process)
+        self.assertEqual(send(down.process, QUERY_END), 1)
+        send(down.process, END, 1)
+        self.is_gone(down.process)
+        end(killed.process)
+        self.is_gone(killed.process)
+        self.assertEqual(sorted(self.entries().values()), sorted(self.folders[name].resolve().as_posix() for name in ("killed", "crashed", "shut down")))
+        return looks
+
+    def test_all_come_back_except_the_one_that_was_closed(self):
+        looks = self.end_each_in_its_way()
+        self.person()
+        editors = self.are_open(*(self.folders[name] for name in ("killed", "crashed", "shut down")))
+        for name, look in looks.items():
+            again = editors[self.folders[name]].window()
+            for part in ("place", "maximized", "document"):
+                self.assertEqual(again[part], look[part], f"{part} of {name}")
+        again = editors[self.folders["crashed"]].window()
+        self.assertEqual((again["place"], again["maximized"], again["document"]), ([140, 90, 1520, 910], True, "b.txt"))
+
+    def test_they_come_back_with_the_folder_that_was_asked_for(self):
+        self.end_each_in_its_way()
+        self.person(self.folder)
+        self.are_open(self.folder, *(self.folders[name] for name in ("killed", "crashed", "shut down")))
+
+    def test_they_come_back_also_when_the_folder_that_was_asked_for_is_open(self):
+        kept, other = self.window(self.folder), self.window(self.folders["killed"])
+        end(other.process)
+        self.is_gone(other.process)
+        self.person(self.folder)
+        editors = self.are_open(self.folder, self.folders["killed"])
+        self.assertEqual(editors[self.folder].status()["process"], kept.process)
+
+    def test_windows_that_start_together_open_each_folder_once(self):
+        for editor in [self.window(self.folders[name]) for name in ("killed", "shut down")]:
+            end(editor.process)
+            self.is_gone(editor.process)
+        for folder in (self.folder, self.folder, self.folders["killed"], None):
+            self.person(folder)
+        self.are_open(self.folder, self.folders["killed"], self.folders["shut down"])
+
+    def test_a_number_that_another_program_has_now_is_not_a_window(self):
+        other = self.window(self.folder)
+        windows = self.store / "windows"
+        (windows / str(os.getpid())).write_text(self.folders["killed"].as_posix(), encoding="utf-8")
+        shutil.copy(windows / str(other.process), windows / "1")  # a system process, and a folder that is open
+        second = self.window(self.folders["shut down"])
+        entry = windows / str(second.process)
+        entry.write_text(self.folders["crashed"].as_posix(), encoding="utf-8")
+        os.utime(entry, (time.time() - 3600,) * 2)  # from before this editor began
+        self.person(self.folder)
+        self.are_open(self.folder, self.folders["killed"], self.folders["crashed"])
+
+    def test_a_folder_that_is_gone_is_forgotten(self):
+        editor = self.window(self.folders["killed"])
+        end(editor.process)
+        self.is_gone(editor.process)
+        shutil.rmtree(self.folders["killed"])
+        self.person(self.folder)
+        self.are_open(self.folder)
+
+    def test_a_window_without_a_folder_comes_back(self):
+        editor = connect(self.begin(None, "--empty").pid, self)
+        end(editor.process)
+        self.is_gone(editor.process)
+        self.person(self.folder)
+        self.are_open(self.folder, None)
+
+    def test_shutdown_that_was_cancelled_changes_nothing(self):
+        editor = self.window(self.folder)
+        self.assertEqual(send(editor.process, QUERY_END), 1)
+        send(editor.process, END, 0)
+        self.assertEqual(editor.status()["process"], editor.process)
+        send(editor.process, CLOSE)
+        self.is_gone(editor.process)
+        self.assertEqual(self.entries(), {})
+
+    def question(self):
+        """The window that asks if an editor of this test opens again after a crash, and its process. Never one of the person."""
+        user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        user.FindWindowExW.restype = kernel.OpenProcess.restype = ctypes.c_void_p
+        user.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_void_p]
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        window, owner = None, ctypes.c_ulong()
+        while window := user.FindWindowExW(None, window, "#32770", "NextEditor"):
+            user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+            path, size = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+            if process := kernel.OpenProcess(0x1000, False, owner.value):
+                kernel.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size))
+                kernel.CloseHandle(process)
+            if path.value.lower().startswith(str(self.place).lower()):
+                return window, owner.value
+        return None
+
+    def crash_in_sight(self, folder):
+        """The question comes only for a window that a person can see, so this one is on the screen for a moment."""
+        line = [str(self.current / "nexteditor.exe"), str(folder), "--github", "off", "--set", "rulebook.install=Never", "--claude", "off", "--accounts", str(self.place / "home"),
+                "--settings", str(self.store), "--step", "wait 20", "--step", "break memory"]
+        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        window, reporter = wait_until(self.question, 40, "the question did not come")
+        self.addCleanup(end, reporter)
+        self.assertEqual(list(self.entries().values()), [folder.resolve().as_posix()])
+        return window, reporter
+
+    def test_after_a_crash_the_person_says_no(self):
+        window, _ = self.crash_in_sight(self.folders["crashed"])
+        user = ctypes.WinDLL("user32")
+        user.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+        user.PostMessageW(window, 0x111, 7, 0)  # the button No
+        wait_until(lambda: not self.entries(), 20, "it was not forgotten")
+        self.person(self.folder)
+        self.are_open(self.folder)
+        again = self.window(self.folders["crashed"])
+        self.assertEqual(again.window()["document"], "b.txt")
+
+    def test_after_a_crash_nobody_answers(self):
+        _, reporter = self.crash_in_sight(self.folders["crashed"])
+        end(reporter)
+        wait_until(lambda: not self.question(), 10)
+        self.person(self.folder)
+        self.are_open(self.folder, self.folders["crashed"])
+
+    def test_text_that_was_not_saved_comes_back_after_a_shutdown(self):
+        editor = self.window(self.folder)
+        self.leave_unsaved(editor)
+        self.assertEqual(send(editor.process, QUERY_END), 1)
+        send(editor.process, END, 1)  # at once, before the second in which the session is written
+        self.is_gone(editor.process)
+        self.person()
+        self.assertEqual(self.are_open(self.folder)[self.folder].read("notes.txt"), "one\nnot saved\n\n")
+
+    def test_new_build_opens_nothing_twice(self):
+        self.newer_build()
+        cut = self.window(self.folders["killed"])
+        end(cut.process)
+        self.is_gone(cut.process)
+        editors = [self.window(self.folder), self.window(self.folders["shut down"])]
+        wait_until(lambda: "newBuild" in editors[0].status(), 10)
+        editors[0].command("app.restart")
+        self.opened_again(editors)
+        self.person(self.folder)
+        self.are_open(self.folder, self.folders["shut down"], self.folders["killed"])
 
 
 if __name__ == "__main__":

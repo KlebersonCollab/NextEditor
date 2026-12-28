@@ -89,7 +89,7 @@ editor.panel("High water today", draw)
 - **Agents you can see.** Each one has a face, its steps and its tokens.
 - **Accounts and limits.** Each project keeps its Claude account. The status bar shows the plan and how much of the limit is used.
 - **Claude across windows.** A conversation in one project can ask the one in another window to go on.
-- **SSH keys once.** Type the passphrase, and git push, pull and fetch work for 24 hours. It is kept only in memory.
+- **SSH keys once.** Type the passphrase, and git push, pull and fetch work for 24 hours in every window, also after a restart. Windows encrypts it for your user.
 - **Nothing lost on restart.** A new build replaces the old one, and tabs, unsaved text, terminals and conversations come back.
 - **Feels like home.** Import your settings from VS Code.
 

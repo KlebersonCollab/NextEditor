@@ -29,6 +29,9 @@ constexpr float kPanelWidth = 320, kPanelHeight = 340, kPanelStep = 28;
 /// In front of the title of a panel, in the id of the command that shows it.
 constexpr const char* kPanelMark = "/panel/";
 
+/// The name of a mod is the one of a file, so it has no "/" and no ":".
+std::string PanelName(const Mod& mod, const std::string& title) { return std::format("{}{}{}/{}", kPanelDocument, mod.place == PluginPlace::Folder ? "folder:" : "", mod.name, title); }
+
 /// Folder with the mods of a place, as the path of a document. Empty when there is no such place now.
 std::string RootOf(const App& app, PluginPlace place) {
     if (place == PluginPlace::Folder) return app.HasFolder() ? kFolderOfMods : "";
@@ -83,6 +86,8 @@ const char* StateName(const Mod& mod) {
     return mod.isAllowed ? kStates[static_cast<int>(mod.state)] : "waiting";
 }
 
+std::string PanelTitle(std::string_view name) { return std::string(name.substr(name.find('/') + 1)); }
+
 Mods::Mods() = default;
 Mods::~Mods() {
     if (!HasPython()) return;
@@ -90,7 +95,8 @@ Mods::~Mods() {
     all.clear();
 }
 
-void Mods::Open(App&) {
+void Mods::Open(App& app) {
+    m_app = &app;
     const std::filesystem::path& settings = GetSettings().Path(SettingLayer::Editor);
     m_permissions.Open(settings.empty() ? settings : settings.parent_path() / "allowed-plugins.json");
 }
@@ -277,8 +283,9 @@ void Mods::TellWhatChanged(App& app) {
     Seen now;
     for (const Document& document : app.documents)
         if (!document.path.empty()) now.files.push_back(document.path);
-    if (const Document* document = app.ActiveDocument()) now.document = document->path;
-    if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(app.CurrentEditor())) now.cursor = code->Buffer().cursor, now.anchor = code->Buffer().anchor, now.revision = code->Buffer().Revision();
+    const Document* document = app.FileInFront();
+    if (document) now.document = document->path;
+    if (const CodeEditor* code = document ? dynamic_cast<const CodeEditor*>(document->editor.get()) : nullptr) now.cursor = code->Buffer().cursor, now.anchor = code->Buffer().anchor, now.revision = code->Buffer().Revision();
     const auto path = [](const std::string& text) { return FromAll(text.empty() ? None() : FromText(text)); };
     for (const std::string& saved : std::exchange(m_saved, {})) Tell(app, "save", path(saved), ModPlace::Nowhere);
     if (!m_seen) return void(m_seen = std::make_unique<Seen>(std::move(now)));
@@ -316,6 +323,7 @@ void Mods::Update(App& app) {
             mod.isStuck = false, mod.isOldVersion = false, mod.state = ModState::Failed;
         }
     }
+    PlacePanels(app);
     if (TakeColorChange()) GiveColors();
     if (std::ranges::none_of(all, [](const Mod& mod) { return mod.version != nullptr; })) return m_seen.reset(), m_saved.clear();
     const PythonTurn first; // the one that just started has none yet
@@ -356,46 +364,73 @@ void Mods::EndFrame(App& app) {
     }
 }
 
+void Mods::BeginDraw(App& app) {
+    if (std::ranges::none_of(all, [](const Mod& mod) { return mod.version != nullptr; })) return;
+    const PythonTurn turn;
+    const DrawingGuard guard;
+    Tell(app, "frame", FromAll(), ModPlace::Frame);
+}
+
 void Mods::Draw(App& app) {
     if (std::ranges::none_of(all, [](const Mod& mod) { return mod.version != nullptr; })) return;
     const PythonTurn turn;
-    {
-        const DrawingGuard guard;
-        Tell(app, "frame", FromAll(), ModPlace::Frame);
-    }
     for (Mod& mod : all) {
         if (!mod.version) continue;
         const std::shared_ptr<ModVersion> version = mod.version;
         const size_t count = version->panels.size();
         for (size_t i = 0; i < count; ++i)
-            if (!mod.closedPanels.contains(version->panels[i].name)) DrawPanel(app, mod, i);
+            if (version->panels[i].isFloating && IsOpen(PanelsOf(mod)[i])) DrawFloating(app, mod, i);
     }
 }
 
-void Mods::DrawPanel(App& app, Mod& mod, size_t index) {
-    const std::shared_ptr<ModVersion> version = mod.version;
-    const std::string title = version->panels[index].name;
+void Mods::DrawTab(App& app, std::string_view name) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(metric::kMargin)));
+    ImGui::BeginChild("##mod", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    bool isThere = false;
+    for (Mod& mod : all) {
+        const std::vector<ModPanelState> panels = PanelsOf(mod);
+        const auto found = std::ranges::find(panels, name, &ModPanelState::name);
+        if (found == panels.end()) continue;
+        const PythonTurn turn;
+        DrawPanel(app, mod, static_cast<size_t>(found - panels.begin()));
+        isThere = true;
+        break;
+    }
+    if (!isThere) Muted("Waiting for its mod"); // in the first moments after the start
+    ImGui::EndChild();
+}
+
+void Mods::DrawFloating(App& app, Mod& mod, size_t index) {
+    const ModPanelState panel = PanelsOf(mod)[index];
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float step = Px(kPanelStep) * static_cast<float>(index + static_cast<size_t>(&mod - all.data()));
     ImGui::SetNextWindowSize({Px(kPanelWidth), Px(kPanelHeight)}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({viewport->GetCenter().x - Px(kPanelWidth) * 0.5f + step, viewport->GetCenter().y - Px(kPanelHeight) * 0.5f + step}, ImGuiCond_FirstUseEver);
     bool isOpen = true;
-    if (ImGui::Begin(std::format("{}###mod/{}/{}", title, mod.path, title).c_str(), &isOpen, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
-        version->labels.clear();
-        if (!version->panels[index].isStopped && !mod.isStuck) {
-            const DrawingGuard guard;
-            const PyRef function = version->panels[index].run;
-            if (!Call(app, mod, function, FromAll(), ModPlace::Panel)) version->panels[index].isStopped = true;
-        } else {
-            Tinted(Labeled(icon::kCircleAlert, "This panel stopped").c_str(), color::kRed);
-            ImGui::TextWrapped("%s", mod.error.c_str());
-            Muted("It draws again when the file is saved.");
-            if (TextButton(icon::kFileCode, "Open code")) app.OpenText(mod.errorPath.empty() ? mod.code : mod.errorPath, mod.errorLine);
-        }
-        NameRow("");
+    if (ImGui::Begin(std::format("{}###{}", panel.title, panel.name).c_str(), &isOpen, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing)) {
+        DrawPanel(app, mod, index);
     }
     ImGui::End();
-    if (!isOpen) mod.closedPanels.insert(title);
+    if (!isOpen) ShowPanel(panel, false);
+}
+
+void Mods::DrawPanel(App& app, Mod& mod, size_t index) {
+    const std::shared_ptr<ModVersion> version = mod.version;
+    version->labels.clear();
+    if (!version->panels[index].isStopped && !mod.isStuck) {
+        const DrawingGuard guard;
+        const PyRef function = version->panels[index].run;
+        if (!Call(app, mod, function, FromAll(), ModPlace::Panel)) version->panels[index].isStopped = true;
+    } else {
+        Tinted(Labeled(icon::kCircleAlert, "This panel stopped").c_str(), color::kRed);
+        ImGui::TextWrapped("%s", mod.error.c_str());
+        ImGui::PushTextWrapPos(0);
+        Muted("It draws again when the file is saved.");
+        ImGui::PopTextWrapPos();
+        if (TextButton(icon::kFileCode, "Open code")) app.OpenText(mod.errorPath.empty() ? mod.code : mod.errorPath, mod.errorLine);
+    }
+    NameRow("");
 }
 
 // ─── Commands and panels ────────────────────────────────────────────────────
@@ -403,21 +438,50 @@ void Mods::DrawPanel(App& app, Mod& mod, size_t index) {
 std::vector<ModPanelState> Mods::PanelsOf(const Mod& mod) {
     std::vector<ModPanelState> panels;
     if (mod.version)
-        for (const ModFunctionOf& panel : mod.version->panels) panels.push_back({panel.name, !mod.closedPanels.contains(panel.name)});
+        for (const ModFunctionOf& panel : mod.version->panels) panels.push_back({panel.name, PanelName(mod, panel.name), panel.isFloating});
     return panels;
 }
 
-void Mods::ShowPanel(Mod& mod, const std::string& title, bool isOpen) {
-    if (isOpen) mod.closedPanels.erase(title);
-    else mod.closedPanels.insert(title);
+bool Mods::IsOpen(const ModPanelState& panel) const {
+    const auto place = m_app->panelPlaces.find(panel.name);
+    return place == m_app->panelPlaces.end() || !place->second.isClosed;
 }
+
+void Mods::ShowPanel(const ModPanelState& panel, bool isOpen) {
+    if (!isOpen) m_app->RemovePanel(panel.name, true);
+    else if (panel.isFloating) m_app->panelPlaces.erase(panel.name);
+    else m_app->ShowPanel(panel.name);
+}
+
+bool Mods::ShowPanel(std::string_view name) {
+    for (const Mod& mod : all)
+        for (const ModPanelState& panel : PanelsOf(mod))
+            if (panel.name == name) return ShowPanel(panel, true), true;
+    return false;
+}
+
+void Mods::PlacePanels(App& app) {
+    if (m_isFirstLook || app.groupsWidth <= 0) return; // until then the tabs of the session before wait
+    std::vector<ModPanelState> tabs;
+    for (const Mod& mod : all)
+        for (const ModPanelState& panel : PanelsOf(mod))
+            if (!panel.isFloating) tabs.push_back(panel);
+    std::vector<std::string> left;
+    for (const Document& document : app.documents)
+        if (document.IsPanel() && !std::ranges::contains(tabs, document.Name(), &ModPanelState::name)) left.push_back(document.Name());
+    for (const std::string& name : left) app.RemovePanel(name, false);
+    for (const ModPanelState& panel : tabs)
+        if (IsOpen(panel)) app.PlacePanel(panel.name);
+}
+
+bool Mods::IsShown(const ModPanelState& panel) const { return panel.isFloating ? IsOpen(panel) : m_app->IsFront(panel.name); }
 
 std::vector<ModCommand> Mods::Commands() const {
     std::vector<ModCommand> commands;
     for (const Mod& mod : all) {
         if (!mod.version) continue;
         for (const ModFunctionOf& command : mod.version->commands) commands.push_back({command.name, command.title, mod.name, mod.path});
-        for (const ModPanelState& panel : PanelsOf(mod)) commands.push_back({mod.name + kPanelMark + panel.title, (panel.isOpen ? "Hide " : "Show ") + panel.title, mod.name, mod.path, true});
+        for (const ModPanelState& panel : PanelsOf(mod)) commands.push_back({mod.name + kPanelMark + panel.title, (IsShown(panel) ? "Hide " : "Show ") + panel.title, mod.name, mod.path, true});
     }
     return commands;
 }
@@ -428,7 +492,7 @@ bool Mods::RunCommand(App& app, std::string_view id) {
     for (Mod& mod : all) {
         if (!mod.version || mod.isStuck) continue;
         for (const ModPanelState& panel : PanelsOf(mod))
-            if (id == mod.name + kPanelMark + panel.title) return ShowPanel(mod, panel.title, !panel.isOpen), true;
+            if (id == mod.name + kPanelMark + panel.title) return ShowPanel(panel, !IsShown(panel)), true;
         const std::shared_ptr<ModVersion> version = mod.version;
         const auto found = std::ranges::find(version->commands, id, &ModFunctionOf::name);
         if (found == version->commands.end() || found->isStopped) continue;

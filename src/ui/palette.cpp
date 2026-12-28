@@ -82,7 +82,7 @@ std::vector<Result> FindFiles(App& app, const std::string& query) {
     std::vector<Result> results;
     for (const Document& document : app.documents)
         if (const int score = ScoreFile(document.Name(), query))
-            results.push_back({document.icon, document.path.empty() ? color::kMuted : IconOf(document.path).tint, document.file, document.path, "", [name = document.Name()](App& target) { target.OpenDocument(name); }, score + 5000});
+            results.push_back({document.icon, document.path.empty() ? color::kMuted : IconOf(document.path).tint, app.TitleOf(document), document.path, "", [name = document.Name()](App& target) { target.OpenDocument(name); }, score + 5000});
     const std::vector<std::string>& files = GetFileList().Files(app); // asked also without a query, so that they are there after the first letters
     if (!query.empty())
         for (const std::string& path : files) {

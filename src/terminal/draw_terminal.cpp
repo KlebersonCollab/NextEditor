@@ -488,6 +488,7 @@ bool TerminalHasKeys() { return ImGui::GetFrameCount() - All().keysFrame <= 1; }
 
 bool PassesTerminal(std::string_view command, int keys) {
     if (command.starts_with("panel.") || command.starts_with("view.")) return true;
+    if (command.starts_with("markdown.")) return false; // Ctrl+Shift+V pastes in a shell
     const int key = keys & ~ImGuiMod_Mask_;
     if ((key >= ImGuiKey_F5 && key <= ImGuiKey_F12 && key != ImGuiKey_F7 && key != ImGuiKey_F8) || ((keys & ImGuiMod_Ctrl) && (keys & (ImGuiMod_Shift | ImGuiMod_Alt)))) return true;
     return keys == (ImGuiMod_Ctrl | ImGuiKey_P) || keys == (ImGuiMod_Ctrl | ImGuiKey_J) || keys == (ImGuiMod_Ctrl | ImGuiKey_B);

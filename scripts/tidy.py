@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-from tools import ROOT, find_zig, tool
+from tools import ROOT, find_zig, tool, turn
 
 DEFINES = ("UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN", "IMGUI_ENABLE_TEST_ENGINE", "_WIN32_WINNT=0x0a00", "__MSVCRT_VERSION__=0xE00", "Py_LIMITED_API=0x030D0000",
            # What Zig says to its own copy of the library of C++.
@@ -57,4 +57,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with turn():
+        code = main()
+    sys.exit(code)

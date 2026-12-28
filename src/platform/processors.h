@@ -1,0 +1,39 @@
+#pragma once
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace next {
+
+/// One core of the computer, with the processors that share it.
+struct Core {
+    uint64_t processors = 0;
+    /// Higher is faster, on a computer whose cores are not all the same.
+    int speed = 0;
+};
+
+/// The cores of this computer, and none on one with more than 64 processors, where Windows counts them in groups.
+std::vector<Core> CoresOfComputer();
+
+/// The processors that stay free of the programs of the agents: the two first of the fastest cores, whole, because two programs on one
+/// core slow each other down. The first ones, because there Windows does the work of the devices. Never more than a half: a small
+/// computer leaves one core. With 3 or 4 processors only one is left out, because a build with the half of them would take twice as
+/// long, and with 2 or less none, because the priority is what helps there.
+constexpr uint64_t LeftForThePerson(std::span<const Core> cores) {
+    constexpr int kCores = 2, kFew = 4, kTooFew = 2;
+    int all = 0, fastest = 0;
+    for (const Core& core : cores) all += std::popcount(core.processors), fastest = std::max(fastest, core.speed);
+    uint64_t left = 0;
+    int taken = 0;
+    for (const Core& core : cores) {
+        if (core.speed != fastest || taken == kCores || all <= kTooFew) continue;
+        if (all <= kFew) return core.processors & (~core.processors + 1);
+        if (std::popcount(left | core.processors) * 2 > all) break;
+        left |= core.processors, ++taken;
+    }
+    return left;
+}
+
+} // namespace next

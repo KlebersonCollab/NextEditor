@@ -3,17 +3,22 @@
 #include "app/editor.h"
 #include "app/groups.h"
 #include "git/git.h"
+#include "git/push_all.h"
 #include "git/ssh_vault.h"
 #include "mods/mods.h"
 #include "platform/crash_report.h"
 #include "platform/later.h"
+#include "platform/log_level.h"
 #include "plugins/plugins.h"
+#include "pulls/pulls.h"
+#include "remote/host_link.h"
 #include "remote/python_tools.h"
 #include "remote/remote.h"
 #include "rulebook/rulebook.h"
 #include "update/update.h"
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -25,14 +30,17 @@ namespace next {
 
 class Host;
 
-enum class LogLevel { Info, Warning, Error };
 /// What the side bar shows.
-enum class SideView { Files, Search, Changes };
+enum class SideView { Files, Search, Changes, Pulls };
 /// Panels of the block below the document.
 enum class BottomTab { Problems, Output, Terminal };
 
 /// Start of the name of the tab of a conversation of the agent, such as "agent:3".
 inline constexpr std::string_view kAgentDocument = "agent:";
+/// The same for a panel of a mod, such as "mod:tools/My panel".
+inline constexpr std::string_view kPanelDocument = "mod:";
+/// The same for a file of Markdown as it is read, such as "preview:docs/plan.md".
+inline constexpr std::string_view kPreviewDocument = "preview:";
 
 /// Something open in a tab. The kind of file decides which editor it gets.
 struct Document {
@@ -55,6 +63,23 @@ struct Document {
     const std::string& Name() const { return path.empty() ? file : path; }
     /// It is a conversation of the agent.
     bool IsChat() const { return path.empty() && file.starts_with(kAgentDocument); }
+    /// It is a panel of a mod, which the person looks at beside the work.
+    bool IsPanel() const { return path.empty() && file.starts_with(kPanelDocument); }
+    /// It is a preview of the file Previewed().
+    bool IsPreview() const { return path.empty() && file.starts_with(kPreviewDocument); }
+    std::string Previewed() const { return file.substr(kPreviewDocument.size()); }
+};
+
+/// Where the tab of a panel was when it left the window, so that it comes back there.
+struct PanelPlace {
+    /// The groups as they were with it.
+    GroupNode groups;
+    int group = 0;
+    /// Names of the tabs of its group, in their order, with its own.
+    std::vector<std::string> tabs;
+    bool wasFront = false;
+    /// The person closed it, so it waits for the person. The others wait only for their mod.
+    bool isClosed = false;
 };
 
 /// Message that shows for a moment over the window.
@@ -138,9 +163,10 @@ public:
 
     // ─── Documents ───────────────────────────────────────────────────────
     /// Shows a document by its name ("Settings", "Plugins", "agent:3") or the path of a file. Returns false when there is none.
-    bool OpenDocument(std::string_view name);
+    /// `group` is for the session, which knows where each tab was.
+    bool OpenDocument(std::string_view name, std::optional<int> group = {});
     /// Opens a tab for a file that is not on the disk any more, whose text the session still has.
-    bool OpenMissing(const std::string& path);
+    bool OpenMissing(const std::string& path, int group);
     /// Opens a file of text, at a line when it is above 0. Lines count from 1.
     void OpenText(const std::string& path, int line = 0);
     /// Closes a tab. Asks first when it is not saved.
@@ -148,6 +174,8 @@ public:
     void ReopenDocument();
     /// The file of a tab has another path now. What is not saved and the place of the cursor stay.
     void MoveDocument(size_t index, const std::string& path);
+    /// What its tab reads: the title of a conversation or of a panel, the name of the rest.
+    std::string TitleOf(const Document& document) const;
     bool HasDocument() const { return activeDocument < documents.size(); }
     /// Null when no tab is open.
     Document* ActiveDocument() { return HasDocument() ? &documents[activeDocument] : nullptr; }
@@ -183,6 +211,26 @@ public:
     /// Keeps the groups and the active tab in step after the tabs changed: every tab in a group that exists, and each group with a
     /// tab in front.
     void SettleGroups();
+    /// Takes a group out when it has no tab. The last one for files and conversations stays, also beside panels.
+    void DropEmptyGroup(int group);
+    /// A group with nothing but panels of mods, where files and conversations do not open.
+    bool IsOfPanels(int group) const;
+    /// When the active group is one of those, a group for files and conversations becomes the active one.
+    void LeavePanels();
+
+    // ─── Panels of mods ──────────────────────────────────────────────────
+    // Nothing here takes the keyboard or the active group of the person.
+    /// Gives a panel its tab: where it was the last time, or beside the conversation when it is new.
+    void PlacePanel(const std::string& name);
+    /// Takes its tab out of the window and remembers where it was.
+    void RemovePanel(const std::string& name, bool isClosed);
+    /// Brings its tab to the front of its group, also one that the person had closed.
+    void ShowPanel(const std::string& name);
+    bool HasTab(std::string_view name) const;
+    /// Its tab is in front of its group.
+    bool IsFront(std::string_view name) const;
+    /// The active document, or the one that the person works with while a panel is the active one.
+    const Document* FileInFront() const;
 
     // ─── Messages ────────────────────────────────────────────────────────
     void Log(LogLevel level, std::string source, std::string text, std::string file = {}, int line = 0);
@@ -195,6 +243,10 @@ public:
     /// The open folder, empty for none.
     const std::filesystem::path folder;
     Git git;
+    /// The push of the repository with its submodules.
+    PushAll push;
+    /// Pull requests of GitHub and GitLab.
+    Pulls pulls;
     /// Passphrases of SSH keys for git, typed once.
     SshVault ssh;
     Plugins plugins;
@@ -203,6 +255,8 @@ public:
     Assistant chat;
     /// Scripts and agents that control this editor.
     Remote remote;
+    /// The one process for all the windows.
+    HostLink link;
     /// Scripts of the folder in the menu.
     PythonTools pythonTools;
     /// Directives and lessons of the folder, for every agent.
@@ -219,6 +273,10 @@ public:
     int activeGroup = 1;
     /// Changes each time that a group comes or goes, so that a drawing of the groups knows that its tree is not the same.
     int groupsVersion = 0;
+    /// Width of all the groups together at 100 percent scale, as it was drawn last. 0 before the first time.
+    float groupsWidth = 0;
+    /// Where the panels were that have no tab now, by name.
+    std::map<std::string, PanelPlace> panelPlaces;
     std::vector<LogLine> log;
     std::vector<Toast> toasts;
     /// Report of the crash that closed the editor before, until the person has seen it.
@@ -249,9 +307,18 @@ public:
     bool focusSearch = false;
 
 private:
-    void AddDocument(Document document);
+    void AddDocument(Document document, std::optional<int> group = {});
     /// Takes an empty group out, unless it is the last one.
     void DropGroup(int group);
+    /// A number that no group has, nor had one that a panel remembers.
+    int FreeGroup() const;
+    /// The panel has no place from before, or no group of it is left.
+    void PlaceNewPanel(const std::string& name);
+    void AddPanel(const std::string& name, int group, size_t place, bool isFront);
+    /// Before a tab leaves its group, the one after it comes to the front, or the one before when it was the last.
+    void ShowTabBeside(size_t index);
+    /// Takes a tab out, and its group when it was the only one.
+    void TakeTab(size_t index);
     /// Puts changed settings to use, and says when one of their files is broken.
     void WatchSettings();
 

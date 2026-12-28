@@ -1,6 +1,7 @@
 #include "app/session.h"
 #include "app/app.h"
 #include "code/editor_code.h"
+#include "code/editor_preview.h"
 #include "platform/crash_report.h"
 #include "platform/files.h"
 #include "platform/json_text.h"
@@ -54,6 +55,24 @@ GroupNode TreeFrom(const Json& json) {
 }
 Position PlaceFrom(const Json& json) { return {json.at(0).get<int>(), json.at(1).get<int>()}; }
 
+/// Where a panel of a mod goes when it comes back.
+Json PlaceOf(const std::string& name, const PanelPlace& place) {
+    Json json{{"name", name}, {"closed", place.isClosed}};
+    if (place.group) json.update({{"group", place.group}, {"front", place.wasFront}, {"tabs", place.tabs}, {"groups", TreeOf(place.groups)}});
+    return json;
+}
+
+PanelPlace PanelPlaceFrom(const Json& json) {
+    PanelPlace place;
+    place.isClosed = json.value("closed", false);
+    if (!json.contains("group")) return place;
+    place.groups = TreeFrom(json.at("groups"));
+    SettleTree(place.groups);
+    place.group = json.at("group").get<int>(), place.wasFront = json.value("front", false);
+    place.tabs = json.value("tabs", std::vector<std::string>());
+    return place;
+}
+
 Json Describe(App& app, const std::optional<WindowPlace>& window) {
     Json session;
     if (window) session["window"] = {{"place", {window->left, window->top, window->right, window->bottom}}, {"maximized", window->isMaximized}};
@@ -77,11 +96,14 @@ Json Describe(App& app, const std::optional<WindowPlace>& window) {
             if (state.anchor != state.cursor) tab["anchor"] = PlaceOf(state.anchor);
             tab["scroll"] = ShortNumber(state.scroll);
             if (state.unsaved) tab["unsaved"] = *state.unsaved, tab["version"] = state.version;
+        } else if (const PreviewEditor* preview = dynamic_cast<const PreviewEditor*>(document.editor.get())) {
+            tab["scroll"] = ShortNumber(preview->FirstLine());
         } else if (!document.kept.empty()) {
             tab.update(Json::parse(document.kept)); // a tab that was not looked at since the start keeps what it had
         }
         session["tabs"].push_back(std::move(tab));
     }
+    for (const auto& [name, place] : app.panelPlaces) session["panelsAway"].push_back(PlaceOf(name, place));
     session["terminals"] = KeepTerminals();
     return session;
 }
@@ -131,7 +153,7 @@ void SessionStore::Restore(App& app) const {
         const Json& saved = session.at("panels");
         Panels panels;
         panels.side = saved.value("side", panels.side), panels.bottom = saved.value("bottom", panels.bottom);
-        panels.view = static_cast<SideView>(std::clamp(saved.value("view", 0), 0, static_cast<int>(SideView::Changes)));
+        panels.view = static_cast<SideView>(std::clamp(saved.value("view", 0), 0, static_cast<int>(SideView::Pulls)));
         panels.tab = static_cast<BottomTab>(std::clamp(saved.value("tab", 2), 0, static_cast<int>(BottomTab::Terminal)));
         panels.sideWidth = saved.value("sideWidth", panels.sideWidth), panels.bottomHeight = saved.value("bottomHeight", panels.bottomHeight);
         app.panels = panels;
@@ -142,18 +164,18 @@ void SessionStore::Restore(App& app) const {
         const std::vector<int> groups = GroupsOf(tree);
         app.groups = tree;
         ++app.groupsVersion;
+        for (const Json& panel : session.value("panelsAway", Json::array())) app.panelPlaces[panel.at("name").get<std::string>()] = PanelPlaceFrom(panel);
         const size_t active = session.value("active", size_t{0});
         std::string activeName;
         for (size_t i = 0; i < session.at("tabs").size(); ++i) {
             const Json& tab = session["tabs"][i];
             const std::string name = tab.at("name").get<std::string>();
-            const int group = tab.value("group", groups.front());
-            app.activeGroup = std::ranges::contains(groups, group) ? group : groups.front();
+            const int before = tab.value("group", groups.front()), group = std::ranges::contains(groups, before) ? before : groups.front();
             // A file that is gone still has its text when that was not saved.
-            if (!app.OpenDocument(name) && !(tab.contains("unsaved") && app.OpenMissing(name))) continue;
+            if (!app.OpenDocument(name, group) && !(tab.contains("unsaved") && app.OpenMissing(name, group))) continue;
             if (i == active) activeName = name;
             Json kept = tab;
-            kept.erase("name");
+            kept.erase("name"), kept.erase("group"); // it can go to another one before it is looked at
             app.ActiveDocument()->kept = kept.dump();
             if (tab.contains("unsaved")) app.ActiveEditor(); // it has to be known as not saved
         }
@@ -161,7 +183,7 @@ void SessionStore::Restore(App& app) const {
         // Each group shows the tab that it showed, and the groups whose tabs are all gone go away.
         for (const int group : groups) {
             if (GroupNode* node = FindGroup(app.groups, group)) node->active = FindGroup(tree, group)->active;
-            if (app.TabsOf(group).empty() && GroupsOf(app.groups).size() > 1) RemoveGroup(app.groups, group);
+            app.DropEmptyGroup(group);
         }
         app.activeGroup = session.value("activeGroup", app.activeGroup);
         app.SettleGroups();
@@ -195,9 +217,11 @@ std::string PlaceText(const WindowPlace& place) {
 
 void RestoreEditor(const std::string& kept, Editor& editor) {
     CodeEditor* code = dynamic_cast<CodeEditor*>(&editor);
-    const Json tab = code ? Json::parse(kept, nullptr, false) : Json();
+    PreviewEditor* preview = dynamic_cast<PreviewEditor*>(&editor);
+    const Json tab = code || preview ? Json::parse(kept, nullptr, false) : Json();
     if (!tab.is_object()) return;
     try {
+        if (preview) return preview->ScrollTo(tab.value("scroll", 0.0f));
         CodeState state;
         if (tab.contains("cursor")) state.cursor = state.anchor = PlaceFrom(tab["cursor"]);
         if (tab.contains("anchor")) state.anchor = PlaceFrom(tab["anchor"]);

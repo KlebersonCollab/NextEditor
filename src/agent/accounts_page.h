@@ -37,6 +37,9 @@ void DrawLimit(const AccountLimit& limit, float width);
 /// The switch that lets the conversations go on with another account by themselves, with what the person should know first.
 /// Returns if it was changed now.
 bool DrawAutomatic(Assistant& assistant, const char* label);
+/// The buttons of a login that waits: to open its page again, and to end it. Returns if it ended now, and then the account
+/// can be gone.
+bool DrawWaitingLogin(Assistant& assistant, Account& account);
 /// Who it is, or what it needs.
 std::string AccountStateText(const Account& account);
 

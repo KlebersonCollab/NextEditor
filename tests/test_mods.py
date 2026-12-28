@@ -77,6 +77,16 @@ class LoadTest(ModTest):
         self.assertNotIn("Tools of mine/Add", self.names(ed))
         self.assertNotIn("error", self.named(ed, "tools"))
 
+    def test_new_panel_leaves_the_keyboard_where_it_is(self):
+        self.write("a.txt", "")
+        ed = self.start()
+        ed.open(path="a.txt")
+        ed.window_input(steps=["type one", "wait 5"])
+        self.mod("late.py", "import editor\nfrom editor import ui\neditor.panel('Late', lambda: ui.button('Here'))\n")
+        wait_until(lambda: "Late/Here" in self.names(ed), 20, "the panel never came")
+        ed.window_input(steps=["type two", "wait 5"])
+        self.assertEqual(ed.read("a.txt").strip(), "onetwo")
+
     def test_folder_with_modules_reloads_all_of_them(self):
         self.mod("big/__init__.py", "from .words import WORD\nprint('the word is', WORD)\n")
         words = self.mod("big/words.py", "WORD = 'first'\n")
@@ -106,6 +116,115 @@ class LoadTest(ModTest):
         ed.command("mods.new")
         self.wait_mod(ed, "new_mod_2", state="running")
         self.assertEqual(mod["commands"], ["mod_new_mod.upper"])
+
+
+class PanelTest(ModTest):
+    """A panel of a mod is a tab: beside the work the first time, and then where the person left it."""
+    BOARD = "import editor\nfrom editor import ui\neditor.panel('Board', lambda: ui.button('Here'))\n"
+    TAB = "mod:board/Board"
+
+    def setUp(self):
+        super().setUp()
+        self.write("a.txt", "")
+        self.write("b.txt", "")
+
+    def groups(self, state):
+        return state["layout"], state["groups"], state["document"]
+
+    def spot(self, state, name):
+        return next(item[2:] for item in state["names"] if f"{item[0]}/{item[1]}" == name)
+
+    def test_opens_beside_the_work_and_leaves_the_keyboard(self):
+        self.play_remembering("open a.txt", "run agent.focus", "wait 10")
+        self.mod("board.py", self.BOARD)
+        start, state, names = self.play_remembering("see Board/Here", "state", "open a.txt", "wait 5", "type one", "wait 5", "state", "names")
+        self.assertEqual(self.groups(start), ("row[1,2,3]", [["a.txt"], ["agent:1"], [self.TAB]], "agent:1"))
+        self.assertEqual((self.groups(state)[2], state["lineText"]), ("a.txt", "one"))
+        # About a quarter of the 1260 pixels beside the side bar.
+        self.assertAlmostEqual(self.spot(names, "center3/Split Editor Right")[0] - self.spot(names, "center2/Split Editor Right")[0], 318, delta=6)
+
+    def test_column_before_the_file_leaves_the_keyboard_in_it(self):
+        self.play_remembering("run agent.focus", "wait 5", "open a.txt", "wait 5", 'drag "center/a.txt" 1500 500', "wait 10")
+        ed = self.start()
+        ed.window_input(steps=["until center2/a.txt", "click 1400 500", "wait 5", "type one", "wait 5"])
+        self.mod("board.py", self.BOARD)
+        wait_until(lambda: "Board/Here" in self.names(ed), 20, "the panel never came")
+        self.assertIn("center3/a.txt", self.names(ed))
+        ed.window_input(steps=["type two", "wait 5"])
+        self.assertEqual(ed.read("a.txt").strip(), "onetwo")
+
+    def test_narrow_window_gets_a_tab_behind(self):
+        self.mod("board.py", self.BOARD)
+        small = "--size", "1000x700", "--set", "appearance.scale=150"
+        self.play_remembering("open a.txt", "wait 5", extra=("--set", "mods.start=false"))
+        behind, shown = self.play_remembering("see center/Board", "state", "run board/panel/Board", "see Board/Here", "state", extra=small)
+        self.assertEqual(self.groups(behind), ("1", [["a.txt", self.TAB]], "a.txt"))
+        self.assertEqual(self.groups(shown), ("1", [["a.txt", self.TAB]], self.TAB))
+
+    def test_place_comes_back_after_a_restart(self):
+        self.mod("board.py", self.BOARD)
+        moved, names = self.play_remembering("open a.txt", "open b.txt", "see Board/Here", 'drag "center2/Board" 400 500', "wait 5", 'drag "##workbench/##group-edge" 900 500', "wait 5", 'click "center2/a.txt"', "wait 5", "state", "names")
+        self.assertEqual(self.groups(moved), ("row[1,2]", [[self.TAB], ["a.txt", "b.txt"]], "a.txt"))
+        for extra in (), ("--set", "mods.start=false"), ():  # the second one starts without the mod
+            state, again = self.play_remembering("wait 20", "state", "names", extra=extra)
+            if extra:
+                self.assertEqual(self.groups(state), ("1", [["a.txt", "b.txt"]], "a.txt"))
+            else:
+                self.assertEqual(self.groups(state), self.groups(moved))
+                self.assertEqual(self.spot(again, "Board/Here"), self.spot(names, "Board/Here"))
+                self.assertEqual(self.spot(again, "center2/b.txt"), self.spot(names, "center2/b.txt"))
+
+    def test_behind_and_closed_stay_so(self):
+        self.mod("board.py", self.BOARD)
+        self.play_remembering("open a.txt", "open b.txt", "see Board/Here", 'drag "center2/Board" "center/b.txt"', "wait 5", 'click "center/b.txt"', "wait 5")
+        behind, closed = self.play_remembering("wait 20", "state", 'click "center/Board"', "see Board/Here", "key ctrl+w", "wait 5", "state")
+        self.assertEqual(self.groups(behind), ("1", [["a.txt", self.TAB, "b.txt"]], "b.txt"))
+        self.assertEqual(self.groups(closed), ("1", [["a.txt", "b.txt"]], "b.txt"))
+        still, shown = self.play_remembering("wait 20", "state", "run board/panel/Board", "see Board/Here", "state")
+        self.assertEqual(self.groups(still), self.groups(closed))
+        self.assertEqual(self.groups(shown), ("1", [["a.txt", self.TAB, "b.txt"]], self.TAB))
+
+    def test_saved_file_keeps_the_place_and_the_keyboard(self):
+        file = self.mod("board.py", self.BOARD)
+        self.play_remembering("open a.txt", "see Board/Here", 'drag "center2/Board" 800 900', "wait 5", 'click "center/a.txt"', "wait 5")
+        ed = self.start()
+        wait_until(lambda: "Board/Here" in self.names(ed), 20, "the panel never came")
+        before = ed.window()["panels"]["Board"][0][1:]
+        ed.window_input(steps=["until center/a.txt", "click 800 300", "wait 5", "type one"])
+        file.write_text(self.BOARD.replace("Here", "Newer"), encoding="utf-8")
+        wait_until(lambda: "Board/Newer" in self.names(ed), 20, "the new version never came")
+        ed.window_input(steps=["type two", "wait 5"])
+        after = ed.window()["panels"]["Board"][0][1:]
+        self.assertEqual((after[1], ed.read("a.txt").strip()), (before[1], "onetwo"))
+
+    def test_turned_off_leaves_no_column_and_comes_back_in_it(self):
+        self.mod("board.py", self.BOARD)
+        steps = ("open a.txt", "see Board/Here", "run tools.plugins", "see center/board", 'click "center/board"', "see Turn off", "state", "names", 'click "center/Turn off:2"', "until board turned off", "wait 5", "state", 'click "center/Turn on:2"', "see Board/Here", "state", "names")
+        before, names, off, after, again = self.play_remembering(*steps)
+        self.assertEqual(self.groups(before)[:2], ("row[1,2]", [["a.txt", "Plugins"], [self.TAB]]))
+        self.assertEqual(self.groups(off)[:2], ("1", [["a.txt", "Plugins"]]))
+        self.assertEqual(self.groups(after), self.groups(before))
+        self.assertEqual(self.spot(again, "Board/Here"), self.spot(names, "Board/Here"))
+
+    def test_floating_panel_has_no_tab(self):
+        self.mod("board.py", self.BOARD.replace("ui.button('Here'))", "ui.button('Here'), floating=True)"))
+        shown, hidden, names = self.play_remembering("open a.txt", "see Board/Here", "state", "run board/panel/Board", "wait 5", "state", "names")
+        self.assertEqual([self.groups(state) for state in (shown, hidden)], [("1", [["a.txt"]], "a.txt")] * 2)
+        self.assertNotIn("Board", [item[0] for item in names["names"]])
+
+    def test_files_open_beside_the_panel_and_its_buttons_work_with_them(self):
+        self.mod("board.py", """
+            import editor
+            from editor import ui
+
+            def draw():
+                if ui.button("Which"):
+                    print("in front", editor.document().path)
+
+            editor.panel("Board", draw)
+        """)
+        state = self.play_remembering("open a.txt", "see Board/Which", 'click "Board/Which"', "until in front a.txt", "open b.txt", "wait 5", "state")[0]
+        self.assertEqual(self.groups(state), ("row[1,2]", [["a.txt", "b.txt"], [self.TAB]], "b.txt"))
 
 
 class DocumentTest(ModTest):
@@ -261,9 +380,9 @@ class SafetyTest(ModTest):
         said = [line for line in ed.log(limit=500)["messages"] if "ERROR" in line]
         self.assertEqual(len(said), 2, said)
         self.assertIn("d.py:8: NameError", str(said))
-        names = self.names(ed)
-        self.assertIn("Works/Fine", names)
-        self.assertIn("Breaks/Open code", names)
+        self.assertIn("Breaks/Open code", self.names(ed))
+        ed.command("d/panel/Works")  # the tab behind it
+        self.assertIn("Works/Fine", self.names(ed))
         self.assertIn("SystemExit", str(ed.command("d.exit")["messages"]))
         self.assertEqual(ed.status()["project"], "folder")
 

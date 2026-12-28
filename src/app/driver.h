@@ -13,6 +13,7 @@ class App;
 ///   click, drag, key, type and the others of app/hands.h
 ///   open <path>            open a file
 ///   wait <frames>
+///   later <seconds>        move the clock of the window, as when the person left it like this for so long
 ///   until <text>           wait until the state contains the text, or until a number is there with "name">=5, at most a minute
 ///   see <name>             wait until something on the window has this name, as a place without its quotes, at most a minute
 ///   break <kind>           crash the editor: memory, exception, stack or abort

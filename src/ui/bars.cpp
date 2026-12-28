@@ -3,6 +3,7 @@
 #include "app/commands.h"
 #include "app/panels.h"
 #include "code/editor_code.h"
+#include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "ui/icons.h"
@@ -102,7 +103,7 @@ void DrawMenus(App& app) {
         ImGui::EndMenu();
     }
     if (BeginBarMenu("View")) {
-        Entries(app, {"view.commands", "view.files", "", "side.files", "side.search", "side.changes", "", "panel.problems", "panel.output", "panel.terminal", "", "view.side", "view.bottom", "tools.agent", "", "view.split-right", "view.split-down", "view.close-group", "", "view.zoom-in", "view.zoom-out", "view.zoom-reset"});
+        Entries(app, {"view.commands", "view.files", "", "side.files", "side.search", "side.changes", "side.pulls", "", "panel.problems", "panel.output", "panel.terminal", "", "view.side", "view.bottom", "tools.agent", "", "view.split-right", "view.split-down", "view.close-group", "", "view.zoom-in", "view.zoom-out", "view.zoom-reset"});
         ImGui::EndMenu();
     }
     if (BeginBarMenu("Agent")) {
@@ -276,11 +277,22 @@ void DrawStatusBar(App& app) {
             if (git.ahead || git.behind) text += std::format("  {}\u2193 {}\u2191", git.behind, git.ahead);
             if (StatusButton("branch", text, git.changes.empty() ? "No changes" : std::format("{} changed files", git.changes.size()))) app.ToggleSide(SideView::Changes);
         }
+        if (const size_t fresh = app.pulls.NewCount(); !app.pulls.Chosen().empty() && StatusButton("pulls", fresh ? Labeled(icon::kGitPullRequest, std::to_string(fresh)) : icon::kGitPullRequest, fresh ? Counted(fresh, "new pull request") : "No new pull request")) app.ToggleSide(SideView::Pulls);
         if (const int64_t until = app.ssh.Expires()) {
             if (StatusButton("ssh", Labeled(icon::kLockKeyholeOpen, "SSH " + ClockText(until)), "SSH key unlocked for git until " + ClockText(until) + ". Click to lock it")) RunCommand(app, "ssh.lock");
         } else if (app.ssh.IsOpen() && StatusButton("ssh", icon::kLockKeyhole, "SSH keys locked: git asks for the passphrase. Click to unlock one")) RunCommand(app, "ssh.unlock");
         if (StatusButton("problems", Labeled(icon::kCircleX, std::to_string(CountProblems(app))), TitleWithKeys("panel.problems"))) RunCommand(app, "panel.problems");
         DrawAccountStatus(app);
+        if (const std::string& used = GetAgentCeiling().Text(); !used.empty()) {
+            const bool opens = StatusButton("agent-cpu", used, "What the agents of all the windows use of the processors of this computer, with the programs that they start. Click for the settings, where Agent has the limit");
+            NameItem(used);
+            if (opens) RunCommand(app, "tools.settings");
+        }
+        if (app.link.Now() == HostLink::State::Stopped) {
+            const bool starts = StatusButton("host", Labeled(icon::kTriangleAlert, "Host stopped"), app.link.Problem() + ". The assistant and the AI services wait for it. Click to start it again");
+            NameItem("Host stopped");
+            if (starts) app.link.StartAgain();
+        }
         if (const int programs = app.remote.Clients())
             StatusButton("programs", Labeled(icon::kPlug, programs == 1 ? "1 program" : std::format("{} programs", programs)), "Scripts and agents that can control this editor now");
         if (app.updates.HasNew()) {

@@ -33,10 +33,10 @@ After a crash (`--after-crash`) the mods wait until the person turns them on, be
 | Name | Does |
 |------|------|
 | `command(id, title, run)` | Adds a command to the palette. `run` takes no arguments |
-| `panel(title, draw)` | Adds a panel that opens at once. `draw` runs in every frame while it is open. The palette gets **Show** / **Hide** *title*, with the id `<mod>/panel/<title>` |
+| `panel(title, draw, floating=False)` | Adds a panel, as a tab beside the conversation ([Panels](#panels)). `draw` runs in every frame while it is on the screen, and not while it is closed or behind another tab. The palette gets **Show** / **Hide** *title*, with the id `<mod>/panel/<title>` |
 | `on(event, run)` | Calls `run` when something happens (table below) |
 | `call(operation, then=None, **parameters)` | An operation of the editor, one of `nexteditor --operations`, and returns its answer |
-| `document()` | The file of text in front as a `Document`, or None |
+| `document()` | The file of text in front as a `Document`, or None. While a panel is the active tab, it is the file that the person worked with before, so that a button of a panel works with it |
 | `state` | A dict that the next version of the mod gets, until the editor closes or the mod is turned off |
 | `theme` | The colors of the editor by name: `editor.theme["panel"] = "#402030"`. What a mod changes goes back when it ends |
 | `folder` | Path of the open folder |
@@ -70,6 +70,25 @@ Lengths are pixels at 100 percent scale. Places `(x, y)` start at the corner of 
 | Anywhere, in a panel or in the event `frame` | `line`, `rect`, `circle`, `text_at`, `text_size`, `image_at`, `area`, `mouse` |
 
 The controls of a panel raise `Error` outside of a panel. A picture is a path from the folder of the mod.
+
+## Panels
+
+A panel is a tab of the workbench as a file or a conversation: it can be dragged, split, moved to another group and closed. Its name in the operations is `mod:<mod>/<title>`, and `mod:folder:<mod>/<title>` for a mod of the open folder.
+
+| When | Where it goes |
+|------|---------------|
+| The first time | A new column at the right of the conversation, or of the active tab when there is none: a quarter of the width, and at least 280 pixels at 100 percent, more with a larger text |
+| The first time, with a panel alone in a column already | A tab behind that one |
+| The first time, without room (a group beside it would have less than 320 pixels) | A tab behind the others of that group |
+| After that | Where the person left it: group, size, order, in front or behind. What was closed stays closed until **Show** |
+
+It never takes the keyboard, the active group, or the front of the group in which the person works. **Show** brings it to the front of its group, and the person asked for that.
+
+The place is kept in the session of the folder. It counts after a restart and after a reload of the mod. A mod that is off, failed or gone has no tab and leaves no empty column, and its panel goes back to its place when the mod runs again, also in another start. When the groups beside it are gone too, it is placed as the first time.
+
+A file never opens in a group that has only panels, and one group for files and conversations always stays beside them.
+
+`floating=True` gives the panel a small window over the others instead, without a tab. It opens in the middle at each start.
 
 ## Reload
 
@@ -141,4 +160,4 @@ editor.on("save", lambda path: print("saved", path))
 ## Not yet
 
 - Shortcuts for the commands of a mod.
-- Panels of mods that come back in their place after a restart.
+- The place of a floating panel after a restart.

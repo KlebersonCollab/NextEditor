@@ -2,11 +2,35 @@
 #include "agent/diff.h"
 #include "agent/markdown.h"
 #include "agent/text_page.h"
+#include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace next {
 
+struct Picture;
+
+/// How the blocks look. The values are the ones of a conversation.
+struct MarkLook {
+    float text = metric::kText;
+    std::array<float, 6> headings = {18, 16, 14, 13, 13, 13};
+    float between = 8;
+    float betweenItems = 4;
+    float beforeHeading = 12;
+    float listIndent = 20;
+    float quoteIndent = 12;
+    /// A line under the titles of the first two levels.
+    bool hasTitleLines = false;
+    /// The mark of a quote goes on between two of its blocks.
+    bool joinsQuotes = false;
+    /// The picture of an address, null for one that cannot be shown, whose words stand in its place. Empty without pictures.
+    std::function<const Picture*(const std::string& address)> picture;
+};
+
+/// Draws one block with the space above it, wrapped at `width`. `before` is the block over it, null for the first one. `isOpen` is
+/// of a <details>, and a click changes it. Returns the link that was pressed, empty almost always.
+std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock* before, const MarkBlock& block, float width, bool* isOpen = nullptr);
 /// Draws an answer, wrapped at `width`. Returns the link that was pressed, empty almost always.
 std::string DrawMarkdown(TextPage& page, const std::vector<MarkBlock>& blocks, float width);
 

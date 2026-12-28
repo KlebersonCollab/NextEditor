@@ -1,4 +1,5 @@
 #include "agent/claude_link.h"
+#include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include <algorithm>
 #include <cctype>
@@ -44,6 +45,11 @@ bool PrepareScript(fs::path& program, std::vector<std::string>& arguments) {
     arguments.insert(arguments.begin(), {"-X", "utf8", PathText(program)});
     program = FindPython();
     return !program.empty();
+}
+
+/// Starts Claude Code under the ceiling of the agents. A login is not under it, because it opens the browser of the person.
+bool StartHeld(ChildProcess& process, const fs::path& program, const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& account) {
+    return process.Start(program, arguments, folder, VariablesOf(account), [](void* started) { GetAgentCeiling().Hold(started); });
 }
 
 /// Without the mark of the long paths, which Claude Code puts there by itself.
@@ -153,7 +159,7 @@ std::string ClaudeLink::Start(const ClaudeStart& start) {
     m_isReady = false;
     fs::path program = start.program;
     std::vector<std::string> arguments = ArgumentsOf(start, python);
-    if (!PrepareScript(program, arguments) || !m_process.Start(program, arguments, start.folder, VariablesOf(start.account))) return "Claude Code could not be started";
+    if (!PrepareScript(program, arguments) || !StartHeld(m_process, program, arguments, start.folder, start.account)) return "Claude Code could not be started";
     return "";
 }
 
@@ -219,7 +225,7 @@ bool OpenLogin(ChildProcess& process, const fs::path& program, const fs::path& a
 bool AskStatus(ChildProcess& process, const fs::path& program, const fs::path& account) {
     fs::path file = program;
     std::vector<std::string> arguments = {"auth", "status"};
-    return PrepareScript(file, arguments) && process.Start(file, arguments, {}, VariablesOf(account));
+    return PrepareScript(file, arguments) && StartHeld(process, file, arguments, {}, account);
 }
 
 std::string NewUuid() {

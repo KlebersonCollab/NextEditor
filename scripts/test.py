@@ -3,10 +3,13 @@
     python scripts/test.py                    all of them
     python scripts/test.py session update     only tests/test_session.py and tests/test_update.py
 
-Build first (zig build). NEXTEDITOR_PROGRAM names another build.
+Build first (zig build). NEXTEDITOR_PROGRAM names another build. A second run in this folder waits for the first.
 """
 import ast
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import os
 from pathlib import Path
 import re
@@ -14,9 +17,11 @@ import subprocess
 import sys
 import time
 
+from tools import turn
+
 TESTS = Path(__file__).resolve().parent.parent / "tests"
 LONGEST = 300  # seconds for one class
-AT_ONCE = max(2, min(8, (os.cpu_count() or 4) // 2))
+AT_ONCE = max(2, min(4, (os.cpu_count() or 4) // 2))
 
 
 def classes(names):
@@ -28,13 +33,35 @@ def classes(names):
                 yield f"{file.stem}.{item.name}"
 
 
+@contextmanager
+def family(process):
+    """Gives what ends this process with everything that it started, such as a hidden editor and its ssh. A job of Windows knows
+    them exactly, also those whose parent ended before."""
+    if os.name != "nt":
+        yield process.kill
+        return
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    job = wintypes.HANDLE(kernel.CreateJobObjectW(None, None))
+    try:
+        if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(process._handle))):
+            process.kill()
+            raise ctypes.WinError(ctypes.get_last_error())
+        yield lambda: kernel.TerminateJobObject(job, 1)
+    finally:
+        kernel.CloseHandle(job)
+
+
 def run(name):
     start = time.monotonic()
-    try:
-        done = subprocess.run([sys.executable, "-X", "utf8", "-B", "-m", "unittest", name], cwd=TESTS, capture_output=True, encoding="utf-8", errors="replace", timeout=LONGEST)
-        code, said = done.returncode, done.stdout + done.stderr
-    except subprocess.TimeoutExpired as late:
-        code, said = 1, f"{name} did not end in {LONGEST} seconds\n{late.stderr or ''}"
+    line = [sys.executable, "-X", "utf8", "-B", "-m", "unittest", name]
+    with subprocess.Popen(line, cwd=TESTS, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as process, family(process) as end:
+        try:
+            said = "".join(process.communicate(timeout=LONGEST))
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            end()
+            code, said = 1, f"{name} did not end in {LONGEST} seconds\n{process.communicate()[1]}"
     return name, code, said, time.monotonic() - start
 
 
@@ -55,4 +82,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with turn():
+        code = main()
+    sys.exit(code)

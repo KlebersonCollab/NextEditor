@@ -1,0 +1,94 @@
+#pragma once
+#include "platform/json_text.h"
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace next {
+
+/// The official programs of GitHub and GitLab, with the logins of the person. The editor asks through them and never sees a token.
+struct ForgePrograms {
+    /// No server is asked.
+    bool isOff = false;
+    /// A script in Python that stands for both, for the checks.
+    std::filesystem::path script;
+};
+
+/// A repository of GitHub or a project of GitLab.
+struct ForgeRepository {
+    ForgeRepository() = default;
+    ForgeRepository(bool isOnGitLab, std::string server, std::string name) : isGitLab(isOnGitLab), host(std::move(server)), path(std::move(name)) {}
+    bool operator==(const ForgeRepository&) const = default;
+
+    bool isGitLab = false;
+    std::string host;
+    /// "owner/name", in GitLab with all its groups.
+    std::string path;
+
+    std::string Key() const { return host + "/" + path; }
+};
+
+enum class PullChecks { None, Running, Green, Red };
+
+/// A pull request, or a merge request of GitLab, as its server told it.
+struct PullRequest {
+    ForgeRepository repository;
+    int number = 0;
+    std::string title;
+    std::string url;
+    std::string author;
+    std::string branch;
+    std::string target;
+    /// The last commit of its branch.
+    std::string commit;
+    std::string updated;
+    PullChecks checks = PullChecks::None;
+    /// If it can be merged, in the word of the server and in lower case, such as "clean" or "not_approved".
+    std::string merge;
+
+    /// What tells it apart from all the others, such as "github.com/owner/name#12".
+    std::string Key() const { return repository.Key() + "#" + std::to_string(number); }
+};
+
+/// What the servers said about the chosen repositories.
+struct ForgeNews {
+    /// Those that were asked about.
+    std::vector<ForgeRepository> repositories;
+    /// Open and not a draft, those that changed last first.
+    std::vector<PullRequest> pulls;
+    /// Why a repository could not be read, by its key.
+    std::map<std::string, std::string> problems;
+    /// When GitHub may be asked again, in seconds since 1970. 0 when there is enough left of its limit.
+    int64_t restsUntil = 0;
+};
+
+/// What the person can choose from, and what is missing, for people.
+struct ForgeRepositories {
+    std::vector<ForgeRepository> all;
+    std::vector<std::string> problems;
+};
+
+/// The text and the changes of one, read when its page opens.
+struct PullContent {
+    PullRequest pull;
+    std::string body;
+    std::string diff;
+    /// Empty when it was read.
+    std::string problem;
+};
+
+// These ask the servers and wait for them, so they are never called on the thread of the window.
+ForgeNews ReadPulls(const ForgePrograms& programs, const std::vector<ForgeRepository>& repositories);
+ForgeRepositories ReadRepositories(const ForgePrograms& programs);
+PullContent ReadPull(const ForgePrograms& programs, const PullRequest& pull);
+
+Json ToJson(const ForgeRepository& repository);
+ForgeRepository RepositoryFrom(const Json& json);
+Json ToJson(const PullRequest& pull);
+PullRequest PullFrom(const Json& json);
+
+} // namespace next

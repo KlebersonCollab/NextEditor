@@ -25,9 +25,13 @@ def command(id, title, run):
     _editor.command(id, title, run)
 
 
-def panel(title, draw):
-    """Adds a panel that opens at once. `draw` runs in every frame while the panel is open."""
-    _editor.panel(title, draw)
+def panel(title, draw, floating=False):
+    """Adds a panel. `draw` runs in every frame while the panel is on the screen.
+
+    It is a tab as the others, which opens beside the conversation and comes back where the person left it. With
+    `floating` it is a small window over the others.
+    """
+    _editor.panel(title, draw, floating)
 
 
 def on(event, run):

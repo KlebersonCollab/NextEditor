@@ -15,8 +15,10 @@ NOT_OURS = ("thirdparty/", ".rulebook/", ".claude/")
 CODE = ("src/", "python/", "scripts/", "tests/", "plugin_template/")
 # In two parts, so that this file does not find itself.
 UNFINISHED = re.compile(r"\b(TO" r"DO|FIX" r"ME|XX" r"X|HA" r"CK)\b")
-OF_THE_ENGINE = re.compile(r"\b(UzEngine|UzmiGames|uzeditor|uz::)")
-OF_A_PERSON = (re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+(?!<)\w+", re.I), re.compile(r"(?<![\\\w.+-])[\w.+-]+@(?!example\.|users\.noreply\.|noreply\.)[\w-]+(?:\.[\w-]+)+"))
+# UzEngine-Editor-<process> is the pipe of UzEditor, which NextEditor talks to.
+OF_THE_ENGINE = re.compile(r"\b(UzEngine(?!-Editor-)|UzmiGames|uzeditor|uz::)")
+# The user git of an ssh address, git@<host>:<path>, is nobody.
+OF_A_PERSON = (re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+(?!<)\w+", re.I), re.compile(r"(?<![\\\w.+-])(?!git@[\w.-]+:\S)[\w.+-]+@(?!example\.|users\.noreply\.|noreply\.)[\w-]+(?:\.[\w-]+)+"))
 A_NAME_AND_NOT_AN_ADDRESS = re.compile(r"@v?\d")  # actions/checkout@v7.0.1
 
 

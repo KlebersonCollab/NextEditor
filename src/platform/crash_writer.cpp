@@ -142,12 +142,14 @@ void WriteText(const std::filesystem::path& path, const std::string& when, const
     for (const std::string& line : EndOf(log)) file << "  " << line << '\n';
 }
 
-void OfferToOpenAgain(const std::filesystem::path& folder, const std::string& where, const std::filesystem::path& opened) {
+/// Returns false when the person does not want it.
+bool OfferToOpenAgain(const std::filesystem::path& folder, const std::string& where, const std::filesystem::path& opened) {
     const std::wstring text = L"The editor closed because of an error in\n" + std::wstring(where.begin(), where.end()) + L"\n\nThe report and the log are in\n" + folder.wstring() + L"\n\nOpen the editor again?";
-    if (MessageBoxW(nullptr, text.c_str(), L"NextEditor", MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return;
+    if (MessageBoxW(nullptr, text.c_str(), L"NextEditor", MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return false;
     std::vector<std::string> arguments{"--after-crash", PathText(folder)};
     if (!opened.empty()) arguments.push_back(PathText(opened));
     OpenProgram(OwnProgram(), arguments);
+    return true;
 }
 
 } // namespace
@@ -168,8 +170,7 @@ int WriteCrashReport(const std::string& request, const std::filesystem::path& lo
     WriteDump(broken, folder / "crash.dmp");
     std::filesystem::copy_file(log, folder / "editor.log", problem);
     TerminateProcess(broken.process, broken.record.ExceptionCode); // its frozen window goes away before the question
-    if (!broken.quiet) OfferToOpenAgain(folder, where, opened);
-    return EXIT_SUCCESS;
+    return broken.quiet || OfferToOpenAgain(folder, where, opened) ? EXIT_SUCCESS : kStaysClosed;
 }
 
 } // namespace next

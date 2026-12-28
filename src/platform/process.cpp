@@ -1,5 +1,6 @@
 #include "platform/process.h"
 #include <algorithm>
+#include <cwchar>
 #include <iterator>
 #include <thread>
 #include <windows.h>
@@ -129,6 +130,19 @@ std::wstring CommandLineOf(const std::filesystem::path& program, const std::vect
     return command;
 }
 
+std::wstring VariablesWith(const std::vector<std::wstring>& without, const std::vector<std::wstring>& more) {
+    std::wstring all;
+    wchar_t* const own = GetEnvironmentStringsW();
+    for (const wchar_t* each = own; *each; each += std::wcslen(each) + 1) {
+        const std::wstring_view line = each;
+        const std::wstring_view name = line.substr(0, line.find(L'=', 1)); // Windows has names that begin with =
+        if (std::ranges::none_of(without, [&](const std::wstring& other) { return other.size() == name.size() && _wcsnicmp(other.c_str(), name.data(), name.size()) == 0; })) all.append(line).push_back(L'\0');
+    }
+    FreeEnvironmentStringsW(own);
+    for (const std::wstring& each : more) all.append(each).push_back(L'\0');
+    return all;
+}
+
 void EndWithEditor(void* process) { AssignProcessToJobObject(ChildrenJob(), process); }
 
 std::string JoinFields(const std::vector<std::string>& fields) {
@@ -161,11 +175,14 @@ struct ChildProcess::State {
     HANDLE process = nullptr;
     HANDLE input = nullptr;
     HANDLE output = nullptr;
+    /// Holds the program and what it starts, only when they end together.
+    HANDLE family = nullptr;
     DWORD id = 0;
     std::string pending;
 
     ~State() {
-        if (process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) TerminateProcess(process, 1);
+        if (process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) family ? TerminateJobObject(family, 1) : TerminateProcess(process, 1);
+        Close(family);
         Close(input);
         Close(output);
         Close(process);
@@ -177,8 +194,17 @@ ChildProcess::~ChildProcess() = default;
 ChildProcess::ChildProcess(ChildProcess&&) noexcept = default;
 ChildProcess& ChildProcess::operator=(ChildProcess&&) noexcept = default;
 
-bool ChildProcess::Start(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables) {
+bool ChildProcess::Start(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables, void (*hold)(void* process)) {
+    return Begin(program, arguments, folder, variables, false, hold);
+}
+
+bool ChildProcess::StartWithChildren(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables) {
+    return Begin(program, arguments, folder, variables, true, EndWithEditor);
+}
+
+bool ChildProcess::Begin(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables, bool withChildren, void (*hold)(void* process)) {
     m_state = std::make_unique<State>();
+    if (withChildren) m_state->family = CreateJobObjectW(nullptr, nullptr);
     HANDLE childInput = nullptr, childOutput = nullptr;
     if (!CreatePipeFor(childInput, m_state->input, true) || !CreatePipeFor(m_state->output, childOutput, false)) return false;
 
@@ -190,7 +216,7 @@ bool ChildProcess::Start(const std::filesystem::path& program, const std::vector
         m_state.reset();
         return false;
     }
-    Adopt(information.hProcess, information.hThread, information.dwProcessId);
+    Adopt(information.hProcess, information.hThread, information.dwProcessId, hold);
     return true;
 }
 
@@ -204,12 +230,13 @@ bool ChildProcess::StartInTerminal(const std::filesystem::path& program, const s
         m_state.reset();
         return false;
     }
-    Adopt(information.hProcess, information.hThread, information.dwProcessId);
+    Adopt(information.hProcess, information.hThread, information.dwProcessId, EndWithEditor);
     return true;
 }
 
-void ChildProcess::Adopt(void* process, void* thread, unsigned long id) {
-    EndWithEditor(process);
+void ChildProcess::Adopt(void* process, void* thread, unsigned long id, void (*hold)(void* process)) {
+    hold(process);
+    if (m_state->family) AssignProcessToJobObject(m_state->family, process); // inside of the job of the editor
     ResumeThread(thread);
     CloseHandle(thread);
     m_state->process = process;
@@ -313,9 +340,16 @@ bool OpenProgram(const std::filesystem::path& program, const std::vector<std::st
     return true;
 }
 
-bool StartApart() {
+namespace {
+
+/// If Windows ends this process with the editor that opened it.
+bool IsInJob() {
     BOOL isInJob = FALSE;
-    if (!IsProcessInJob(GetCurrentProcess(), nullptr, &isInJob) || !isInJob) return false;
+    return IsProcessInJob(GetCurrentProcess(), nullptr, &isInJob) && isInJob;
+}
+
+/// Starts a program as if the desktop had opened it. False when it would be in a job even so.
+bool CreateFromDesktop(const std::filesystem::path& program, std::wstring command, const std::filesystem::path& folder, PROCESS_INFORMATION& information) {
     DWORD desktop = 0;
     GetWindowThreadProcessId(GetShellWindow(), &desktop);
     HANDLE parent = OpenProcess(PROCESS_CREATE_PROCESS, FALSE, desktop);
@@ -330,19 +364,38 @@ bool StartApart() {
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
     InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
     UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof parent, nullptr, nullptr);
-    std::wstring command = GetCommandLineW();
-    PROCESS_INFORMATION information{};
-    const BOOL started = CreateProcessW(OwnProgram().c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &information);
+    const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, folder.empty() ? nullptr : folder.c_str(),
+                                        &startup.StartupInfo, &information);
     DeleteProcThreadAttributeList(startup.lpAttributeList);
     CloseHandle(parent);
     if (!started) return false;
-    // When the desktop is in a job too, this one stays, instead of starting again without end.
+    BOOL isInJob = FALSE;
     const bool isApart = IsProcessInJob(information.hProcess, nullptr, &isInJob) && !isInJob;
     if (isApart) AllowSetForegroundWindow(information.dwProcessId), ResumeThread(information.hThread);
-    else TerminateProcess(information.hProcess, EXIT_FAILURE);
+    else TerminateProcess(information.hProcess, EXIT_FAILURE), CloseHandle(information.hProcess);
     CloseHandle(information.hThread);
-    CloseHandle(information.hProcess);
     return isApart;
+}
+
+} // namespace
+
+bool StartApart() {
+    PROCESS_INFORMATION information{};
+    // When the desktop is in a job too, this one stays, instead of starting again without end.
+    if (!IsInJob() || !CreateFromDesktop(OwnProgram(), GetCommandLineW(), {}, information)) return false;
+    CloseHandle(information.hProcess);
+    return true;
+}
+
+void* OpenApart(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder) {
+    std::wstring command = CommandLineOf(program, arguments);
+    PROCESS_INFORMATION information{};
+    if (IsInJob() && CreateFromDesktop(program, command, folder, information)) return information.hProcess;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof startup;
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.empty() ? nullptr : folder.c_str(), &startup, &information)) return nullptr;
+    CloseHandle(information.hThread);
+    return information.hProcess;
 }
 
 void ComeFirst(bool isInUse) {

@@ -14,3 +14,7 @@ updates:
     groups:
       tools:
         patterns: ["*"]
+    # clang-tidy reads the headers of the Clang inside Zig, so its major version goes up only together with Zig.
+    ignore:
+      - dependency-name: clang-tidy
+        update-types: ["version-update:semver-major"]

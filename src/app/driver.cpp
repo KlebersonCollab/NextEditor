@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
-#include <imgui.h>
+#include <imgui_internal.h>
 
 namespace next {
 namespace {
@@ -100,6 +100,7 @@ std::string StateOf(App& app) {
                                    ListOf(files, [](const std::string& name) { return name; }), editor && editor->IsDirty(), label(editor ? editor->UndoLabel() : nullptr), label(editor ? editor->RedoLabel() : nullptr));
     text += "," + PanelState(app) + "," + GroupState(app) + ",\"plugins\":" + PluginState(app) + ",\"settings\":" + SettingsState();
     text += std::format(",\"branch\":{},\"changes\":{},{}", Quoted(app.git.State().branch), app.git.State().changes.size(), app.ssh.State());
+    text += ",\"pulls\":" + app.pulls.State();
     text += std::format(",\"unsaved\":{},\"asks\":{},\"crashReport\":{}", ListOf(app.Unsaved(), [](const std::string& name) { return name; }), app.leaving.has_value(), app.crash ? Quoted(app.crash->where) : "null");
     const size_t first = app.log.size() - std::min(app.log.size(), kLinesOfLog);
     text += std::format(",\"log\":{},\"lines\":{}", Quoted(app.log.empty() ? "" : app.log.back().text), ListOf(std::vector(app.log.begin() + static_cast<std::ptrdiff_t>(first), app.log.end()), [](const LogLine& line) { return line.text; }));
@@ -125,6 +126,7 @@ void Driver::Start(App& app, const std::string& step) {
     else if (verb == "shot") app.host.CaptureTo(rest);
     else if (verb == "lose-card") app.host.LoseCard();
     else if (verb == "wait") m_wait = std::atoi(rest.c_str());
+    else if (verb == "later") ImGui::GetCurrentContext()->Time += std::atof(rest.c_str());
     else if (verb == "until") m_until = rest, m_giveUp = ImGui::GetTime() + kLongestWait;
     else if (verb == "see") m_see = rest, m_giveUp = ImGui::GetTime() + kLongestWait;
     else if (verb == "state") std::printf("%s\n", StateOf(app).c_str());

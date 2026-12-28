@@ -3,11 +3,13 @@
 #include "app/driver.h"
 #include "app/panels.h"
 #include "app/session.h"
+#include "platform/agent_ceiling.h"
 #include "platform/crash_report.h"
 #include "platform/file_types.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/process.h"
+#include "remote/channel.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
 #include "ui/item_names.h"
@@ -18,7 +20,9 @@
 #include <cstdlib>
 #include <format>
 #include <imgui.h>
+#include <iterator>
 #include <optional>
+#include <sstream>
 #include <windows.h>
 
 #include <shellapi.h>
@@ -55,9 +59,12 @@ For checks
   --step "<step>"                      play a step, as in src/app/driver.h; can be repeated
   --claude <program>                   what the agent uses in the place of Claude Code; "off" for none
   --accounts <folder>                  stands for the folder of the person, with the accounts of the agents
-  --apart                              with --hidden: leave the program that started it, as a window of the person does
+  --apart                              with --hidden: do what a window of the person does when it opens. It leaves the program
+                                       that started it, and brings back the windows that were cut off
+  --forge <script>                     stands for gh and glab, for a check; "off" for none. A hidden window has none without it
   --github <address>                   stands for GitHub; "off" for none
   --size <width>x<height>              size of the window
+  --host "<arguments>"                 more arguments for the host that it starts, as in src/nexthost/host_main.cpp
   --scale <number>                     scale instead of the one of the monitor
 )";
 
@@ -73,7 +80,10 @@ struct Arguments {
     bool isApart = false;
     /// What the person asked to open.
     std::vector<fs::path> targets;
+    /// More arguments for the host that a check starts.
+    std::vector<std::string> host;
     /// Server that stands for GitHub in the checks, or "off".
+    std::string forge;
     std::string github;
     /// Program that stands for Claude Code in the checks, or "off".
     std::string claude;
@@ -120,10 +130,17 @@ std::string PlainText(const wchar_t* text) {
     return {letters.begin(), letters.end()};
 }
 
+std::vector<std::string> Words(const std::string& text) {
+    std::istringstream stream(text);
+    return {std::istream_iterator<std::string>(stream), {}};
+}
+
 /// Options followed by a value.
 bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* value) {
     if (name == L"--classes") arguments.classes = value;
+    else if (name == L"--forge") arguments.forge = PlainText(value);
     else if (name == L"--github") arguments.github = PlainText(value);
+    else if (name == L"--host") arguments.host = Words(PlainText(value));
     else if (name == L"--claude") arguments.claude = PlainText(value);
     else if (name == L"--accounts") arguments.accounts = value;
     else if (name == L"--crash-report") arguments.crashReport = PlainText(value);
@@ -266,18 +283,33 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     return places;
 }
 
+next::AgentLimits LimitsOfAgents() {
+    const next::Settings& settings = next::GetSettings();
+    return {settings.Number("agent.cpu-limit"), settings.Number("agent.memory-limit"), settings.Number("agent.program-limit")};
+}
+
+/// Writes the report of an editor that broke, and asks the person if it opens again.
+int ReportCrash(const Arguments& arguments) {
+    const int code = next::WriteCrashReport(arguments.crashReport, arguments.log, arguments.targets.empty() ? fs::path() : arguments.targets.front());
+    // The log is in <store>/reports/logs, and the request begins with the process.
+    if (code == next::kStaysClosed) next::ForgetWindow(arguments.log.parent_path().parent_path().parent_path(), std::strtoul(arguments.crashReport.c_str(), nullptr, 10));
+    return code;
+}
+
 /// Runs the window until it closes.
-void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::SessionStore& sessions, const fs::path& folder, const std::vector<fs::path>& files) {
+void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::WindowEntry& entry, next::SessionStore& sessions, const fs::path& folder, const std::vector<fs::path>& files) {
     App app(host, arguments.root, folder);
     app.reports = ReportsOf(store);
     app.recent = sessions.Recent();
     if (!arguments.afterCrash.empty()) app.crash = next::ReadCrashSummary(arguments.afterCrash);
     if (arguments.github == "off") app.plugins.github.isOff = true;
     else if (!arguments.github.empty()) app.plugins.github = {arguments.github, arguments.github, false};
+    const bool hasNoForge = arguments.forge == "off" || (arguments.window.hidden && arguments.forge.empty());
+    app.pulls.Open(store, {hasNoForge, hasNoForge ? fs::path() : next::PathFrom(arguments.forge)});
     app.updates.Open(store, arguments.carried);
-    const bool wasCutOff = next::WasCutOff(store, folder); // before this window has an entry too
-    const next::WindowEntry entry(store, folder);
-    app.chat.Open(app, AgentPlaces(arguments, store, wasCutOff)); // before the session, whose tabs of the agent are its conversations
+    app.link.Open(app, {.store = store, .forced = arguments.forced, .isHidden = arguments.window.hidden, .options = arguments.host});
+    next::GetAgentCeiling().Open(next::HostIdOf(store), LimitsOfAgents());
+    app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
 
@@ -287,16 +319,25 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
         app.Leave([](App& left) { left.host.CloseNow(); });
         return false;
     };
+    host.sessionEnds = [&] {
+        next::WriteLog("info", "Session", "Windows ends the session");
+        entry.Keep();
+        sessions.Follow(app, 0, true);
+        app.chat.Save(true);
+        next::GetSettings().Update(0, true);
+    };
     if (!arguments.updateProblem.empty()) app.Notify(next::LogLevel::Error, "Update", arguments.updateProblem);
     bool isReady = false;
     std::optional<next::Driver> driver;
     if (!arguments.steps.empty()) driver.emplace(arguments.steps);
     host.Run([&] {
         next::ComeFirst(host.IsInUse());
+        next::GetAgentCeiling().Update(LimitsOfAgents());
         next::ForgetItems();
         app.BeginFrame(ImGui::GetIO().DeltaTime);
         next::DrawWorkbench(app);
         app.remote.EndFrame(app);
+        app.link.Update(app);
         if (driver) driver->Advance(app);
         sessions.Follow(app, ImGui::GetTime());
         if (!isReady && ImGui::GetFrameCount() >= kFramesToReady) {
@@ -305,7 +346,8 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
             if (const std::optional<next::WindowPlace> place = host.Place()) next::WriteLog("info", "Host", "Window shown at " + next::PlaceText(*place));
         }
     });
-    host.mayClose = nullptr;
+    host.mayClose = nullptr, host.sessionEnds = nullptr;
+    app.link.Close();
     sessions.Follow(app, 0, true);
     // The settings are written only while no field has the keyboard, so a change such as a zoom from the box of the agent may still wait.
     next::GetSettings().Update(0, true);
@@ -315,7 +357,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     Arguments arguments = Parse();
-    if (!arguments.crashReport.empty()) return next::WriteCrashReport(arguments.crashReport, arguments.log, arguments.targets.empty() ? fs::path() : arguments.targets.front());
+    if (!arguments.crashReport.empty()) return ReportCrash(arguments);
     if (!arguments.wrong.empty()) return Refuse(arguments, arguments.wrong + " was not understood. 'nexteditor --help' shows what can be used");
     arguments.root = arguments.root.empty() ? FindRoot() : fs::absolute(arguments.root);
     if (!arguments.action.empty()) return RunAction(arguments);
@@ -327,10 +369,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     fs::path folder;
     std::vector<fs::path> files;
     if (const std::string problem = ChooseTargets(arguments, sessions, folder, files); !problem.empty()) return Refuse(arguments, problem);
-    const bool comesBack = !arguments.afterCrash.empty() || !arguments.ready.empty(); // the window of before may still be closing
-    if (!arguments.window.hidden && !comesBack && files.empty() && next::ShowWindowOf(store, folder)) return EXIT_SUCCESS;
+    const bool comesBack = !arguments.afterCrash.empty() || !arguments.ready.empty();
+    const bool isOfPerson = !arguments.window.hidden || arguments.isApart;
     // An agent or a check keeps its hidden editor as a child, and the updater waits for the process that it started.
-    if ((!arguments.window.hidden || arguments.isApart) && !comesBack && next::StartApart()) return EXIT_SUCCESS;
+    if (isOfPerson && !comesBack && next::StartApart()) return EXIT_SUCCESS;
+    next::WindowEntry entry(store); // lives longer than the window, so that the next one of this folder finds the whole session
+    const bool isBrought = !arguments.ready.empty();
+    if (!entry.Take(folder, {.isOfPerson = isOfPerson && !isBrought, .isAnyFolder = isOfPerson && !isBrought && arguments.targets.empty() && !arguments.isEmpty, .isOnly = (isOfPerson || isBrought) && files.empty(), .isHidden = arguments.window.hidden, .carried = arguments.carried}))
+        return next::SayReady(arguments.ready), EXIT_SUCCESS;
     next::OpenAgainAfterCrash(folder);
     sessions.Remember(folder);
     sessions.Open(folder);
@@ -347,6 +393,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     ImGui::GetIO().IniFilename = nullptr; // the session has where everything is
     next::LoadFonts(PlainText((arguments.root / "assets/icons/lucide.ttf").c_str()).c_str());
     next::ApplyTheme(host.Scale());
-    RunWindow(host, arguments, store, sessions, folder, files);
+    RunWindow(host, arguments, store, entry, sessions, folder, files);
     return EXIT_SUCCESS;
 }

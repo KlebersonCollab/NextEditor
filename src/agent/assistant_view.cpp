@@ -457,8 +457,11 @@ void AssistantView::DrawLoginCard(Assistant& assistant) {
     Account& used = assistant.Active().GoesOnWith();
     const Card card("##login", ImGui::GetContentRegionAvail().x, color::kGold);
     Wrapped(used.isLoggingIn ? "Finish the login of " + used.name + " in the window that opened." : used.name + " is not logged in.", color::kText);
-    if (used.isLoggingIn) return;
-    if (TextButton(icon::kLogIn, "Log in", true)) accounts.Login(used, true);
+    if (used.isLoggingIn) {
+        if (DrawWaitingLogin(assistant, used)) return;
+    } else if (TextButton(icon::kLogIn, "Log in", true)) {
+        accounts.Login(used, true);
+    }
     ImGui::SameLine();
     if (TextButton(icon::kUsers, "Accounts")) m_page = Page::Accounts, m_accounts.Open(assistant);
 }
@@ -502,7 +505,7 @@ void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent
     const float height = Px(kAgentRow), side = Px(6), stop = Px(metric::kAction), text = Px(24), buttons = (place ? 2 : 1) * stop + (place ? Px(2) : 0);
     const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + width, from.y + height};
     const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
-    const std::string name = entry ? AgentNameOf(entry->tool) : agent.name;
+    const std::string& name = agent.name;
     const std::string doing = DoingOf(app, agent, entry), time = TimeText(static_cast<double>(std::max<int64_t>(0, Now() - agent.started)));
     const bool isShown = place && place->workOwner == name;
     ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -654,10 +657,7 @@ void AssistantView::DrawWorkFilter(Conversation& tab, Place& place, float width)
     chip("Main", std::string(), &main, "Show the steps of this conversation", "", false);
     for (const std::string& name : names) {
         const AgentFace look = FaceOf(name);
-        const auto running = std::ranges::find_if(tab.Lines().Agents(), [&](const RunningAgent& agent) {
-            const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
-            return (entry ? AgentNameOf(entry->tool) : agent.name) == name;
-        });
+        const auto running = std::ranges::find(tab.Lines().Agents(), name, &RunningAgent::name);
         const std::string doing = running == tab.Lines().Agents().end() ? "It ended" : running->doing.empty() ? "Working" : running->doing;
         chip(name, name, &look, "Show the steps of " + name, "\n" + doing, false);
     }
@@ -687,7 +687,7 @@ void AssistantView::DrawWork(App& app, Assistant& assistant, Place& place, float
     // for a frame, so the steps are measured first, and the window begins at its place with its whole height.
     const ImGuiWindow* window = place.workWindow ? ImGui::FindWindowByID(place.workWindow) : nullptr;
     const bool isOver = window && GImGui->HoveredWindow && ImGui::IsWindowChildOf(GImGui->HoveredWindow, const_cast<ImGuiWindow*>(window), false, false);
-    const bool wentUp = isOver && ImGui::GetIO().MouseWheel > 0, isDragging = window && ImGui::GetActiveID() == ImGui::GetWindowScrollbarID(const_cast<ImGuiWindow*>(window), ImGuiAxis_Y);
+    const bool wentUp = isOver && ImGui::GetIO().MouseWheel > 0, isDragging = place.workBar && ImGui::GetActiveID() == place.workBar;
     if (wentUp || isDragging) place.workIsAtEnd = false;
     if (!isEmpty) {
         const float scroll = !window ? 0 : window->ScrollTarget.y < FLT_MAX ? window->ScrollTarget.y : window->Scroll.y; // the wheel of this frame waits in the target
@@ -700,7 +700,7 @@ void AssistantView::DrawWork(App& app, Assistant& assistant, Place& place, float
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild("##work", {0, height}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    place.workWindow = ImGui::GetCurrentWindow()->ID;
+    place.workWindow = ImGui::GetCurrentWindow()->ID, place.workBar = ImGui::GetWindowScrollbarID(ImGui::GetCurrentWindow(), ImGuiAxis_Y);
     if (!wentUp && !isDragging && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - Px(4)) place.workIsAtEnd = true;
     place.workPage.Begin();
     ImGui::SetCursorPos({left, above});

@@ -30,6 +30,17 @@ nextupdate.exe ── swaps the build and starts ──► nexteditor.exe
 Python / MCP client ── control channel ──────────► nexteditor.exe
 ```
 
+Planned, and not built yet ([0007](decisions/0007-one-host-for-the-user.md), [spec](specs/nexthost.md)):
+
+```
+nexthost.exe, one for the user ◄── every nexteditor.exe
+  ├── state of the windows, events, keys, jobs
+  ├── claude (the assistant)
+  ├── nexteditor.exe --bar
+  └── nextvoice.exe
+nexthost.exe --keep, one for each AI program or shell ◄── the window that shows it
+```
+
 Whatever can hang or crash runs outside the editor. If one of those programs dies, its tab says so and the editor goes on. The mods are the exception ([0006](decisions/0006-mods-inside-the-editor.md)): they run inside, and one that does not come back in time is interrupted.
 
 ## Workbench

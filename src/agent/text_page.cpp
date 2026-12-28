@@ -217,7 +217,8 @@ void TextPage::FollowMouse() {
 
 std::string TextPage::Draw(std::span<const TextPiece> pieces, float width, float lineHeight) {
     const uint64_t number = m_next++;
-    const char* const join = std::exchange(m_join, "\n");
+    const char* const join = std::exchange(m_join, nullptr);
+    const float align = width > 0 ? std::exchange(m_align, 0.0f) : 0;
     std::vector<Fragment> fragments = FragmentsOf(pieces, width > 0);
     if (width > 0) CutLongOnes(fragments, width);
     const std::vector<size_t> lines = LinesFrom(fragments, width);
@@ -233,6 +234,11 @@ std::string TextPage::Draw(std::span<const TextPiece> pieces, float width, float
         const float top = origin.y + static_cast<float>(line) * lineHeight;
         const bool isSeen = top < clip.Max.y && top + lineHeight > clip.Min.y;
         float x = origin.x;
+        if (align > 0) {
+            float length = 0;
+            for (size_t i = lines[line]; i < lines[line + 1]; ++i) length += fragments[i].Width() + (i + 1 < lines[line + 1] ? fragments[i].space : 0);
+            x += ImFloor(std::max(width - length, 0.0f) * align);
+        }
         for (size_t i = lines[line]; i < lines[line + 1];) {
             // Neighbours of one piece are drawn at once.
             size_t end = i + 1;
@@ -276,7 +282,7 @@ std::string TextPage::Draw(std::span<const TextPiece> pieces, float width, float
         widest = std::max(widest, x - origin.x);
     }
     if (!taken.empty()) {
-        if (m_lastCopied) m_copied += m_lastCopied >> 24 == number >> 24 ? join : "\n\n";
+        if (m_lastCopied) m_copied += join ? join : m_lastCopied >> 24 == number >> 24 ? "\n" : "\n\n";
         m_copied += taken;
         m_lastCopied = number;
     }

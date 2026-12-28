@@ -37,6 +37,8 @@ enum class TokenKind {
 uint32_t ColorOf(TokenKind kind);
 
 struct Token {
+    bool operator==(const Token&) const = default;
+
     int start = 0;
     int length = 0;
     TokenKind kind = TokenKind::Text;

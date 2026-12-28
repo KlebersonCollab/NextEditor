@@ -6,6 +6,7 @@
 #include "code/editor_code.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "remote/channel.h"
 #include "settings/settings.h"
 #include "ui/widgets.h"
 #include <algorithm>
@@ -169,7 +170,7 @@ void Assistant::Update(App& app) {
         shared.accounts.AskUsage(used);
     if (shared.accounts.IsBusy()) app.host.Wake();
     FollowTabs(app);
-    if (const Document* document = app.ActiveDocument(); document && !IsAgent(document)) m_document = document->Name();
+    if (const Document* document = app.ActiveDocument(); document && !document->IsChat() && !document->IsPanel()) m_document = document->IsPreview() ? document->Previewed() : document->Name();
     for (const auto& tab : m_tabs) tab->Update(app);
     m_change.Update(app, *this);
     FollowNews(app);
@@ -270,6 +271,7 @@ void Assistant::Reveal(App& app, const Conversation& conversation) {
     if (!std::ranges::contains(app.documents, name, &Document::Name)) {
         // In a group that was just made for it, or beside the other conversations; at the right of the files when there is none.
         const auto chat = std::ranges::find_if(app.documents, &Document::IsChat);
+        app.LeavePanels();
         const bool isTaken = !app.TabsOf(app.activeGroup).empty();
         if (isTaken && FindGroup(app.groups, m_chatGroup)) app.FocusGroup(m_chatGroup);
         else if (isTaken && chat != app.documents.end()) app.FocusGroup(chat->group);
@@ -312,7 +314,7 @@ void Assistant::ShowAccounts(App& app) {
 }
 
 const Document* Assistant::WorkedOn(const App& app) const {
-    if (!IsInCenter(app)) return app.ActiveDocument();
+    if (const Document* front = app.ActiveDocument(); !front || (!front->IsChat() && !front->IsPanel() && !front->IsPreview())) return front;
     const auto before = std::ranges::find(app.documents, m_document, &Document::Name);
     return before == app.documents.end() ? nullptr : &*before;
 }
@@ -517,15 +519,20 @@ void Assistant::UseAccount(App& app, const Account& account, bool now, const std
     for (const auto& tab : m_tabs) tab->FollowAccount(app, now);
 }
 
-// ─── Other windows of the editor ────────────────────────────────────────────
+// ─── Other windows ──────────────────────────────────────────────────────────
 
-std::string Assistant::WhyNoMessages(const fs::path& other) const {
+std::string Assistant::WhyNoMessages(const OtherWindow& other) const {
     if (!GetSettings().On("agent.messages")) return "The settings of the editor do not let the conversations of different windows talk. Only the person changes that";
-    // The person may have trusted a folder in its own window after this one read the file.
-    const Json store = m_places.store.empty() ? Json::object() : Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false);
-    for (const fs::path& folder : {m_folder, other}) {
+    // The person may have trusted a folder in its own window after this one read the file. A file that another window replaces at
+    // that moment cannot be read, so that needs the turn.
+    const auto isTrustedThere = [&](const std::string& key) {
+        if (m_places.store.empty()) return false;
+        const FileTurn turn(m_places.store / kStoreFile, kLastTurn);
+        return std::ranges::contains(PartOf(Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false), "trusted"), Json(key));
+    };
+    for (const fs::path& folder : {m_folder, other.editor == kOwnEditor ? other.folder : fs::path()}) {
         const std::string key = KeyOf(folder);
-        if (folder.empty() || m_trusted.contains(key) || std::ranges::contains(PartOf(store, "trusted"), Json(key))) continue;
+        if (folder.empty() || m_trusted.contains(key) || isTrustedThere(key)) continue;
         return "The person did not say that they trust " + key + ", and messages go only between folders that they trust";
     }
     return "";
@@ -542,10 +549,14 @@ Json Assistant::Describe() const {
     return list;
 }
 
-int& Assistant::InARow(const fs::path& folder) { return m_inARow[KeyOf(folder)]; }
+int& Assistant::InARow(const OtherWindow& other) {
+    std::string key = KeyOf(other.folder);
+    std::ranges::transform(key, key.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); }); // as the person opened it, once so and once so
+    return m_inARow[other.editor + " " + key];
+}
 
-Json Assistant::TakeMessage(App& app, const fs::path& folder, const std::string& project, const std::string& text, const std::string& session, int inARow) {
-    if (const std::string problem = WhyNoMessages(folder); !problem.empty()) throw std::runtime_error(problem);
+Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow) {
+    if (const std::string problem = WhyNoMessages(from); !problem.empty()) throw std::runtime_error(problem);
     const auto found = session.empty() ? m_tabs.begin() + static_cast<std::ptrdiff_t>(m_active) : std::ranges::find_if(m_tabs, [&](const auto& tab) { return tab->Session() == session; });
     if (found == m_tabs.end()) throw std::runtime_error("No open conversation there has the session " + session + ". The operation windows lists them");
     Conversation& tab = **found;
@@ -553,13 +564,12 @@ Json Assistant::TakeMessage(App& app, const fs::path& folder, const std::string&
     if (!tab.Questions().empty()) throw std::runtime_error("That conversation has a question that only the person answers. Try again after it");
     if (tab.IsBlocked()) throw std::runtime_error("That conversation stopped at the limit of its account, and the person chooses how it goes on");
     // Each window counts, and the smaller one is right: the person wrote in that window since then.
-    int& count = InARow(folder);
+    int& count = InARow(from);
     const int next = std::min(count + 1, inARow);
     if (next > kMostInARow) throw std::runtime_error(std::format("{} messages went between these two windows without a word of the person. Tell the person what you need, and wait until they write in one of the two", kMostInARow));
     const bool wasWorking = tab.IsWorking();
     if (!tab.Relay(app, project, text)) throw std::runtime_error("Claude Code does not start in that window. It shows the reason to the person");
     count = next;
-    app.Log(LogLevel::Info, "Agent", "A message came from the window of " + project);
     return {{"delivered", true}, {"conversation", tab.Title()}, {"session", tab.Session()}, {"state", wasWorking ? "It was working, and reads the message as soon as it can" : "It began to work on the message"}, {"inARow", count}};
 }
 
@@ -602,12 +612,17 @@ std::string Assistant::State() const {
                                    entries.size(), tab.Questions().size(), tab.IsWorking(), Quoted(last == entries.rend() ? "" : last->text), Quoted(tab.Title()), Quoted(tab.Session()));
     text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
                         Quoted(tab.Model()), Quoted(tab.Effort()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.Context().Share() * 100, tab.Lines().Todos().size());
+    text += ",\"agentRunningFaces\":{" + [&] {
+        std::string faces;
+        for (const RunningAgent& agent : tab.Lines().Agents()) faces += (faces.empty() ? "" : ",") + Quoted(agent.name) + ":" + Quoted(FaceOf(agent.name).Code());
+        return faces;
+    }() + "}";
     text += ",\"agentRunning\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) { return Quoted(agent.name + ": " + agent.doing); });
     text += ",\"agentTokens\":" + Tokens().dump(-1, ' ', false, Json::error_handler_t::replace);
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
     text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");
-    text += ",\"agentAccounts\":" + list(shared.accounts.All(), [&](const auto& account) { return Quoted(account->name + " " + kAccounts[static_cast<int>(account->state)] + (account->FullUntil(Now()) ? " full" : "") + (account->isOn ? "" : " off")); });
+    text += ",\"agentAccounts\":" + list(shared.accounts.All(), [&](const auto& account) { return Quoted(account->name + " " + kAccounts[static_cast<int>(account->state)] + (account->FullUntil(Now()) ? " full" : "") + (account->isOn ? "" : " off") + (account->isLoggingIn ? " waiting" : "")); });
     text += ",\"agentLimits\":" + std::to_string(std::ranges::count_if(shared.accounts.All(), [](const auto& account) { return account->limitsRead != 0; }));
     text += ",\"agentHistory\":" + list(m_history, [](const Past& past) { return past.isArchived ? std::string() : Quoted(past.conversation.title); });
     text += ",\"agentWorkingTabs\":" + std::to_string(std::ranges::count_if(m_tabs, [](const auto& each) { return each->IsWorking(); }));

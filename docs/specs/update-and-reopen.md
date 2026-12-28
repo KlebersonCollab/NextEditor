@@ -19,7 +19,7 @@ Restart the editor to use a new build, and continue as if nothing had happened.
 | Terminal: the program that was running | no | keeps running |
 | Undo history | no | yes |
 
-Phase 2 adds `nexthost.exe`, a process without a window that owns the shells and the AI programs. The editor connects to it, so closing the editor does not close them.
+Phase 2 gives each shell and each AI program a keeper, a small process without a window that holds it ([nexthost](nexthost.md), [0007](../decisions/0007-one-host-for-the-user.md)). The editor connects to the keepers, so its restart or its crash does not end them.
 
 ## Session file
 

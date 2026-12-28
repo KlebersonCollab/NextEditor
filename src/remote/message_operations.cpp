@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <thread>
 
-/// The conversations of the other windows of the editor: which ones are open, and a message to one of them.
+/// The conversations of the other windows, of this editor and of UzEditor: which ones are open, and a message to one of them.
 /// See docs/specs/messages-between-windows.md.
 namespace next {
 namespace {
@@ -24,9 +24,9 @@ constexpr std::chrono::seconds kLongestLook{4};
 constexpr size_t kLongestMessage = 20000;
 
 /// {"result"} or {"error"}, as the other editor says it.
-Json Ask(unsigned long process, const char* method, const Json& parameters) {
+Json Ask(const ListeningEditor& editor, const char* method, const Json& parameters) {
     const Json request = {{"method", method}, {"client", "Another window"}, {"parameters", parameters}};
-    const std::optional<std::string> answer = AskEditor(process, request.dump(-1, ' ', false, Json::error_handler_t::replace));
+    const std::optional<std::string> answer = AskEditor(editor, request.dump(-1, ' ', false, Json::error_handler_t::replace));
     Json said = answer ? Json::parse(*answer, nullptr, false) : Json();
     if (!said.is_object()) said = {{"error", "That window closed before it answered"}};
     return said;
@@ -44,28 +44,40 @@ std::function<Json()> InBackground(Work work) {
 }
 
 /// What a window says about itself, an empty object when it does not answer.
-Json LookAt(unsigned long process) {
-    const Json said = Ask(process, "conversations", Json::object());
+Json LookAt(const ListeningEditor& editor) {
+    const Json said = Ask(editor, "conversations", Json::object());
     if (said.contains("result")) return said["result"];
     // An editor that was built before there were messages still tells which folder it has.
-    const Json status = Ask(process, "status", Json::object());
-    if (!status.contains("result")) return Json::object();
+    const Json status = Ask(editor, "status", Json::object());
+    if (!status.contains("result") || !status["result"].is_object()) return Json::object();
     const Json& old = status["result"];
-    return {{"project", old.value("project", "")}, {"folder", old.value("folder", "")}, {"process", process}, {"hidden", old.value("hidden", false)},
-            {"takesNoMessages", "It runs a version of the editor from before the messages. The command app.restart opens the new one there"}};
+    return {{"project", old.value("project", Json())}, {"folder", old.value("folder", Json())}, {"hidden", old.value("hidden", Json(false))},
+            {"takesNoMessages", std::string("It runs a version of the editor from before the messages. ") + (editor.editor == kOwnEditor ? "The command app.restart opens the new one there" : "The person has to close that window and open it again")}};
 }
 
-/// The windows of these processes. One that does not answer in time is left out.
-Json LookAtAll(const std::vector<unsigned long>& processes, bool isHidden) {
+/// If an answer has what a window says about itself. That is another program, and what it says must not break this one.
+bool IsWindow(const Json& answer) {
+    const auto isText = [&](const char* name) { return answer.contains(name) && answer[name].is_string(); };
+    return answer.is_object() && isText("project") && isText("folder") && (!answer.contains("hidden") || answer["hidden"].is_boolean()) && (!answer.contains("takesNoMessages") || isText("takesNoMessages"));
+}
+
+/// The windows of these editors. One that does not answer in time is left out.
+Json LookAtAll(const std::vector<ListeningEditor>& editors, bool isHidden) {
     std::vector<std::function<Json()>> asked;
-    for (const unsigned long process : processes) asked.push_back(InBackground([process] { return LookAt(process); }));
+    for (const ListeningEditor& editor : editors)
+        asked.push_back(InBackground([editor] {
+            Json window = LookAt(editor);
+            if (!IsWindow(window)) return Json::object();
+            window["editor"] = editor.editor, window["process"] = editor.process; // as Windows says it
+            return window;
+        }));
     Json windows = Json::array();
     for (const auto giveUp = std::chrono::steady_clock::now() + kLongestLook; !asked.empty() && std::chrono::steady_clock::now() < giveUp; std::this_thread::sleep_for(std::chrono::milliseconds(5)))
         std::erase_if(asked, [&](const std::function<Json()>& take) {
             Json window = take();
             if (window.is_null()) return false;
             // A hidden editor is a check or the tool of an agent, and never one of the windows of the person.
-            if (window.contains("folder") && window.value("hidden", false) == isHidden) windows.push_back(std::move(window));
+            if (!window.empty() && window.value("hidden", false) == isHidden) windows.push_back(std::move(window));
             return true;
         });
     for (Json& window : windows) window.erase("hidden");
@@ -81,8 +93,8 @@ Json DescribeOwn(const App& app) {
 }
 
 std::function<Json()> LookAtOthers(const App& app) {
-    std::vector<unsigned long> others = ListeningEditors();
-    std::erase(others, OwnId());
+    std::vector<ListeningEditor> others = ListeningEditors();
+    std::erase_if(others, [](const ListeningEditor& editor) { return editor.process == OwnId(); });
     return InBackground([others = std::move(others), isHidden = app.host.IsHidden()] { return LookAtAll(others, isHidden); });
 }
 
@@ -92,13 +104,18 @@ std::optional<Json> ListWindows(App& app, RemoteCall& call) {
     if (others.is_null()) return std::nullopt;
     Json own = DescribeOwn(app);
     own.erase("hidden");
+    own["editor"] = kOwnEditor;
     return Json{{"this", std::move(own)}, {"others", std::move(others)}};
 }
 
 // ─── A message ──────────────────────────────────────────────────────────────
 
-/// The window that has this folder, or this name of a project when no folder is as this.
-const Json& WindowOf(const Json& windows, const std::string& asked) {
+void CheckSize(const std::string& text) {
+    if (text.size() > kLongestMessage) throw std::runtime_error(std::format("text has {} bytes, and a message has at most {}. Put the rest in a file and name it", text.size(), kLongestMessage));
+}
+
+/// The window that has this folder, or this name of a project when no folder is as this. `editor` is empty for any of the two.
+const Json& WindowOf(const Json& windows, const std::string& asked, const std::string& editor) {
     const auto folderOf = [](const std::string& text) {
         std::string folder = PathText(PathFrom(text).lexically_normal());
         while (folder.size() > 3 && folder.ends_with('/')) folder.pop_back();
@@ -106,22 +123,29 @@ const Json& WindowOf(const Json& windows, const std::string& asked) {
         return folder;
     };
     const auto find = [&](auto isIt) -> const Json* {
-        const auto count = std::count_if(windows.begin(), windows.end(), isIt);
-        if (count > 1) throw std::runtime_error("More than one window has " + asked + ". Give the whole path of the folder, or close one of them");
-        return count ? &*std::find_if(windows.begin(), windows.end(), isIt) : nullptr;
+        const Json* found = nullptr;
+        for (const Json& window : windows) {
+            if ((!editor.empty() && window["editor"] != editor) || !isIt(window)) continue;
+            if (found) throw std::runtime_error("More than one window has " + asked + ". Give the whole path of the folder" + (window["editor"] == (*found)["editor"] ? ", or close one of them" : ", and say in editor if it is NextEditor or UzEditor"));
+            found = &window;
+        }
+        return found;
     };
     if (const Json* found = find([&](const Json& window) { return folderOf(window["folder"].get<std::string>()) == folderOf(asked); })) return *found;
     if (const Json* found = find([&](const Json& window) { return window["project"] == asked; })) return *found;
     std::vector<std::string> open;
     for (const Json& window : windows) open.push_back(window["folder"].get<std::string>());
-    throw std::runtime_error("No other window has " + asked + " open. " + (open.empty() ? "There is no other window" : "The others have " + Listed(open)));
+    throw std::runtime_error("No other window has " + asked + " open" + (editor.empty() ? "" : " in " + editor) + ". " + (open.empty() ? "There is no other window" : "The others have " + Listed(open)));
 }
+
+/// Name of a window for the log.
+std::string Named(const std::string& project, const std::string& editor) { return project + (editor == kOwnEditor ? "" : ", in " + editor); }
 
 std::optional<Json> SendMessage(App& app, RemoteCall& call) {
     const std::string text = call.Get<std::string>("text", "");
     if (!call.take) {
         if (text.find_first_not_of(" \t\r\n") == std::string::npos) throw std::runtime_error("text is empty");
-        if (text.size() > kLongestMessage) throw std::runtime_error(std::format("text has {} bytes, and a message has at most {}. Put the rest in a file and name it", text.size(), kLongestMessage));
+        CheckSize(text);
         if (const std::string problem = app.chat.WhyNoMessages(); !problem.empty()) throw std::runtime_error(problem);
         call.take = LookAtOthers(app);
     }
@@ -133,46 +157,54 @@ std::optional<Json> SendMessage(App& app, RemoteCall& call) {
         return std::nullopt;
     }
     if (!isSent) {
-        const Json& window = WindowOf(answer, call.Get<std::string>("folder", ""));
+        const Json& window = WindowOf(answer, call.Get<std::string>("folder", ""), call.Get<std::string>("editor", ""));
         const std::string folder = window["folder"].get<std::string>();
+        const ListeningEditor to{window["process"].get<unsigned long>(), window["editor"].get<std::string>()};
         if (window.contains("takesNoMessages")) throw std::runtime_error(folder + " does not take messages. " + window["takesNoMessages"].get<std::string>());
-        if (const std::string problem = app.chat.WhyNoMessages(PathFrom(folder)); !problem.empty()) throw std::runtime_error(problem);
-        call.notes = {{"sent", call.seconds}, {"folder", folder}, {"project", window["project"]}};
+        if (const std::string problem = app.chat.WhyNoMessages({PathFrom(folder), to.editor}); !problem.empty()) throw std::runtime_error(problem);
+        call.notes = {{"sent", call.seconds}, {"folder", folder}, {"project", window["project"]}, {"editor", to.editor}};
         // Who sends is written here, from what is open in this window, and not by the one who asks.
-        const Json message = {{"folder", PathText(app.folder)}, {"project", app.ProjectName()}, {"text", text}, {"session", call.Get<std::string>("session", "")}, {"inARow", app.chat.InARow(PathFrom(folder)) + 1}};
-        call.take = InBackground([process = window["process"].get<unsigned long>(), message] { return Ask(process, "take_message", message); });
+        const Json message = {{"folder", PathText(app.folder)}, {"project", app.ProjectName()}, {"text", text}, {"session", call.Get<std::string>("session", "")}, {"inARow", app.chat.InARow({PathFrom(folder), to.editor}) + 1}};
+        call.take = InBackground([to, message] { return Ask(to, "take_message", message); });
         return std::nullopt;
     }
     if (!answer.contains("result")) throw std::runtime_error("Not delivered. " + answer.value("error", "That window gave no reason"));
     Json result = answer["result"];
-    app.chat.InARow(PathFrom(call.notes["folder"].get<std::string>())) = result.value("inARow", 1);
+    const std::string project = call.notes["project"].get<std::string>(), editor = call.notes["editor"].get<std::string>();
+    app.chat.InARow({PathFrom(call.notes["folder"].get<std::string>()), editor}) = result.value("inARow", 1);
     result.erase("inARow");
-    result["project"] = call.notes["project"], result["folder"] = call.notes["folder"];
-    app.Log(LogLevel::Info, "Agent", "A message went to the window of " + call.notes["project"].get<std::string>());
+    result["project"] = project, result["folder"] = call.notes["folder"], result["editor"] = editor;
+    app.Log(LogLevel::Info, "Agent", "A message went to the window of " + Named(project, editor));
     return result;
 }
 
 std::optional<Json> TakeMessage(App& app, RemoteCall& call) {
-    if (!IsEditor(call.process)) throw std::runtime_error("Only another window of the editor brings a message, so that it says where it comes from. Use send_message");
+    const std::vector<ListeningEditor> editors = ListeningEditors();
+    const auto from = std::ranges::find(editors, call.process, &ListeningEditor::process);
+    if (from == editors.end()) throw std::runtime_error("Only another window of the editor brings a message, so that it says where it comes from. Use send_message");
     const auto text = [&](const char* name) { return call.parameters[name].get<std::string>(); };
-    return app.chat.TakeMessage(app, PathFrom(text("folder")), text("project"), text("text"), call.Get<std::string>("session", ""), call.parameters["inARow"].get<int>());
+    CheckSize(text("text"));
+    Json taken = app.chat.TakeMessage(app, {PathFrom(text("folder")), from->editor}, text("project"), text("text"), call.Get<std::string>("session", ""), call.parameters["inARow"].get<int>());
+    app.Log(LogLevel::Info, "Agent", "A message came from the window of " + Named(text("project"), from->editor));
+    return taken;
 }
 
 } // namespace
 
 std::vector<RemoteOperation> MessageOperations() {
     return {
-        {"windows", "The windows of the editor that are open, one for each folder: project, folder, process, and the conversations with Claude of each one: title, session, name of the account and "
-                    "state (idle, working, interrupted in the middle of its work, waits for the person, stopped at the limit of the account). 'active' is the one that the person has in front. "
+        {"windows", "The windows that are open, of this editor and of UzEditor, the editor of a game engine: editor, project, folder, process, and the conversations with Claude of each one: title, session, name of the "
+                    "account and state (idle, working, interrupted in the middle of its work, waits for the person, stopped at the limit of the account). 'active' is the one that the person has in front. "
                     "Ask for it before send_message.",
          "{}", {}, RemoteEffect::Reads, ListWindows},
-        {"send_message", "Sends a message to a conversation with Claude in another window of the editor, such as 'continue from where you left off'. When its Claude is off, it starts and goes on with the same "
+        {"send_message", "Sends a message to a conversation with Claude in another window, of this editor or of UzEditor, such as 'continue from where you left off'. When its Claude is off, it starts and goes on with the same "
                          "session. When it is working, it reads the message as soon as it can. The other side is told which project the message is from, and that the person did not write it, so it is no approval "
                          "for anything. Nothing comes back by itself: ask in the text for an answer with send_message to your folder. Only between folders that the person trusts, not to a conversation that waits "
                          "for the person, and only a few in a row until the person writes. Returns to whom it was delivered.",
          R"({"folder": {"type": "string", "description": "Whole path of the folder of that window, or the name of its project"},
              "text": {"type": "string", "description": "What to say. The other conversation knows nothing about this one"},
-             "session": {"type": "string", "description": "Of the conversation, from the operation windows. Without it, the one that is active there"}})",
+             "session": {"type": "string", "description": "Of the conversation, from the operation windows. Without it, the one that is active there"},
+             "editor": {"type": "string", "enum": ["NextEditor", "UzEditor"], "description": "Only when both have that folder open"}})",
          {"folder", "text"}, RemoteEffect::Changes, SendMessage},
         {"conversations", "What this window tells the others about itself.", "{}", {}, RemoteEffect::Reads, [](App& app, RemoteCall&) -> std::optional<Json> { return DescribeOwn(app); }, true},
         {"take_message", "How send_message arrives in the other window.",

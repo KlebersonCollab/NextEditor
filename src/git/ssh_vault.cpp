@@ -11,6 +11,7 @@
 #include "ui/widgets.h"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -21,14 +22,17 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
+#include <utility>
 #include <windows.h>
 
 #include <bcrypt.h>
 #include <dpapi.h>
 #include <imgui_internal.h>
 #include <sddl.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 
 // Only the types, to clear the letters that a field keeps for its undo.
@@ -47,8 +51,19 @@ constexpr const char* kSource = "SSH";
 constexpr auto kLongestQuestion = std::chrono::minutes(10);
 /// How often a question looks if the program that asked is still there.
 constexpr auto kLooksAgain = std::chrono::milliseconds(300);
-/// How often what is kept is looked at, so that it also goes in time after the computer slept.
-constexpr auto kLongestRest = std::chrono::seconds(30);
+/// No passphrase is kept for longer, whatever the settings or the file say. In seconds.
+constexpr int64_t kLongestKept = 24 * 3600;
+/// How often a window looks at the file of what is kept, for what expired and for what another window typed or locked.
+constexpr auto kLooksAtFile = std::chrono::milliseconds(500);
+/// How many looks in a row fail before the log says so. A single one fails while another window writes.
+constexpr int kUnreadable = 5;
+/// How long a window waits for another one that writes, in milliseconds.
+constexpr unsigned long kLongestTurn = 300;
+/// A file that could not be written or deleted is tried again after this.
+constexpr auto kWritesAgain = std::chrono::minutes(1);
+/// Another window may be reading the file at the moment that it is deleted.
+constexpr int kTries = 10;
+constexpr unsigned long kBetweenTries = 10;
 
 /// A process, with when it began: Windows gives the number of one that ended to another.
 using ProcessKey = std::pair<DWORD, ULONGLONG>;
@@ -76,6 +91,7 @@ public:
     ~SshSecret() { SecureZeroMemory(m_data.data(), m_data.size()); }
 
     bool IsSafe() const { return m_isSafe; }
+    size_t Size() const { return m_size; }
     /// Appends the passphrase to a text that has room for it, so that no copy is left behind.
     void AppendTo(Wiped& to) const {
         std::vector<unsigned char> open = m_data;
@@ -89,18 +105,28 @@ private:
     bool m_isSafe = false;
 };
 
+/// A passphrase counts from when it was typed. One that was typed later than now, or for longer than the longest time, does not.
+bool IsInTime(int64_t typed, int64_t until) {
+    const int64_t now = Now();
+    return typed <= now && now < until && until <= typed + kLongestKept;
+}
+
 /// A passphrase that the person unlocked, until it expires.
 struct Kept {
     /// The key as ssh named it.
     std::string key;
     std::unique_ptr<SshSecret> secret;
     Clock::time_point until;
+    /// When the person typed it, and until when it is kept, in seconds since 1970. Nothing changes them after.
+    int64_t typed = 0;
     int64_t untilClock = 0;
     /// The ssh that got it. The same one asks again only when it did not open the key.
     std::set<ProcessKey> given;
+    /// It is in the file, so it goes when another window takes it out of there.
+    bool isShared = false;
 
     /// Both clocks count, so that neither a sleep of the computer nor a change of its clock makes it last longer.
-    bool IsCurrent() const { return Clock::now() < until && Now() < untilClock; }
+    bool IsCurrent() const { return Clock::now() < until && IsInTime(typed, untilClock); }
 };
 
 /// What ssh asked, taken apart.
@@ -117,6 +143,40 @@ std::string RandomHex(size_t bytes) {
     std::string text;
     for (const unsigned char each : random) text += std::format("{:02x}", each);
     return text;
+}
+
+/// Encrypts with the key that Windows has for this user, which no other user can use. Empty when Windows cannot.
+std::string Seal(Wiped& text) {
+    DATA_BLOB open{static_cast<DWORD>(text.text.size()), reinterpret_cast<BYTE*>(text.text.data())}, closed{};
+    if (!CryptProtectData(&open, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &closed)) return "";
+    std::string sealed(reinterpret_cast<const char*>(closed.pbData), closed.cbData);
+    LocalFree(closed.pbData);
+    return sealed;
+}
+
+/// Returns false when the text was not encrypted for this user, or was changed after.
+bool Unseal(std::string sealed, Wiped& text) {
+    DATA_BLOB closed{static_cast<DWORD>(sealed.size()), reinterpret_cast<BYTE*>(sealed.data())}, open{};
+    if (!CryptUnprotectData(&closed, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &open)) return false;
+    text.text.assign(reinterpret_cast<const char*>(open.pbData), open.cbData);
+    SecureZeroMemory(open.pbData, open.cbData);
+    LocalFree(open.pbData);
+    return true;
+}
+
+/// The next line of a text, which goes on after it.
+std::string_view TakeLine(std::string_view& text) {
+    const size_t end = std::min(text.find('\n'), text.size());
+    const std::string_view line = text.substr(0, end);
+    text.remove_prefix(std::min(end + 1, text.size()));
+    return line;
+}
+
+/// 0, which is long over, when it is not a number.
+int64_t TimeOf(std::string_view text) {
+    int64_t time = 0;
+    std::from_chars(text.data(), text.data() + text.size(), time);
+    return time;
 }
 
 std::wstring Wide(std::string_view ascii) { return std::wstring(ascii.begin(), ascii.end()); }
@@ -143,7 +203,7 @@ Asked Parse(std::string_view asked) {
     if (asked.ends_with(kConfirm)) asked.remove_suffix(kConfirm.size());
     if (asked.starts_with(kKey) && asked.size() > kKey.size() && (asked[kKey.size()] == '\'' || asked[kKey.size()] == '"')) asked.remove_prefix(kKey.size());
     if (asked.size() >= 2 && (asked.front() == '\'' || asked.front() == '"') && asked.back() == asked.front()) asked = asked.substr(1, asked.size() - 2);
-    result.isPassphrase = !asked.empty();
+    result.isPassphrase = !asked.empty() && !asked.contains('\n'); // what is kept has a line for each key
     result.key = asked;
     return result;
 }
@@ -266,6 +326,27 @@ std::vector<fs::path> SshPrograms() {
     return programs;
 }
 
+/// The file of what is kept, for all the windows with this store. Windows may take the store of the person along to other
+/// computers, so for that one the file is in the folder of the user that stays here. None for a check without a store.
+fs::path KeptFile() {
+    const fs::path& settings = GetSettings().Path(SettingLayer::Editor);
+    if (settings.empty()) return {};
+    const fs::path store = settings.parent_path();
+    wchar_t moving[MAX_PATH] = {}, staying[MAX_PATH] = {};
+    const bool isOfPerson = SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, moving)) && SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, staying)) &&
+                            Compared(store) == Compared(fs::path(moving) / "NextEditor");
+    return (isOfPerson ? fs::path(staying) / "NextEditor" : store) / "ssh-keys.dat";
+}
+
+/// Deletes what an editor that crashed in the middle of a write left beside the file.
+void RemoveUnfinished(const fs::path& file) {
+    const FileTurn turn(file, kLongestTurn);
+    if (!turn.IsMine()) return;
+    std::error_code problem, ignored;
+    for (const fs::directory_entry& entry : fs::directory_iterator(file.parent_path(), problem))
+        if (entry.path().extension() == ".new" && entry.path().filename().wstring().starts_with(file.filename().wstring() + L".")) fs::remove(entry.path(), ignored);
+}
+
 /// ssh-keygen beside the first ssh, which checks a passphrase before it is kept.
 fs::path KeygenOf(const std::vector<fs::path>& programs) {
     for (const fs::path& program : programs)
@@ -359,6 +440,16 @@ struct SshVault::Shared {
     fs::path keygen;
     /// By KeyName.
     std::map<std::string, Kept> kept;
+    /// Where all the windows have what is kept, and its text as this window read or wrote it, encrypted. Without a file only
+    /// this window keeps it.
+    fs::path file;
+    std::string sealed;
+    /// Looks in a row that could not read the file.
+    int unread = 0;
+    /// When the file has to be written again, because something in it is over or it could not be written.
+    std::optional<Clock::time_point> writeAt;
+    /// The log says once that the file cannot be written.
+    bool isWarned = false;
     std::deque<std::shared_ptr<Question>> questions;
     /// While ssh-keygen checks a typed passphrase: the secret that its nextaskpass carries, and the passphrase.
     std::string checkToken;
@@ -387,6 +478,116 @@ struct SshVault::Shared {
     }
 
     void Note(LogLevel level, std::string text) { notes.emplace_back(level, std::move(text)); }
+
+    /// Forgets what expired, and takes what the other windows typed or locked.
+    void Read() {
+        bool isOver = std::erase_if(kept, [](const auto& each) { return !each.second.IsCurrent(); }) != 0;
+        if (!file.empty() && Load()) isOver = true;
+        if (!isOver) return;
+        Note(LogLevel::Info, "An SSH passphrase expired and was forgotten. The next push asks for it again");
+        writeAt = Clock::now();
+    }
+
+    /// The same, and takes what is over out of the file.
+    void Tidy() {
+        Read();
+        if (writeAt && *writeAt <= Clock::now()) Change([] {});
+    }
+
+    /// Reads the newest, changes it and writes it, while no other window does.
+    void Change(const std::function<void()>& change) {
+        std::optional<FileTurn> turn;
+        if (!file.empty()) turn.emplace(file, kLongestTurn); // a window that hangs does not stop the others
+        Read();
+        change();
+        Write();
+    }
+
+private:
+    /// Reads the file when it changed. Returns if something in it expired.
+    bool Load() {
+        std::string found = ReadFile(file);
+        std::error_code problem;
+        if (found.empty() && fs::status(file, problem).type() != fs::file_type::not_found) {
+            if (++unread == kUnreadable) Note(LogLevel::Warning, "The file of the SSH passphrases cannot be read, so only this window keeps what is typed in it");
+            return false;
+        }
+        unread = 0;
+        if (found == sealed) return false;
+        sealed = std::move(found);
+        std::map<std::string, Kept> before = std::exchange(kept, {});
+        changed.notify_all(); // a question about a key that is open now has its answer
+        if (wake) wake();
+        if (sealed.empty()) {
+            if (!before.empty()) Note(LogLevel::Info, "The SSH passphrases were forgotten in another window. The next push asks for them again");
+            return false;
+        }
+        Wiped text;
+        if (!Unseal(sealed, text)) {
+            Note(LogLevel::Warning, "The file of the SSH passphrases is broken, so git asks for them again");
+            writeAt = Clock::now();
+        }
+        bool isOver = false;
+        for (std::string_view rest = text.text; !rest.empty();) {
+            const std::string key(TakeLine(rest));
+            const int64_t typed = TimeOf(TakeLine(rest)), until = TimeOf(TakeLine(rest));
+            const std::string_view passphrase = TakeLine(rest);
+            if (key.empty() || passphrase.empty() || !IsInTime(typed, until)) {
+                isOver = true;
+                continue;
+            }
+            // The one that this window has already goes on, with the ssh that got it.
+            if (auto known = before.extract(KeyName(key)); known && known.mapped().typed >= typed) {
+                kept.insert(std::move(known));
+                continue;
+            }
+            Kept taken{key, std::make_unique<SshSecret>(passphrase), Clock::now() + std::chrono::seconds(until - Now()), typed, until, {}, true};
+            if (!taken.secret->IsSafe()) continue;
+            Note(LogLevel::Info, std::format("SSH key {} is unlocked until {}, from another window or from before", FileName(key), ClockText(until)));
+            kept.insert_or_assign(KeyName(key), std::move(taken));
+        }
+        std::erase_if(before, [](const auto& each) { return each.second.isShared; });
+        kept.merge(before);
+        return isOver;
+    }
+
+    void Write() {
+        writeAt.reset();
+        if (file.empty()) return;
+        std::string next, why;
+        if (kept.empty()) {
+            std::error_code problem;
+            for (int i = 0; i < kTries; ++i) {
+                fs::remove(file, problem);
+                if (!problem) break;
+                Sleep(kBetweenTries);
+            }
+            if (problem) why = "The file of the SSH passphrases could not be deleted, so other windows can still use them: " + problem.message();
+        } else {
+            constexpr size_t kTimes = 64; // room for the two times and the ends of line
+            Wiped text;
+            size_t size = 0;
+            for (const auto& [name, each] : kept) size += each.key.size() + each.secret->Size() + kTimes;
+            text.text.reserve(size); // it never moves to more room, which would leave a copy behind
+            for (const auto& [name, each] : kept) {
+                text.text += std::format("{}\n{}\n{}\n", each.key, each.typed, each.untilClock);
+                each.secret->AppendTo(text);
+                text.text += '\n';
+            }
+            next = Seal(text);
+            why = next.empty() ? std::format("Windows error {}", GetLastError()) : WriteWhole(file, next);
+            if (!why.empty()) why = "The file of the SSH passphrases could not be written, so only this window keeps them: " + why;
+        }
+        if (why.empty()) {
+            sealed = std::move(next);
+            for (auto& [name, each] : kept) each.isShared = true;
+            isWarned = false;
+            return;
+        }
+        if (!isWarned) Note(LogLevel::Warning, std::move(why));
+        isWarned = true;
+        writeAt = Clock::now() + kWritesAgain;
+    }
 };
 
 namespace {
@@ -438,9 +639,10 @@ void Answer(SshVault::Shared& shared, HANDLE pipe, std::string_view message, Wip
     const bool isKept = parsed.isPassphrase && Compared(fs::path(asker.parent).filename()) == L"ssh.exe";
     const std::string name = KeyName(parsed.key);
     bool isRetry = parsed.isRetry;
+    shared.Read(); // another window may have locked the key a moment ago
     if (Kept* kept = isKept ? shared.KeptFor(name) : nullptr; kept && (isRetry || kept->given.contains(asker.first))) {
         shared.Note(LogLevel::Warning, std::format("The passphrase of {} did not open the key and was forgotten", FileName(kept->key)));
-        shared.kept.erase(name);
+        shared.Change([&] { shared.kept.erase(name); });
         isRetry = true;
     }
     const auto give = [&](Kept& kept) {
@@ -511,15 +713,12 @@ void Listen(const std::shared_ptr<SshVault::Shared>& shared, HANDLE pipe) {
     }
 }
 
-/// Forgets what expired, on a thread of its own: a minimized window draws nothing.
-void Expire(const std::shared_ptr<SshVault::Shared>& shared) {
+/// Forgets what expired and follows the other windows, on a thread of its own: a minimized window draws nothing.
+void Follow(const std::shared_ptr<SshVault::Shared>& shared) {
     std::unique_lock lock(shared->mutex);
     while (!shared->isClosed) {
-        if (std::erase_if(shared->kept, [](const auto& kept) { return !kept.second.IsCurrent(); })) shared->Note(LogLevel::Info, "An SSH passphrase expired and was forgotten. The next push asks for it again");
-        Clock::duration rest = kLongestRest;
-        for (const auto& [name, kept] : shared->kept) rest = std::min(rest, kept.until - Clock::now());
-        if (shared->kept.empty()) shared->changed.wait(lock);
-        else shared->changed.wait_for(lock, rest);
+        shared->Tidy();
+        shared->changed.wait_for(lock, kLooksAtFile);
     }
 }
 
@@ -567,8 +766,11 @@ void SshVault::Open(App& app) {
         return fail(std::format("Windows error {}", GetLastError()));
     }
     shared.wake = [&host = app.host] { host.Wake(); };
+    shared.file = KeptFile();
+    if (!shared.file.empty()) RemoveUnfinished(shared.file);
+    shared.Tidy(); // the first program that starts finds what was typed before the restart
     std::thread(Listen, m_shared, first).detach();
-    std::thread(Expire, m_shared).detach();
+    std::thread(Follow, m_shared).detach();
     // The ssh of Git takes a path of Windows with "/" as it is.
     SetEnvironmentVariableW(L"SSH_ASKPASS", program.generic_wstring().c_str());
     SetEnvironmentVariableW(L"SSH_ASKPASS_REQUIRE", L"force");
@@ -627,7 +829,7 @@ void SshVault::AskToUnlock() {
 void SshVault::Lock(App& app) {
     {
         const std::scoped_lock lock(m_shared->mutex);
-        m_shared->kept.clear();
+        m_shared->Change([&] { m_shared->kept.clear(); });
     }
     app.Log(LogLevel::Info, kSource, "SSH keys locked. The next push asks for the passphrase again");
 }
@@ -702,7 +904,7 @@ void SshVault::DrawQuestion(App& app) {
         if (question.isPassphrase) {
             const float hours = GetSettings().Number("ssh.unlock-hours");
             const std::string kept = hours >= 1 ? std::format("{:g} hours", hours) : std::format("{:g} minutes", hours * 60);
-            Muted(std::format("Kept for {}, only in the memory of the editor. Lock SSH Key forgets it sooner.", kept).c_str());
+            Muted(std::format("Kept for {} in every window, also after a restart, or until Lock SSH Key.", kept).c_str());
         }
         if (isChecking) Muted("Checking the passphrase...");
         else if (isLate) Muted(question.isPassphrase ? "What asked for it ended. Unlock keeps it for the next push" : "What asked for it ended");
@@ -754,12 +956,12 @@ void SshVault::Answer(bool isSent) {
     question.isSent = isSent;
     if (isSent && question.isPassphrase) {
         const float hours = std::clamp(GetSettings().Number("ssh.unlock-hours"), 0.001f, 24.0f);
-        const auto seconds = std::max<int64_t>(static_cast<int64_t>(hours * 3600), 1);
-        Kept kept{question.key, std::make_unique<SshSecret>(typed), Clock::now() + std::chrono::seconds(seconds), Now() + seconds, {}};
+        const int64_t seconds = std::max<int64_t>(static_cast<int64_t>(hours * 3600), 1), now = Now();
+        Kept kept{question.key, std::make_unique<SshSecret>(typed), Clock::now() + std::chrono::seconds(seconds), now, now + seconds, {}, false};
         if (!kept.secret->IsSafe()) m_shared->Note(LogLevel::Error, "Windows could not protect the passphrase in memory, so it was not kept");
         else {
             m_shared->Note(LogLevel::Info, std::format("SSH key {} unlocked until {}", FileName(question.key), ClockText(kept.untilClock)));
-            m_shared->kept.insert_or_assign(KeyName(question.key), std::move(kept));
+            m_shared->Change([&] { m_shared->kept.insert_or_assign(KeyName(question.key), std::move(kept)); });
         }
     } else if (isSent) question.answer = std::make_unique<SshSecret>(typed);
     m_shared->Drop(m_question);

@@ -132,6 +132,7 @@ void Accounts::Open(const fs::path& home, bool isOwnHome, const Json& saved) {
     for (const Json& each : PartOf(saved, "accounts")) {
         Add(PathFrom(TextOf(each, "folder")), TextOf(each, "name"));
         m_all.back()->isOn = PartOf(each, "on").is_null() || FlagOf(each, "on");
+        m_all.back()->isNew = FlagOf(each, "new");
     }
     if (m_all.empty()) {
         const fs::path given = isOwnHome ? GivenFolder() : fs::path();
@@ -143,7 +144,10 @@ void Accounts::Open(const fs::path& home, bool isOwnHome, const Json& saved) {
 
 Json Accounts::Saved() const {
     Json list = Json::array();
-    for (const auto& account : m_all) list.push_back({{"name", account->name}, {"folder", account->Id()}, {"on", account->isOn}});
+    for (const auto& account : m_all) {
+        list.push_back({{"name", account->name}, {"folder", account->Id()}, {"on", account->isOn}});
+        if (account->isNew) list.back()["new"] = true;
+    }
     return {{"accounts", std::move(list)}, {"automatic", isAutomatic}};
 }
 
@@ -193,6 +197,7 @@ std::string Accounts::AddNew(const std::string& name) {
     fs::create_directories(path, problem);
     if (problem) return "The folder of the account was not made: " + problem.message();
     Add(path, name);
+    m_all.back()->isNew = true;
     return "";
 }
 
@@ -230,6 +235,7 @@ void Accounts::ReadStatus(Account& account) {
     const Json said = Json::parse(text, nullptr, false);
     if (!said.is_object()) return account.state = Account::State::Failed, void(account.detail = "Claude Code did not tell who this is");
     account.state = FlagOf(said, "loggedIn") ? Account::State::In : Account::State::Out;
+    if (account.state == Account::State::In) account.isNew = false;
     if (const std::string plan = TextOf(said, "subscriptionType"); !plan.empty() || account.state == Account::State::Out) account.plan = plan;
     account.detail = account.state == Account::State::Out ? "" : Joined({TextOf(said, "email"), TextOf(said, "orgName"), TextOf(said, "subscriptionType")});
 }
@@ -284,9 +290,18 @@ void Accounts::TakeRefusal(Account& account) {
 }
 
 void Accounts::Login(Account& account, bool isLogin) {
-    if (m_program.empty() || account.isLoggingIn) return;
-    account.isLoggingIn = OpenLogin(account.login, m_program, account.folder, isLogin);
-    if (!account.isLoggingIn) account.state = Account::State::Failed, account.detail = "The login of Claude Code could not be opened";
+    if (m_program.empty()) return;
+    account.login.Kill();
+    const bool isOpen = OpenLogin(account.login, m_program, account.folder, isLogin);
+    account.isLoggingIn = isOpen && isLogin, account.isLoggingOut = isOpen && !isLogin;
+    if (!isOpen) account.state = Account::State::Failed, account.detail = "The login of Claude Code could not be opened";
+}
+
+void Accounts::CancelLogin(Account& account) {
+    account.login.Kill();
+    account.isLoggingIn = false;
+    if (account.isNew && &account != &InUse()) return Forget(account);
+    AskStatus(account);
 }
 
 void Accounts::Update(const fs::path& program) {
@@ -299,8 +314,8 @@ void Accounts::Update(const fs::path& program) {
             if (!isAlive) account->isAskingUsage = false;
         }
         if (!account->isAskingUsage && account->usage.IsRunning()) account->usage.End();
-        if (account->isLoggingIn && !account->login.IsRunning()) {
-            account->isLoggingIn = false;
+        if ((account->isLoggingIn || account->isLoggingOut) && !account->login.IsRunning()) {
+            account->isLoggingIn = account->isLoggingOut = false;
             account->limits.clear(), account->limitsRead = 0;
             account->isSpent = false;
             AskStatus(*account);
@@ -312,7 +327,7 @@ void Accounts::Update(const fs::path& program) {
 }
 
 bool Accounts::IsBusy() const {
-    return std::ranges::any_of(m_all, [](const auto& account) { return account->IsBusy() || account->isLoggingIn; });
+    return std::ranges::any_of(m_all, [](const auto& account) { return account->IsBusy() || account->isLoggingIn || account->isLoggingOut; });
 }
 
 std::vector<Account*> Accounts::WithRoom(const Account& other) const {

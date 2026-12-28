@@ -5,15 +5,18 @@
 The editor starts it with --inside for its own agent: then it works only with that editor.
 
 The tools are the operations of the editor ('nexteditor --operations'), and a few that work without one: open an editor,
-and run Python. It is a program apart from the editor, so it goes on when the editor closes, breaks or is built again.
+and run Python. While the host runs, the one process for all the windows, its tools are in the list too: they are those that
+it gives to an agent. This is a program apart from the editor, so it goes on when the editor closes, breaks or is built again.
 Nothing here needs more than Python itself.
 """
 import atexit
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 import nexteditor
@@ -26,6 +29,7 @@ REPORTS = (Path(os.environ.get("APPDATA", PROGRAM.parent)) / "NextEditor/reports
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LONGEST_TEXT = 40000
 STARTS_IN = 60  # seconds
+HOST_ANSWERS_IN = 5  # seconds, only for the list of its tools
 METHOD_NOT_FOUND, NOT_JSON = -32601, -32700
 
 INSTRUCTIONS = """Controls NextEditor, a code editor. Start with editor_open, unless the person has the editor open already.
@@ -33,7 +37,8 @@ Look before changing: status, documents (what is open and not saved), files and 
 open with change_code: each call is one step of undo that the person can take back, and it is not in the file until save. For loops and
 calculations use python, where the module nexteditor does the same. To change the editor itself while it runs, write a mod in .nexteditor/mods/<name>.py of the folder,
 as python/mods/example_mod.py beside the editor shows, and ask for mods to see if it works. What has no tool of its own is done as a person does, with window and
-window_input, and screenshot shows the result. windows lists the other windows of the editor with their conversations, and send_message says something to one of them."""
+window_input, and screenshot shows the result. windows lists the other windows of the editor, and of UzEditor, the editor of a game engine, with their conversations,
+and send_message says something to one of them."""
 
 OWN_TOOLS = [
     {"name": "editor_open",
@@ -56,6 +61,71 @@ def crash_of(process, since):
     return next((file for file in reports if file.stat().st_mtime >= since), None)
 
 
+def host_pipe():
+    """Name of the pipe of the host. The editor says which one is its own; without an editor it is the one of the person."""
+    if (known := os.environ.get("NEXTHOST")) is None:
+        store = Path(os.environ["APPDATA"], "NextEditor") if "APPDATA" in os.environ else None
+        known = hashlib.sha256(store.absolute().as_posix().lower().encode()).hexdigest()[:16] if store else "none"
+    return "NextHost-" + known
+
+
+class Host:
+    """The host of the editor. Every call has a connection of its own, because an answer can take minutes."""
+
+    def __init__(self, folder):
+        self.pipe, self.folder = host_pipe(), folder
+        self.tools = []
+
+    def is_open(self):
+        return self.pipe in os.listdir(nexteditor.PIPES)
+
+    def call(self, method, parameters):
+        request = {"method": method, "client": "Agent", "from": {"folder": str(self.folder or "")}, "parameters": parameters}
+        try:
+            with self.connected() as pipe:
+                line = json.dumps(request, ensure_ascii=False).encode() + b"\n"
+                while line:
+                    line = line[pipe.write(line):]
+                answer = bytearray()
+                while not answer.endswith(b"\n"):
+                    block = pipe.read(1 << 16)
+                    if not block:
+                        raise OSError
+                    answer += block
+        except OSError:
+            raise nexteditor.EditorError(f"The host of the editor ended before it answered {method}. Look at what was done before you ask again") from None
+        answer = json.loads(answer)
+        if "error" in answer:
+            raise nexteditor.EditorError(answer["error"])
+        return answer["result"]
+
+    def connected(self):
+        for _ in range(100):
+            if not self.is_open():
+                break
+            try:
+                return open(f"{nexteditor.PIPES}\\{self.pipe}", "r+b", buffering=0)
+            except OSError:
+                time.sleep(0.02)  # its next place is not ready yet
+        raise nexteditor.EditorError("The host of the editor is not running. It starts with a window of the editor, when the settings let it")
+
+    def find_tools(self, taken):
+        """What it gives to an agent, without the names that are taken. Nothing while there is no host."""
+        found = []
+
+        def ask():
+            try:
+                found.extend(self.call("describe", {}))
+            except (nexteditor.EditorError, ValueError):
+                pass  # it is ending
+        if self.is_open():
+            asking = threading.Thread(target=ask, daemon=True)
+            asking.start()
+            asking.join(HOST_ANSWERS_IN)
+        self.tools = [each for each in found if each["name"] not in taken]
+        return self.tools
+
+
 class Server:
     def __init__(self, folder=None, inside=False):
         self.folder = folder
@@ -63,6 +133,8 @@ class Server:
         self.editor = None
         self.hidden = None
         self.operations = []
+        self.host = Host(folder)
+        self.had_host = self.host.is_open()
         atexit.register(self.end_hidden)
 
     # ─── The editor ──────────────────────────────────────────────────────────
@@ -85,6 +157,13 @@ class Server:
         found = self.find_operations()
         if found and found != self.operations:
             self.operations = found
+            send({"method": "notifications/tools/list_changed"})
+
+    def follow_host(self):
+        """Tells the agent when the host came or went, with its tools."""
+        has = self.host.is_open()
+        if has != self.had_host:
+            self.had_host = has
             send({"method": "notifications/tools/list_changed"})
 
     def connected(self):
@@ -117,7 +196,7 @@ class Server:
         self.take_operations()
         if folder and not nexteditor.is_same(self.folder, folder):
             self.disconnect()
-        self.folder = folder or self.folder
+        self.folder = self.host.folder = folder or self.folder
         try:
             return self.connected().status()
         except nexteditor.EditorError:
@@ -181,7 +260,9 @@ class Server:
     def tools(self):
         self.operations = self.find_operations() or self.operations
         own = [{**tool, "annotations": {"readOnlyHint": False}} for tool in self.own_tools()]
-        return own + [{"name": each["name"], "description": each["description"], "inputSchema": each["inputSchema"], "annotations": {"readOnlyHint": each["readOnly"]}} for each in self.operations]
+        self.had_host = self.host.is_open()
+        others = self.operations + self.host.find_tools({each["name"] for each in own + self.operations})
+        return own + [{"name": each["name"], "description": each["description"], "inputSchema": each["inputSchema"], "annotations": {"readOnlyHint": each["readOnly"]}} for each in others]
 
     def own_tools(self):
         return [tool for tool in OWN_TOOLS if tool["name"] != "editor_open"] if self.inside else OWN_TOOLS
@@ -190,6 +271,8 @@ class Server:
         """The content of the answer of a tool."""
         if name in {tool["name"] for tool in self.own_tools()}:
             result = getattr(self, name)(**parameters)
+        elif name in {tool["name"] for tool in self.host.tools}:
+            result = self.host.call(name, parameters)
         else:
             result = self.call_editor(name, parameters)
         content = []
@@ -237,6 +320,7 @@ def main():
             continue  # a notification, or an answer to something that was never asked
         try:
             send({"id": message["id"], "result": server.answer(message["method"], message.get("params") or {})})
+            server.follow_host()
         except LookupError as problem:
             send({"id": message["id"], "error": {"code": METHOD_NOT_FOUND, "message": f"There is no method {problem}"}})
 

@@ -15,13 +15,13 @@ import unittest
 from unittest import mock
 import zlib
 
-from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove
+from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove, wait_until
 
 CLAUDE = ROOT / "tests/fake_claude.py"
 NOTES, SPIN = "notes.txt", "src/spin.py"
 OPEN = (f"open {NOTES}", "run agent.focus", "wait 5")
 SEND, NEW, HISTORY = "key enter", "run agent.new", 'click "Conversations of before"'
-ASKS, ENDS, WORKS = 'until "agentHears":true', 'until "agentAnswering":false', 'until "agentAnswering":true'
+ASKS, ENDS = 'until "agentHears":true', 'until "agentAnswering":false'
 ACCOUNT_ROW = 'click "The account of Claude Code that the conversations of this project use. Click to go on with another one"'
 
 # Each use puts one more mark at the end of the first line of the notes, where the cursor is.
@@ -72,7 +72,13 @@ class AgentTest(FolderTest):
         (self.store / "assistant.json").write_text(json.dumps(store), encoding="utf-8")
 
     def stored(self):
-        return json.loads((self.store / "assistant.json").read_text(encoding="utf-8"))
+        def read():
+            try:
+                return (self.store / "assistant.json").read_text(encoding="utf-8")
+            except PermissionError:
+                return None  # Windows lets nobody in at the moment when the editor puts the new file in its place
+
+        return json.loads(wait_until(read, 10, "the store cannot be read"))
 
     def scripts(self, **files):
         for name, text in files.items():
@@ -287,10 +293,12 @@ class ProgramTest(AgentTest):
         self.assertEqual([each["mode"] for each in self.asked("set_permission_mode")], ["acceptEdits"])
 
     def test_problem_is_said_and_the_message_goes_again_once(self):
-        failed, again = self.talk("fail Too much at once", ENDS, "state", 'click "Try again"', WORKS, ENDS)
+        failed, again = self.talk("fail Too much at once", ENDS, "state", 'click "Try again"', ENDS)
         self.assertEqual(failed["agentLines"], ["person: do t", "problem: Too much at once"])
         self.assertEqual(again["agentLines"], ["person: do t", "problem: Too much at once"])
         self.assertEqual(self.texts(again["agentSession"]).count("do t"), 1)
+        # The answer can end before a step looks at it: the second program is what stays of the message going again.
+        self.assertEqual(self.processes(), 2)
 
     def test_program_that_breaks_says_why_and_the_next_message_works(self):
         failed, after = self.talk("break", ENDS, "wait 5", "state", *say("say well"), ENDS)
@@ -381,7 +389,7 @@ class AgentStepsInWorkTest(AgentTest):
     def test_steps_of_the_agents_come_live_with_their_faces_and_can_be_filtered(self):
         # A click on an agent of the list above, which still works, shows its steps, as its chip does.
         live, ended, farm, own, castle, everyone = self.wide(
-            self.SCRIPT, 'until "castle: tool Bash"', 'until "farm: tool Bash"', "state", 'until "farm: text All is well."', "state",
+            self.SCRIPT, 'until "castle: tool Bash"', 'until "farm: tool Bash"', 'until "castle: Running the tests"', "state", 'until "farm: text All is well."', "state",
             'click "Show the steps of farm"', "wait 5", "state", 'click "Show the steps of this conversation"', "wait 5", "state",
             'click "castle"', "wait 5", "state", 'click "Show the steps of all"', "wait 5", "state")
         rows = live["agentWorkRows"]
@@ -411,6 +419,26 @@ class AgentStepsInWorkTest(AgentTest):
         shown = [each[1] for each in self.wide(self.SCRIPT, 'until "castle: tool Bash"', "names")[-1]["names"]]
         self.assertIn("Face of castle", shown)
         self.assertIn("Face of the conversation", shown)
+
+    def test_an_agent_that_is_called_again_keeps_its_name_and_its_face(self):
+        """As the person saw on 2026-12-27: after a restart every agent of the list had the same face."""
+        names = ["castle", "farm"]
+        self.wide("|".join(agent(name, seconds=0) for name in names) + "|say begun", *(f'until "{name}: text All is well."' for name in names), ENDS)
+        faces = {name: face(name) for name in names}
+
+        def resume(name, seconds, own):
+            return "resume " + json.dumps({"name": name, "seconds": seconds, "own": own})
+
+        for own in (False, True):  # Claude Code tells of the steps of such an agent in one of these two ways
+            with self.subTest(own=own):
+                self.scripts(t=resume("castle", 60, own) + "|" + resume("farm", 5, own) + "|say again", u=resume("farm", 60, own) + "|say twice")
+                listed, only, twice = self.play(
+                    "run agent.focus", "wait 5", *say("do t"), 'until "castle: tool Bash"', 'until "farm: tool Bash"', "state", 'click "farm"', "wait 5", "state",
+                    'until "agentLast":"farm ended"', "run agent.focus", "wait 5", *say("do u"), 'until "agentLast":"twice"', 'until "farm: Running the tests"', "wait 5", "state", extra=self.options())
+                for state in (listed, twice):
+                    self.assertEqual(state["agentRunningFaces"], faces)
+                    self.assertEqual({name: shown for name, shown in state["agentFaces"].items() if name != "main"}, faces)
+                self.assertEqual((only["agentWorkOwner"], set(only["agentWorkRows"])), ("farm", {"farm: text I look first.", "farm: tool Bash"}))
 
 
 class WritingTest(AgentTest):
@@ -589,6 +617,56 @@ class AccountTest(AgentTest):
         out = self.panel(*say("/login"), 'until "Claude Code in"', 'until "agentLimits":1', "wait 10", 'click "More about Claude Code"', "wait 5", 'click "Log out..."', "wait 5", "state", 'click "Log out"', 'until "Claude Code out"')
         self.assertEqual((out[0]["agentAccounts"], out[1]["agentAccounts"]), (["Claude Code in"], ["Claude Code out"]))
 
+    # What the page of the accounts shows before anything is pressed, and a new account whose login the person did not finish.
+    PAGE = *say("/login"), 'until "Claude Code in"', 'until "agentLimits":1', "wait 10"
+    WAITS = 'click "##new"', "type My work", 'click "Add and log in"', 'until "My work unknown waiting"', "see Cancel", "wait 10"
+    # Two seconds in another conversation, in which a login that is alive writes that it is, and back.
+    LATER = "key escape", "wait 5", "run agent.new", "wait 5", *say("pause 2|say Later."), 'until "agentLast":"Later."', ENDS, *say("/login"), "wait 10"
+
+    def waiting(self, folder=".claude-accounts/My work"):
+        self.account(folder, **{"in": False, "waits": True})
+        return self.home / folder / "logins.txt"
+
+    def logins(self, file):
+        """The last moment of each login, in the order in which they began."""
+        return {line.split()[0]: float(line.split()[1]) for line in file.read_text(encoding="utf-8").splitlines()}
+
+    def test_login_that_waits_opens_again_and_the_old_one_ends(self):
+        file = self.waiting()
+        waits = self.panel(*self.PAGE, *self.WAITS, *self.LATER, "see Open again", 'click "Open again"', "wait 10", *self.LATER)[-1]
+        self.assertEqual(waits["agentAccounts"], ["Claude Code in", "My work out waiting"])
+        first, second = self.logins(file).values()
+        self.assertGreater(second - first, 0.8)
+
+    def test_login_of_a_new_account_that_is_canceled_leaves_the_list_and_keeps_the_folder(self):
+        file = self.waiting()
+        done = self.panel(*self.PAGE, *self.WAITS, *self.LATER, "see Cancel", 'click "Cancel"', "wait 10", *self.LATER)[-1]
+        self.assertEqual(done["agentAccounts"], ["Claude Code in"])
+        self.assertEqual([each["name"] for each in self.stored()["accounts"]], ["Claude Code"])
+        self.assertEqual(len(self.logins(file)), 1)
+        self.assertGreater(time.time() - max(self.logins(file).values()), 0.8)
+        self.assertTrue((file.parent / "fake.json").is_file())
+
+    def test_login_of_an_account_of_before_that_is_canceled_leaves_it_as_it_was(self):
+        # The one in use, whose login the card over the message opens too.
+        self.waiting(".claude")
+        waits, done = self.panel("wait 5", 'until "Claude Code out"', "see Log in", "wait 10", 'click "Log in"', 'until "Claude Code out waiting"', "see Open again", "wait 10", "names", 'click "Open again"', "wait 10", 'click "Cancel"', 'until "Claude Code out"]', "see Log in")
+        self.assertTrue({"Open again", "Cancel", "Accounts"} <= {each[1] for each in waits["names"]})
+        self.assertEqual(done["agentAccounts"], ["Claude Code out"])
+
+    def test_account_whose_login_waits_can_be_named_and_taken_out(self):
+        self.waiting()
+        menu = 'click "More about My work"', "see Rename"
+        named, gone = self.panel(*self.PAGE, *self.WAITS, *menu, 'click "Rename"', "wait 5", "key ctrl+a", "type House", SEND, "wait 5", "state", 'click "More about House"', "see Take it out of this list", 'click "Take it out of this list"', "wait 100")
+        self.assertEqual((named["agentAccounts"], gone["agentAccounts"]), (["Claude Code in", "House unknown waiting"], ["Claude Code in"]))
+        self.assertTrue((self.home / ".claude-accounts/My work").is_dir())
+
+    def test_login_that_waited_when_the_editor_closed_does_not_wait_the_next_time(self):
+        self.waiting()
+        self.panel(*self.PAGE, *self.WAITS)
+        back, again = self.panel(*self.PAGE, 'until "My work out"', "see Log in", "wait 10", "state", 'click "Log in"', 'until "My work out waiting"', "see Cancel", 'click "Cancel"', "wait 10")
+        self.assertEqual((back["agentAccounts"], again["agentAccounts"]), (["Claude Code in", "My work out"], ["Claude Code in"]))
+
     def test_name_order_and_the_list(self):
         self.two_accounts()
         def page(*names):  # until its rows do not move any more
@@ -680,9 +758,10 @@ class LimitTest(AgentTest):
     def test_with_no_account_left_the_text_stays(self):
         self.two_accounts()
         self.account(".claude-accounts/studio", used=1, returns=int(time.time()) + 1800)
-        blocked, again = self.talk("say One.|limit|say Two.", 'until "agentBlocked":true', 'until "Studio in full"', "wait 5", "state", 'click "Try again with this one"', WORKS, 'until "agentBlocked":true', "wait 5")
+        blocked, again = self.talk("say One.|limit|say Two.", 'until "agentBlocked":true', 'until "Studio in full"', "wait 5", "state", 'click "Try again with this one"', ENDS, 'until "agentBlocked":true', "wait 5")
         self.assertEqual((blocked["agentAccounts"], blocked["agentLines"][0]), (["Main in full", "Studio in full"], "person: do t"))
         self.assertTrue(again["agentBlocked"])
+        self.assertEqual(self.processes(), 2)  # it went again: the limit ends it too fast for a step to see it work
         names = self.talk("say One.", 'until "agentBlocked":true', 'until "Studio in full"', "wait 5", "names")[-2]["names"]
         self.assertFalse([each for each in names if each[1].startswith("Go on with")])
 
@@ -1026,6 +1105,15 @@ class WorkStaysStillTest(AgentTest):
         self.assertGreater(last[1], 100)
         self.assertEqual({(first, top) for _, _, first, top in frames}, {(last[2], last[3])}, frames)
 
+    def test_the_steps_come_back_after_a_page_was_open_for_longer_than_a_minute(self):
+        # ImGui frees what it keeps of a window that was not drawn for a minute, and its stack of names is then empty.
+        self.scripts(t=f"{self.FILL}|say done")
+        rows = "until " + ",".join(['"main: tool Bash"'] * 30)
+        page, back = self.play("run agent.focus", "wait 5", *say("do t"), rows, ENDS, *say("/usage"), "wait 5", "state", "later 61", "see Back to the conversation", 'click "Back to the conversation"', "wait 10", "state", extra=self.options())
+        self.assertEqual((page["agentPage"], back["agentPage"], back["agentWork"]), ("accounts", "chat", "column"))
+        self.assertEqual(back["agentWorkRows"], page["agentWorkRows"])
+        self.assertEqual(back["agentWorkFrames"][-1][1:], page["agentWorkFrames"][-1][1:], "the steps are where they were")
+
     def test_a_step_is_closed_until_the_person_opens_it(self):
         (self.folder / "big.png").write_bytes(picture(800, 600))
         self.scripts(t=long_step("Alone", picture="big.png") + "|say done")
@@ -1079,6 +1167,35 @@ class ChatAndWorkTest(AgentTest):
         names = self.panel(*say("do t"), ENDS, "wait 10", 'click "Show the work"', "wait 10", "names")[-2]["names"]
         self.assertIn("From workbench-groups", [each[1] for each in names])
         self.assertIn("From agent-layout", [each[1] for each in names])
+
+    def test_what_claude_code_writes_for_itself_is_not_of_the_person(self):
+        own = ["Stop hook feedback:\nThe tests did not run.", "Continue from where you left off.", "[Image: source: C:/pictures/ref.png]", "Base directory for this skill: C:/skills/paint"]
+        self.scripts(t="|".join("relay " + json.dumps({"text": text, "isMeta": True}) for text in own) + "|say done")
+        self.assertEqual(self.panel(*say("do t"), ENDS)[-1]["agentLines"], ["person: do t", "text: done"])
+
+
+class CompactionTest(AgentTest):
+    """Of a conversation that was compacted people see the notice, and never the summary that Claude Code wrote for itself."""
+    LINES = ["person: do t", "text: Before.", "notice: The conversation was compacted. It had 369k tokens", "text: After."]
+
+    def test_summary_is_not_shown_live_nor_when_the_conversation_opens_again(self):
+        live = self.talk("say Before.|compact|say After.", ENDS)[-1]
+        again = self.panel('until "agentLast":"After."')[-1]
+        self.assertEqual(live["agentLines"], self.LINES)
+        self.assertEqual(again["agentLines"], self.LINES)
+
+    def test_summary_of_an_agent_is_not_in_its_conversation(self):
+        opened = self.talk(agent("farm", seconds=60, compacts=True) + "|say begun", 'until "agentRunning":["farm: Running the tests"]', ENDS, 'click "farm"', "wait 10")[-1]
+        self.assertEqual(opened["agentPageLines"], ["person: Look at all of it.", "text: I look first.", "tool: Bash"])
+
+    def test_summary_is_never_the_title(self):
+        self.talk("compact|say After.", ENDS, *say("say More."), ENDS)
+        file, = self.transcripts()
+        records = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
+        start = next(i for i, each in enumerate(records) if each.get("subtype") == "compact_boundary")
+        file.write_text("".join(json.dumps(each) + "\n" for each in records[start:] if each["type"] in ("system", "user", "assistant")), encoding="utf-8")
+        self.forget()
+        self.assertEqual(self.panel(HISTORY, 'until "agentHistory":["')[-1]["agentHistory"], ["say More."])
 
 
 if __name__ == "__main__":

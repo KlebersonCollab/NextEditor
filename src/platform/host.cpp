@@ -129,9 +129,13 @@ LRESULT Host::State::Handle(UINT message, WPARAM wide, LPARAM low) {
         break;
     case WM_NCHITTEST:
         return HitTest({GET_X_LPARAM(low), GET_Y_LPARAM(low)});
-    case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(low)->ptMinTrackSize = {static_cast<LONG>(kMinimumWidth * scale), static_cast<LONG>(kMinimumHeight * scale)};
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO& sizes = *reinterpret_cast<MINMAXINFO*>(low);
+        sizes.ptMinTrackSize = {static_cast<LONG>(kMinimumWidth * scale), static_cast<LONG>(kMinimumHeight * scale)};
+        // Nobody sees a hidden window: it has the size that was asked for, also on a screen that is smaller.
+        if (hidden) sizes.ptMaxTrackSize = {SHRT_MAX, SHRT_MAX};
         return 0;
+    }
     case WM_SIZE:
         if (wide != SIZE_MINIMIZED && swapChain) {
             Resize(LOWORD(low), HIWORD(low));
@@ -146,6 +150,12 @@ LRESULT Host::State::Handle(UINT message, WPARAM wide, LPARAM low) {
     }
     case WM_CLOSE:
         owner->RequestClose();
+        return 0;
+    case WM_QUERYENDSESSION:
+        return !owner->mayClose || owner->mayClose();
+    case WM_ENDSESSION: // without `wide` another program did not let Windows end it
+        if (wide && owner->sessionEnds) owner->sessionEnds();
+        closing = closing || wide;
         return 0;
     case WM_DROPFILES: {
         const HDROP files = reinterpret_cast<HDROP>(wide);

@@ -9,9 +9,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+from editor import ROOT
+
 # scripts/test.py runs each class in a process of its own, at the same time, so each class has a folder of its own.
 PLACES = ROOT / "zig-out/tests/rulebook"
 SOURCES = ["tests/rulebook_probe.cpp", "src/rulebook/rulebook_program.cpp", "src/rulebook/lessons.cpp",
@@ -31,6 +33,18 @@ def clean(place):
         delete(path)
     if place.exists():
         shutil.rmtree(place, onexc=again)
+
+
+class PersonTest(unittest.TestCase):
+    def test_no_variable_of_git_reaches_a_test(self):
+        """Every file of tests that starts programs has to import editor, which drops them."""
+        environment = {**os.environ, "GIT_DIR": "of-the-person", "GIT_SSH_COMMAND": "of-the-person"}
+        for file in sorted((ROOT / "tests").glob("test_*.py")):
+            if "subprocess" in file.read_text(encoding="utf-8"):
+                with self.subTest(file=file.name):
+                    look = f"import os, {file.stem}; print([name for name, value in os.environ.items() if value == 'of-the-person'])"
+                    done = subprocess.run([sys.executable, "-B", "-c", look], cwd=file.parent, env=environment, capture_output=True, encoding="utf-8", timeout=30)
+                    self.assertEqual(done.stdout.strip(), "[]", done.stderr)
 
 
 class RulebookTest(unittest.TestCase):

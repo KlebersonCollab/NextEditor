@@ -4,6 +4,7 @@ An account is a folder with the file fake.json: {"in": true, "email": ..., "used
 or more every request ends with the limit, and with "small" the step `limit` fills the account in the middle of an answer.
 With "refuses" every request ends with the limit too, but the account goes on saying that it has room. With "expired" it says
 that it is logged in, and every request asks for the login. With "untitled" Claude Code makes no title for a conversation.
+With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
 What the program was asked is added to asked.jsonl there.
 
 What the person writes is the script of the turn, with | between the steps:
@@ -16,9 +17,13 @@ What the person writes is the script of the turn, with | between the steps:
                           picture of the file "picture"
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended"
+    resume <json>         sends a message to an agent that ended, which goes on: {"name": ..., "seconds": 2}. With "own" its steps belong to
+                          the message, and not to the use of the tool that began the agent
     pause <seconds>       waits a little
     wait                  works until the person stops it
     deaf <seconds>        works for that long and does not hear the person stop it
+    burn <count> <file>   starts this many programs that keep a processor busy, from a shell as a build is, and writes their processes in the file
+    program <file>        starts this program in Python, from a shell as a command of an agent is, and goes on
     limit                 the limit of a small account ends here
     fail <text>           ends the turn with a problem
     break                 ends the program
@@ -32,6 +37,7 @@ import os
 import pathlib
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -45,6 +51,23 @@ MODELS = [{"value": "default", "displayName": "Default (recommended)", "descript
           {"value": "opus", "displayName": "Opus", "description": "For the hardest work", "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"], "supportsAutoMode": True},
           {"value": "haiku", "displayName": "Haiku", "description": "The fastest"}]
 COMMANDS = [{"name": "compact", "description": "Make a summary of the conversation", "argumentHint": "<instructions>"}, {"name": "review", "description": "Review the changes", "argumentHint": ""}]
+
+
+# What Claude Code writes for itself in the place of all that was said before.
+SUMMARY = ("This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n"
+           "<system-reminder>\n<tools-used-before-summary>Bash, Read</tools-used-before-summary>\n</system-reminder>\nSummary:\n1. Primary Request and Intent:\n   Marks in the notes.")
+
+
+def in_shell(place, command):
+    """The line that starts it from a shell: Git Bash, which takes its children out of a job that lets it, or the one of Windows."""
+    bash = pathlib.Path(shutil.which("git") or "git").parent.parent / "bin/bash.exe"
+    return [*([str(bash), "-c", '"$@"; exit', "bash"] if place % 2 == 0 and bash.is_file() else [os.environ["COMSPEC"], "/c", "call"]), *command]
+
+
+def burn(place):
+    """A busy program that a shell started."""
+    busy = [sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); end = time.monotonic() + 60; any(time.monotonic() > end for _ in iter(int, 1))"]
+    return int(subprocess.Popen(in_shell(place, busy), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout.readline())
 
 
 class Stopped(Exception):
@@ -142,6 +165,8 @@ class Transcript:
         """What the person wrote, and what was answered."""
         texts = []
         for record in self.records:
+            if record.get("isCompactSummary"):
+                continue
             for part in (record.get("message") or {}).get("content", []):
                 if part.get("type") == "text" and not part["text"].startswith(("[Open in the editor", "<editor_context")):
                     texts.append(part["text"])
@@ -172,13 +197,17 @@ class Tools:
 
 class Agent(threading.Thread):
     """An agent that works behind the answer."""
-    def __init__(self, claude, id, order):
+    def __init__(self, claude, id, order, task=None):
         super().__init__(daemon=True)
-        self.claude, self.id, self.order, self.task = claude, id, order, f"a{time.time_ns():x}"
+        self.claude, self.id, self.order, self.task = claude, id, order, task or f"a{time.time_ns():x}"
+        self.caller = id
         self.is_stopped = threading.Event()
 
     def tell(self, subtype, **more):
-        send({"type": "system", "subtype": subtype, "task_id": self.task, "tool_use_id": self.id, **more})
+        send({"type": "system", "subtype": subtype, "task_id": self.task, "tool_use_id": self.caller, **more})
+
+    def compact(self):
+        send({"type": "user", "uuid": str(uuid.uuid4()), "parent_tool_use_id": self.id, "session_id": self.claude.transcript.session, "message": {"role": "user", "content": SUMMARY}, "isSynthetic": True})
 
     def message(self, kind, content, id=None, **use):
         """With an id and its tokens the stream has the start of the output only, and the file of the agent the whole of it, as with Claude Code."""
@@ -195,6 +224,8 @@ class Agent(threading.Thread):
         first = {"id": f"msg_{self.task}_1", "input_tokens": 2, "cache_creation_input_tokens": 20954, "cache_read_input_tokens": 14000, "output_tokens": 1230}  # one message in two parts
         self.message("assistant", [{"type": "text", "text": "I look first."}], **first)
         self.message("assistant", [{"type": "tool_use", "id": inner, "name": order.get("tool", "Bash"), "input": order.get("input", {"command": "npm test", "description": "Runs the tests"})}], **first)
+        if order.get("compacts"):
+            self.compact()
         self.tell("task_progress", description="Running the tests", last_tool_name="Bash", usage={"total_tokens": 1200, "tool_uses": 1, "duration_ms": 10})
         is_stopped = self.is_stopped.wait(order.get("seconds", 1))
         if not is_stopped:
@@ -398,14 +429,40 @@ class Claude:
             raise Stopped
         return content if isinstance(content, str) else next((part["text"] for part in content if part["type"] == "text"), "")
 
+    def compact(self):
+        """The file says what the summary is, and the stream only that it is not of the person, as Claude Code 2.1.358 does."""
+        id = str(uuid.uuid4())
+        self.transcript.add({"type": "system", "subtype": "compact_boundary", "uuid": id, "parentUuid": None, "logicalParentUuid": self.transcript.records[-1]["uuid"], "sessionId": self.transcript.session,
+                             "isSidechain": False, "content": "Conversation compacted", "compactMetadata": {"trigger": "auto", "preTokens": 369000}})
+        send({"type": "system", "subtype": "compact_boundary", "uuid": id, "session_id": self.transcript.session, "compact_metadata": {"trigger": "auto", "pre_tokens": 369000}})
+        id = self.transcript.say("user", SUMMARY, isCompactSummary=True, isVisibleInTranscriptOnly=True)
+        send({"type": "user", "uuid": id, "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": SUMMARY}, "isReplay": False, "isSynthetic": True})
+
     def start_agent(self, order):
         id, told = f"toolu_{time.time_ns()}", {"name": order["name"], "description": "Checks the " + order["name"], "subagent_type": "Explore", "prompt": "Look at all of it."}
         self.answer([{"type": "tool_use", "id": id, "name": "Agent", "input": told}])
         agent = Agent(self, id, order)
         self.agents[agent.task] = agent
         agent.tell("task_started", description=told["description"], task_type="local_agent", subagent_type="Explore", prompt=told["prompt"], is_backgrounded=True)
-        parts = [{"type": "tool_result", "tool_use_id": id, "is_error": False, "content": "It works in the background."}]
-        send({"type": "user", "uuid": self.transcript.say("user", parts), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": parts}})
+        self.tell_result(id, "It works in the background.", {"isAsync": True, "status": "async_launched", "agentId": agent.task, "description": told["description"]})
+        agent.start()
+
+    def tell_result(self, id, text, details):
+        parts = [{"type": "tool_result", "tool_use_id": id, "is_error": False, "content": text}]
+        send({"type": "user", "uuid": self.transcript.say("user", parts, toolUseResult=details), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": parts}, "tool_use_result": details})
+
+    def resume_agent(self, order):
+        """The file of the conversation says which agent has the name, as it does after a restart."""
+        parts = [(record, part) for record in self.transcript.records for part in (record.get("message") or {}).get("content", []) if isinstance(part, dict)]
+        began = next(part["id"] for _, part in parts if part["type"] == "tool_use" and part["name"] == "Agent" and part["input"]["name"] == order["name"])
+        task = next(record["toolUseResult"]["agentId"] for record, part in parts if part.get("tool_use_id") == began)
+        id = f"toolu_{time.time_ns()}"
+        self.answer([{"type": "tool_use", "id": id, "name": "SendMessage", "input": {"to": task, "summary": "go on", "message": "Go on."}}])
+        agent = Agent(self, id if order.get("own") else began, order, task)
+        agent.caller = id
+        self.agents[task] = agent
+        agent.tell("task_started", description="Checks the " + order["name"], task_type="local_agent", subagent_type="Explore", prompt="Go on.", is_backgrounded=True)
+        self.tell_result(id, "Resuming agent " + task, {"success": True, "resumedAgentId": task})
         agent.start()
 
     def go_on(self):
@@ -441,9 +498,15 @@ class Claude:
                 self.say("It answered: " + said[:300])
         elif word == "agent":
             self.start_agent(json.loads(rest))
+        elif word == "resume":
+            self.resume_agent(json.loads(rest))
         elif word == "relay":  # a message of "user" that the person did not write: {"text": ..., "origin": {...}, "isMeta": true}
             order = json.loads(rest)
+            if order.pop("isMeta", False):  # the name that it has in the file, and the stream has another one for all that is not for people
+                order["isSynthetic"] = True
             send({"type": "user", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": order.pop("text")}, **order})
+        elif word == "compact":
+            self.compact()
         elif word == "told":  # what the editor said to the model and not to the person
             self.say(self.told or "nothing")
         elif word == "other":  # what another program does meanwhile
@@ -462,6 +525,11 @@ class Claude:
             until = time.monotonic() + float(rest)
             while time.monotonic() < until:
                 self.take(0.02)
+        elif word == "burn":
+            count, _, file = rest.partition(" ")
+            pathlib.Path(file).write_text(json.dumps([burn(place) for place in range(int(count))]), encoding="utf-8")
+        elif word == "program":
+            subprocess.Popen(in_shell(0, [sys.executable, "-B", rest]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif word == "limit" and account().get("small"):
             self.stop_at_limit()
         elif word == "break":
@@ -526,6 +594,10 @@ def authenticate(action):
         who = account()
         print(json.dumps({"loggedIn": who.get("in", False), "authMethod": "claude.ai", "email": who.get("email"), "orgName": who.get("team"), "subscriptionType": who.get("plan", "max")} if who.get("in") else {"loggedIn": False, "authMethod": "none"}, indent=2))
         sys.exit(0 if who.get("in") else 1)
+    while action == "login" and account().get("waits"):
+        with (CONFIG / "logins.txt").open("a", encoding="utf-8") as file:
+            file.write(f"{os.getpid()} {time.time()}\n")
+        time.sleep(0.05)
     change_account(**{"in": action == "login"})
 
 

@@ -1,9 +1,11 @@
 """The passphrases of SSH keys: typed once in the editor, they open the key for every git that the editor starts, until they
-expire or are locked, and they never reach a file, the log or a program that is not ssh.
+expire or are locked, in all the windows and after a restart. They never reach the log, a program that is not ssh, or a file
+that Windows did not encrypt.
 
 There is no network: git push goes through the ssh of Git to fake_ssh_server.py, which writes into a repository of the test. It
 only lets the key in after a signature, so a push that works had the passphrase. Everything stays in zig-out/tests.
 """
+import ctypes
 import importlib.util
 import json
 import os
@@ -12,6 +14,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -77,6 +80,21 @@ def git_tools():
     return None
 
 
+class Blob(ctypes.Structure):
+    _fields_ = (("size", ctypes.c_uint32), ("data", ctypes.c_void_p))
+
+
+def by_windows(function, raw):
+    """CryptProtectData or CryptUnprotectData, which any program of this user can call."""
+    text = ctypes.create_string_buffer(raw, len(raw))
+    given, made = Blob(len(raw), ctypes.addressof(text)), Blob()
+    if not getattr(ctypes.windll.crypt32, function)(ctypes.byref(given), None, None, None, None, 1, ctypes.byref(made)):
+        raise ctypes.WinError()
+    result = ctypes.string_at(made.data, made.size)
+    ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(made.data))
+    return result
+
+
 TOOLS = git_tools()
 RUN, ASKS = f"run {TOOL}", 'until "sshAsks":true'
 
@@ -92,7 +110,7 @@ def ended(run):
 
 @unittest.skipUnless(TOOLS, "the ssh of Git is not on this computer")
 @unittest.skipUnless(importlib.util.find_spec("cryptography"), "the server of the test needs the package cryptography")
-class SshVaultTest(FolderTest):
+class SshTest(FolderTest):
     def prepare(self, *runs, hosts="accept-new"):
         self.passphrase, self.other = "pass-" + secrets.token_hex(8), "pass-" + secrets.token_hex(8)
         self.key = self.place / "home" / ".ssh" / "id_ed25519"
@@ -102,19 +120,54 @@ class SshVaultTest(FolderTest):
         changed = self.key.parent / "changed"
         shutil.copy(self.key, changed)
         subprocess.run([keygen, "-q", "-p", "-P", self.passphrase, "-N", self.other, "-f", str(changed)], check=True, capture_output=True)
-        self.remote = self.place / "remote.git"
-        for line in (["init", "-q", "--bare", str(self.remote)], ["init", "-q", str(self.folder)]):
+        self.remote, self.file = self.place / "remote.git", self.store / "ssh-keys.dat"
+        self.fill(self.folder, self.remote, runs, hosts)
+
+    def fill(self, folder, remote, runs, hosts="accept-new"):
+        for line in (["init", "-q", "--bare", str(remote)], ["init", "-q", str(folder)]):
             subprocess.run(["git", *line], check=True, capture_output=True)
         server = " ".join(f'"{Path(each).as_posix()}"' for each in (sys.executable, SERVER, f"{self.key}.pub", self.key.parent / "server", Path(shutil.which("git")).parent))
-        self.write("ssh.json", json.dumps({"tools": str(TOOLS), "key": str(self.key), "remote": self.remote.as_posix(), "server": server, "hosts": hosts, "runs": runs}))
-        self.write(TOOL, SCRIPT)
+        with mock.patch.object(self, "folder", folder):
+            self.write("ssh.json", json.dumps({"tools": str(TOOLS), "key": str(self.key), "remote": remote.as_posix(), "server": server, "hosts": hosts, "runs": runs}))
+            self.write(TOOL, SCRIPT)
+
+    def other_window(self, *runs):
+        """A window with another folder and the same store, which uses the same key."""
+        folder, self.other_remote = self.place / "other", self.place / "other.git"
+        self.fill(folder, self.other_remote, runs)
+        with mock.patch.object(self, "folder", folder):
+            return self.start()
+
+    def window_that(self, *steps):
+        """The window of the test, which stays open after the steps."""
+        return self.start(*[word for step in (*steps, "wait 1000000") for word in ("--step", step)])
+
+    def waits_for(self, editor, text, times=1):
+        wait_until(lambda: json.dumps(editor.log(limit=500)).count(text) >= times, problem=f"the log never said: {text}")
+
+    def is_asking(self, editor):
+        try:
+            editor.window_input(steps=["wait 1"])
+        except nexteditor.EditorError as error:
+            return "only the person types" in str(error)
+        return False
+
+    def in_file(self):
+        """What the file has, which Windows opens for this user."""
+        lines = by_windows("CryptUnprotectData", self.file.read_bytes()).decode().split("\n")
+        self.assertEqual((len(lines), lines[-1]), (5, ""))
+        return lines[0], int(lines[1]), int(lines[2]), lines[3]
+
+    def put_in_file(self, typed, until):
+        self.store.mkdir(exist_ok=True)
+        self.file.write_bytes(by_windows("CryptProtectData", f"{self.key.as_posix()}\n{typed}\n{until}\n{self.passphrase}\n".encode()))
 
     def results(self):
         file = self.folder / "results.jsonl"
         return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()] if file.exists() else []
 
-    def pushed(self):
-        done = subprocess.run(["git", "-C", str(self.remote), "for-each-ref", "--format=%(refname:short)"], capture_output=True, encoding="utf-8", check=True)
+    def pushed(self, remote=None):
+        done = subprocess.run(["git", "-C", str(remote or self.remote), "for-each-ref", "--format=%(refname:short)"], capture_output=True, encoding="utf-8", check=True)
         return done.stdout.split()
 
     def asks(self, states):
@@ -129,6 +182,10 @@ class SshVaultTest(FolderTest):
         for word in words:
             self.assertNotIn(word, json.dumps([said, self.results()]))
 
+
+@unittest.skipUnless(TOOLS, "the ssh of Git is not on this computer")
+@unittest.skipUnless(importlib.util.find_spec("cryptography"), "the server of the test needs the package cryptography")
+class SshVaultTest(SshTest):
     def test_typed_once_opens_the_key_until_it_is_locked(self):
         self.prepare(["push"], ["push"], ["push"])
         states = self.play_remembering(RUN, ASKS, "state", *answer(self.passphrase), ended(1), "state", RUN, ended(2), "state",
@@ -210,14 +267,106 @@ class SshVaultTest(FolderTest):
         self.assertIn("The passphrase of id_ed25519 went to ssh.exe", json.dumps(said))
         editor.command("ssh.lock")
         editor.command(TOOL)
-
-        def is_refused():
-            try:
-                editor.window_input(steps=["wait 1"])
-            except nexteditor.EditorError as error:
-                return "only the person types" in str(error)
-            return False
-
-        wait_until(is_refused, problem="an agent could type while the editor asks for a passphrase")
+        wait_until(lambda: self.is_asking(editor), problem="an agent could type while the editor asks for a passphrase")
         self.assertEqual(self.pushed(), ["run1", "run2"])
         self.assert_never_written(said)
+
+
+@unittest.skipUnless(TOOLS, "the ssh of Git is not on this computer")
+@unittest.skipUnless(importlib.util.find_spec("cryptography"), "the server of the test needs the package cryptography")
+class SshFileTest(SshTest):
+    """What is kept, in the one file of all the windows. The names are short: ssh cuts the path of a key at 100 characters."""
+
+    def test_after_a_restart(self):
+        self.prepare(["push"], ["push"], ["push"])
+        states = self.play_remembering(RUN, ASKS, *answer(self.passphrase), ended(1), "state")
+        kept = self.in_file()
+        key, typed, until, passphrase = kept
+        self.assertEqual((Path(key), until - typed, passphrase), (self.key, 24 * 3600, self.passphrase))
+        self.assertLess(abs(time.time() - typed), 60)
+        # Neither a restart, nor a push, nor another number of hours changes the time.
+        states += self.play_remembering("state", RUN, ended(2), "state", extra=["--set", "ssh.unlock-hours=12"])
+        self.assertEqual(self.asks(states), [(False, 1)] * 3)
+        self.assertEqual(self.in_file(), kept)
+        clock = time.strftime("%H:%M", time.localtime(until))
+        self.assertRegex(json.dumps(states[1]["lines"]), f"SSH key id_ed25519 is unlocked until [A-Za-z ]*{clock}")
+        states += self.play_remembering("run ssh.lock", "state", RUN, ASKS, "key escape", ended(3))
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.pushed(), ["run1", "run2"])
+        self.assert_never_written(states)
+
+    def test_all_windows(self):
+        self.prepare(["push"])
+        other = self.other_window(["push"], ["push"])
+        here = self.window_that(RUN, ASKS, *answer(self.passphrase))
+        self.waits_for(other, "SSH key id_ed25519 is unlocked until")
+        other.command(TOOL)
+        self.waits_for(other, "Ssh try is done")
+        self.assertEqual(self.pushed(self.other_remote), ["run1"])
+        self.waits_for(here, "Ssh try is done")
+        here.command("ssh.lock")
+        self.assertFalse(self.file.exists())
+        other.command(TOOL)
+        wait_until(lambda: self.is_asking(other), problem="the other window still had the passphrase")
+        self.waits_for(other, "forgotten in another window")
+        self.assertEqual(self.pushed(self.other_remote), ["run1"])
+        self.assert_never_written(here.log(limit=500), other.log(limit=500))
+
+    def test_one_answer_for_two(self):
+        self.prepare(["push"])
+        other = self.other_window(["push"])
+        other.command(TOOL)
+        wait_until(lambda: self.is_asking(other), problem="the other window never asked")
+        here = self.window_that(RUN, ASKS, *answer(self.passphrase))
+        for editor, remote in ((here, self.remote), (other, self.other_remote)):
+            self.waits_for(editor, "Ssh try is done")
+            self.assertEqual(self.pushed(remote), ["run1"])
+        self.assertFalse(self.is_asking(other))
+        self.assert_never_written(here.log(limit=500), other.log(limit=500))
+
+    def test_forgotten_in_all(self):
+        self.prepare(["change", "push"])
+        now = int(time.time())
+        self.put_in_file(now - 60, now + 600)
+        other = self.other_window()
+        self.waits_for(other, "SSH key id_ed25519 is unlocked until")
+        states = self.play_remembering(RUN, ASKS, "state", "key escape", ended(1))
+        self.assertEqual(self.asks(states), [(True, 0)])
+        self.waits_for(other, "forgotten in another window")
+        self.assertFalse(self.file.exists())
+
+    def test_over_is_deleted(self):
+        self.prepare(["push"])
+        now, day = int(time.time()), 24 * 3600
+        self.put_in_file(now - 60, now - 60 + day)
+        self.assertEqual(self.asks(self.play_remembering("state")), [(False, 1)])
+        for name, typed, until in (("expired while closed", now - day, now - 1), ("typed later than now", now + 3600, now + 7200), ("longer than a day", now - 60, now + day)):
+            with self.subTest(name):
+                self.put_in_file(typed, until)
+                self.assertEqual(self.asks(self.play_remembering("until expired and was forgotten", "wait 60", "state")), [(False, 0)])
+                self.assertFalse(self.file.exists())
+        self.put_in_file(now - day, now - 1)
+        self.assertEqual(self.asks(self.play_remembering(RUN, ASKS, "state", "key escape", ended(1))), [(True, 0)])
+
+    def test_broken_file(self):
+        self.prepare(["push"], ["push"])
+        now = int(time.time())
+        self.put_in_file(now - 60, now + 600)
+        whole = self.file.read_bytes()
+        for broken in (whole[:-1] + bytes([whole[-1] ^ 1]), whole[:40], b"\0" * 5000, by_windows("CryptProtectData", b"\n\n9" + b"9" * 40)):
+            self.file.write_bytes(broken)
+            self.assertEqual(self.asks(self.play_remembering("wait 60", "state")), [(False, 0)])
+            self.assertFalse(self.file.exists())
+        self.file.write_bytes(b"")
+        states = self.play_remembering(RUN, ASKS, *answer(self.passphrase), ended(1), "state")
+        self.assertEqual(self.asks(states), [(False, 1)])
+        self.assertEqual(self.in_file()[3], self.passphrase)
+
+    def test_unwritable_file(self):
+        self.prepare(["push"], ["push"])
+        (self.file / "in the way").mkdir(parents=True)
+        states = self.play_remembering(RUN, ASKS, *answer(self.passphrase), ended(1), RUN, ended(2), "state")
+        self.assertEqual(self.asks(states), [(False, 1)])
+        self.assertIn("could not be written, so only this window keeps them", json.dumps(states[-1]["lines"]))
+        self.assertEqual(self.pushed(), ["run1", "run2"])
+        self.assert_never_written(states)

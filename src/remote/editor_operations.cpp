@@ -112,6 +112,7 @@ std::optional<Json> ManagePlugin(App& app, RemoteCall& call) {
 std::optional<Json> Run(App& app, RemoteCall& call) {
     const std::string id = call.Get<std::string>("id", "");
     if (!call.frames) {
+        if (id == "git.push-all") throw std::runtime_error("The person runs this command. Use the tool push_all, which has its own permission");
         call.notes["log"] = app.NextMessage();
         const auto has = [&](const Plugin& plugin) { return std::ranges::contains(plugin.commands, id, &PluginCommand::id); };
         if (!FindCommand(id) && !app.pythonTools.Find(app, id) && !std::ranges::any_of(app.plugins.all, has) && !app.mods.HasCommand(id)) throw std::runtime_error("There is no command " + id + ". The operation commands lists them");

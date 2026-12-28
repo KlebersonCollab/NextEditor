@@ -1,0 +1,190 @@
+#include "agent/agent_words.h"
+#include "agent/tool_look.h"
+#include "app/app.h"
+#include "platform/files.h"
+#include "platform/host.h"
+#include "platform/process.h"
+#include "remote/host_link.h"
+#include "remote/operations.h"
+#include "update/update.h"
+#include <algorithm>
+#include <chrono>
+#include <iterator>
+#include <stdexcept>
+
+/// What this window tells the host about itself, and what the host asks of it. See docs/specs/nexthost.md.
+namespace next {
+namespace {
+
+constexpr size_t kAnswerInReport = 300, kLongestAnswer = 4000, kLongestDetail = 2000;
+constexpr const char *kPermission = "permission", *kPlan = "plan", *kChoice = "choice";
+
+int64_t Seconds() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+bool IsInsideLetter(char byte) { return (static_cast<unsigned char>(byte) & 0xC0) == 0x80; }
+/// The first bytes of a text, without half of a letter at the end.
+std::string Start(std::string text, size_t most) {
+    if (text.size() <= most) return text;
+    while (most && IsInsideLetter(text[most])) --most;
+    return text.substr(0, most) + "…";
+}
+std::string End(const std::string& text, size_t most) {
+    if (text.size() <= most) return text;
+    size_t from = text.size() - most;
+    while (from < text.size() && IsInsideLetter(text[from])) ++from;
+    return "…" + text.substr(from);
+}
+
+const ChatEntry* LastAnswer(const Conversation& tab) {
+    const std::vector<ChatEntry>& entries = tab.Lines().Entries();
+    const auto last = std::ranges::find_if(entries.rbegin(), entries.rend(), [](const ChatEntry& entry) { return entry.kind == ChatEntry::Kind::Text; });
+    return last == entries.rend() ? nullptr : &*last;
+}
+
+// ─── A question ─────────────────────────────────────────────────────────────
+
+/// A file of the project that is not one of its settings, whose names begin with a dot.
+bool IsOrdinaryFile(const App& app, const std::string& path) {
+    if (path.empty() || !app.HasFolder()) return false;
+    const std::filesystem::path inside = app.Resolve(path).lexically_normal().lexically_relative(app.folder.lexically_normal());
+    return !inside.empty() && inside.is_relative() && std::ranges::none_of(inside, [](const std::filesystem::path& part) { return PathText(part).starts_with('.'); });
+}
+
+/// A command of one of these kinds that names nothing outside of the folder only looks, builds or tests.
+bool IsOrdinaryCommand(const std::string& command) {
+    constexpr std::string_view kOrdinary[] = {"git status", "git diff", "git log", "git show", "ls", "dir", "cat", "grep", "wc", "zig build", "npm test", "cargo build", "cargo test", "pytest"};
+    if (command.find_first_of(";|&<>$`\"'()~:%\\\n") != std::string::npos || command.contains("..") || command.contains(" /") || command.contains("--output")) return false;
+    return std::ranges::any_of(kOrdinary, [&](std::string_view known) { return command == known || command.starts_with(std::string(known) + " "); });
+}
+
+/// If the answer needs the hand of the person, and a word is not enough. What nobody knows is a risk.
+bool IsRisky(const App& app, const Question& question, const AgentUse& words) {
+    if (question.tool == "AskUserQuestion" || question.tool == "ExitPlanMode") return false;
+    if (!words.warning.empty()) return true;
+    if (question.tool == "Bash" || question.tool == "PowerShell") return !IsOrdinaryCommand(TextOf(question.input, "command"));
+    if (question.tool == "Read" || ChangesFile(question.tool)) return !IsOrdinaryFile(app, FileOf(question.input));
+    return !IsOwnTool(question.tool) || EffectOf(question.tool, question.input) == AgentEffect::Reaches;
+}
+
+/// The only question of a list whose answer is one of its options. The others are answered in the window.
+const Json* OnlyPart(const Question& question) {
+    const Json& parts = PartOf(question.input, "questions");
+    return parts.is_array() && parts.size() == 1 && !FlagOf(parts[0], "multiSelect") && PartOf(parts[0], "options").is_array() ? &parts[0] : nullptr;
+}
+
+/// Only yes and no for this one time: what allows more from now on is chosen in the window.
+std::vector<std::string> ChoicesOf(const Question& question) {
+    if (question.tool == "ExitPlanMode") return {"Yes, and ask before each edit", "No, keep planning"};
+    if (question.tool != "AskUserQuestion") return {"Yes", "No"};
+    std::vector<std::string> choices;
+    if (const Json* part = OnlyPart(question))
+        for (const Json& option : PartOf(*part, "options")) choices.push_back(TextOf(option, "label"));
+    return choices;
+}
+
+Json Describe(const App& app, const Question& question) {
+    const bool isAsked = question.tool == "AskUserQuestion", isPlan = question.tool == "ExitPlanMode";
+    const AgentUse words = DescribeUse(app, question.tool, question.input);
+    std::string title = words.title.empty() ? question.tool : words.title, detail;
+    if (isAsked) {
+        const Json& parts = PartOf(question.input, "questions");
+        title = parts.is_array() && !parts.empty() ? TextOf(parts[0], "question") : "Claude has a question";
+    } else if (isPlan) {
+        title = "Accept this plan?", detail = TextOf(question.input, "plan");
+    } else if (detail = TextOf(question.input, "command"); detail.empty()) {
+        for (const std::string& line : words.lines) detail += (detail.empty() ? "" : "\n") + line;
+    }
+    // Nobody says yes by voice to what they do not see whole.
+    const bool isRisky = IsRisky(app, question, words) || (!isPlan && detail.size() > kLongestDetail);
+    return {{"id", question.id}, {"kind", isAsked ? kChoice : isPlan ? kPlan : kPermission}, {"title", title}, {"detail", Start(detail, kLongestDetail)}, {"choices", ChoicesOf(question)}, {"isRisky", isRisky}};
+}
+
+// ─── What the host asks ─────────────────────────────────────────────────────
+
+/// The conversation of a session, or the active one without a name of a session. Throws when it is not open.
+Conversation& Asked(App& app, const RemoteCall& call) {
+    if (!call.process || call.process != app.link.Process()) throw std::runtime_error("Only the host of the editor asks for this");
+    const std::string session = call.Get<std::string>("session", "");
+    if (session.empty()) return app.chat.Active();
+    for (const auto& tab : app.chat.Tabs())
+        if (tab->Session() == session) return *tab;
+    throw std::runtime_error("No open conversation here has the session " + session);
+}
+
+std::optional<Json> AnswerQuestion(App& app, RemoteCall& call) {
+    Conversation& tab = Asked(app, call);
+    const std::string id = call.Get<std::string>("id", "");
+    if (tab.Questions().empty() || tab.Questions().front().id != id) throw std::runtime_error("That question is not open any more");
+    const Question& question = tab.Questions().front();
+    const std::vector<std::string> choices = ChoicesOf(question);
+    const int choice = call.Get<int>("choice", -1);
+    if (choice < 0 || choice >= static_cast<int>(choices.size())) throw std::runtime_error("That question has no such choice. The window has all of them");
+    if (question.tool == "AskUserQuestion") {
+        Json input = question.input;
+        input["answers"] = {{TextOf(*OnlyPart(question), "question"), choices[static_cast<size_t>(choice)]}};
+        tab.Allow(0, nullptr, input);
+    } else if (choice == 1) {
+        tab.Refuse(0, "");
+    } else {
+        tab.Allow(0, question.tool == "ExitPlanMode" ? Json::array({{{"type", "setMode"}, {"mode", "default"}, {"destination", "session"}}}) : Json(), nullptr);
+    }
+    app.Log(LogLevel::Info, "Host", "The person answered a question of a conversation from outside of this window");
+    return Json::object();
+}
+
+std::optional<Json> GiveLastAnswer(App& app, RemoteCall& call) {
+    const ChatEntry* answer = LastAnswer(Asked(app, call));
+    if (!answer) return Json{{"text", ""}, {"time", 0}};
+    return Json{{"text", End(answer->text, static_cast<size_t>(std::clamp(call.Get<int>("letters", kLongestAnswer), 1, static_cast<int>(kLongestAnswer))))}, {"time", answer->time}};
+}
+
+std::optional<Json> ComeForward(App& app, RemoteCall& call) {
+    const Conversation& tab = Asked(app, call);
+    if (call.Has("session")) {
+        const auto place = std::ranges::find_if(app.chat.Tabs(), [&](const auto& each) { return each.get() == &tab; });
+        app.chat.Show(static_cast<size_t>(place - app.chat.Tabs().begin()));
+        app.chat.Focus(app);
+    }
+    if (!ShowOwnWindow()) app.host.CallPerson();
+    return Json::object();
+}
+
+} // namespace
+
+Json HostLink::ReportOf(App& app) {
+    Json conversations = Json::array();
+    const Json known = app.chat.Describe();
+    std::map<const Conversation*, Since> since;
+    for (size_t i = 0; i < app.chat.Tabs().size(); ++i) {
+        const Conversation& tab = *app.chat.Tabs()[i];
+        const Json& about = known[i];
+        const std::string state = about["state"];
+        const auto before = m_since.find(&tab);
+        const Since now = before != m_since.end() && before->second.state == state ? before->second : Since{state, Seconds()};
+        since[&tab] = now;
+        const TokenUse tokens = tab.Lines().TokensOf("");
+        Json each = {{"session", tab.Session()}, {"title", about["title"]}, {"account", tab.GoesOnWith().name}, {"model", tab.ModelInUse().empty() ? tab.Model() : tab.ModelInUse()}, {"state", state},
+                     {"active", about.value("active", false)}, {"since", now.time}, {"tokens", {{"input", tokens.input}, {"cache", tokens.cache}, {"output", tokens.output}}}, {"context", static_cast<int64_t>(tab.Context().used)},
+                     {"agents", Json::array()}};
+        for (const RunningAgent& agent : tab.Lines().Agents()) {
+            const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
+            each["agents"].push_back({{"task", agent.name}, {"model", entry ? TextOf(entry->tool.input, "model") : ""}, {"since", agent.started}});
+        }
+        if (const ChatEntry* answer = tab.IsWorking() ? nullptr : LastAnswer(tab)) each["answer"] = Start(answer->text, kAnswerInReport);
+        if (!tab.Questions().empty()) each["question"] = next::Describe(app, tab.Questions().front());
+        conversations.push_back(std::move(each));
+    }
+    m_since = std::move(since);
+    return {{"folder", PathText(app.folder)}, {"project", app.ProjectName()}, {"process", OwnId()}, {"inFront", app.host.IsInUse()}, {"conversations", std::move(conversations)}};
+}
+
+std::vector<RemoteOperation> HostOperations() {
+    return {
+        {"answer_question", "The person answered the open question of a conversation outside of this window.", R"({"session": {"type": "string"}, "id": {"type": "string"}, "choice": {"type": "integer"}})", {"session", "id", "choice"},
+         RemoteEffect::Changes, AnswerQuestion, true},
+        {"last_answer", "The end of the last answer of a conversation.", R"({"session": {"type": "string"}, "letters": {"type": "integer"}})", {}, RemoteEffect::Reads, GiveLastAnswer, true},
+        {"come_forward", "Brings this window to the front, with the conversation.", R"({"session": {"type": "string"}})", {}, RemoteEffect::Reads, ComeForward, true},
+    };
+}
+
+} // namespace next

@@ -3,7 +3,6 @@
 #include "plugins/plugins.h"
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,8 +39,6 @@ struct Mod {
     std::shared_ptr<ModVersion> version;
     /// The dictionary editor.state, which goes from one version to the next.
     PyRef memory;
-    /// Panels that the person closed, by title.
-    std::set<std::string> closedPanels;
     /// It has to be read, or taken out, at the start of the next frame.
     bool hasToLoad = false;
     /// It did not come back in time, so it leaves at the start of the next frame.
@@ -63,8 +60,13 @@ struct ModCommand {
 };
 struct ModPanelState {
     std::string title;
-    bool isOpen = false;
+    /// Name of its tab, such as "mod:tools/My panel".
+    std::string name;
+    /// It has a window of its own over the others, and no tab.
+    bool isFloating = false;
 };
+/// The title in the name of the tab of a panel.
+std::string PanelTitle(std::string_view name);
 
 /// Python that changes the editor while it runs. The mods live on the thread of the window and draw in every frame. Saving one
 /// of its files puts the new version in the place of the old one.
@@ -76,8 +78,12 @@ public:
     void Open(App& app);
     /// Loads what changed and tells the mods what happened. Call before the panels are drawn.
     void Update(App& app);
-    /// The panels of the mods, and what they draw over the window.
+    /// Tells them that a frame begins, in which they draw over the window. It comes before their panels.
+    void BeginDraw(App& app);
+    /// Their panels that float. The others are tabs.
     void Draw(App& app);
+    /// A panel in its tab, by the name of the tab.
+    void DrawTab(App& app, std::string_view name);
     /// Goes on with the operations that take several frames. Call when everything is on the screen.
     void EndFrame(App& app);
 
@@ -87,7 +93,11 @@ public:
     bool HasCommand(std::string_view id) const;
     bool RunCommand(App& app, std::string_view id);
     static std::vector<ModPanelState> PanelsOf(const Mod& mod);
-    static void ShowPanel(Mod& mod, const std::string& title, bool isOpen);
+    /// The person did not close it.
+    bool IsOpen(const ModPanelState& panel) const;
+    void ShowPanel(const ModPanelState& panel, bool isOpen);
+    /// The same by the name of the tab. False when no mod that runs has this panel.
+    bool ShowPanel(std::string_view name);
 
     void SetEnabled(App& app, Mod& mod, bool enabled);
     /// Reads all of them again in the next frame.
@@ -117,9 +127,16 @@ private:
     void Report(App& app, Mod& mod, const PyRef& error, bool tookTooLong);
     void Tell(App& app, std::string_view event, const PyRef& arguments, ModPlace place);
     void TellWhatChanged(App& app);
+    /// It is on the screen, and not a tab behind another one.
+    bool IsShown(const ModPanelState& panel) const;
+    /// Gives each panel its tab, and takes out the tabs whose mod does not run.
+    void PlacePanels(App& app);
+    void DrawFloating(App& app, Mod& mod, size_t index);
+    /// What the mod draws, in the window that is open now.
     void DrawPanel(App& app, Mod& mod, size_t index);
     void GiveColors();
 
+    App* m_app = nullptr;
     PluginPermissions m_permissions;
     std::unique_ptr<Seen> m_seen;
     std::vector<std::string> m_saved;

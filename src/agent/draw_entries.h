@@ -31,8 +31,6 @@ AgentFace FaceOf(std::string_view name);
 /// That of the conversation itself, the same always and grey, a colour that no agent has.
 AgentFace MainFace();
 void DrawFace(ImDrawList* draw, ImVec2 center, float size, const AgentFace& face, float alpha = 1);
-/// The name of the agent that the use of the Agent tool started, as the list of the agents shows it.
-std::string AgentNameOf(const ToolUse& tool);
 /// The agents that did something in the conversation, by their names, in the order in which they began.
 std::vector<std::string> AgentsIn(const std::vector<ChatEntry>& entries);
 

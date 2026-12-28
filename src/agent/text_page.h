@@ -43,6 +43,8 @@ public:
     std::string Draw(std::initializer_list<TextPiece> pieces, float width = 0, float lineHeight = 0) { return Draw(std::span(pieces.begin(), pieces.size()), width, lineHeight); }
     /// What stands between the text of now and the one before when both are copied, usually a new line.
     void Join(const char* text) { m_join = text; }
+    /// Where the lines of the text of now stand in its width: 0 is the left, 1 the right.
+    void Align(float part) { m_align = part; }
 
     /// The marked text goes to the clipboard, a moment later.
     void Copy() { m_mustCopy = HasSelection(); }
@@ -88,7 +90,9 @@ private:
     std::string m_copied;
     std::string m_quote;
     uint64_t m_lastCopied = 0;
-    const char* m_join = "\n";
+    /// Null for the usual: a new line, and an empty one before another part.
+    const char* m_join = nullptr;
+    float m_align = 0;
 };
 
 /// Height of a line of text that is read, 1.5 times its size as in the extension.

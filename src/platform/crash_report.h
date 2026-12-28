@@ -35,6 +35,8 @@ void CrashOnPurpose(std::string_view kind);
 
 /// The process that writes the report. All of it comes from the editor that broke, which starts this program with
 /// --crash-report <request> --log <log> <folder that was open, or "">.
+/// Ends with kStaysClosed when the person does not want the editor open again.
+inline constexpr int kStaysClosed = 3;
 int WriteCrashReport(const std::string& request, const std::filesystem::path& log, const std::filesystem::path& opened);
 
 /// The first lines of a report, to show when the editor opens again.

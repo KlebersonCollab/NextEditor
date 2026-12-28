@@ -22,6 +22,8 @@ struct Command {
     std::function<bool(const App&)> available;
     /// Empty when the command is not a switch.
     std::function<bool(const App&)> checked;
+    /// The second step of keys such as "Ctrl+K V", 0 for one step.
+    ImGuiKeyChord then = 0;
 };
 
 const std::vector<Command>& Commands();

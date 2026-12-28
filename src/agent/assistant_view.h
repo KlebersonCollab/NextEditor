@@ -53,6 +53,8 @@ private:
         bool workIsAtEnd = true;
         /// The window of the steps, known after its first frame.
         ImGuiID workWindow = 0;
+        /// Its scroll bar. It is asked for only while the window is drawn: after a minute without that, ImGui frees what the id is made from.
+        ImGuiID workBar = 0;
         std::optional<size_t> workGoal;
         /// Whose steps the work shows: all when empty, "" for those of the conversation, or the name of one agent.
         std::optional<std::string> workOwner;

@@ -17,6 +17,8 @@ struct ModFunctionOf {
     std::string title;
     PyRef run;
     bool isStopped = false;
+    /// For a panel: it asked for a window of its own.
+    bool isFloating = false;
 };
 
 /// An operation that takes several frames.

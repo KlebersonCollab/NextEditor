@@ -20,8 +20,8 @@ pub fn build(b: *std.Build) void {
 
     // Includes name the folder: #include "code/code_view.h"
     module.addIncludePath(b.path("src"));
-    module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src"), .flags = &flags });
-    for ([_][]const u8{ "d3d11", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32" }) |library|
+    module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, "nexthost/", "nextvoice/" }), .flags = &flags });
+    for ([_][]const u8{ "d3d11", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi" }) |library|
         module.linkSystemLibrary(library, .{});
     module.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
 
@@ -53,6 +53,19 @@ pub fn build(b: *std.Build) void {
     askpass_exe.subsystem = .Console;
     b.installArtifact(askpass_exe);
 
+    // The host. A part of it is a folder in src/nexthost/, and needs nothing here unless it uses more of the editor.
+    const host = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+    host.addIncludePath(b.path("src"));
+    for ([_][]const u8{ "stb", "nlohmann" }) |path| host.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
+    host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nexthost/", &.{}), .flags = &flags });
+    host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "platform/", &draws), .flags = &flags });
+    host.addCSourceFiles(.{ .root = b.path("src"), .files = &shared_with_host, .flags = &flags });
+    for ([_][]const u8{ "user32", "shell32", "ole32", "psapi", "winhttp", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi" }) |library| host.linkSystemLibrary(library, .{});
+    host.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
+    const host_exe = b.addExecutable(.{ .name = "nexthost", .root_module = host, .win32_manifest = b.path("src/platform/utf8.manifest") });
+    host_exe.subsystem = .Windows;
+    b.installArtifact(host_exe);
+
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());
     if (b.args) |args| run.addArgs(args);
@@ -63,19 +76,25 @@ pub fn build(b: *std.Build) void {
 const updater = "update/update_main.cpp";
 /// The program nextaskpass.exe, which answers ssh for the editor.
 const asker = "git/askpass_main.cpp";
+/// What needs a window, so the host has none of it.
+const draws = [_][]const u8{ "platform/host.cpp", "platform/ico.cpp", "platform/live_texture.cpp", "platform/screen_beat.cpp" };
+/// What the host uses of the other folders of the editor.
+const shared_with_host = [_][]const u8{ "agent/claude_link.cpp", "remote/channel.cpp", "remote/parameters.cpp", "settings/settings.cpp" };
 const flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-DIMGUI_ENABLE_TEST_ENGINE" };
 
-/// Every .cpp of a folder, in the same order each time so that the cache is of use.
-fn sources(b: *std.Build, folder: []const u8) []const []const u8 {
+/// Every .cpp of a folder whose path in it begins with `start` and with none of `others`, in the same order each time so that the
+/// cache is of use.
+fn sources(b: *std.Build, folder: []const u8, start: []const u8, others: []const []const u8) []const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     var root = b.build_root.handle.openDir(folder, .{ .iterate = true }) catch @panic("no folder of sources");
     defer root.close();
     var walker = root.walk(b.allocator) catch @panic("out of memory");
-    while (walker.next() catch @panic("the sources cannot be read")) |entry| {
+    next: while (walker.next() catch @panic("the sources cannot be read")) |entry| {
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".cpp")) continue;
         const path = b.dupe(entry.path);
         std.mem.replaceScalar(u8, path, '\\', '/');
-        if (std.mem.eql(u8, path, updater) or std.mem.eql(u8, path, asker)) continue;
+        if (!std.mem.startsWith(u8, path, start)) continue;
+        for (others) |other| if (std.mem.startsWith(u8, path, other)) continue :next;
         files.append(b.allocator, path) catch @panic("out of memory");
     }
     std.mem.sort([]const u8, files.items, {}, struct {

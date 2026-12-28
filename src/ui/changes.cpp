@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "app/commands.h"
 #include "app/panels.h"
 #include "platform/files.h"
 #include "platform/host.h"
@@ -124,6 +125,78 @@ void DrawGroup(App& app, ChangesState& state, const char* title, const std::vect
     ImGui::PopID();
 }
 
+// ─── The push ───────────────────────────────────────────────────────────────
+
+/// One repository of the push: what it has to send, and why it was not sent.
+void DrawRepository(const Repository& repository, const PushStep* step) {
+    const bool isDone = step && step->outcome == PushOutcome::Sent, isActive = step && step->outcome == PushOutcome::Sending;
+    const bool isWrong = !repository.problem.empty() || (step && (step->outcome == PushOutcome::Failed || step->outcome == PushOutcome::Held));
+    const char* image = isWrong ? icon::kCircleX : isDone ? icon::kCheck : isActive ? icon::kLoaderCircle : repository.depth ? icon::kPackage : icon::kGitBranch;
+    const ImU32 tint = isWrong ? color::kRed : isDone ? color::kGreen : isActive ? color::kBlue : color::kMuted;
+    const std::string commits = repository.unsent ? Counted(static_cast<size_t>(repository.unsent), "commit") : "";
+    const float height = Px(metric::kRow), width = ImGui::GetContentRegionAvail().x, right = commits.empty() ? 0 : ImGui::CalcTextSize(commits.c_str()).x + Px(metric::kMargin);
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f, x = from.x + Px(metric::kMargin + metric::kTwistie);
+    ImGui::Dummy({width, height});
+    NameItem(repository.name + (commits.empty() ? "" : ": " + commits));
+    std::string detail = repository.target.empty() ? repository.name : repository.name + " to " + repository.Destination();
+    for (const std::string& file : repository.uncommitted) detail += "\nnot committed: " + file;
+    Tooltip(detail.c_str());
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddText({from.x + Px(metric::kMargin), y}, tint, image);
+    draw->PushClipRect(from, {from.x + width - right - Px(metric::kMargin), from.y + height}, true);
+    draw->AddText({x, y}, color::kText, repository.name.c_str());
+    if (!repository.target.empty()) draw->AddText({x + ImGui::CalcTextSize(repository.name.c_str()).x + Px(metric::kMargin), y}, color::kFaint, repository.Destination().c_str());
+    draw->PopClipRect();
+    if (right > 0) draw->AddText({from.x + width - right, y}, color::kText, commits.c_str());
+
+    const auto under = [&](const std::string& text, ImU32 textTint) {
+        ImGui::SetCursorScreenPos({x, ImGui::GetCursorScreenPos().y});
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - (x - from.x) - Px(metric::kMargin));
+        ImGui::PushStyleColor(ImGuiCol_Text, textTint);
+        ImGui::TextUnformatted(text.c_str());
+        NameItem(text);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+    };
+    if (isWrong) under(step && !step->text.empty() ? step->text : repository.problem, color::kRed);
+    if (repository.uncommittedCount && repository.depth) under(Counted(repository.uncommittedCount, "change") + " not committed", color::kFaint); // those of the main one are in the lists under this
+}
+
+/// What a push of everything would send, repository by repository, and the button for it.
+void DrawPush(App& app) {
+    const bool isRunning = app.push.IsRunning();
+    const std::vector<PushStep>& steps = app.push.Report().steps;
+    std::vector<Repository> shown = app.push.Repositories();
+    if (isRunning && !steps.empty()) {
+        shown.clear();
+        for (const PushStep& step : steps) shown.push_back(step.repository);
+    }
+    std::erase_if(shown, [](const Repository& each) { return !each.unsent && each.problem.empty() && (!each.uncommittedCount || !each.depth); });
+    if (shown.empty() && !isRunning) return;
+    int unsent = 0;
+    bool canGo = false;
+    for (const Repository& each : shown) unsent += each.unsent, canGo = canGo || (each.unsent && each.problem.empty());
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+    if (Section("Push###push"))
+        for (const Repository& each : shown) {
+            // What the last push said counts until the repository changes, and one that went is not a reason to say more.
+            const auto step = std::ranges::find_if(steps, [&](const PushStep& other) { return other.repository.name == each.name && (isRunning || (other.repository == each && other.outcome != PushOutcome::Sent)); });
+            DrawRepository(each, step == steps.end() ? nullptr : &*step);
+        }
+    ImGui::PopStyleVar();
+    ImGui::Spacing();
+    if (isRunning) {
+        if (TextButton(icon::kCircleStop, "Stop Push", false, -1)) RunCommand(app, "git.push-stop");
+        Tooltip("What git and its hooks say is in the Output");
+        return;
+    }
+    ImGui::BeginDisabled(!canGo);
+    if (TextButton(icon::kArrowUp, std::format("Push All ({})", unsent).c_str(), false, -1)) RunCommand(app, "git.push-all");
+    ImGui::EndDisabled();
+    Tooltip("Sends these commits, the submodules first. Never with force");
+}
+
 void Discard(App& app, const std::vector<GitChange>& changes) {
     std::vector<std::string> known;
     for (const GitChange& change : changes) {
@@ -179,6 +252,7 @@ void DrawChanges(App& app) {
         NameItem(app.git.Problem());
         ImGui::PopStyleColor();
     }
+    DrawPush(app);
     ImGui::BeginChild("##changes");
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     DrawGroup(app, state, "Staged Changes", changes, true);

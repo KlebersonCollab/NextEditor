@@ -50,7 +50,7 @@ PyRef AddPanel(const ModArguments& given) {
     ModContext& now = RunningMod();
     const std::string title = given.Text(0);
     if (title.empty()) throw std::runtime_error("The panel needs a title");
-    Put(now.version.panels, {title, title, Function(given, 1)});
+    Put(now.version.panels, {title, title, Function(given, 1), false, given.Bool(2)});
     return None();
 }
 
@@ -155,10 +155,12 @@ CodeEditor& CodeOf(App& app, const std::string& path) {
     return *code;
 }
 
-/// Path of the file of text in front, or None.
+/// Path of the file of text in front, or None. A panel of a mod does not count, so that its buttons work with the file.
 PyRef FrontDocument(const ModArguments&) {
     App& app = RunningMod().app;
-    const CodeEditor* code = dynamic_cast<const CodeEditor*>(app.ActiveEditor());
+    app.ActiveEditor(); // a tab that was not drawn yet has none
+    const Document* document = app.FileInFront();
+    const CodeEditor* code = document ? dynamic_cast<const CodeEditor*>(document->editor.get()) : nullptr;
     return code && code->CanSave() ? FromText(code->Path()) : None();
 }
 

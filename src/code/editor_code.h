@@ -48,6 +48,11 @@ public:
     /// Takes a state of before. A place that is no longer in the file goes to the nearest one. `unsaved` becomes the text, not
     /// saved yet.
     void Restore(const CodeState& state);
+    /// Reads the file again when another program changed it and nothing here would be lost.
+    void FollowFile(App& app);
+    /// The first line on the screen, counted from 0, with the part of it that is above.
+    float FirstLine() const { return m_view.FirstLine(); }
+    void ScrollTo(float line) { m_view.ScrollTo(line); }
 
     /// Lines count from 1.
     void GoToLine(int line) { m_view.GoTo(line); }
@@ -65,8 +70,6 @@ private:
     void Load(const std::filesystem::path& file);
     /// What the buffer gets of the text of the disk.
     std::string_view TextOfDisk() const;
-    /// Reads the file again when another program changed it and nothing here would be lost.
-    void FollowFile(App& app);
     void Check();
     void ReadPythonCheck();
     void TakeShortcuts(App& app);

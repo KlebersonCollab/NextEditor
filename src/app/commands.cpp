@@ -1,6 +1,7 @@
 #include "app/commands.h"
 #include "app/app.h"
 #include "app/panels.h"
+#include "code/editor_preview.h"
 #include "platform/host.h"
 #include "settings/settings.h"
 #include "settings/vscode_import.h"
@@ -44,6 +45,12 @@ Command SideCommand(const char* id, const char* title, const char* image, ImGuiK
                 else app.ToggleSide(view);
             },
             {}, [view](const App& app) { return app.panels.side && app.panels.view == view; }};
+}
+
+/// The page shows what happens to each repository.
+void StartPush(App& app) {
+    app.ShowSide(SideView::Changes);
+    if (const std::string problem = app.push.Start(app, false); !problem.empty()) app.Notify(LogLevel::Warning, "Git", problem);
 }
 
 /// Command that the editor of the active document answers.
@@ -129,6 +136,7 @@ std::vector<Command> BuildCommands() {
         SideCommand("side.files", "Explorer", icon::kFiles, kCtrl | kShift | ImGuiKey_E, SideView::Files),
         SideCommand("side.search", "Search", icon::kSearch, kCtrl | kShift | ImGuiKey_F, SideView::Search),
         SideCommand("side.changes", "Source Control", icon::kGitBranch, kCtrl | kShift | ImGuiKey_G, SideView::Changes),
+        SideCommand("side.pulls", "Pull Requests", icon::kGitPullRequest, 0, SideView::Pulls),
         PanelCommand("panel.problems", "Problems", icon::kCircleAlert, kCtrl | kShift | ImGuiKey_M, BottomTab::Problems),
         PanelCommand("panel.output", "Output", icon::kScrollText, kCtrl | kShift | ImGuiKey_U, BottomTab::Output),
         PanelCommand("panel.terminal", "Terminal", icon::kSquareTerminal, kCtrl | ImGuiKey_GraveAccent, BottomTab::Terminal),
@@ -139,6 +147,8 @@ std::vector<Command> BuildCommands() {
         {"tools.learning", "Learning and Memory", icon::kLightbulb, 0, [](App& app) { app.OpenDocument("Learning"); }, {}, {}},
         {"tools.settings", "Settings", icon::kSettings, kCtrl | ImGuiKey_Comma, [](App& app) { app.OpenDocument("Settings"); }, {}, {}},
         {"tools.import-vscode", "Import Settings from VS Code", icon::kDownload, 0, ImportFromVsCode, [](const App&) { return !GetSettings().Path(SettingLayer::Editor).empty(); }, {}},
+        {"git.push-all", "Git: Push All", icon::kArrowUp, 0, StartPush, [](const App& app) { return app.git.IsRepository() && !app.push.IsRunning(); }, {}},
+        {"git.push-stop", "Git: Stop Push", icon::kCircleStop, 0, [](App& app) { app.push.Stop(); }, [](const App& app) { return app.push.IsRunning(); }, {}},
         {"ssh.unlock", "Unlock SSH Key...", icon::kLockKeyholeOpen, 0, [](App& app) { app.ssh.AskToUnlock(); }, [](const App& app) { return app.ssh.IsOpen(); }, {}},
         {"ssh.lock", "Lock SSH Key", icon::kLockKeyhole, 0, [](App& app) { app.ssh.Lock(app); }, [](const App& app) { return app.ssh.IsUnlocked(); }, {}},
         {"tools.reports", "Open Logs and Crash Reports", icon::kFolderOpen, 0, [](App& app) { app.host.OpenFolder(app.reports); }, {}, {}},
@@ -147,6 +157,8 @@ std::vector<Command> BuildCommands() {
         {"agent.new", "Agent: New Conversation", icon::kPlus, kAlt | kShift | ImGuiKey_Y, [](App& app) { app.chat.New(), app.chat.Focus(app); }, {}, {}},
         {"agent.mention", "Agent: Mention Selection", icon::kFileText, kAlt | ImGuiKey_K, [](App& app) { app.chat.Mention(app); }, HasDocument, {}},
         {"agent.fix", "Agent: Fix Problems", icon::kBug, 0, [](App& app) { app.chat.Fix(app); }, {}, {}},
+        {"markdown.preview", "Markdown: Open Preview", icon::kEye, kCtrl | kShift | ImGuiKey_V, TogglePreview, CanPreview, {}},
+        {"markdown.preview-side", "Markdown: Open Preview to the Side", icon::kEye, kCtrl | ImGuiKey_K, OpenPreviewBeside, CanPreview, {}, ImGuiKey_V},
     };
 }
 
@@ -177,14 +189,27 @@ ImGuiKeyChord ParseKeys(const std::string& text) {
     return keys;
 }
 
+struct Steps {
+    ImGuiKeyChord keys = ImGuiKey_None;
+    /// Pressed after them, as the V of "Ctrl+K V". None for most.
+    ImGuiKeyChord then = ImGuiKey_None;
+};
+
+Steps ParseSteps(const std::string& text) {
+    const size_t space = text.find(' ');
+    if (space == std::string::npos) return {ParseKeys(text), ImGuiKey_None};
+    const Steps steps{ParseKeys(text.substr(0, space)), ParseKeys(text.substr(space + 1))};
+    return steps.then ? steps : Steps();
+}
+
 /// Keys of each command, in the order of Commands(). Read again only when a setting changed.
-const std::vector<ImGuiKeyChord>& KeysInUse() {
-    static std::vector<ImGuiKeyChord> keys;
+const std::vector<Steps>& KeysInUse() {
+    static std::vector<Steps> keys;
     static int version = -1;
     if (version == GetSettings().Version()) return keys;
     version = GetSettings().Version();
     keys.clear();
-    for (const Command& command : Commands()) keys.push_back(ParseKeys(KeysText(command)));
+    for (const Command& command : Commands()) keys.push_back(ParseSteps(KeysText(command)));
     return keys;
 }
 
@@ -201,13 +226,38 @@ bool RunCommand(App& app, std::string_view id) {
     return true;
 }
 
+namespace {
+
+/// The first step that was pressed and waits for the second one.
+ImGuiKeyChord g_firstStep = ImGuiKey_None;
+/// The letter of the second step can come a frame after its key, and is not for the text.
+int g_quietFrames = 0;
+
+/// True while the keys belong to a command of two steps.
+bool HandleSecondStep(App& app) {
+    if (g_firstStep || g_quietFrames > 0) ImGui::GetIO().InputQueueCharacters.resize(0);
+    g_quietFrames = std::max(g_quietFrames - 1, 0);
+    if (!g_firstStep) return false;
+    const ImGuiKeyChord pressed = PressedKeys();
+    if (!pressed) return !ImGui::IsMouseClicked(ImGuiMouseButton_Left) || (g_firstStep = ImGuiKey_None);
+    const ImGuiKeyChord first = std::exchange(g_firstStep, ImGuiKey_None);
+    g_quietFrames = 2;
+    for (size_t i = 0; i < Commands().size(); ++i)
+        if (KeysInUse()[i].keys == first && KeysInUse()[i].then == pressed) RunCommand(app, Commands()[i].id);
+    ImGui::SetKeyOwner(static_cast<ImGuiKey>(pressed & ~ImGuiMod_Mask_), ImGui::GetID("##second-step"), ImGuiInputFlags_LockThisFrame);
+    return true;
+}
+
+} // namespace
+
 void HandleShortcuts(App& app) {
     if (app.leaving) return; // the question comes first
     if (app.isRecordingKeys) return void(app.isRecordingKeys = false); // the screen of settings asks again in each frame
+    if (HandleSecondStep(app)) return;
     const std::vector<Command>& commands = Commands();
     for (size_t i = 0; i < commands.size(); ++i) {
         const Command& command = commands[i];
-        const ImGuiKeyChord keys = KeysInUse()[i];
+        const auto [keys, then] = KeysInUse()[i];
         if (!keys) continue;
         const bool isPlainKey = (keys & ImGuiMod_Mask_) == 0 && !(keys >= ImGuiKey_F1 && keys <= ImGuiKey_F12);
         if (TerminalHasKeys() && !PassesTerminal(command.id, keys)) continue; // the shell has its own
@@ -216,7 +266,9 @@ void HandleShortcuts(App& app) {
         // as in VS Code, so that Ctrl+Alt+B also works from the message of a conversation.
         const bool isAltKey = (keys & ImGuiMod_Alt) && ImGui::GetIO().WantTextInput;
         const bool isPressed = isAltKey ? ImGui::IsKeyChordPressed(keys) : ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal);
-        if (isPressed && IsAvailable(app, command)) RunCommand(app, command.id);
+        if (!isPressed || !IsAvailable(app, command)) continue;
+        if (then) g_firstStep = keys;
+        else RunCommand(app, command.id);
     }
     // The other keys of the zoom in VS Code: + is Shift and = on most keyboards, and the keypad has its own.
     constexpr std::pair<const char*, ImGuiKeyChord> kMoreZoomKeys[] = {
@@ -277,7 +329,7 @@ SettingSection ShortcutSettings() {
         setting.id = ShortcutId(command);
         setting.title = command.title;
         setting.type = SettingType::Keys;
-        setting.standard = command.keys ? NameOfKeys(command.keys) : std::string();
+        setting.standard = (command.keys ? NameOfKeys(command.keys) : std::string()) + (command.then ? " " + NameOfKeys(command.then) : std::string());
         section.settings.push_back(std::move(setting));
     }
     return section;

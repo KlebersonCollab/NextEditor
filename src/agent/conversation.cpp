@@ -3,6 +3,7 @@
 #include "agent/mentions.h"
 #include "app/app.h"
 #include "code/editor_code.h"
+#include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "settings/settings.h"
@@ -93,6 +94,12 @@ ModelChoice ModelFrom(const Json& json) {
     for (const Json& effort : PartOf(json, "supportedEffortLevels"))
         if (effort.is_string()) model.efforts.push_back(effort.get<std::string>());
     return model;
+}
+
+std::string WhyItEnded(const ClaudeLink& process) {
+    if (!process.LastWords().empty()) return process.LastWords();
+    if (process.ExitCode() == kNoRoomForAgent) return "Claude Code did not start: the agents of all the windows have as many programs open as they may. Settings > Agent has the limit";
+    return std::format("Claude Code ended with code {}", process.ExitCode());
 }
 
 } // namespace
@@ -283,7 +290,7 @@ void Conversation::Update(App& app) {
         for (const Json& message : m_process.Read()) Take(app, message);
         if (!isAlive && !m_process.IsRunning() && !m_nextSession.empty()) {
             const bool isStrange = m_isWorking && !m_isInterrupted;
-            const std::string words = m_process.LastWords().empty() ? std::format("Claude Code ended with code {}", m_process.ExitCode()) : m_process.LastWords();
+            const std::string words = WhyItEnded(m_process);
             CloseProcess();
             EndTurn();
             if (isStrange) m_timeline.Add(Kind::Problem, words);

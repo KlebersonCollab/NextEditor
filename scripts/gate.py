@@ -3,14 +3,15 @@
     python scripts/gate.py            before a push, as the hook does
     python scripts/gate.py --commit   before a commit: the build and the lint
 
-The build goes to zig-out/gate, so that an editor that runs from zig-out/bin does not hold its files.
+The build goes to zig-out/gate, so that an editor that runs from zig-out/bin does not hold its files. A second run in this folder waits
+for the first, and so do scripts/test.py and scripts/tidy.py.
 """
 import os
 import subprocess
 import sys
 import time
 
-from tools import ROOT, find_zig
+from tools import ROOT, find_zig, turn
 
 PLACE = "zig-out/gate"
 
@@ -25,11 +26,12 @@ def step(name, *command, **variables):
 
 def main():
     python = sys.executable
-    step("build", find_zig(), "build", "--prefix", PLACE, "--summary", "failures")
+    step("build", find_zig(), "build", "-j4", "--prefix", PLACE, "--summary", "failures")
     step("lint", python, "-B", "scripts/lint.py")
     if "--commit" not in sys.argv:
         step("tests", python, "-B", "scripts/test.py", NEXTEDITOR_PROGRAM=str(ROOT / PLACE / "bin/nexteditor.exe"))
 
 
 if __name__ == "__main__":
-    main()
+    with turn():
+        main()

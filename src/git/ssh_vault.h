@@ -13,8 +13,9 @@ class App;
 
 /// The passphrases of SSH keys, typed once and kept for some hours, so that git push, pull and fetch work without asking
 /// again: in the Source Control, in the terminal and in the Bash of the agents. Every program that the editor starts gets
-/// nextaskpass.exe as SSH_ASKPASS, which asks the editor through a pipe. A passphrase stays only in the memory of the
-/// editor, encrypted by Windows for this process, and goes from there to ssh: never to a file, a log or an agent.
+/// nextaskpass.exe as SSH_ASKPASS, which asks the editor through a pipe. What is kept serves all the windows and stays after a
+/// restart, in one file that Windows encrypts for this user and that is deleted when the time is over. A passphrase goes from
+/// the editor only to ssh: never to a log, an agent or a file that is not encrypted.
 class SshVault {
 public:
     SshVault();
@@ -24,14 +25,14 @@ public:
 
     /// Opens the pipe and gives its address to the programs that the editor starts from now on.
     void Open(App& app);
-    /// Writes to the log what happened on the pipe. Call once per frame.
+    /// Writes to the log what happened on the pipe and in the other windows. Call once per frame.
     void Update(App& app);
     /// The question to the person: a passphrase, or another question of ssh.
     void DrawQuestion(App& app);
 
     /// Asks the person for the passphrase of a key, before ssh needs it.
     void AskToUnlock();
-    /// Forgets every passphrase now.
+    /// Forgets every passphrase now, in all the windows.
     void Lock(App& app);
     bool IsOpen() const;
     bool IsUnlocked() const;

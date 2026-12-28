@@ -13,6 +13,8 @@ namespace next {
 void NoteItems();
 /// Forgets the items of the last frame. Call it before drawing one.
 void ForgetItems();
+/// Names the block of the workbench that is open now, such as "center2". It counts until the items are forgotten.
+void NameBlock(std::string_view name);
 /// Gives the last item another name, for one that draws its own text or has only an icon.
 void NameItem(std::string_view name);
 /// Gives the fields that come next the label of their row: "Location", and "Location:2" for its second number.

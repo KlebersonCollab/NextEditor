@@ -81,14 +81,18 @@ AgentUse DescribeOwn(std::string_view name, const Json& input) {
     if (name == "window_input") return {"Use the mouse and the keyboard in the editor", rest({}), "It does what a person does in the window, also what cannot be undone"};
     if (name == "save") return {"Save everything", {}, ""};
     if (name == "send_message") {
-        AgentUse use{"Send a message to the window of " + Text(input, "folder"), {}, "The conversation there works on it, with the account and the permissions of that window"};
+        AgentUse use{"Send a message to the window of " + Text(input, "folder") + (Text(input, "editor").empty() ? "" : ", in " + Text(input, "editor")), {}, "The conversation there works on it, with the account and the permissions of that window"};
         AddLines(use.lines, "  ", Text(input, "text"));
         return use;
+    }
+    if (name == "push_all") {
+        if (Flag(input, "rehearsal")) return {"Rehearse the push of this project and its submodules", {}, "Nothing is sent, but the hooks before the push run"};
+        return {"Push this project and its submodules", {}, "What is committed goes to the remotes, and that cannot be taken back"};
     }
     if (name == "close") return {"Close the editor", rest({}), Flag(input, "discard") ? "What is not saved would be lost" : ""};
     if (name == "open") return {"Open " + path, rest({"path"}), ""};
     constexpr std::pair<std::string_view, const char*> kLooks[] = {{"status", "Looked at the editor"}, {"files", "Looked for files"}, {"log", "Read the log"}, {"screenshot", "Took a picture"}, {"commands", "Read the commands"},
-        {"plugins", "Read the plugins"}, {"documents", "Read what is open"}, {"settings", "Read the settings"}, {"window", "Read what is on the window"}, {"windows", "Looked at the open windows"}};
+        {"plugins", "Read the plugins"}, {"documents", "Read what is open"}, {"settings", "Read the settings"}, {"window", "Read what is on the window"}, {"windows", "Looked at the open windows"}, {"push_state", "Looked at what there is to push"}};
     const auto known = std::ranges::find(kLooks, name, &std::pair<std::string_view, const char*>::first);
     return {known == std::end(kLooks) ? std::string(name) : known->second, rest({}), ""};
 }

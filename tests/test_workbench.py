@@ -522,7 +522,9 @@ class DeclarationTest(unittest.TestCase):
         self.assertEqual({setting for setting in declared if f'"{setting}"' not in code}, set())
         used = set(re.findall(r'(?:On|Number|Text|Choice|Find)\("([a-z0-9]+\.[a-z-]+)"\)', code))
         self.assertGreater(len(used), 20)
-        self.assertEqual(used - declared, set())
+        # The host starts at the sign-in only with the assistant on. The assistant is not built, so its setting is not there yet and
+        # counts as off. Once it is declared this fails: take the exception away then.
+        self.assertEqual(used - declared, {"assistant.enabled"})
 
 
 class BlockTest(FolderTest):

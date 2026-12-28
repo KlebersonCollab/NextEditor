@@ -2,6 +2,7 @@
 #include "app/app.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "platform/process.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
 #include <algorithm>
@@ -41,7 +42,7 @@ Remote::Remote() = default;
 Remote::~Remote() = default;
 
 void Remote::Open(App& app) {
-    if (!m_channel.Open([&host = app.host] { host.Wake(); })) return app.Log(LogLevel::Warning, "Remote", "Windows did not open the channel, so scripts and agents cannot control this editor");
+    if (!m_channel.Open(EditorPipe(OwnId()), [&host = app.host] { host.Wake(); })) return app.Log(LogLevel::Warning, "Remote", "Windows did not open the channel, so scripts and agents cannot control this editor");
     PrepareScripts(app);
 }
 

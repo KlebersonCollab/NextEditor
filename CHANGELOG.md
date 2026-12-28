@@ -18,7 +18,7 @@ There is no release yet, so all of it is under Unreleased and is in the source o
 - **Restart to update:** `nextupdate.exe` puts a new build in place and opens the editor where it was, with tabs, unsaved text, terminals and conversations.
 - **The command `next`:** `next .` opens a folder from a terminal, and a folder that is already open comes to the front.
 - **Checks:** lint, clang-tidy, tests, search for secrets and CodeQL, here and on GitHub.
-- **SSH keys:** the passphrase is typed once and opens the key for git push, pull and fetch for 24 hours, in the Source Control, the terminal and the agents. It stays only in the memory of the editor, and the padlock in the status bar shows and locks it.
+- **SSH keys:** the passphrase is typed once and opens the key for git push, pull and fetch for 24 hours, in the Source Control, the terminal and the agents. The padlock in the status bar shows and locks it.
 
 ### Fixed
 

@@ -66,8 +66,15 @@ struct ToolUse {
     std::string progress;
     /// Of a task that goes on by itself, to stop it.
     std::string task;
+    /// The name of the agent that this use called, when the use that started it is not in the conversation any more.
+    std::string agent;
     int64_t started = 0;
 };
+
+/// It has what an agent says and does in its steps.
+bool IsOfAgent(const ToolUse& tool);
+/// The name of that agent. Its face comes from it, so the list, the chips, the steps and the filter all take it from here.
+std::string AgentNameOf(const ToolUse& tool);
 
 /// An agent that Claude started and that works now, in front of the answer or behind it.
 struct RunningAgent {
@@ -194,6 +201,8 @@ public:
     /// The use of a tool, also inside of a subagent. Null when nobody told of it.
     ChatEntry* FindTool(const std::string& id);
     const ChatEntry* FindTool(const std::string& id) const { return const_cast<Timeline*>(this)->FindTool(id); }
+    /// The use of the tool that has the steps of an agent: the one that began it, also for the one that called it again.
+    const std::string& BegunBy(const std::string& id) const;
     /// The same, made now when the question about it comes before it.
     ChatEntry& ToolOf(const std::string& id, const std::string& name, const Json& input);
     /// Ends what was still open, when nobody will finish it. The agents behind the answer go on.
@@ -221,6 +230,8 @@ private:
     std::vector<RunningAgent> m_agents;
     /// The use of the tool that began each agent. One that is called again goes on in the same place.
     std::map<std::string, std::string> m_begun;
+    /// For the use of a tool that called an agent again, such as SendMessage, the one that began it.
+    std::map<std::string, std::string> m_calledAgain;
     std::string m_last;
     std::map<std::string, TokenCount> m_tokens;
     /// The message that is being written, whose use comes at its end without its name.
