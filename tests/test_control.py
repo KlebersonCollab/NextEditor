@@ -268,7 +268,7 @@ class WindowOperationTest(ControlTest):
         ed = self.start()
         window = ed.window(search="a.txt")
         self.assertEqual([each[0] for each in window["panels"]["side"]], ["a.txt"])
-        answer = ed.window_input(steps=['click "side/a.txt"', "until center/a.txt", "wait 5", "type x"])
+        answer = ed.window_input(steps=['double "side/a.txt"', "until center/a.txt", "wait 5", "type x"])
         self.assertEqual((answer["document"], ed.read("a.txt")), ("a.txt", "xa\n\n"))
         ed.window_input(steps=['click "##title/Edit"', "until Redo", "key escape"])
         ed.window_input(steps=["key ctrl+s"])

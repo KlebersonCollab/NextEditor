@@ -8,6 +8,7 @@
 #include "settings/settings.h"
 #include "ui/bars.h"
 #include "ui/file_icons.h"
+#include "ui/file_work.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
 #include "ui/widgets.h"
@@ -590,6 +591,7 @@ void DrawWorkbench(App& app) {
     app.mods.Draw(app);
     DrawPalette(app);
     DrawToasts(app);
+    GetFileWork().Draw(app);
     DrawUnsaved(app);
     app.rulebook.DrawQuestion(app);
     app.chat.DrawTrust(app);

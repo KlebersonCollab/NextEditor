@@ -180,6 +180,7 @@ The command palette (`Ctrl+Shift+P`) lists every command.
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+B`, `Ctrl+J` | Show or hide the side bar, the bottom panel |
 | `Ctrl+Shift+E`, `F`, `G` | Explorer, Search, Source Control |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Shift+Alt+C` | On a file of the explorer: copy it, cut it, paste, copy its path |
 | ``Ctrl+` ``, ``Ctrl+Shift+` `` | Show or hide the terminal, open one more. It is the key left of `1`, which is `'` on a keyboard of Brazil |
 | `Ctrl+Shift+5`, `Alt+Left`, `Alt+Right` | Split the terminal in two side by side, go to the one beside it |
 | `Ctrl+\` | Split the editor to the right |
