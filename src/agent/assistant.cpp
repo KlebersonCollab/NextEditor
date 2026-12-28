@@ -33,6 +33,8 @@ constexpr size_t kMostClosed = 10;
 constexpr int kMostInARow = 6;
 /// Seconds between two readings of the limits of the account in use, which the status bar shows.
 constexpr int64_t kUsageEvery = 300;
+/// Agents and commands that a line about the work names.
+constexpr size_t kNamedWorks = 3;
 /// Files of a folder with which Claude Code runs programs by itself.
 constexpr const char* kTrusted[] = {".claude/settings.json", ".claude/settings.local.json", ".mcp.json"};
 
@@ -210,7 +212,7 @@ void Assistant::FollowNews(App& app) {
             if (!m_notes[session].isReplaced) NoteOf(session).isReplaced = true;
         Watched& watched = m_watched[&tab];
         const bool isAsking = !tab.Questions().empty(), isSeen = IsSeen(tab);
-        const bool isWorking = tab.IsWorking() || (tab.IsBlocked() && m_change.IsLooking()); // it may go on by itself
+        const bool isWorking = GoesOn(tab);
         const std::string name = tab.Title().empty() ? "The conversation" : "\"" + tab.Title() + "\"";
         const bool asks = isAsking && !watched.wasAsking, ends = watched.wasWorking && !isWorking;
         if ((asks || ends) && GetSettings().On("agent.call")) app.host.CallPerson();
@@ -613,6 +615,29 @@ void Assistant::AskTrust() {
     const std::string folder = KeyOf(m_folder);
     std::erase_if(m_trustQuestions, [&](const TrustQuestion& each) { return each.folder == folder; });
     m_trustQuestions.insert(m_trustQuestions.begin(), {folder, "The conversations of this window and those of other windows send messages to each other only between folders that you trust."});
+}
+
+std::vector<std::string> Assistant::Works() const {
+    const auto counted = [](const std::vector<std::string>& names, const char* one, const char* many) {
+        std::string text = std::format("{} {} (", names.size(), names.size() == 1 ? one : many);
+        for (size_t i = 0; i < std::min(names.size(), kNamedWorks); ++i) text += (i ? ", " : "") + names[i];
+        return text + (names.size() > kNamedWorks ? ", ...)" : ")");
+    };
+    std::vector<std::string> works;
+    for (const auto& tab : m_tabs) {
+        std::vector<std::string> parts, agents, commands;
+        if (GoesOn(*tab)) parts.emplace_back(tab->Questions().empty() ? "Claude is working" : "Claude waits for your answer");
+        for (const RunningAgent& agent : tab->Lines().Agents()) agents.push_back(agent.name.empty() ? agent.about : agent.name);
+        for (const BackgroundTask* task : tab->Lines().Background().Shown())
+            if (!task->ended) commands.push_back(task->about);
+        if (!agents.empty()) parts.push_back(counted(agents, "agent", "agents"));
+        if (!commands.empty()) parts.push_back(counted(commands, "command in the background", "commands in the background"));
+        if (parts.empty()) continue;
+        std::string line = tab->Title().empty() ? "New conversation: " : "\"" + tab->Title() + "\": ";
+        for (size_t i = 0; i < parts.size(); ++i) line += (i ? ", " : "") + parts[i];
+        works.push_back(std::move(line));
+    }
+    return works;
 }
 
 Json Assistant::Describe() const {

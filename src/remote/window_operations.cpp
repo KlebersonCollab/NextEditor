@@ -52,7 +52,7 @@ ImGuiWindow* WindowAt(ImVec2 place) {
 
 /// Nobody answers a question in the place of the person.
 void RefuseWhileAsking(App& app) {
-    if (app.leaving) throw std::runtime_error("The editor asks the person what to do with the unsaved work. Wait for the answer");
+    if (app.leaving) throw std::runtime_error(std::format("The editor asks the person {}. Wait for the answer", app.leaving->Question()));
     if (app.ssh.IsAsking()) throw std::runtime_error("The editor asks the person for an SSH passphrase, which only the person types");
     if (app.serviceKey.IsOpen()) throw std::runtime_error("The person types the key of a service, which nobody else sees");
     if (std::ranges::any_of(app.chat.Tabs(), [](const auto& tab) { return !tab->Questions().empty(); })) throw std::runtime_error("The person has a question of the agent to answer first");

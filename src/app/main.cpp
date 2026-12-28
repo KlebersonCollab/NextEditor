@@ -392,6 +392,11 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
 
+    host.asksFirst = [&] {
+        if (app.chat.Works().empty()) return false;
+        app.leaving = next::Leaving{.then = [](App& left) { left.host.RequestClose(false); }, .only = {}, .isAboutWork = true};
+        return true;
+    };
     // What is not saved is in the session and comes back with it, so closing asks only when the session cannot be written.
     host.mayClose = [&] {
         if (app.Unsaved().empty() || sessions.Follow(app, 0, true)) return true;
@@ -434,7 +439,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     });
     watch.Close();
     next::GetGuard().Close();
-    host.mayClose = nullptr, host.sessionEnds = nullptr;
+    host.asksFirst = nullptr, host.mayClose = nullptr, host.sessionEnds = nullptr;
     app.link.Close();
     sessions.Follow(app, 0, true);
     // The settings are written only while no field has the keyboard, so a change such as a zoom from the box of the agent may still wait.

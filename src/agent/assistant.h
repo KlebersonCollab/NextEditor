@@ -162,6 +162,8 @@ public:
     void DrawTrust(App& app);
     /// The person trusts the folder of this window, as far as this window knows.
     bool IsTrusted() const;
+    /// What works in this window and ends with it, one line for each conversation. Empty when it is quiet.
+    std::vector<std::string> Works() const;
     /// The open conversations for the others: title, session, name of the account and what each one does.
     Json Describe() const;
     /// Gives a message of another window to a conversation, the active one without a `session`. `inARow` is how many went between
@@ -214,6 +216,8 @@ private:
     /// Opens the tab of a conversation, beside the other conversations, and brings it to the front.
     void Reveal(App& app, const Conversation& conversation);
     void FollowNews(App& app);
+    /// Claude answers there, or goes on by itself in a moment.
+    bool GoesOn(const Conversation& tab) const { return tab.IsWorking() || (tab.IsBlocked() && m_change.IsLooking()); }
     AccountFolders AllFolders() const;
 
     /// The panel of each conversation, made when it is first drawn.
