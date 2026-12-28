@@ -164,8 +164,9 @@ struct ChatEntry {
         float width = 0;
         float height = 0;
         int measured = -1;
-        /// As it was when it was measured: what the person opened, and the kind of view.
+        /// As it was when it was measured: what the person opened, the kind of view, and if it was the last one, which has the time under it.
         ChatEntry::Fold fold = Fold::Own;
+        bool isEnd = false;
         int view = -1;
     };
     Drawn drawn;

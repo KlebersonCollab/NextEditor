@@ -261,6 +261,8 @@ void Timeline::TakeResult(const Json& part, const Json& message, News& news) {
     if (tool.state == State::Done) FollowTodos(tool);
     // The file of the conversation says it too, so an agent that is called again after a restart is known by who began it.
     if (const std::string agent = TextOf(tool.details, "agentId"); !agent.empty() && IsOfAgent(tool)) m_begun.try_emplace(agent, tool.id);
+    // The answer waited for this one, and its result can be the only thing that says that it ended.
+    if (TextOf(tool.details, "status") == "completed") std::erase_if(m_agents, [&](const RunningAgent& agent) { return agent.tool == tool.id && !agent.isBackground; });
 }
 
 void Timeline::FollowTodos(const ToolUse& tool) {

@@ -387,11 +387,15 @@ class AgentStepsInWorkTest(AgentTest):
         return self.play("run agent.focus", "wait 5", *say("do t"), *steps, extra=self.options())
 
     def test_steps_of_the_agents_come_live_with_their_faces_and_can_be_filtered(self):
-        # A click on an agent of the list above, which still works, shows its steps, as its chip does.
-        live, ended, farm, own, castle, everyone = self.wide(
-            self.SCRIPT, 'until "castle: tool Bash"', 'until "farm: tool Bash"', 'until "castle: Running the tests"', "state", 'until "farm: text All is well."', "state",
-            'click "Show the steps of farm"', "wait 5", "state", 'click "Show the steps of this conversation"', "wait 5", "state",
+        # Farm is chosen while it works, and its chip stays after its end until another choice. A click on an agent of the list above does the same.
+        live, farm, ended, own, castle, everyone = self.wide(
+            self.SCRIPT, 'until "castle: tool Bash"', 'until "farm: tool Bash"', 'until "castle: Running the tests"', "state",
+            'click "Show the steps of farm"', 'until "farm: text All is well."', 'until "agentRunning":["castle: Running the tests"]', "wait 5", "state",
+            'click "Show the steps of all"', "wait 5", "state", 'click "Show the steps of this conversation"', "wait 5", "state",
             'click "castle"', "wait 5", "state", 'click "Show the steps of all"', "wait 5", "state")
+        self.assertEqual((live["agentChips"], farm["agentChips"]), (["All", "Main", "castle", "farm"],) * 2)
+        for state in (ended, own, castle, everyone):
+            self.assertEqual(state["agentChips"], ["All", "Main", "castle"])
         rows = live["agentWorkRows"]
         self.assertEqual(live["agentWork"], "column")
         self.assertIn("castle: Running the tests", live["agentRunning"])
@@ -408,6 +412,31 @@ class AgentStepsInWorkTest(AgentTest):
         self.assertEqual((farm["agentWorkOwner"], farm["agentWorkRows"]), ("farm", ["farm: text I look first.", "farm: tool Bash", "farm: text All is well."]))
         self.assertEqual(everyone["agentWorkOwner"], None)
         self.assertEqual(everyone["agentWorkRows"], ended["agentWorkRows"])
+
+    def test_agents_that_ended_leave_no_chip_and_keep_their_steps(self):
+        names = [f"part-{number}" for number in range(12)]
+        ends = [f'until "{name}: text All is well."' for name in names]
+        script = "|".join([agent("castle", seconds=60), *(agent(name, seconds=1) for name in names), agent("farm", seconds=60), "say begun"])
+        self.scripts(u="resume " + json.dumps({"name": "part-3", "seconds": 60}) + "|say again")
+        two, again, none = self.wide(script, *ends, 'until "farm: tool Bash"', 'until "agentRunning":["castle: Running the tests","farm: Running the tests"]', "wait 5", "state",
+                              *say("do u"), 'until "part-3: Running the tests"', "wait 5", "state",
+                              'click "Stop this agent"', 'until "agentRunning":["farm: Running the tests","part-3: Running the tests"]', 'click "Stop this agent"',
+                              'until "agentRunning":["part-3: Running the tests"]', 'click "Stop this agent"', 'until "agentRunning":[]', "wait 5", "state")
+        self.assertEqual((two["agentChips"], none["agentChips"]), (["All", "Main", "castle", "farm"], []))
+        self.assertEqual((again["agentChips"], again["agentFaces"]["part-3"]), (["All", "Main", "castle", "farm", "part-3"], face("part-3")))
+        for name in names:
+            self.assertIn(f"{name}: text All is well.", none["agentWorkRows"])
+
+    def test_an_agent_that_the_answer_waited_for_leaves_no_chip(self):
+        done = self.wide(agent("castle", front=True) + "|say done", 'until "agentLast":"done"', ENDS, "wait 5", "state")[-1]
+        self.assertEqual((done["agentRunning"], done["agentChips"]), ([], []))
+        self.assertIn("castle: text All is well.", done["agentWorkRows"])
+
+    def test_the_way_back_to_all_stays_when_the_last_agent_ends(self):
+        own, everyone = self.wide(agent("farm", seconds=3) + "|say begun", 'until "farm: tool Bash"', 'click "Show the steps of this conversation"', 'until "agentLast":"farm ended"', ENDS, "wait 5", "state",
+                                  'click "Show the steps of all"', "wait 5", "state")
+        self.assertEqual((own["agentWorkOwner"], own["agentChips"]), ("main", ["All", "Main"]))
+        self.assertEqual((everyone["agentWorkOwner"], everyone["agentChips"]), (None, []))
 
     def test_each_agent_has_a_face_of_its_own_and_always_the_same(self):
         names = ["castle", "farm", "river", "tower", "lake", "agent-layout"]
@@ -432,9 +461,11 @@ class AgentStepsInWorkTest(AgentTest):
         for own in (False, True):  # Claude Code tells of the steps of such an agent in one of these two ways
             with self.subTest(own=own):
                 self.scripts(t=resume("castle", 60, own) + "|" + resume("farm", 5, own) + "|say again", u=resume("farm", 60, own) + "|say twice")
-                listed, only, twice = self.play(
-                    "run agent.focus", "wait 5", *say("do t"), 'until "castle: tool Bash"', 'until "farm: tool Bash"', "state", 'click "farm"', "wait 5", "state",
+                restarted, listed, only, twice = self.play(
+                    "run agent.focus", 'until "agentLast":"', "wait 5", "state", *say("do t"), 'until "castle: tool Bash"', 'until "farm: tool Bash"', "state", 'click "farm"', "wait 5", "state",
                     'until "agentLast":"farm ended"', "run agent.focus", "wait 5", *say("do u"), 'until "agentLast":"twice"', 'until "farm: Running the tests"', "wait 5", "state", extra=self.options())
+                self.assertEqual((restarted["agentWork"], restarted["agentChips"]), ("column", []))  # all of them ended before the restart
+                self.assertEqual((listed["agentChips"], twice["agentChips"]), (["All", "Main", "castle", "farm"],) * 2)
                 for state in (listed, twice):
                     self.assertEqual(state["agentRunningFaces"], faces)
                     self.assertEqual({name: shown for name, shown in state["agentFaces"].items() if name != "main"}, faces)
@@ -731,7 +762,8 @@ class LimitTest(AgentTest):
     def test_change_during_an_answer_waits_for_its_end_or_comes_now(self):
         self.two_accounts()
         change = ACCOUNT_ROW, "wait 20", 'click "Studio"', "wait 5"
-        leaving, later = self.talk("say begun|pause 1|say end", 'until "agentLast":"begun"', *change, "state", 'until "agentLeaving":false', *say("options"), ENDS)
+        # On a slow computer the change of account takes more than a second, and it has to come during the answer.
+        leaving, later = self.talk("say begun|pause 5|say end", 'until "agentLast":"begun"', *change, "state", 'until "agentLeaving":false', *say("options"), ENDS)
         self.assertEqual((leaving["agentLeaving"], leaving["agentAnswering"], leaving["agentAccount"]), (True, True, "Studio"))
         self.assertIn("text: end", later["agentLines"])
         self.assertIn("account studio", later["agentLast"])
@@ -1056,6 +1088,7 @@ def long_step(name, **more):
 class TokensTest(AgentStepsInWorkTest):
     """How much the conversation and each agent used: every message once, and the output as the file of the agent has it."""
     test_steps_of_the_agents_come_live_with_their_faces_and_can_be_filtered = test_each_agent_has_a_face_of_its_own_and_always_the_same = None
+    test_agents_that_ended_leave_no_chip_and_keep_their_steps = test_an_agent_that_the_answer_waited_for_leaves_no_chip = test_the_way_back_to_all_stays_when_the_last_agent_ends = None
     FARM = '"name":"farm","in":20956,"out":1230,"cache":14000'
 
     def used(self, state):
@@ -1104,6 +1137,13 @@ class WorkStaysStillTest(AgentTest):
         last, frames = self.frames('move "Fold Bash"', "wheel 99", "wait 20", 'click "Fold Bash"', "wait 10", "wheel -4", "wait 20", script=agent("farm", seconds=9) + f"|pause 0.5|{self.FILL}|pause 10|say done")
         self.assertGreater(last[1], 100)
         self.assertEqual({(first, top) for _, _, first, top in frames}, {(last[2], last[3])}, frames)
+
+    def test_the_end_stays_in_sight_when_the_last_chip_goes_away(self):
+        self.scripts(t=f"{self.FILL}|{agent('farm', seconds=4)}|say begun")
+        works, done = self.play("run agent.focus", "wait 5", *say("do t"), 'until "farm: tool Bash"', ENDS, "wait 20", "state", 'until "agentLast":"farm ended"', ENDS, "wait 10", "state", extra=self.options())
+        self.assertEqual((works["agentChips"], done["agentChips"]), (["All", "Main", "farm"], []))
+        last = works["agentWorkFrames"][-1]
+        self.assertEqual({each[1] for each in done["agentWorkFrames"] if each[0] >= last[0]}, {last[1]}, done["agentWorkFrames"][-12:])
 
     def test_the_steps_come_back_after_a_page_was_open_for_longer_than_a_minute(self):
         # ImGui frees what it keeps of a window that was not drawn for a minute, and its stack of names is then empty.

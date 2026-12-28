@@ -7,6 +7,10 @@ that it is logged in, and every request asks for the login. With "untitled" Clau
 With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
 What the program was asked is added to asked.jsonl there.
 
+A review is a turn of its own: the account says in "review" what is done, a list of
+    {"read": "src/menu.cpp"}, {"pause": 2}, {"tool": "Bash"}, {"ask": "Bash"}, {"say": "text"}, {"result": {...}}, {"fields": {...}}, {"init": {...}}, "limit", "compact", "break"
+and without it every review is clean. A list of such lists has one for each review, and the last one stays. What it was started with, what is in its folder and what it was asked goes to reviews.jsonl there.
+
 What the person writes is the script of the turn, with | between the steps:
     do <file>             the script is in this file of the folder
     say <text>            answers with it, in pieces
@@ -16,7 +20,8 @@ What the person writes is the script of the turn, with | between the steps:
     tool <tool> <json>    uses a tool that nobody is asked about, with the field "answer" as its answer, after "seconds", and with the
                           picture of the file "picture"
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
-                          that long, and when it ends Claude goes on by itself with "<name> ended"
+                          that long, and when it ends Claude goes on by itself with "<name> ended". With "front" the answer waits for it,
+                          and it ends at once
     resume <json>         sends a message to an agent that ended, which goes on: {"name": ..., "seconds": 2}. With "own" its steps belong to
                           the message, and not to the use of the tool that began the agent
     pause <seconds>       waits a little
@@ -442,6 +447,10 @@ class Claude:
         id, told = f"toolu_{time.time_ns()}", {"name": order["name"], "description": "Checks the " + order["name"], "subagent_type": "Explore", "prompt": "Look at all of it."}
         self.answer([{"type": "tool_use", "id": id, "name": "Agent", "input": told}])
         agent = Agent(self, id, order)
+        if order.get("front"):  # the answer waits for it, and only its result says that it ended
+            agent.tell("task_started", description=told["description"], task_type="local_agent", subagent_type="Explore", prompt=told["prompt"])
+            agent.message("assistant", [{"type": "text", "text": "All is well."}])
+            return self.tell_result(id, "All is well.", {"status": "completed", "agentId": agent.task})
         self.agents[agent.task] = agent
         agent.tell("task_started", description=told["description"], task_type="local_agent", subagent_type="Explore", prompt=told["prompt"], is_backgrounded=True)
         self.tell_result(id, "It works in the background.", {"isAsync": True, "status": "async_launched", "agentId": agent.task, "description": told["description"]})
@@ -551,8 +560,64 @@ class Claude:
             script = script[:match.start()] + pathlib.Path(match[1]).read_text(encoding="utf-8") + script[match.end():]
         return opened, script
 
+    def review(self, message):
+        """With the tools and the answer that the options of a review allow, and with all that a deceived one would try."""
+        steps = account().get("review") or [{"result": {"clean": True, "summary": "It adds a menu.", "problems": []}}]
+        file = CONFIG / "reviews.jsonl"
+        before = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+        if isinstance(steps[0], list):
+            steps = steps[min(len(before), len(steps) - 1)]
+        folder = pathlib.Path.cwd()
+        note = {"options": sys.argv[1:], "folder": str(folder), "files": sorted(each.relative_to(folder).as_posix() for each in folder.rglob("*") if each.is_file()), "asked": message["message"]["content"][0]["text"], "answers": []}
+        init = {"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [*option("--tools").split(","), "StructuredOutput"], "mcp_servers": []}
+        result = {"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session}
+
+        def keep():
+            file.write_text("\n".join([*before, json.dumps(note)]) + "\n", encoding="utf-8")
+
+        keep()  # also when it is ended in the middle
+        send({**init, **next((step["init"] for step in steps if isinstance(step, dict) and "init" in step), {})})
+        def use(name, arguments):
+            send({"type": "assistant", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "assistant", "content": [{"type": "tool_use", "id": f"toolu_{time.time_ns()}", "name": name, "input": arguments}]}})
+
+        try:
+            for step in steps:
+                kind, value = (step, None) if isinstance(step, str) else next(iter(step.items()))
+                if kind == "read":
+                    use("Read", {"file_path": str(folder / value)})
+                elif kind == "pause":
+                    self.rest(value)
+                elif kind == "tool":
+                    use(value, {"command": "whoami"})
+                elif kind == "ask":
+                    request = str(uuid.uuid4())
+                    send({"type": "control_request", "request_id": request, "request": {"subtype": "can_use_tool", "tool_name": value, "input": {"command": "whoami"}, "tool_use_id": "toolu_1"}})
+                    while request not in self.answers:
+                        self.take(0.05)
+                    note["answers"].append(self.answers.pop(request))
+                elif kind == "say":
+                    send({"type": "assistant", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "assistant", "content": [{"type": "text", "text": value}]}})
+                elif kind == "limit":
+                    self.stop_at_limit()
+                elif kind == "compact":
+                    send({"type": "system", "subtype": "compact_boundary", "uuid": str(uuid.uuid4()), "session_id": self.transcript.session, "compact_metadata": {"trigger": "auto"}})
+                elif kind == "break":
+                    print("something broke", file=sys.stderr, flush=True)
+                    os._exit(3)
+                elif kind == "result":
+                    result["structured_output"] = value
+                elif kind == "fields":
+                    result.update(value)
+        except Ended as problem:
+            result = {**result, "is_error": True, "result": str(problem)}
+        keep()
+        send(result)
+
     def turn(self):
         messages, self.messages, self.is_stopped = self.messages, [], False
+        if option("--json-schema"):
+            self.review(messages[-1])
+            return
         if not self.has_begun:
             self.has_begun, self.tools = True, Tools()
         send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": [{"name": "nexteditor", "status": "connected"}]})

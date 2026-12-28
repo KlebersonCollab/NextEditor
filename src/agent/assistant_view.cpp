@@ -622,8 +622,18 @@ void AssistantView::DrawWorkFilter(Conversation& tab, Place& place, float width)
         rows += (rows.empty() ? "" : ",") + Quoted((row.agent ? AgentNameOf(row.agent->tool) : "main") + ": " + what);
     }
     for (const std::string& name : names) faces += "," + Quoted(name) + ":" + Quoted(FaceOf(name).Code());
-    m_workState = ",\"agentWorkOwner\":" + (place.workOwner ? Quoted(place.workOwner->empty() ? "main" : *place.workOwner) : std::string("null")) + ",\"agentWorkRows\":[" + rows + "],\"agentFaces\":{" + faces + "}";
-    if (names.empty()) return;
+    // An agent has its chip while it works. The one whose steps are read keeps it, so that they do not change under the eyes of the person.
+    const std::vector<RunningAgent>& agents = tab.Lines().Agents();
+    const auto isShown = [&](const std::string& name) { return place.workOwner == name || std::ranges::find(agents, name, &RunningAgent::name) != agents.end(); };
+    std::vector<std::string>& chips = place.workChips;
+    std::erase_if(chips, [&](const std::string& name) { return !isShown(name) || std::ranges::find(names, name) == names.end(); });
+    for (const std::string& name : names)
+        if (isShown(name) && std::ranges::find(chips, name) == chips.end()) chips.push_back(name);
+    const bool hasRow = !chips.empty() || place.workOwner; // with only the steps of the conversation chosen, the way back to all stays
+    std::string shown = hasRow ? R"("All","Main")" : "";
+    for (const std::string& name : chips) shown += "," + Quoted(name);
+    m_workState = ",\"agentWorkOwner\":" + (place.workOwner ? Quoted(place.workOwner->empty() ? "main" : *place.workOwner) : std::string("null")) + ",\"agentWorkRows\":[" + rows + "],\"agentFaces\":{" + faces + "},\"agentChips\":[" + shown + "]";
+    if (!hasRow) return;
     // One chip for each: its face and its name.
     const float left = ImGui::GetCursorPosX();
     ImGui::Dummy({0, Px(metric::kGap)});
@@ -655,10 +665,10 @@ void AssistantView::DrawWorkFilter(Conversation& tab, Place& place, float width)
     const AgentFace main = MainFace();
     chip("All", std::nullopt, nullptr, "Show the steps of all", "", true);
     chip("Main", std::string(), &main, "Show the steps of this conversation", "", false);
-    for (const std::string& name : names) {
+    for (const std::string& name : chips) {
         const AgentFace look = FaceOf(name);
-        const auto running = std::ranges::find(tab.Lines().Agents(), name, &RunningAgent::name);
-        const std::string doing = running == tab.Lines().Agents().end() ? "It ended" : running->doing.empty() ? "Working" : running->doing;
+        const auto running = std::ranges::find(agents, name, &RunningAgent::name);
+        const std::string doing = running == agents.end() ? "It ended" : running->doing.empty() ? "Working" : running->doing;
         chip(name, name, &look, "Show the steps of " + name, "\n" + doing, false);
     }
     ImGui::PopFont();
