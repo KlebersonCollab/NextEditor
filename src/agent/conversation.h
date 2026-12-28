@@ -319,6 +319,7 @@ private:
     std::string m_agyReconnectAfter;
     bool m_isAskingAgyServers = false;
     bool m_isRunningAgyServerOp = false;
+    bool m_needsAgyLoad = false;
 };
 
 /// The way in which the permissions work, for people.

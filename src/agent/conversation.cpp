@@ -201,6 +201,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     if (m_provider == AgentProvider::Antigravity) {
         m_session = session;
         m_title = TextOf(saved, "title");
+        if (!m_session.empty()) m_needsAgyLoad = true;
         return;
     }
     const Account* owner = m_shared.accounts.Find(account);
@@ -223,11 +224,14 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
 
 void Conversation::Open(const PastConversation& past) {
     if (past.account == "antigravity") {
+        CloseProcess();
         m_provider = AgentProvider::Antigravity;
         m_session = past.session;
         m_account.clear();
         m_file.clear();
         m_title = past.title;
+        m_timeline.Clear();
+        m_needsAgyLoad = !m_session.empty();
         return;
     }
     m_session = past.session, m_account = past.account, m_file = past.file, m_title = past.title;
@@ -370,6 +374,12 @@ void Conversation::CloseProcess() {
 }
 
 void Conversation::Update(App& app) {
+    if (m_needsAgyLoad) {
+        m_needsAgyLoad = false;
+        CloseProcess();
+        m_timeline.Clear();
+        Start(app);
+    }
     if (std::optional<ReadConversation> read = m_reading.Take()) TakePast(*read);
     if (m_goesOnAfterStart && !IsReading()) {
         m_goesOnAfterStart = false;

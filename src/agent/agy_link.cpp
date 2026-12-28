@@ -454,6 +454,17 @@ void AgyLink::CloseLiveBlock(std::vector<Json>& out) {
 
 void AgyLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
     const std::string kind = TextOf(update, "sessionUpdate");
+    if (kind == "user_message_chunk") {
+        const std::string text = TextOf(PartOf(update, "content"), "text");
+        if (text.empty()) return;
+        CloseLiveBlock(out);
+        out.push_back({
+            {"type", "user"},
+            {"message", {{"role", "user"}, {"content", Json::array({{{"type", "text"}, {"text", text}}})}}},
+        });
+        return;
+    }
+
     if (kind == "agent_message_chunk" || kind == "agent_thought_chunk") {
         const bool isThought = kind == "agent_thought_chunk";
         const std::string target = isThought ? "thinking" : "text";
@@ -481,9 +492,12 @@ void AgyLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
         CloseLiveBlock(out);
         const std::string id = TextOf(update, "toolCallId");
         std::string name = TextOf(update, "title");
+        if (name.empty()) name = TextOf(update, "name");
         if (name.empty()) name = TextOf(update, "kind");
         if (name.empty()) name = "Tool";
-        const Json input = PartOf(update, "rawInput").is_object() ? PartOf(update, "rawInput") : Json::object();
+        const Json input = PartOf(update, "rawInput").is_object() ? PartOf(update, "rawInput")
+                           : PartOf(update, "args").is_object()   ? PartOf(update, "args")
+                                                                  : Json::object();
         out.push_back({
             {"type", "assistant"},
             {"message", {{"content", Json::array({{{"type", "tool_use"}, {"id", id}, {"name", name}, {"input", input}}})}}},
@@ -558,6 +572,7 @@ void AgyLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
         if (idVal.is_number_integer()) {
             const int id = idVal.get<int>();
             if (const auto found = m_replies.find(id); found != m_replies.end()) {
+                CloseLiveBlock(out);
                 const auto callback = std::move(found->second);
                 m_replies.erase(found);
                 callback(message);
