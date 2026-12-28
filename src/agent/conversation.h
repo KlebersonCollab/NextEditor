@@ -310,6 +310,12 @@ private:
     std::string m_suggestion;
     ContextUse m_context;
     std::vector<ServerState> m_servers;
+    ChildProcess m_agyServers;
+    ChildProcess m_agyServerOp;
+    std::string m_agyServersBuffer;
+    std::string m_agyReconnectAfter;
+    bool m_isAskingAgyServers = false;
+    bool m_isRunningAgyServerOp = false;
 };
 
 /// The way in which the permissions work, for people.

@@ -46,6 +46,14 @@ struct AgyUsageLimit {
     bool disabled = false;
 };
 
+/// One MCP server entry reported by `agy mcp list`.
+struct AgyMcpServer {
+    std::string name;
+    std::string type;
+    std::string status;
+    std::string command;
+};
+
 /// Antigravity CLI spoken to over ACP (Agent Client Protocol) JSON-RPC stdio.
 /// Translates ACP notifications/requests into the same event JSON shapes that
 /// Timeline and Conversation already consume from ClaudeLink.
@@ -82,6 +90,16 @@ public:
 
     /// Parses tab-separated output from `agy usage`.
     static std::vector<AgyUsageLimit> ParseUsage(const std::string& text);
+    /// Parses tab-separated output from `agy models`.
+    static std::vector<AgyModelInfo> ParseModels(const std::string& text);
+    /// Launches `agy models` to fetch available models asynchronously.
+    static bool AskModels(ChildProcess& process, const std::filesystem::path& program);
+    /// Parses output from `agy mcp list`.
+    static std::vector<AgyMcpServer> ParseServers(const std::string& text);
+    /// Launches `agy mcp list` asynchronously.
+    static bool AskServers(ChildProcess& process, const std::filesystem::path& program);
+    /// Launches `agy mcp enable|disable <name>` asynchronously.
+    static bool SetServerEnabled(ChildProcess& process, const std::filesystem::path& program, const std::string& name, bool isOn);
     /// Launches `agy login` or `agy logout` in a terminal window.
     static bool OpenLogin(ChildProcess& process, const std::filesystem::path& program, bool isLogin);
     /// Launches `agy usage` to fetch quota limits asynchronously.

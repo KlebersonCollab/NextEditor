@@ -62,6 +62,10 @@ void Assistant::FindProgram() {
     shared.program = m_places.hasNone ? fs::path() : m_places.program.empty() ? ClaudeLink::Find() : m_places.program;
     shared.agyProgram = m_places.hasNone ? fs::path() : AgyLink::Find();
     shared.accounts.Update(shared.program);
+    if (!shared.agyProgram.empty() && !m_isAskingAgyModels && shared.agyModels.empty()) {
+        m_agyModelsBuffer.clear();
+        m_isAskingAgyModels = AgyLink::AskModels(m_agyModels, shared.agyProgram);
+    }
 }
 
 // ─── What the editor remembers ──────────────────────────────────────────────
@@ -166,6 +170,21 @@ void Assistant::Update(App& app) {
     if (!m_isOpen) return;
     m_dropped.clear();
     shared.accounts.Update(shared.program);
+    if (m_isAskingAgyModels) {
+        const bool isAlive = m_agyModels.IsRunning();
+        for (const std::string& line : m_agyModels.ReadLines()) m_agyModelsBuffer += line + "\n";
+        if (!isAlive && !m_agyModels.IsRunning()) {
+            m_isAskingAgyModels = false;
+            const std::vector<AgyModelInfo> parsed = AgyLink::ParseModels(m_agyModelsBuffer);
+            if (!parsed.empty()) {
+                shared.agyModels.clear();
+                const std::vector<std::string> efforts = {"low", "medium", "high", "xhigh"};
+                for (const AgyModelInfo& each : parsed) shared.agyModels.push_back({each.id, each.name, "", efforts, false});
+            }
+        } else {
+            app.host.Wake();
+        }
+    }
     // The status bar shows how much of the account in use is used, so that stays fresh once the panel was seen.
     if (Account& used = shared.accounts.InUse(); m_hasAsked && used.state == Account::State::In && !used.IsBusy() && Now() - std::max(used.limitsRead, used.limitsAsked) >= kUsageEvery)
         shared.accounts.AskUsage(used);

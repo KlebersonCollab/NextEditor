@@ -306,6 +306,59 @@ std::vector<AgyUsageLimit> AgyLink::ParseUsage(const std::string& text) {
     return limits;
 }
 
+std::vector<AgyModelInfo> AgyLink::ParseModels(const std::string& text) {
+    std::vector<AgyModelInfo> models;
+    std::istringstream stream(text);
+    std::string line;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t tab = line.find('\t');
+        if (tab == std::string::npos || tab == 0) continue;
+        const std::string id = line.substr(0, tab);
+        const std::string name = line.substr(tab + 1);
+        models.push_back({id, name.empty() ? id : name});
+    }
+    return models;
+}
+
+bool AgyLink::AskModels(ChildProcess& process, const fs::path& program) {
+    if (program.empty()) return false;
+    return process.Start(program, {"models"}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+}
+
+std::vector<AgyMcpServer> AgyLink::ParseServers(const std::string& text) {
+    std::vector<AgyMcpServer> servers;
+    std::istringstream stream(text);
+    std::string line;
+    bool pastHeader = false;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find_first_not_of(" \t") == std::string::npos) continue;
+        std::istringstream row(line);
+        AgyMcpServer entry;
+        if (!(row >> entry.name >> entry.type >> entry.status)) continue;
+        if (!pastHeader && entry.name == "NAME" && entry.type == "TYPE") {
+            pastHeader = true;
+            continue;
+        }
+        std::getline(row, entry.command);
+        if (const size_t first = entry.command.find_first_not_of(" \t"); first != std::string::npos) entry.command = entry.command.substr(first);
+        else entry.command.clear();
+        servers.push_back(std::move(entry));
+    }
+    return servers;
+}
+
+bool AgyLink::AskServers(ChildProcess& process, const fs::path& program) {
+    if (program.empty()) return false;
+    return process.Start(program, {"mcp", "list"}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+}
+
+bool AgyLink::SetServerEnabled(ChildProcess& process, const fs::path& program, const std::string& name, bool isOn) {
+    if (program.empty() || name.empty()) return false;
+    return process.Start(program, {"mcp", isOn ? "enable" : "disable", name}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+}
+
 bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isLogin) {
     if (program.empty()) return false;
     return process.StartInTerminal(program, {isLogin ? "login" : "logout"}, {});

@@ -225,6 +225,9 @@ private:
     std::map<std::string, int> m_inARow;
     double m_nextSave = 0;
     AccountChange m_change;
+    ChildProcess m_agyModels;
+    std::string m_agyModelsBuffer;
+    bool m_isAskingAgyModels = false;
     bool m_isOpen = false;
 };
 

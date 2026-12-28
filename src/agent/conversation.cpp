@@ -367,7 +367,30 @@ void Conversation::Update(App& app) {
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
     if (m_leaves && !m_isWorking && (m_isBlocked || m_timeline.Agents().empty()) && (m_queue.empty() || isHeld)) Leave(app);
     else if (!m_leaves && !m_isWorking && isHeld) SendHeld(app);
-    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning()) app.host.Wake();
+    if (m_isAskingAgyServers) {
+        const bool isAlive = m_agyServers.IsRunning();
+        for (const std::string& line : m_agyServers.ReadLines()) m_agyServersBuffer += line + "\n";
+        if (!isAlive && !m_agyServers.IsRunning()) {
+            m_isAskingAgyServers = false;
+            m_servers.clear();
+            m_servers.push_back({"nexteditor", m_agy.IsRunning() ? "connected" : "idle", "", "editor"});
+            for (const AgyMcpServer& each : AgyLink::ParseServers(m_agyServersBuffer)) {
+                const std::string state = each.status == "enabled" ? "connected" : each.status == "disabled" ? "disabled" : each.status;
+                m_servers.push_back({each.name, state, "", "agy"});
+            }
+        }
+    }
+    if (m_isRunningAgyServerOp && !m_agyServerOp.IsRunning()) {
+        m_isRunningAgyServerOp = false;
+        if (!m_agyReconnectAfter.empty()) {
+            const std::string name = std::exchange(m_agyReconnectAfter, {});
+            m_isRunningAgyServerOp = AgyLink::SetServerEnabled(m_agyServerOp, m_shared.agyProgram, name, true);
+        } else {
+            m_agyServersBuffer.clear();
+            m_isAskingAgyServers = AgyLink::AskServers(m_agyServers, m_shared.agyProgram);
+        }
+    }
+    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning() || m_isAskingAgyServers || m_isRunningAgyServerOp) app.host.Wake();
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -697,6 +720,10 @@ void Conversation::AskServers(App& app) {
     if (m_provider == AgentProvider::Antigravity) {
         m_servers.clear();
         m_servers.push_back({"nexteditor", m_agy.IsRunning() ? "connected" : "idle", "", "editor"});
+        if (!m_shared.agyProgram.empty() && !m_isAskingAgyServers) {
+            m_agyServersBuffer.clear();
+            m_isAskingAgyServers = AgyLink::AskServers(m_agyServers, m_shared.agyProgram);
+        }
         return;
     }
     if (!Start(app)) return;
@@ -707,11 +734,25 @@ void Conversation::AskServers(App& app) {
 }
 
 void Conversation::ChangeServer(const std::string& name, bool isOn) {
-    if (m_provider == AgentProvider::Antigravity) return;
+    if (m_provider == AgentProvider::Antigravity) {
+        if (name == "nexteditor" || m_shared.agyProgram.empty() || m_isRunningAgyServerOp) return;
+        m_agyReconnectAfter.clear();
+        m_isRunningAgyServerOp = AgyLink::SetServerEnabled(m_agyServerOp, m_shared.agyProgram, name, isOn);
+        return;
+    }
     m_process.Ask({{"subtype", "mcp_toggle"}, {"serverName", name}, {"enabled", isOn}});
 }
 void Conversation::ReconnectServer(const std::string& name) {
-    if (m_provider == AgentProvider::Antigravity) return;
+    if (m_provider == AgentProvider::Antigravity) {
+        if (name == "nexteditor") {
+            if (!m_isWorking) CloseProcess();
+            return;
+        }
+        if (m_shared.agyProgram.empty() || m_isRunningAgyServerOp) return;
+        m_agyReconnectAfter = name;
+        m_isRunningAgyServerOp = AgyLink::SetServerEnabled(m_agyServerOp, m_shared.agyProgram, name, false);
+        return;
+    }
     m_process.Ask({{"subtype", "mcp_reconnect"}, {"serverName", name}});
 }
 void Conversation::StopTask(const std::string& task) {

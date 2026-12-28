@@ -88,11 +88,7 @@ std::string NameOfModel(const Assistant& assistant, const std::string& value) {
 std::vector<ModelChoice> ModelsOf(const Assistant& assistant) {
     if (assistant.Active().Provider() == AgentProvider::Antigravity) {
         if (!assistant.shared.agyModels.empty()) return assistant.shared.agyModels;
-        return {{"", "Default model", "The one that Antigravity chooses", {}, false},
-                {"gemini-4-neon-high", "Gemini Neon (High)", "", {}, false},
-                {"gemini-helium-medium", "Gemini Helium (Medium)", "", {}, false},
-                {"gemini-4-carbon-high", "Gemini Carbon (High)", "", {}, false},
-                {"claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)", "", {}, false}};
+        return {{"", "Default model", "Loading models from Antigravity...", {}, false}};
     }
     if (!assistant.shared.models.empty()) return assistant.shared.models;
     const std::vector<std::string> efforts = {"low", "medium", "high"};
