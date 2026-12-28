@@ -387,7 +387,9 @@ Composer::Asked Composer::DrawField(App& app, Assistant& assistant, float width)
 void Composer::DrawModelMenu(Assistant& assistant) {
     if (!BeginMenuPopup("##model")) return;
     Conversation& tab = assistant.Active();
-    if (!assistant.shared.agyProgram.empty()) {
+    const bool hasClaude = !assistant.shared.program.empty();
+    const bool hasAgy = !assistant.shared.agyProgram.empty();
+    if (hasClaude && hasAgy) {
         ImGui::SeparatorText("Provider");
         if (MenuEntry("Claude Code", tab.Provider() == AgentProvider::Claude ? icon::kCheck : "")) tab.SetProvider(AgentProvider::Claude), m_wantsFocus = true;
         if (MenuEntry("Antigravity", tab.Provider() == AgentProvider::Antigravity ? icon::kCheck : "")) tab.SetProvider(AgentProvider::Antigravity), m_wantsFocus = true;

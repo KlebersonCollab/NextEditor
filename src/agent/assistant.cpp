@@ -404,6 +404,7 @@ Conversation& Assistant::New() {
 Conversation& Assistant::Add() {
     const Settings& settings = GetSettings();
     auto tab = std::make_unique<Conversation>(shared, m_folder);
+    if (shared.program.empty() && !shared.agyProgram.empty()) tab->SetProvider(AgentProvider::Antigravity);
     const auto mode = std::min(static_cast<size_t>(settings.Choice("agent.permission")), AgentModes().size() - 1);
     tab->SetMode(AgentModes()[mode].id);
     tab->SetModel(settings.Text("agent.model"));

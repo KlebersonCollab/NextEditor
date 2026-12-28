@@ -165,6 +165,11 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         if (kind != std::end(kAttachments)) draft.attachments.push_back({static_cast<Attachment::Kind>(kind - std::begin(kAttachments)), TextOf(each, "name"), TextOf(each, "text"), TextOf(each, "data"), TextOf(each, "media")});
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
+    if (m_provider == AgentProvider::Antigravity) {
+        m_session = session;
+        m_title = TextOf(saved, "title");
+        return;
+    }
     const Account* owner = m_shared.accounts.Find(account);
     if (!owner) return;
     PastConversation past;

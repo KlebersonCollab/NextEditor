@@ -592,10 +592,11 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
     }
     if (!m_hasColumn) DrawTodos(tab, place, width), DrawAgents(app, tab, width);
     const bool isAsked = !tab.Questions().empty();
+    const bool isClaude = tab.Provider() == AgentProvider::Claude;
     if (!isAsked) {
-        if (assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
-        else if (tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
-        else if (assistant.HasProgram() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
+        if (isClaude && assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
+        else if (isClaude && tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
+        else if (isClaude && !assistant.shared.program.empty() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
         else if (tab.CanContinue()) DrawAgainCard(app, tab);
         Do(app, assistant, m_composer.Draw(app, assistant, m_pictures, width));
     }

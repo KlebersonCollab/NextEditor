@@ -163,6 +163,7 @@ void AgyLink::OpenSession(const AgyStart& start, SessionCallback onSession, Mode
     Json params = {
         {"cwd", PathText(start.folder)},
         {"mcpServers", BuildMcpServers(start.server, python)},
+        {"_meta", {{"antigravity", {{"systemPrompt", {{"append", EditorAgentRole()}}}}}}},
     };
     const bool resume = start.goesOn && !start.session.empty();
     if (resume) params["sessionId"] = start.session;

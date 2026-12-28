@@ -85,7 +85,7 @@ public:
     /// Files dropped on the panel go with the message. False when they were dropped somewhere else.
     bool TakeDropped(App& app, const std::vector<std::filesystem::path>& files);
 
-    bool HasProgram() const { return !shared.program.empty(); }
+    bool HasProgram() const { return !shared.program.empty() || !shared.agyProgram.empty(); }
     /// Looks for Claude Code again, after the person installed it.
     void FindProgram();
 
