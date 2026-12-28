@@ -211,7 +211,36 @@ void SettingsEditor::DrawControl(App& app, const Setting& setting) {
         break;
     }
     case SettingType::Keys: DrawKeys(app, setting); break;
-    case SettingType::Text: DrawText(setting); break;
+    case SettingType::Text: {
+        if (setting.id != "agent.model") {
+            DrawText(setting);
+            break;
+        }
+        const std::string current = std::get<std::string>(value);
+        const std::string provider = GetSettings().Text("agent.provider");
+        const bool isAgy = (provider == "Antigravity" && !app.chat.shared.agyProgram.empty()) || (app.chat.shared.program.empty() && !app.chat.shared.agyProgram.empty());
+        const auto& loaded = isAgy ? app.chat.shared.agyModels : app.chat.shared.models;
+        std::vector<std::pair<std::string, std::string>> choices = {{"", "Default model"}};
+        if (!loaded.empty()) {
+            for (const ModelChoice& model : loaded)
+                if (!model.value.empty()) choices.emplace_back(model.value, model.name.empty() ? model.value : model.name);
+        } else if (!isAgy) {
+            choices.emplace_back("opus", "Opus");
+            choices.emplace_back("sonnet", "Sonnet");
+            choices.emplace_back("haiku", "Haiku");
+        }
+        const auto match = std::ranges::find(choices, current, &std::pair<std::string, std::string>::first);
+        const std::string shown = match != choices.end() ? match->second : current;
+        if (!BeginSelect("##value", shown.c_str())) break;
+        for (const auto& [id, label] : choices) {
+            if (ImGui::Selectable(label.c_str(), id == current)) Change(setting, id);
+            if (!id.empty() && id != label) Tooltip(id.c_str());
+        }
+        if (!current.empty() && match == choices.end())
+            if (ImGui::Selectable(current.c_str(), true)) Change(setting, current);
+        ImGui::EndCombo();
+        break;
+    }
     }
 }
 
