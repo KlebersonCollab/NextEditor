@@ -85,7 +85,7 @@ class Host:
         self.tools = []
 
     def is_open(self):
-        return self.pipe in os.listdir(nexteditor.PIPES)
+        return self.pipe in nexteditor.pipe_names()
 
     def call(self, method, parameters):
         request = {"method": method, "client": "Agent", "from": {"folder": str(self.folder or "")}, "parameters": parameters}

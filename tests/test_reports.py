@@ -169,7 +169,7 @@ class HangTest(ReportTest):
         self.assertIn("the window does not answer", text)
         self.assertIn("\nEnd of the log\n", text)
         self.assertEqual((folder / "crash.dmp").read_bytes()[:4], b"MDMP")
-        self.assertTrue(self.recorded("back"))
+        wait_until(lambda: self.recorded("back"), 20, "the recorder did not say that it is back")  # a thread of its own writes the lines
         editor.call("close")
         wait_until(lambda: not self.recorders(), 20, "its file stayed")
 

@@ -3,6 +3,7 @@ program that stands for UzEditor.
 
 Build first (zig build), then: python scripts/test.py messages
 """
+import _winapi
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import unittest
+from unittest.mock import patch
 
 from editor import ROOT, command, connect, nexteditor, play, wait_until
 from test_agent import ASKS, ENDS, OPEN, SEND, AgentTest, agent, own, say
@@ -102,6 +105,32 @@ class MessageTest(AgentTest):
 
     def log_of(self, ed):
         return "\n".join(ed.log(limit=500)["messages"])
+
+
+class PipeTest(unittest.TestCase):
+    """A window is found by its pipe. The editor lists the pipes in the same way (PipeNames of channel.cpp), where a test cannot have so many."""
+
+    def test_nothing_is_left_out_while_other_pipes_go_away(self):
+        """Windows gives a long list in parts, and continues after as many names as it gave."""
+        def make(name):
+            return _winapi.CreateNamedPipe(rf"{nexteditor.PIPES}\NextTest-{name}", _winapi.PIPE_ACCESS_DUPLEX, 0, 1, 512, 512, 0, 0)
+
+        def close():
+            for pipe in leave:
+                _winapi.CloseHandle(pipe)
+                time.sleep(0)  # the other thread looks
+
+        pairs = [(make(f"gone-{i}"), make(i)) for i in range(400)]  # each one that leaves is before one that stays
+        leave, stay = zip(*pairs, strict=True)
+        closing, missed = threading.Thread(target=close), set()
+        with patch.object(nexteditor, "PREFIX", "NextTest-"):
+            closing.start()
+            while closing.is_alive():
+                missed |= set(range(400)) - set(nexteditor.processes())
+        closing.join()
+        for pipe in stay:
+            _winapi.CloseHandle(pipe)
+        self.assertEqual(missed, set())
 
 
 class ListTest(MessageTest):
@@ -359,7 +388,7 @@ class TrustTest(MessageTest):
         here, there = self.window(self.folder), self.window(self.other, ASKED, TRUST, 'until "side":"changes"', "wait 30", TRUST)  # an agent has it for 10 frames more
         agent = connect(there.process, self)
         # A hidden window draws some hundred frames in a second, so a wait would end before the question comes.
-        moves = threading.Thread(target=agent.window_input, kwargs={"steps": ['double "side/notes.txt"', "until Trust this folder", "wait 60"]})
+        moves = threading.Thread(target=agent.window_input, kwargs={"steps": ["until side/notes.txt", 'double "side/notes.txt"', "until Trust this folder", "wait 60"]})
         moves.start()
         wait_until(lambda: there.status()["document"] == "notes.txt")
         self.refused(here)

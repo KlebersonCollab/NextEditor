@@ -85,6 +85,8 @@ Windows says which process is at the other end of the pipe. It is an editor when
 | `NextEditor` | `NextEditor-<process>` | `nexteditor.exe`, or `nexteditor_` and more, for another build |
 | `UzEditor` | `UzEngine-Editor-<process>` | `uzeditor.exe`, or `uzeditor_` and more |
 
+The list of the pipes is read in one call. Windows can also give it in parts, but then it leaves out a pipe that is there, when another one goes away between two parts. `os.listdir` does that, so scripts use `nexteditor.pipe_names()`.
+
 What is not an editor is not in `windows` either, so it gets no message. This stops scripts and the tools of agents. It does not stop a program of the same user that copies the name and the pipe of an editor: such a program can already do all that the user can.
 
 ## Limits

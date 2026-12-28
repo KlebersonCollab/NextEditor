@@ -12,6 +12,8 @@ Scripts that the editor runs talk to that editor. Others talk to the one that is
 that they name. What changes a text can be undone in the editor. Nothing here needs more than Python itself.
 """
 import base64
+import ctypes
+from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -21,6 +23,7 @@ import time
 PIPES = r"\\.\pipe"
 PREFIX = "NextEditor-"
 BUSY = 231  # code of Windows for a pipe whose next place is not ready yet
+PLACE_FOR_PIPES = 1 << 21  # bytes for the names of all pipes: a full computer has a thousand of them, with 150 bytes each
 ALL_LINES = 1 << 30
 ANSWERS_IN = 5  # seconds for an editor to say what it has open
 
@@ -33,9 +36,33 @@ class EditorGone(EditorError):
     """The editor closed, or broke, before it answered."""
 
 
+def pipe_names():
+    """The pipes of all programs. os.listdir gets a long list in parts, and Windows continues after as many names as it gave: when a pipe
+    of any program goes away between two parts, one that is still there is left out. So the place here holds all of them at once."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    folder = kernel.CreateFileW(PIPES + "\\", 0x80000000, 3, None, 3, 0x02000000, None)  # reads a folder that is there and shares it
+    if folder == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    names, found = [], ctypes.create_string_buffer(PLACE_FOR_PIPES)
+    try:
+        while kernel.GetFileInformationByHandleEx(folder, 14, found, PLACE_FOR_PIPES):  # FILE_FULL_DIR_INFO of each
+            at, step = ctypes.addressof(found), 1
+            while step:
+                step, size = (wintypes.DWORD.from_address(at + place).value for place in (0, 60))
+                names.append(ctypes.wstring_at(at + 68, size // 2))
+                at += step
+    finally:
+        kernel.CloseHandle(folder)
+    return names
+
+
 def processes():
     """Processes of the editors that are open."""
-    return sorted(int(name[len(PREFIX):]) for name in os.listdir(PIPES) if name.startswith(PREFIX) and name[len(PREFIX):].isdigit())
+    return sorted(int(name[len(PREFIX):]) for name in pipe_names() if name.startswith(PREFIX) and name[len(PREFIX):].isdigit())
 
 
 def is_same(one, other):
