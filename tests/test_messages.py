@@ -80,7 +80,8 @@ class MessageTest(AgentTest):
         self.assertIn(reason, str(raised.exception))
 
     def described(self, ed):
-        return next(iter([window for window in ed.windows()["others"] if window["folder"] == self.other.as_posix()]), None)
+        """What the list says about the other window. On a busy computer one that is slow to answer is not in every list."""
+        return wait_until(lambda: next((window for window in ed.windows()["others"] if window["folder"] == self.other.as_posix()), None), 30, "the other window is in no list")
 
     def state(self, ed):
         return self.described(ed)["conversations"][0]["state"]

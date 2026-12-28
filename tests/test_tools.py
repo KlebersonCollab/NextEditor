@@ -7,6 +7,8 @@ import tempfile
 import time
 import unittest
 
+import editor  # noqa: F401  it drops the variables of git, which the hook of a push has
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import tools
 

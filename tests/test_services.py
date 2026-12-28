@@ -274,6 +274,16 @@ class ServicesTest(HostTest):
     def standing(self, service, kind="image"):
         return next(each for each in self.agent.call("services")[kind] if each["service"] == service)
 
+    def files_now(self):
+        """Every file with its content. The host puts a new file in the place of an old one, so a look in which one went away begins again."""
+        def look():
+            try:
+                return {path: path.read_bytes() for path in self.place.rglob("*") if path.is_file()}
+            except FileNotFoundError:
+                return None
+
+        return wait_until(look, 30, "the files changed all the time")
+
     def assert_never_written(self, *said, keys=()):
         """No value of a key: not in a file of the store or of the project, not in what somebody was told, and not in the command line
         of a program that runs. As text of one byte and of two, in base64 and in hex."""
@@ -281,9 +291,9 @@ class ServicesTest(HostTest):
             raw = key.encode()
             forms = {raw, key.encode("utf-16-le"), raw.hex().encode(), json.dumps(key).strip('"').replace("/", "\\/").encode(), key.replace("/", "%2F").encode()}
             forms |= {base64.b64encode(b"\0" * shift + raw)[4 if shift else 0:-4] for shift in range(3)}
-            files = [path for path in self.place.rglob("*") if path.is_file()]
+            files = self.files_now()
             self.assertTrue(any(path.name == "log.txt" for path in files), "the host kept nothing, so there is nothing to look at")
-            self.assertEqual([path for path in files if any(form in path.read_bytes() for form in forms)], [])
+            self.assertEqual([path for path, content in files.items() if any(form in content for form in forms)], [])
             text = json.dumps(said, ensure_ascii=False).encode() + "\n".join(command_lines()).encode()
             self.assertEqual([form for form in forms if form in text], [])
 

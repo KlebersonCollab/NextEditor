@@ -22,7 +22,7 @@ namespace {
 
 /// Seconds that the other window has to take a message. It waits while the person holds the mouse there.
 constexpr double kLongestAnswer = 15;
-constexpr std::chrono::seconds kLongestLook{4};
+constexpr std::chrono::seconds kLongestLook{4}, kLongestSearch{10}; // a list goes on without a window that hangs, a message needs its window
 constexpr size_t kLongestMessage = 20000;
 
 /// {"result"} or {"error"}, as the other editor says it.
@@ -64,7 +64,7 @@ bool IsWindow(const Json& answer) {
 }
 
 /// The windows of these editors. One that does not answer in time is left out.
-Json LookAtAll(const std::vector<ListeningEditor>& editors, bool isHidden) {
+Json LookAtAll(const std::vector<ListeningEditor>& editors, bool isHidden, std::chrono::seconds longest) {
     std::vector<std::function<Json()>> asked;
     for (const ListeningEditor& editor : editors)
         asked.push_back(InBackground([editor] {
@@ -74,7 +74,7 @@ Json LookAtAll(const std::vector<ListeningEditor>& editors, bool isHidden) {
             return window;
         }));
     Json windows = Json::array();
-    for (const auto giveUp = std::chrono::steady_clock::now() + kLongestLook; !asked.empty() && std::chrono::steady_clock::now() < giveUp; std::this_thread::sleep_for(std::chrono::milliseconds(5)))
+    for (const auto giveUp = std::chrono::steady_clock::now() + longest; !asked.empty() && std::chrono::steady_clock::now() < giveUp; std::this_thread::sleep_for(std::chrono::milliseconds(5)))
         std::erase_if(asked, [&](const std::function<Json()>& take) {
             Json window = take();
             if (window.is_null()) return false;
@@ -94,14 +94,14 @@ Json DescribeOwn(const App& app) {
     return window;
 }
 
-std::function<Json()> LookAtOthers(const App& app) {
+std::function<Json()> LookAtOthers(const App& app, std::chrono::seconds longest) {
     std::vector<ListeningEditor> others = ListeningEditors();
     std::erase_if(others, [](const ListeningEditor& editor) { return editor.process == OwnId(); });
-    return InBackground([others = std::move(others), isHidden = app.host.IsHidden()] { return LookAtAll(others, isHidden); });
+    return InBackground([others = std::move(others), isHidden = app.host.IsHidden(), longest] { return LookAtAll(others, isHidden, longest); });
 }
 
 std::optional<Json> ListWindows(App& app, RemoteCall& call) {
-    if (!call.take) call.take = LookAtOthers(app);
+    if (!call.take) call.take = LookAtOthers(app, kLongestLook);
     Json others = call.take();
     if (others.is_null()) return std::nullopt;
     Json own = DescribeOwn(app);
@@ -149,7 +149,7 @@ std::optional<Json> SendMessage(App& app, RemoteCall& call) {
         if (text.find_first_not_of(" \t\r\n") == std::string::npos) throw std::runtime_error("text is empty");
         CheckSize(text);
         if (const std::string problem = app.chat.WhyNoMessages(); !problem.empty() && !GetSettings().On("agent.messages")) throw std::runtime_error(problem);
-        call.take = LookAtOthers(app); // also from a folder without trust, so that the other window can ask the person about it
+        call.take = LookAtOthers(app, kLongestSearch); // also from a folder without trust, so that the other window can ask the person about it
     }
     const bool isSent = call.notes.contains("sent");
     Json answer = call.take();
