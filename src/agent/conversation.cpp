@@ -419,7 +419,7 @@ void Conversation::Update(App& app) {
     if (m_rewinds) GiveBack(RewindTo(*std::exchange(m_rewinds, {})));
     if (m_stopBy > 0 && !m_isStuck && ImGui::GetTime() > m_stopBy) { // its agents would end with its process, so the person decides that
         m_isStuck = true;
-        m_timeline.Add(Kind::Notice, "Claude Code did not stop yet. Press Esc again to end its process; its agents stop too");
+        m_timeline.Add(Kind::Notice, "The agent did not stop yet. Press Esc again to end its process; its agents stop too");
     }
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
     if (m_leaves && !m_isWorking && (m_isBlocked || m_timeline.Agents().empty()) && (m_queue.empty() || isHeld)) Leave(app);

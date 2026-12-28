@@ -271,9 +271,9 @@ void AssistantView::DrawWelcome(const App& app, Assistant& assistant, float widt
     ImGui::SetCursorPosX(left);
     ImGui::BeginChild("##welcome", {width, 0}, ImGuiChildFlags_AutoResizeY);
     if (!assistant.HasProgram()) {
-        Wrapped("The assistant is the Claude Code of this computer, and it was not found.", color::kGold);
+        Wrapped("No supported agent CLI (Claude Code or Antigravity) was found on this computer.", color::kGold);
         ImGui::Spacing();
-        Wrapped("Install it and look again. The editor then uses the same program, with your accounts.", color::kText);
+        Wrapped("Install Claude Code or Antigravity and look again.", color::kText);
         ImGui::TextLinkOpenURL("claude.com/claude-code", kSite);
         ImGui::Spacing();
         if (TextButton(icon::kRefreshCw, "Look again")) assistant.FindProgram();
@@ -284,8 +284,8 @@ void AssistantView::DrawWelcome(const App& app, Assistant& assistant, float widt
     ImGui::TextWrapped("What do we make?");
     ImGui::PopFont();
     ImGui::Dummy({0, Px(metric::kGap)});
-    Wrapped(app.HasFolder() ? "Claude reads and changes the files of this folder, runs commands and sees what is open in the editor."
-                            : "No folder is open, so Claude works in your own folder of this computer. Open one to work on a project.", color::kMuted);
+    Wrapped(app.HasFolder() ? "The agent reads and changes the files of this folder, runs commands and sees what is open in the editor."
+                            : "No folder is open, so the agent works in your own folder of this computer. Open one to work on a project.", color::kMuted);
     ImGui::Dummy({0, Px(metric::kMargin)});
     constexpr const char* kIdeas[] = {"Explain how this project is organized", "Run the tests and fix what fails", "Look for bugs in the file that is open"};
     for (const char* idea : kIdeas | std::views::take(app.HasFolder() ? std::ssize(kIdeas) : 0)) {
@@ -301,7 +301,7 @@ void AssistantView::DrawWelcome(const App& app, Assistant& assistant, float widt
         ImGui::PopID();
     }
     ImGui::Dummy({0, Px(metric::kMargin)});
-    Wrapped("What you write, and what Claude reads to answer, goes to Anthropic with your account. Nothing goes before the first message.", color::kFaint, metric::kSmallText);
+    Wrapped("What you write, and what the agent reads to answer, goes to the selected provider with your account. Nothing goes before the first message.", color::kFaint, metric::kSmallText);
     ImGui::EndChild();
 }
 
@@ -588,7 +588,7 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
         const Card card("##leaving", width);
         Wrapped("This one goes on with " + used.name + " when the answer and its agents end.", color::kMuted, metric::kSmallText);
         if (TextButton(icon::kRefreshCw, "Change now")) tab.FollowAccount(app, true);
-        Tooltip("Stops the answer, and Claude goes on from there with the other account");
+        Tooltip("Stops the answer, and the agent goes on from there with the other account");
     }
     if (!m_hasColumn) DrawTodos(tab, place, width), DrawAgents(app, tab, width);
     const bool isAsked = !tab.Questions().empty();
@@ -706,7 +706,7 @@ void AssistantView::DrawWork(App& app, Assistant& assistant, Place& place, float
     place.workPage.Begin();
     ImGui::SetCursorPos({left, above});
     if (isEmpty) {
-        Wrapped(tab.IsWorking() ? "Claude is starting." : "What Claude does for your messages shows here: the tools it uses and what it thinks.", color::kFaint, metric::kSmallText);
+        Wrapped(tab.IsWorking() ? "The agent is starting." : "What the agent does for your messages shows here: the tools it uses and what it thinks.", color::kFaint, metric::kSmallText);
         ImGui::SetCursorPosX(left);
     }
     const float top = ImGui::GetCursorPosY();
@@ -831,10 +831,10 @@ void AssistantView::DrawServers(App& app, Assistant& assistant) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(metric::kMargin)));
     ImGui::BeginChild("##servers", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    Wrapped("Programs that give Claude more tools. The one of the editor is always there, with nothing to set up.", color::kMuted, metric::kSmallText);
+    Wrapped("Programs that give the agent more tools. The one of the editor is always there, with nothing to set up.", color::kMuted, metric::kSmallText);
     if (TextButton(icon::kRefreshCw, "Look again")) tab.AskServers(app);
     ImGui::Spacing();
-    if (tab.Servers().empty()) Muted("Asking Claude Code...");
+    if (tab.Servers().empty()) Muted("Loading MCP servers...");
     for (const ServerState& server : tab.Servers()) {
         const Card card(server.name.c_str(), ImGui::GetContentRegionAvail().x);
         const bool isOn = server.state != "disabled", isGood = server.state == "connected", isBad = server.state == "failed" || server.state == "needs-auth";
@@ -859,7 +859,7 @@ void AssistantView::DrawContext(App& app, Assistant& assistant) {
     ImGui::BeginChild("##context", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
     if (context.most <= 0) {
-        Wrapped("Claude Code tells this after the first answer.", color::kMuted);
+        Wrapped("Shown after the first answer.", color::kMuted);
     } else {
         Wrapped(std::format("{} of {} tokens, {:.0f}%", TokensText(context.used), TokensText(context.most), context.Share() * 100), color::kText);
         const float width = ImGui::GetContentRegionAvail().x;
@@ -875,7 +875,7 @@ void AssistantView::DrawContext(App& app, Assistant& assistant) {
         }
     }
     ImGui::Spacing();
-    Wrapped("When it is full, Claude Code makes a summary of what was said and goes on with it. You can ask for that now.", color::kFaint, metric::kSmallText);
+    Wrapped("When it is full, the agent makes a summary of what was said and goes on with it. You can ask for that now.", color::kFaint, metric::kSmallText);
     ImGui::BeginDisabled(tab.IsWorking() || tab.IsNew());
     if (TextButton(icon::kLayers, "Make a summary now")) tab.Say(app, {"/compact", {}, ""}), m_page = Page::Chat;
     ImGui::EndDisabled();
@@ -887,7 +887,7 @@ void AssistantView::DrawRewind(App& app, Assistant& assistant) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(metric::kMargin)));
     ImGui::BeginChild("##rewind", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    Wrapped("Choose the message to go back to. Files are those that Claude changed with its own tools.", color::kMuted, metric::kSmallText);
+    Wrapped("Choose the message to go back to. Files are those that the agent changed with its own tools.", color::kMuted, metric::kSmallText);
     EntryAction action;
     const std::vector<ChatEntry>& entries = tab.Lines().Entries();
     for (size_t i = entries.size(); i-- > 0;) {

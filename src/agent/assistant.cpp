@@ -619,7 +619,7 @@ Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string
     const auto found = session.empty() ? m_tabs.begin() + static_cast<std::ptrdiff_t>(m_active) : std::ranges::find_if(m_tabs, [&](const auto& tab) { return tab->Session() == session; });
     if (found == m_tabs.end()) throw std::runtime_error("No open conversation there has the session " + session + ". The operation windows lists them");
     Conversation& tab = **found;
-    if (!HasProgram()) throw std::runtime_error("Claude Code is not on this computer");
+    if (!HasProgram()) throw std::runtime_error("No agent CLI (Claude Code or Antigravity) is on this computer");
     if (!tab.Questions().empty()) throw std::runtime_error("That conversation has a question that only the person answers. Try again after it");
     if (tab.IsBlocked()) throw std::runtime_error("That conversation stopped at the limit of its account, and the person chooses how it goes on");
     // Each window counts, and the smaller one is right: the person wrote in that window since then.
@@ -627,7 +627,7 @@ Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string
     const int next = std::min(count + 1, inARow);
     if (next > kMostInARow) throw std::runtime_error(std::format("{} messages went between these two windows without a word of the person. Tell the person what you need, and wait until they write in one of the two", kMostInARow));
     const bool wasWorking = tab.IsWorking();
-    if (!tab.Relay(app, project, text)) throw std::runtime_error("Claude Code does not start in that window. It shows the reason to the person");
+    if (!tab.Relay(app, project, text)) throw std::runtime_error("The agent does not start in that window. It shows the reason to the person");
     count = next;
     return {{"delivered", true}, {"conversation", tab.Title()}, {"session", tab.Session()}, {"state", wasWorking ? "It was working, and reads the message as soon as it can" : "It began to work on the message"}, {"inARow", count}};
 }

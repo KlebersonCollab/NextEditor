@@ -533,7 +533,7 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     if (document && room > Px(44)) {
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
         const std::string shown = FooterWidth(sees) <= room ? sees : isHidden ? icon::kEyeOff : icon::kEye;
-        if (FooterButton("sees", shown, isHidden ? "Claude does not know what is open or selected. Click to tell it" : "Claude knows what is open and selected with each message. Click to keep it out", isHidden ? color::kFaint : color::kMuted)) {
+        if (FooterButton("sees", shown, isHidden ? "The agent does not know what is open or selected. Click to tell it" : "The agent knows what is open and selected with each message. Click to keep it out", isHidden ? color::kFaint : color::kMuted)) {
             if (selection && attaches) assistant.hidesSelection = !assistant.hidesSelection;
             else GetSettings().layers.editor["agent.attach"] = !attaches;
         }
