@@ -254,5 +254,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (first.empty()) return Install(folder);
     if (first == L"--remove") return Remove(folder);
     if (first != L"--refresh") return kWrongUse;
-    return !fs::exists(folder / next::browser::kHostFile) || CopyFiles(folder).empty() ? EXIT_SUCCESS : EXIT_FAILURE;
+    const bool isOlder = fs::exists(folder / next::browser::kHostFile) && next::browser::LastChange(next::OwnProgram().parent_path()) > next::browser::LastChange(folder);
+    return !isOlder || CopyFiles(folder).empty() ? EXIT_SUCCESS : EXIT_FAILURE;
 }

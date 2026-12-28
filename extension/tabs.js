@@ -81,9 +81,13 @@ async function leaveClosed(session, url) {
 
 /// What a page wrote or asked for is kept with the address of that page, because it is read only while its site is open.
 const EVENTS = {
-    "Page.frameNavigated"(session, {frame}) { if (!frame.parentId) session.url = frame.url, leaveClosed(session, frame.url); },
-    "Runtime.executionContextCreated"(session, {context}) { session.origins.set(context.id, context.origin); },
-    "Runtime.executionContextsCleared"(session) { session.origins.clear(); },
+    // A page that did not load has an address of Chrome, which is closed, and beside it the one that was asked for.
+    "Page.frameNavigated"(session, {frame}) { if (!frame.parentId) session.url = frame.unreachableUrl || frame.url, leaveClosed(session, session.url); },
+    "Runtime.executionContextCreated"(session, {context}) {
+        session.origins.set(context.id, context.origin);
+        if (context.origin === `chrome-extension://${chrome.runtime.id}`) session.worlds.set(context.auxData.frameId, context.id); // where page.js runs
+    },
+    "Runtime.executionContextsCleared"(session) { session.origins.clear(), session.worlds.clear(); },
     "Page.javascriptDialogOpening"(session, {type, message, url}) {
         if (type === "alert") {
             session.said.push({text: message, page: url});
@@ -126,7 +130,7 @@ chrome.debugger.onEvent.addListener(({tabId}, name, parameters) => {
 async function sessionOf(id) {
     let session = sessions.get(id);
     if (!session) {
-        session = {id, url: "", origins: new Map(), console: [], requests: new Map(), said: [], dialog: null, isInUse: true, broken: newWait(), timer: 0};
+        session = {id, url: "", origins: new Map(), worlds: new Map(), console: [], requests: new Map(), said: [], dialog: null, isInUse: true, broken: newWait(), timer: 0};
         sessions.set(id, session);
         session.ready = (async () => {
             await leaving.get(id);
@@ -134,6 +138,9 @@ async function sessionOf(id) {
             try {
                 if (sessions.get(id) !== session) throw new Refusal("The tab was let go");
                 session.url = (await chrome.tabs.get(id)).url;
+                // It can have gone somewhere else on the way. Nothing of a closed site is asked for.
+                const closed = closedFor(session.url || "about:blank", await rules());
+                if (closed) throw new Refusal(`${closed.why}. The tab can only go to another address`);
                 for (const domain of ["Page", "Runtime", "Log", "Network"]) await chrome.debugger.sendCommand({tabId: id}, `${domain}.enable`);
                 // A page in the background is used as one that is seen.
                 await chrome.debugger.sendCommand({tabId: id}, "Emulation.setFocusEmulationEnabled", {enabled: true});
@@ -168,7 +175,7 @@ export function rest(id) {
 
 /// Joins a tab that a page of ours opened, before an agent uses it, so that a download which it begins later is known too.
 export async function watch({id, url, pendingUrl}) {
-    if (closedFor(pendingUrl || url || "about:blank", await rules())) return;
+    if (closedFor(pendingUrl || url || "about:blank", await rules()) || (await state()).isStopped) return;
     await sessionOf(id);
     rest(id);
 }

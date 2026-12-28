@@ -44,7 +44,7 @@ void Refresh(const App& app) {
     std::error_code problem;
     const fs::path kept = Folder() / kProgram, own = OwnBridge();
     if (app.host.IsHidden() || AppFolder().empty() || !fs::exists(kept, problem) || !fs::exists(own, problem)) return;
-    if (fs::last_write_time(own, problem) > fs::last_write_time(kept, problem)) Start(own, L"--refresh");
+    if (LastChange(own.parent_path()) > LastChange(Folder())) Start(own, L"--refresh");
 }
 
 } // namespace next::browser

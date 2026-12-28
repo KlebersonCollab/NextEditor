@@ -1,15 +1,16 @@
 // Joins the bridge, the calls of the agents and the pages of the extension.
-import {answerAsk, askPerson} from "./ask.js";
+import {answerAsk, askPerson, forgetHours} from "./ask.js";
 import {change, keepStopped, note, rules, state} from "./store.js";
 import {CLOSED, addressForLog, hostFrom, plainHost} from "./guard.js";
-import {Refusal, isWorking, leaveTab, ourTabs, releaseAll, siteOf, takeDownload, takeTab, watch} from "./tabs.js";
+import {Refusal, isWorking, leaveTab, ourTabs, releaseAll, takeDownload, takeTab, watch} from "./tabs.js";
 import {framed} from "./frame.js";
 import {TOOLS, forget} from "./tools.js";
 
 const BRIDGE = "com.nexteditor.browser", AGAIN = "bridge";
 const STOPPED = "The person pressed Stop. Nothing works in the browser until they let it work again, in the extension. Do not look for another way: ask them";
 const CHANGED = "The files of the extension changed on this computer. Nothing works in the browser until the person loads them, with a click on the extension. That is only for them: ask them";
-const calls = new Map();
+const calls = new Map(), LATE = 5; // seconds after a call in which a page can still begin what it was asked for
+let lastWork = 0;
 let port = null, problem = "";
 /// A number for the files of the extension as they are on the disk, from the bridge, and if it is another one than the person agreed to.
 let files = "", isChanged = false, compared = Promise.resolve();
@@ -71,7 +72,7 @@ async function handle({id, process, request}) {
         if (isChanged || !files) throw new Refusal(CHANGED);
         const tool = Object.hasOwn(TOOLS, request.method) && TOOLS[request.method];
         if (!tool) throw new Refusal(`There is no tool ${request.method}`);
-        answer = {result: await tool(call, request.parameters ?? {})};
+        answer = {result: await tool(call, request.parameters ?? {}).finally(() => lastWork = Date.now())};
     } catch (failure) {
         answer = {error: failure.message + (failure.said ? `\n${framed("dialog", failure.said.slice(0, 500))}` : "")};
     }
@@ -84,9 +85,10 @@ async function handle({id, process, request}) {
 
 async function stop() {
     stopCalls(STOPPED);
+    forgetHours();
     releaseAll();
     await keepStopped(true);
-    stopCalls(STOPPED); // one that came meanwhile
+    stopCalls(STOPPED), releaseAll(); // what came meanwhile
     note("The person", "stop", "");
     showIcon();
 }
@@ -104,30 +106,16 @@ async function showIcon() {
 
 // ─── Downloads ──────────────────────────────────────────────────────────────
 
-/// A download is asked about while a call of an agent works, because Chrome does not say here which tab began it, and later only when the
-/// debugger saw that one of our tabs did. All others are of the person.
-chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-    const isAtWork = calls.size > 0, addresses = [item.url, item.finalUrl];
-    (async () => {
-        let session = takeDownload(addresses);
-        for (let i = 0; i < 6 && !session && (isAtWork || isWorking()); ++i) await new Promise(done => setTimeout(done, 50)), session = takeDownload(addresses);
-        if (!session && !isAtWork) return suggest();
-        await chrome.downloads.pause(item.id).catch(() => {});
-        const call = [...calls.values()][0] ?? {who: "an agent", signal: new AbortController().signal};
-        const isYes = await askPerson(call, {kind: "download", site: siteOf(item.finalUrl || item.url), detail: item.filename.slice(0, 200) + (session ? "" : "\n\nIt can also be one that you began yourself.")});
-        note(call.who, isYes ? "download" : "download refused", addressForLog(item.finalUrl || item.url));
-        session?.said.push({text: isYes ? "The person allowed the download" : "The person refused the download", page: ""});
-        if (isYes) {
-            suggest();
-            return chrome.downloads.resume(item.id).catch(() => {});
-        }
-        await chrome.downloads.cancel(item.id).catch(() => {});
-        suggest();
-        // A small file can have ended before it was paused.
-        const [left] = await chrome.downloads.search({id: item.id});
-        if (left?.state === "complete") await chrome.downloads.removeFile(item.id).catch(() => {});
-    })();
-    return true;
+/// A download is written in the log while a call of an agent works and shortly after, because Chrome does not say here which tab began it, and
+/// later only when the debugger saw that one of our tabs did: it does not see the frames of other sites. All others are of the person.
+chrome.downloads.onDeterminingFilename.addListener(async (item, suggest) => {
+    suggest();
+    const isAtWork = calls.size > 0 || Date.now() < lastWork + LATE * 1000, addresses = [item.url, item.finalUrl];
+    let session = takeDownload(addresses);
+    for (let i = 0; i < 6 && !session && (isAtWork || isWorking()); ++i) await new Promise(done => setTimeout(done, 50)), session = takeDownload(addresses);
+    if (!session && !isAtWork) return;
+    note([...calls.values()][0]?.who ?? "an agent", "download", addressForLog(item.finalUrl || item.url));
+    session?.said.push({text: `A download began: ${item.filename.slice(0, 200)}`, page: ""});
 });
 
 /// A page that an agent uses opens a tab: it belongs to the same work.
