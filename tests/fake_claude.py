@@ -573,7 +573,9 @@ class Claude:
         result = {"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session}
 
         def keep():
-            file.write_text("\n".join([*before, json.dumps(note)]) + "\n", encoding="utf-8")
+            whole = file.with_suffix(".new")  # the editor can end this program in the middle of it
+            whole.write_text("\n".join([*before, json.dumps(note)]) + "\n", encoding="utf-8")
+            whole.replace(file)
 
         keep()  # also when it is ended in the middle
         send({**init, **next((step["init"] for step in steps if isinstance(step, dict) and "init" in step), {})})

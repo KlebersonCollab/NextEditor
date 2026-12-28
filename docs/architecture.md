@@ -6,13 +6,13 @@ This is the target design. What already works is in the [README](../README.md#pr
 
 | Folder | Does | Depends on |
 |--------|------|------------|
-| `platform/` | Window, Direct3D 11, files, processes, clipboard, crash reports | Windows |
+| `platform/` | Window, Direct3D 11, files, processes, clipboard, reports of crashes and hangs ([spec](specs/reports.md)) | Windows |
 | `ui/` | Theme, widgets, workbench, command palette | platform, Dear ImGui |
 | `settings/` | Settings files (default, user, folder) and their page | platform |
-| `code/` | Text buffer, text view, highlighting, preview of Markdown | ui, settings |
-| `terminal/` | Terminal emulator over ConPTY, the shells of this computer, search and links in their text | platform, ui, settings |
+| `code/` | Text buffer, text view, highlighting, preview of Markdown, pictures in their tab | ui, settings |
+| `terminal/` | Terminal emulator over ConPTY, the shells of this computer side by side, wrapping of long lines at each width, signs from the fonts of Windows, search and links in the text | platform, ui, settings |
 | `git/` | State of the repository, stage, commit, diff, push with the submodules ([spec](specs/push-all.md)), passphrases of SSH keys ([spec](specs/ssh-keys.md)) | platform |
-| `pulls/` | Pull requests of GitHub and merge requests of GitLab, through `gh` and `glab`: reader, list, page, notices ([spec](specs/pull-requests.md)) | platform, ui, agent |
+| `pulls/` | Pull requests of GitHub and merge requests of GitLab, through `gh` and `glab`: reader, list, page, notices, the review by Claude and the draft of its comments ([spec](specs/pull-requests.md)) | platform, ui, agent |
 | `agent/` | Link to each AI, accounts, conversations, timeline | platform, ui, settings |
 | `plugins/` | Plugin processes, manifest, permissions | platform, settings |
 | `mods/` | Python inside the editor: mods that draw each frame and reload when saved ([spec](specs/mods.md)) | app, plugins, CPython |

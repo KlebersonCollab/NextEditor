@@ -39,6 +39,9 @@ struct OtherWindow {
     std::string editor;
 };
 
+/// Name of the window with the question about a folder that needs the trust of the person.
+inline constexpr const char* kTrustNotice = "##trustNotice";
+
 /// The assistant of a folder: the accounts, the conversations that are open and the ones of before. The language model is
 /// the Claude Code of the person. Nothing here draws.
 class Assistant {
@@ -140,6 +143,15 @@ public:
     /// Why no message goes between this window and another one, empty when it may. Without the other one, only what counts for
     /// this one. Each editor keeps the folders that the person trusts in it, so a window of UzEditor answers for its own.
     std::string WhyNoMessages(const OtherWindow& other = {}) const;
+    /// After a refusal: asks the person about each folder that such a message needs and that they do not trust yet, once until they
+    /// decide. `why` says what happened. Nothing to ask is nothing on the screen.
+    void AskTrust(App& app, const OtherWindow& other, const std::string& why);
+    /// The person asks for the question about the folder of this window. From an agent it does nothing.
+    void AskTrust();
+    /// The question, over the window. Only the person answers it.
+    void DrawTrust(App& app);
+    /// The person trusts the folder of this window, as far as this window knows.
+    bool IsTrusted() const;
     /// The open conversations for the others: title, session, name of the account and what each one does.
     Json Describe() const;
     /// Gives a message of another window to a conversation, the active one without a `session`. `inARow` is how many went between
@@ -171,6 +183,14 @@ private:
         bool wasWorking = false;
         bool wasAsking = false;
     };
+    struct TrustQuestion {
+        std::string folder;
+        std::string why;
+    };
+    /// The folders that a message between the two windows needs and that the person did not say they trust.
+    std::vector<std::string> Untrusted(const OtherWindow& other) const;
+    /// The person said it in another window after this one read the file.
+    bool IsTrustedElsewhere(const std::string& key) const;
     Note& NoteOf(const std::string& session);
     void UseAccountOf(const Json& project, const Json& store);
     void ReadStore();
@@ -214,6 +234,9 @@ private:
     /// The open conversations as they were last written.
     Json m_kept;
     std::set<std::string> m_trusted;
+    std::vector<TrustQuestion> m_trustQuestions;
+    /// Folders to which the person said not now, so that a message that is tried again does not bring the question back.
+    std::set<std::string> m_notNow;
     /// The list of the accounts as it was last read or written.
     Json m_accounts;
     /// What the person chose here and is not written yet, for a project that never had a choice.

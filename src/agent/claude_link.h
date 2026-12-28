@@ -19,6 +19,9 @@ double NumberOf(const Json& json, const char* name, double standard = 0);
 /// JSON in one line, also when a text of it is not valid UTF-8.
 std::string OneLine(const Json& json);
 
+/// The tools of Claude Code that a review has.
+inline constexpr const char* kReviewTools = "Read,Grep,Glob";
+
 /// How Claude Code starts.
 struct ClaudeStart {
     /// The program, or a script in Python that speaks as it does, for the checks.
@@ -41,6 +44,11 @@ struct ClaudeStart {
     std::filesystem::path from;
     /// Goes on with `session` itself, which this account has.
     bool goesOn = false;
+    /// It reviews what strangers wrote: it only reads, inside of `folder`, and its answer has the form of this JSON Schema. No server,
+    /// hook, setting or instruction of the person or of that folder counts. Empty for any other.
+    std::string schema;
+    /// What a review is told about its work.
+    std::string role;
     /// Last message of the history that counts, empty for all of it.
     std::string until;
 };

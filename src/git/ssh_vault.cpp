@@ -5,6 +5,7 @@
 #include "platform/crash_report.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "platform/json_text.h"
 #include "platform/process.h"
 #include "settings/settings.h"
 #include "ui/icons.h"
@@ -812,7 +813,9 @@ bool SshVault::IsAsking() const {
 std::string SshVault::State() const {
     const std::scoped_lock lock(m_shared->mutex);
     const auto kept = std::ranges::count_if(m_shared->kept, [](const auto& each) { return each.second.IsCurrent(); });
-    return std::format("\"sshKept\":{},\"sshAsks\":{}", kept, m_question != nullptr || !m_shared->questions.empty());
+    const std::string question = m_question ? m_question->program + ": " + m_question->asked : "";
+    return std::format("\"sshKept\":{},\"sshAsks\":{},\"sshQuestion\":{},\"sshEnded\":{},\"sshProblem\":{}", kept, m_question != nullptr || !m_shared->questions.empty(), Quoted(question),
+                       m_question && m_question->isDone, Quoted(m_question ? m_problem : ""));
 }
 
 void SshVault::AskToUnlock() {

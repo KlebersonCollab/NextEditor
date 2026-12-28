@@ -281,6 +281,8 @@ public:
     std::vector<Toast> toasts;
     /// Report of the crash that closed the editor before, until the person has seen it.
     std::optional<CrashSummary> crash;
+    /// The windows that did not close were looked for.
+    bool hasLookedBack = false;
     /// Folder of the logs and the crash reports.
     std::filesystem::path reports;
     /// Folders opened before, the last one first.

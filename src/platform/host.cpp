@@ -482,6 +482,7 @@ void Host::PressWithCtrl(unsigned long place) const {
 
 void* Host::Device() const { return m_state->device; }
 void* Host::Context() const { return m_state->context; }
+void* Host::Window() const { return m_state->window; }
 
 const Picture* Host::Load(const std::filesystem::path& file) {
     State& state = *m_state;

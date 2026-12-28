@@ -2,6 +2,7 @@
 #include "agent/editor_agent.h"
 #include "app/session.h"
 #include "code/editor_code.h"
+#include "code/editor_picture.h"
 #include "code/editor_preview.h"
 #include "mods/editor_panel.h"
 #include "platform/files.h"
@@ -58,13 +59,19 @@ std::optional<Document> OwnDocument(const App& app, std::string_view name) {
     if (name.starts_with(kPreviewDocument)) {
         const std::string path(name.substr(kPreviewDocument.size()));
         std::error_code problem;
-        if (app.HasTab(path) || fs::is_regular_file(app.Resolve(path), problem)) return Document{std::string(name), icon::kEye, "Preview", "", [path](App&) -> std::shared_ptr<Editor> { return std::make_shared<PreviewEditor>(path); }, nullptr, {}};
+        if (app.HasTab(path) || fs::is_regular_file(app.Resolve(path), problem)) return Document{std::string(name), icon::kEye, "Preview", "", [path](App&) -> std::shared_ptr<Editor> {
+            if (IsSvg(path)) return std::make_shared<PictureEditor>(path);
+            return std::make_shared<PreviewEditor>(path);
+        }, nullptr, {}};
     }
     return {};
 }
 
 Document CodeDocument(const std::string& path) {
-    return {path.substr(path.find_last_of('/') + 1), IconOf(path).image, "File", path, [path](App& app) { return std::make_shared<CodeEditor>(app, path); }, nullptr, {}};
+    return {path.substr(path.find_last_of('/') + 1), IconOf(path).image, "File", path, [path](App& app) -> std::shared_ptr<Editor> {
+        if (IsPicture(path) && !IsSvg(path)) return std::make_shared<PictureEditor>(path);
+        return std::make_shared<CodeEditor>(app, path);
+    }, nullptr, {}};
 }
 
 } // namespace
@@ -204,6 +211,9 @@ bool App::OpenDocument(std::string_view name, std::optional<int> group) {
 }
 
 void App::OpenText(const std::string& path, int line) {
+    // A drawing is looked at. Who wants its text has it in a tab already, or asks for a line of it.
+    const std::string drawing = std::string(kPreviewDocument) + path;
+    if (line <= 0 && IsSvg(path) && !HasTab(path) && OpenDocument(drawing)) return;
     if (!OpenDocument(path)) return Notify(LogLevel::Error, "Editor", path + " does not exist");
     if (CodeEditor* code = dynamic_cast<CodeEditor*>(ActiveEditor()); code && line > 0) code->GoToLine(line);
 }
@@ -239,6 +249,10 @@ void App::MoveDocument(size_t index, const std::string& path) {
     if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(documents[index].editor.get())) {
         const std::shared_ptr<CodeEditor> editor = std::make_shared<CodeEditor>(*this, path);
         editor->Restore(code->Keep());
+        moved.editor = editor;
+    } else if (const PictureEditor* picture = dynamic_cast<const PictureEditor*>(documents[index].editor.get()); picture && IsPicture(path)) {
+        const std::shared_ptr<PictureEditor> editor = std::make_shared<PictureEditor>(path);
+        editor->Restore(picture->Keep());
         moved.editor = editor;
     }
     const std::string before = std::string(kPreviewDocument) + std::exchange(documents[index], std::move(moved)).path;

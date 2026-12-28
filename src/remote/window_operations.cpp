@@ -33,9 +33,10 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
     for (; window; window = window->ParentWindow) {
         const std::string_view name = window->Name; // with the names of all that it is inside of
         const auto isIn = [&](std::string_view part) { return name.contains(part); };
+        if (isIn(kTrustNotice)) return "Only the person says which folders they trust";
         if (isIn("/##panel_") && IsInFront(app, BottomTab::Terminal)) return "Commands for the terminal go through your own tool for them, where the person can see and allow them";
         if (isIn("/##documentSettings_")) return "Settings are changed with the operation set_settings, or by the person";
-        if (isIn("/##document" + std::string(kPullDocument)) || isIn("/##document" + std::string(kRepositoriesDocument) + "_")) return "Pull requests are for the person: a click there can merge one";
+        if (isIn("/##document" + std::string(kPullDocument)) || isIn("/##document" + std::string(kRepositoriesDocument) + "_")) return "Pull requests are for the person: a click there can spend their account or write in their name";
         if (isIn("/##documentPlugins_")) return "Plugins are for the operation plugin, and only the person allows one to run";
     }
     return "";
@@ -133,11 +134,12 @@ std::optional<Json> UseWindow(App& app, RemoteCall& call) {
         work->wait = kSettled;
         call.notes["log"] = app.NextMessage();
         call.notes["held"] = true;
-        call.cleanup = [work](App&) { work->hands.LetGo(); };
+        call.cleanup = [work](App&) { work->hands.LetGo(), NoteAgentInput(); };
         call.take = [work, &app] { return Json(Advance(app, *work)); }; // the editor lives longer than any request
     }
     if (call.notes["held"].get<bool>() && ImGui::IsAnyMouseDown()) return std::nullopt; // the person ends first
     call.notes["held"] = false;
+    NoteAgentInput();
     if (!call.take().get<bool>()) return std::nullopt;
     return Json{{"document", NameOfFront(app)}, {"messages", MessagesSince(app, call.notes["log"].get<long long>(), LogLevel::Info, 50)}};
 }

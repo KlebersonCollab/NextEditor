@@ -3,6 +3,7 @@
 #include "agent/draw_entries.h"
 #include "agent/mentions.h"
 #include "app/app.h"
+#include "app/hands.h"
 #include "code/editor_code.h"
 #include "platform/files.h"
 #include "platform/host.h"
@@ -190,6 +191,7 @@ void Assistant::Update(App& app) {
     // The copy of the extension for VS Code goes away when the extension changes version.
     if (std::error_code problem; m_places.program.empty() && !shared.program.empty() && !fs::is_regular_file(shared.program, problem)) FindProgram();
     Save(); // it writes only when something is different, also a letter in a draft
+    std::erase_if(m_trustQuestions, [&](const TrustQuestion& each) { return m_trusted.contains(each.folder) || IsTrustedElsewhere(each.folder); });
 }
 
 void Assistant::FollowNews(App& app) {
@@ -523,19 +525,42 @@ void Assistant::UseAccount(App& app, const Account& account, bool now, const std
 
 std::string Assistant::WhyNoMessages(const OtherWindow& other) const {
     if (!GetSettings().On("agent.messages")) return "The settings of the editor do not let the conversations of different windows talk. Only the person changes that";
-    // The person may have trusted a folder in its own window after this one read the file. A file that another window replaces at
-    // that moment cannot be read, so that needs the turn.
-    const auto isTrustedThere = [&](const std::string& key) {
-        if (m_places.store.empty()) return false;
-        const FileTurn turn(m_places.store / kStoreFile, kLastTurn);
-        return std::ranges::contains(PartOf(Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false), "trusted"), Json(key));
-    };
-    for (const fs::path& folder : {m_folder, other.editor == kOwnEditor ? other.folder : fs::path()}) {
-        const std::string key = KeyOf(folder);
-        if (folder.empty() || m_trusted.contains(key) || isTrustedThere(key)) continue;
-        return "The person did not say that they trust " + key + ", and messages go only between folders that they trust";
+    const std::vector<std::string> folders = Untrusted(other);
+    if (folders.empty()) return "";
+    return "The person did not say that they trust " + folders.front() + ", and messages go only between folders that they trust. They say it in the window of that folder, with the command \"Agent: Trust This Folder\", or in the notice that a refused message leaves";
+}
+
+bool Assistant::IsTrustedElsewhere(const std::string& key) const {
+    if (m_places.store.empty()) return false;
+    // A file that another window replaces at this moment cannot be read, so that needs the turn.
+    const FileTurn turn(m_places.store / kStoreFile, kLastTurn);
+    return std::ranges::contains(PartOf(Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false), "trusted"), Json(key));
+}
+
+std::vector<std::string> Assistant::Untrusted(const OtherWindow& other) const {
+    std::vector<std::string> folders;
+    for (const fs::path& folder : {m_folder, other.editor == kOwnEditor ? other.folder : fs::path()})
+        if (const std::string key = KeyOf(folder); !folder.empty() && !m_trusted.contains(key) && !IsTrustedElsewhere(key)) folders.push_back(key);
+    return folders;
+}
+
+bool Assistant::IsTrusted() const { return m_trusted.contains(KeyOf(m_folder)); }
+
+void Assistant::AskTrust(App& app, const OtherWindow& other, const std::string& why) {
+    for (const std::string& folder : Untrusted(other)) {
+        // Without an open folder it is the one of the person, with all that they have.
+        if (folder == KeyOf(m_places.home) || m_notNow.contains(folder) || std::ranges::contains(m_trustQuestions, folder, &TrustQuestion::folder)) continue;
+        m_trustQuestions.push_back({folder, why + " It did not arrive: messages go only between folders that you trust. After your yes it can be sent again."});
+        app.Log(LogLevel::Warning, "Agent", std::format("{} It did not arrive, because the person did not say that they trust {}", why, folder));
+        app.host.Wake();
     }
-    return "";
+}
+
+void Assistant::AskTrust() {
+    if (IsAgentInput() || IsTrusted()) return;
+    const std::string folder = KeyOf(m_folder);
+    std::erase_if(m_trustQuestions, [&](const TrustQuestion& each) { return each.folder == folder; });
+    m_trustQuestions.insert(m_trustQuestions.begin(), {folder, "The conversations of this window and those of other windows send messages to each other only between folders that you trust."});
 }
 
 Json Assistant::Describe() const {
@@ -625,6 +650,7 @@ std::string Assistant::State() const {
     text += ",\"agentAccounts\":" + list(shared.accounts.All(), [&](const auto& account) { return Quoted(account->name + " " + kAccounts[static_cast<int>(account->state)] + (account->FullUntil(Now()) ? " full" : "") + (account->isOn ? "" : " off") + (account->isLoggingIn ? " waiting" : "")); });
     text += ",\"agentLimits\":" + std::to_string(std::ranges::count_if(shared.accounts.All(), [](const auto& account) { return account->limitsRead != 0; }));
     text += ",\"agentHistory\":" + list(m_history, [](const Past& past) { return past.isArchived ? std::string() : Quoted(past.conversation.title); });
+    text += ",\"agentTrustAsks\":" + list(m_trustQuestions, [](const TrustQuestion& each) { return Quoted(each.folder); });
     text += ",\"agentWorkingTabs\":" + std::to_string(std::ranges::count_if(m_tabs, [](const auto& each) { return each->IsWorking(); }));
     text += std::format(",\"agentSeen\":{},\"agentUnread\":{}", IsSeen(), std::ranges::count_if(m_tabs, [](const auto& each) { return each->hasNews; }));
     const auto view = m_views.find(&tab);

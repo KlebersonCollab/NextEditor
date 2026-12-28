@@ -16,12 +16,12 @@ pub fn build(b: *std.Build) void {
     module.addCSourceFiles(.{ .root = b.path("thirdparty/imgui"), .files = &.{
         "imgui.cpp",                     "imgui_draw.cpp",              "imgui_tables.cpp", "imgui_widgets.cpp",
         "backends/imgui_impl_win32.cpp", "backends/imgui_impl_dx11.cpp", "misc/cpp/imgui_stdlib.cpp",
-    }, .flags = &.{ "-std=c++23", "-DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD", "-DIMGUI_ENABLE_TEST_ENGINE" } });
+    }, .flags = &.{ "-std=c++23", "-DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" } });
 
     // Includes name the folder: #include "code/code_view.h"
     module.addIncludePath(b.path("src"));
     module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, "nexthost/", "nextvoice/" }), .flags = &flags });
-    for ([_][]const u8{ "d3d11", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version" }) |library|
+    for ([_][]const u8{ "d3d11", "d2d1", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version" }) |library|
         module.linkSystemLibrary(library, .{});
     module.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
 
@@ -77,10 +77,10 @@ const updater = "update/update_main.cpp";
 /// The program nextaskpass.exe, which answers ssh for the editor.
 const asker = "git/askpass_main.cpp";
 /// What needs a window, so the host has none of it.
-const draws = [_][]const u8{ "platform/host.cpp", "platform/ico.cpp", "platform/live_texture.cpp", "platform/screen_beat.cpp" };
+const draws = [_][]const u8{ "platform/host.cpp", "platform/ico.cpp", "platform/live_texture.cpp", "platform/read_picture.cpp", "platform/screen_beat.cpp" };
 /// What the host uses of the other folders of the editor.
 const shared_with_host = [_][]const u8{ "agent/claude_link.cpp", "remote/channel.cpp", "remote/parameters.cpp", "settings/settings.cpp" };
-const flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-DIMGUI_ENABLE_TEST_ENGINE" };
+const flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" };
 
 /// Every .cpp of a folder whose path in it begins with `start` and with none of `others`, in the same order each time so that the
 /// cache is of use.

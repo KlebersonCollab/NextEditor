@@ -152,17 +152,18 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | **Platform** | Windows 10/11 x64 with Direct3D 11. Linux and macOS are not started |
 | **Window and workbench** | Works: activity bar, side bar, tabs, editor groups, panels |
 | **Text editor** | A basic version works. Monaco-class features are planned |
-| **Terminal** (ConPTY, WSL): several with names, search, links to files, programs with a mouse | Works |
+| **Terminal** (ConPTY, WSL): several with names, side by side, long lines that wrap at each width, search, links to files, programs with a mouse | Works |
 | **Explorer and search in files** | A basic version works |
 | **Git** | Changes, stage and commit work. Diff view and history are planned |
-| **Pull requests** | The list, the page and the notices work, for GitHub and GitLab. Review by Claude, approval and merge are planned |
+| **Pull requests** | The list, the page, the notices, the review by Claude and the draft of its comments work, for GitHub and GitLab. Approval and merge are planned |
 | **Claude, accounts, work of its agents** | Works |
 | **SSH key vault, settings import from VS Code** | Works |
 | **Mods, MCP server** | Work |
 | **Plugins in separate processes** | Being adapted |
 | **Update and reopen** | Works with local builds. Releases are planned |
 | **Other AI providers, choice of model by task, assistant** | Planned |
-| **Limits for what agents use of the computer, mod panels as tabs** | Coming next |
+| **Pictures in their tab, preview of Markdown** | Work |
+| **Limits for what agents use of the computer, mod panels as tabs, reports of crashes and hangs** | Work |
 
 What changed so far is in the [changelog](CHANGELOG.md). Phases and order are in the [roadmap](docs/roadmap.md).
 
@@ -180,8 +181,10 @@ The command palette (`Ctrl+Shift+P`) lists every command.
 | `Ctrl+B`, `Ctrl+J` | Show or hide the side bar, the bottom panel |
 | `Ctrl+Shift+E`, `F`, `G` | Explorer, Search, Source Control |
 | ``Ctrl+` ``, ``Ctrl+Shift+` `` | Show or hide the terminal, open one more. It is the key left of `1`, which is `'` on a keyboard of Brazil |
+| `Ctrl+Shift+5`, `Alt+Left`, `Alt+Right` | Split the terminal in two side by side, go to the one beside it |
 | `Ctrl+\` | Split the editor to the right |
 | `Ctrl+Shift+V`, `Ctrl+K V` | Preview of Markdown in place, beside the text |
+| `Ctrl` and the wheel, a click, a drag | On a picture (PNG, JPEG, GIF, BMP, ICO, TIFF, WebP, SVG): zoom around the mouse, fit it or show its own size, move it. The keys of the zoom do it too while the mouse is over it |
 | `Ctrl+1`, `2`, `3` | Go to an editor group |
 | `Ctrl+Tab`, `Ctrl+Shift+T` | Next tab, reopen a closed one |
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, back |

@@ -82,7 +82,17 @@ void Add(std::vector<std::string>& arguments, const char* name, const std::strin
     if (!value.empty()) arguments.insert(arguments.end(), {name, value});
 }
 
+/// Whatever needs a permission gets a no by itself. A version that does not know one of these options ends, and nothing is reviewed.
+std::vector<std::string> ArgumentsOfReview(const ClaudeStart& start) {
+    std::vector<std::string> arguments = {"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands",
+                                          "--no-chrome", "--no-session-persistence", "--permission-prompts", "none", "--tools", kReviewTools, "--json-schema", start.schema, "--append-system-prompt", start.role};
+    Add(arguments, "--model", start.model);
+    Add(arguments, "--effort", start.effort);
+    return arguments;
+}
+
 std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& python) {
+    if (!start.schema.empty()) return ArgumentsOfReview(start);
     std::vector<std::string> arguments = {"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--forward-subagent-text",
                                           "--replay-user-messages", "--permission-prompt-tool", "stdio"};
     if (start.server.empty()) { // only who is there: no hook, server or skill of anybody runs for it
@@ -155,7 +165,7 @@ fs::path ClaudeLink::Find() {
 
 std::string ClaudeLink::Start(const ClaudeStart& start) {
     const fs::path python = FindPython();
-    if (python.empty()) return "Python was not found on this computer, and the tools of the editor need it";
+    if (python.empty() && start.schema.empty()) return "Python was not found on this computer, and the tools of the editor need it";
     m_replies.clear(), m_waiting.clear(), m_lastWords.clear();
     m_isReady = false;
     fs::path program = start.program;

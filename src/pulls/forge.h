@@ -77,14 +77,41 @@ struct PullContent {
     PullRequest pull;
     std::string body;
     std::string diff;
+    /// Where the changes begin, in GitLab. A comment on a line needs both.
+    std::string base;
+    std::string start;
     /// Empty when it was read.
     std::string problem;
+    /// Why the diff is not all of what changed, empty when it is.
+    std::string missing;
+};
+
+/// A comment about a line, as a server takes it.
+struct PullComment {
+    std::string file;
+    /// The path that the file had before.
+    std::string from;
+    /// In the new file, and in the old one when the line did not change. Without a line it is about the whole.
+    int line = 0;
+    int before = 0;
+    std::string text;
+};
+/// How many of them are there, the first ones, and why the others are not. `isUnsure` is when the next one may be there too.
+struct SentComments {
+    size_t count = 0;
+    std::string problem;
+    bool isUnsure = false;
 };
 
 // These ask the servers and wait for them, so they are never called on the thread of the window.
 ForgeNews ReadPulls(const ForgePrograms& programs, const std::vector<ForgeRepository>& repositories);
 ForgeRepositories ReadRepositories(const ForgePrograms& programs);
+/// The content of one commit: the commit is read again after the changes, and all of it again when it is another one then.
 PullContent ReadPull(const ForgePrograms& programs, const PullRequest& pull);
+/// All the files of a commit as a .zip, empty when they are too many or do not come.
+std::string ReadArchive(const ForgePrograms& programs, const ForgeRepository& repository, const std::string& commit);
+/// Writes them in the name of the person, on the commit of `content`. GitHub takes all of them at once, and GitLab one by one.
+SentComments SendComments(const ForgePrograms& programs, const PullContent& content, const std::vector<PullComment>& comments);
 
 Json ToJson(const ForgeRepository& repository);
 ForgeRepository RepositoryFrom(const Json& json);

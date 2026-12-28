@@ -109,6 +109,7 @@ void DrawMenus(App& app) {
     }
     if (BeginBarMenu("Terminal")) {
         CommandMenuItem(app, "terminal.new", "New Terminal");
+        CommandMenuItem(app, "terminal.split", "Split Terminal");
         if (BeginMenuOf("New Terminal With")) {
             DrawShellEntries(app);
             ImGui::EndMenu();

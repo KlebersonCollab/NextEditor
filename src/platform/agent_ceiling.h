@@ -32,6 +32,10 @@ public:
     /// What the agents of all the windows use now, such as "CPU 23%" or "CPU 40% (limit)". Empty while no program of them runs.
     const std::string& Text() const { return m_text; }
 
+    /// The jobs, for the recorder: that of all the windows, and that of this one, whose programs are in both. Null before Open.
+    void* All() const { return Limited(); }
+    void* Own() const { return m_own; }
+
 private:
     void Measure();
     /// Says in the log, once, that a limit stops the programs, and puts back what a program or an editor of before took away.

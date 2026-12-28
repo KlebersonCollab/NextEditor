@@ -8,8 +8,12 @@
 #include "platform/file_types.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "platform/later.h"
+#include "platform/look_back.h"
 #include "platform/process.h"
+#include "platform/recorder.h"
 #include "platform/shortcut.h"
+#include "platform/watch.h"
 #include "remote/channel.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
@@ -69,6 +73,9 @@ For checks
   --start-menu <folder>                stands for the Start menu of the person. A hidden window, or one with --settings, writes no
                                        shortcut without it
   --host "<arguments>"                 more arguments for the host that it starts, as in src/nexthost/host_main.cpp
+  --windows-log <file>                 stands for the log of Windows, one event in each line: time, source, number and text, with a
+                                       tab between them. A hidden window without it reads none
+  --try-every <seconds>                between two tries of Windows and of Git Bash while agents work
   --scale <number>                     scale instead of the one of the monitor
 )";
 
@@ -95,7 +102,12 @@ struct Arguments {
     fs::path accounts;
     /// Set when an editor that broke started this program to write its report.
     std::string crashReport;
+    /// The same, of one whose window does not answer.
+    std::string hangReport;
     fs::path log;
+    /// Stands for the log of Windows in the checks.
+    fs::path windowsLog;
+    next::Recorder::Pace pace;
     /// Folder of the report of the crash that closed the editor before.
     fs::path afterCrash;
     /// Folder of the settings and the sessions, instead of the one of the person.
@@ -152,6 +164,9 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
     else if (name == L"--claude") arguments.claude = PlainText(value);
     else if (name == L"--accounts") arguments.accounts = value;
     else if (name == L"--crash-report") arguments.crashReport = PlainText(value);
+    else if (name == L"--hang-report") arguments.hangReport = PlainText(value);
+    else if (name == L"--windows-log") arguments.windowsLog = value;
+    else if (name == L"--try-every") arguments.pace.probe = _wtof(value);
     else if (name == L"--log") arguments.log = value;
     else if (name == L"--after-crash") arguments.afterCrash = value;
     else if (name == L"--settings") arguments.settings = value;
@@ -169,7 +184,7 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
 
 /// What belongs to this window alone, and not to the ones that it opens.
 bool IsOnlyHere(std::wstring_view name) {
-    constexpr std::wstring_view kNames[] = {L"--empty", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash", L"--crash-report", L"--log"};
+    constexpr std::wstring_view kNames[] = {L"--empty", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash", L"--crash-report", L"--hang-report", L"--log"};
     return std::ranges::contains(kNames, name);
 }
 
@@ -319,8 +334,19 @@ std::jthread KeepInStartMenu(const Arguments& arguments) {
     });
 }
 
+/// Tells what the windows left that did not close, when the person does not know it.
+void ShowPast(App& app, const std::vector<next::CrashSummary>& found) {
+    app.hasLookedBack = true;
+    for (const next::CrashSummary& each : found) {
+        app.Log(next::LogLevel::Warning, "Reports", std::format("{}. The report is in {}", each.what, next::PathText(each.folder)));
+        if (!each.isQuiet && !app.crash) app.crash = each;
+    }
+}
+
 /// Runs the window until it closes.
 void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::WindowEntry& entry, next::SessionStore& sessions, const fs::path& folder, const std::vector<fs::path>& files) {
+    next::Recorder recorder; // before the agents, which end with the App, so that it has their end
+    next::Watch watch;
     App app(host, arguments.root, folder);
     app.reports = ReportsOf(store);
     app.recent = sessions.Recent();
@@ -332,6 +358,9 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.updates.Open(store, arguments.carried);
     app.link.Open(app, {.store = store, .forced = arguments.forced, .isHidden = arguments.window.hidden, .options = arguments.host});
     next::GetAgentCeiling().Open(next::HostIdOf(store), LimitsOfAgents());
+    recorder.Open(app.reports, std::format("NextEditor, process {}, {}", next::OwnId(), folder.empty() ? "no folder" : next::PathText(folder)), arguments.pace, next::GetAgentCeiling().All(), next::GetAgentCeiling().Own());
+    next::Later<std::vector<next::CrashSummary>> past;
+    past.Start([reports = app.reports, log = arguments.window.hidden || !arguments.windowsLog.empty() ? std::optional(arguments.windowsLog) : std::nullopt] { return next::LookBack(reports, log); });
     app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
@@ -348,12 +377,18 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
         sessions.Follow(app, 0, true);
         app.chat.Save(true);
         next::GetSettings().Update(0, true);
+        watch.Close(); // it writes to the recorder
+        recorder.Close(true); // the last one, because it can wait for the disk
     };
     if (!arguments.updateProblem.empty()) app.Notify(next::LogLevel::Error, "Update", arguments.updateProblem);
     bool isReady = false;
     std::optional<next::Driver> driver;
     if (!arguments.steps.empty()) driver.emplace(arguments.steps);
+    watch.Open(recorder, host.Window());
     host.Run([&] {
+        watch.Beat();
+        if (const std::optional<int> still = watch.TakeStill()) app.Notify(next::LogLevel::Warning, "Reports", std::format("The window did not answer for {} s. \"Show the Reports\" has what it was doing", *still));
+        if (const auto found = past.Take()) ShowPast(app, *found);
         next::ComeFirst(host.IsInUse());
         next::GetAgentCeiling().Update(LimitsOfAgents());
         next::ForgetItems();
@@ -369,6 +404,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
             if (const std::optional<next::WindowPlace> place = host.Place()) next::WriteLog("info", "Host", "Window shown at " + next::PlaceText(*place));
         }
     });
+    watch.Close();
     host.mayClose = nullptr, host.sessionEnds = nullptr;
     app.link.Close();
     sessions.Follow(app, 0, true);
@@ -381,6 +417,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     Arguments arguments = Parse();
     if (!arguments.crashReport.empty()) return ReportCrash(arguments);
+    if (!arguments.hangReport.empty()) return next::WriteHangReport(arguments.hangReport, arguments.log);
     if (!arguments.wrong.empty()) return Refuse(arguments, arguments.wrong + " was not understood. 'nexteditor --help' shows what can be used");
     arguments.root = arguments.root.empty() ? FindRoot() : fs::absolute(arguments.root);
     if (!arguments.action.empty()) return RunAction(arguments);

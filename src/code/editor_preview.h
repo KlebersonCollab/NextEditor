@@ -131,10 +131,12 @@ private:
 };
 
 bool IsMarkdown(const std::string& path);
+/// The file is shown in another way than its text: one of Markdown, or a drawing in .svg.
+bool HasPreview(const std::string& path);
 /// Opens the preview of the file in front, in its place or beside it. In a preview, it goes back to the text.
 void TogglePreview(App& app);
 void OpenPreviewBeside(App& app);
-/// The file in front is one of Markdown, or a preview.
+/// The file in front has a preview, or is one.
 bool CanPreview(const App& app);
 
 } // namespace next

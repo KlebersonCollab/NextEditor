@@ -1,6 +1,7 @@
 #include "agent/timeline.h"
 #include "agent/accounts.h"
 #include "agent/claude_link.h"
+#include "agent/relay.h"
 #include <algorithm>
 #include <format>
 
@@ -42,7 +43,7 @@ std::string SenderOf(const Json& message, const std::string& text) {
     const bool isOther = kind == "peer" || std::ranges::any_of(kOthers, [&](std::string_view start) { return text.starts_with(start); });
     if (const size_t at = text.find("<agent-message from=\""); isOther && at != std::string::npos) {
         const size_t from = at + std::string_view("<agent-message from=\"").size();
-        return text.substr(from, text.find('"', from) - from);
+        if (std::string name = text.substr(from, text.find('"', from) - from); !name.empty()) return name; // never as if the person wrote it
     }
     if (isOther) return TextOf(origin, "from").empty() ? "Another session" : TextOf(origin, "from");
     if (kind == "task-notification" || text.starts_with("<task-notification>")) return "Task";
@@ -325,7 +326,7 @@ void Timeline::TakePerson(const Json& message, const Json& whole) {
         for (const Json& part : whole) {
             const std::string text = TextOf(part, "text");
             if (!text.starts_with(kFromWindow)) continue;
-            ChatEntry& entry = Add(Kind::Relayed, text);
+            ChatEntry& entry = Add(Kind::Relayed, SentText(text));
             entry.from = SenderOf(Json::object(), text), hasRelayed = true;
         }
         if (hasRelayed) content.erase(std::remove_if(content.begin(), content.end(), [](const Json& part) { return TextOf(part, "text").starts_with(kFromWindow); }), content.end());
@@ -333,7 +334,7 @@ void Timeline::TakePerson(const Json& message, const Json& whole) {
     }
     const std::string all = AllText(content);
     const auto relay = [&](std::string from) {
-        ChatEntry& entry = Add(Kind::Relayed, all);
+        ChatEntry& entry = Add(Kind::Relayed, SentText(all));
         entry.id = id, entry.from = std::move(from);
     };
     if (std::string from = SenderOf(message, all); !from.empty()) return relay(std::move(from));

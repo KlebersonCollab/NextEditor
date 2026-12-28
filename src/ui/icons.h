@@ -121,6 +121,7 @@ inline constexpr const char* kSlidersHorizontal = "\xee\x8a\x99";
 inline constexpr const char* kSparkles = "\xee\x90\x96";
 inline constexpr const char* kSquare = "\xee\x85\xaa";
 inline constexpr const char* kSquareSlash = "\xee\x85\xb7";
+inline constexpr const char* kSquareSplitHorizontal = "\xee\x8e\xb9";
 inline constexpr const char* kSquareTerminal = "\xee\x88\x89";
 inline constexpr const char* kStar = "\xee\x85\xb9";
 inline constexpr const char* kStepBack = "\xee\x8f\xac";

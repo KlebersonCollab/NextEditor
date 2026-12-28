@@ -2,6 +2,7 @@
 #include "agent/claude_link.h"
 #include "platform/files.h"
 #include "platform/process.h"
+#include "pulls/changes.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -43,14 +44,14 @@ fs::path FindProgram(bool isGitLab) {
 }
 
 /// Runs gh or glab. Not in the open folder, because both would take the repository of that one.
-ProgramResult Run(const ForgePrograms& programs, bool isGitLab, std::vector<std::string> arguments) {
+ProgramResult Run(const ForgePrograms& programs, bool isGitLab, std::vector<std::string> arguments, const std::string& input = {}, size_t mostOutput = 0) {
     fs::path program;
     if (!programs.isOff && programs.script.empty()) program = FindProgram(isGitLab);
     if (!programs.isOff && !programs.script.empty()) program = FindPython(), arguments.insert(arguments.begin(), {"-X", "utf8", PathText(programs.script), isGitLab ? "glab" : "gh"});
     if (program.empty()) return {};
     static const std::wstring variables = VariablesWith({L"GH_HOST", L"GH_REPO", L"GH_DEBUG", L"DEBUG", L"GH_FORCE_TTY", L"GITLAB_HOST", L"GL_HOST", L"GITLAB_REPO", L"GITLAB_GROUP", L"GLAB_DEBUG_HTTP"},
                                                         {L"GH_PROMPT_DISABLED=1", L"GH_NO_UPDATE_NOTIFIER=1", L"NO_PROMPT=1", L"GLAB_CHECK_UPDATE=false", L"NO_COLOR=1"});
-    return RunProgram(program, arguments, program.parent_path(), {}, variables);
+    return RunProgram(program, arguments, program.parent_path(), input, variables, mostOutput);
 }
 
 /// The first line that says something, for people.
@@ -238,25 +239,109 @@ ForgeRepositories ReadRepositories(const ForgePrograms& programs) {
     return known;
 }
 
+namespace {
+
+/// Where one of them is in the API of its server.
+std::string AddressOf(const PullRequest& pull) {
+    return pull.repository.isGitLab ? std::format("projects/{}/merge_requests/{}", Encoded(pull.repository.path), pull.number) : std::format("repos/{}/pulls/{}", pull.repository.path, pull.number);
+}
+
+/// What the server says about one, null with the reason when it does not.
+Json AskAbout(const ForgePrograms& programs, const PullRequest& pull, const std::string& fields, std::string& problem) {
+    const std::string field = pull.repository.isGitLab ? std::format("mergeRequest(iid:\"{}\"){{{}}}", pull.number, fields) : std::format("pullRequest(number:{}){{{}}}", pull.number, fields);
+    const Json answer = Ask(programs, pull.repository, {"graphql", "-f", "query=query{r0:" + Within(pull.repository, field) + "}"}, problem);
+    if (!problem.empty()) return {};
+    const Json& node = PartOf(PartOf(PartOf(answer, "data"), "r0"), pull.repository.isGitLab ? "mergeRequest" : "pullRequest");
+    if (!node.is_object()) problem = "It does not exist, or this login cannot see it";
+    return node;
+}
+
+/// The servers cut large changes, and GitLab does not say so. What came is counted against what the server knows.
+std::string WhatIsMissing(const Json& node, bool isGitLab, const std::string& diff) {
+    const Json& counts = isGitLab ? PartOf(node, "diffStatsSummary") : node;
+    const int files = static_cast<int>(NumberOf(counts, isGitLab ? "fileCount" : "changedFiles", -1)), added = static_cast<int>(NumberOf(counts, "additions", -1)), removed = static_cast<int>(NumberOf(counts, "deletions", -1));
+    if (files < 0 || added < 0 || removed < 0) return "The server did not say how many files changed, so nobody knows if all of them are here";
+    int cameAdded = 0, cameRemoved = 0;
+    const std::vector<ChangedFile> came = FilesOf(diff);
+    for (const ChangedFile& file : came) {
+        cameAdded += CountOf(file.lines, DiffLine::Kind::Added), cameRemoved += CountOf(file.lines, DiffLine::Kind::Removed);
+        if (file.isCut) return "The changes of " + file.path + " are cut in the middle";
+    }
+    if (static_cast<int>(came.size()) != files) return std::format("The server gave {} of the {} files that changed", came.size(), files);
+    if (cameAdded != added || cameRemoved != removed) return std::format("The server gave +{} -{} of the lines that changed, which are +{} -{}", cameAdded, cameRemoved, added, removed);
+    return "";
+}
+
+} // namespace
+
 PullContent ReadPull(const ForgePrograms& programs, const PullRequest& pull) {
-    const ForgeRepository& repository = pull.repository;
-    const bool isGitLab = repository.isGitLab;
+    constexpr int kMostTries = 3;
+    const bool isGitLab = pull.repository.isGitLab;
+    const std::string fields = isGitLab ? std::string(kGitLabFields) + " description diffStatsSummary{fileCount additions deletions} diffRefs{baseSha startSha}" : std::string(kGitHubFields) + " body changedFiles additions deletions";
+    std::vector<std::string> what = {"api", "--hostname", pull.repository.host, AddressOf(pull) + (isGitLab ? "/raw_diffs" : "")};
+    if (!isGitLab) what.insert(what.end(), {"-H", "Accept: application/vnd.github.diff"});
+    for (int i = 0; i < kMostTries; ++i) {
+        PullContent content;
+        content.pull = pull;
+        const Json node = AskAbout(programs, pull, fields, content.problem);
+        if (!content.problem.empty()) return content;
+        content.pull = PullOf(node, pull.repository);
+        content.body = TextOf(node, isGitLab ? "description" : "body");
+        content.base = TextOf(PartOf(node, "diffRefs"), "baseSha"), content.start = TextOf(PartOf(node, "diffRefs"), "startSha");
+        const ProgramResult diff = Run(programs, isGitLab, what);
+        if (!diff.started || diff.code) return content.problem = "The changes could not be read: " + WhyFailed(diff, isGitLab), content;
+        content.diff = diff.output;
+        content.missing = WhatIsMissing(node, isGitLab, content.diff);
+        // Both servers give the changes of now, and not those of a commit.
+        const PullRequest after = PullOf(AskAbout(programs, pull, isGitLab ? "iid diffHeadSha targetBranch" : "number headRefOid baseRefName", content.problem), pull.repository);
+        if (!content.problem.empty() || (after.commit == content.pull.commit && after.target == content.pull.target)) return content;
+    }
     PullContent content;
     content.pull = pull;
-    const std::string field = isGitLab ? std::format("mergeRequest(iid:\"{}\"){{{} description}}", pull.number, kGitLabFields) : std::format("pullRequest(number:{}){{{} body}}", pull.number, kGitHubFields);
-    const Json answer = Ask(programs, repository, {"graphql", "-f", "query=query{r0:" + Within(repository, field) + "}"}, content.problem);
-    if (!content.problem.empty()) return content;
-    const Json& node = PartOf(PartOf(PartOf(answer, "data"), "r0"), isGitLab ? "mergeRequest" : "pullRequest");
-    if (!node.is_object()) return content.problem = "It does not exist, or this login cannot see it", content;
-    content.pull = PullOf(node, repository);
-    content.body = TextOf(node, isGitLab ? "description" : "body");
-    std::vector<std::string> what = {"api", "--hostname", repository.host};
-    if (isGitLab) what.push_back(std::format("projects/{}/merge_requests/{}/raw_diffs", Encoded(repository.path), pull.number));
-    else what.insert(what.end(), {std::format("repos/{}/pulls/{}", repository.path, pull.number), "-H", "Accept: application/vnd.github.diff"});
-    const ProgramResult diff = Run(programs, isGitLab, std::move(what));
-    if (!diff.started || diff.code) content.problem = "The changes could not be read: " + WhyFailed(diff, isGitLab);
-    else content.diff = diff.output;
+    content.problem = "It changed each time that it was read";
     return content;
+}
+
+std::string ReadArchive(const ForgePrograms& programs, const ForgeRepository& repository, const std::string& commit) {
+    constexpr size_t kLargest = 64u << 20;
+    const std::string address = repository.isGitLab ? std::format("projects/{}/repository/archive.zip?sha={}", Encoded(repository.path), commit) : std::format("repos/{}/zipball/{}", repository.path, commit);
+    const ProgramResult result = Run(programs, repository.isGitLab, {"api", "--hostname", repository.host, address}, {}, kLargest);
+    return !result.started || result.code ? "" : result.output;
+}
+
+SentComments SendComments(const ForgePrograms& programs, const PullContent& content, const std::vector<PullComment>& comments) {
+    const PullRequest& pull = content.pull;
+    const bool isGitLab = pull.repository.isGitLab;
+    SentComments sent;
+    const auto send = [&](const char* where, const Json& what, size_t count) {
+        std::vector<std::string> arguments = {"api", "--hostname", pull.repository.host, AddressOf(pull) + where, "--method", "POST", "--input", "-"};
+        if (isGitLab) arguments.insert(arguments.end(), {"-H", "Content-Type: application/json"});
+        const ProgramResult result = Run(programs, isGitLab, std::move(arguments), OneLine(what));
+        if (result.started && !result.code) return sent.count += count, true;
+        sent.problem = WhyFailed(result, isGitLab);
+        sent.isUnsure = result.started && !(result.output + result.errors).contains("HTTP 4"); // the server refused it, so it is not there
+        return false;
+    };
+    const auto named = [](const PullComment& comment) { return comment.file.empty() ? comment.text : std::format("`{}`: {}", comment.file, comment.text); };
+    if (!isGitLab) {
+        std::string body;
+        Json lines = Json::array();
+        for (const PullComment& comment : comments)
+            if (comment.line) lines.push_back({{"path", comment.file}, {"line", comment.line}, {"side", "RIGHT"}, {"body", comment.text}});
+            else body += (body.empty() ? "" : "\n\n") + named(comment);
+        if (body.empty()) body = "Comments on " + pull.commit.substr(0, 8); // the server wants a text
+        send("/reviews", {{"commit_id", pull.commit}, {"event", "COMMENT"}, {"body", body}, {"comments", lines}}, comments.size());
+        return sent;
+    }
+    for (const PullComment& comment : comments) {
+        Json what = {{"body", comment.line ? comment.text : named(comment)}};
+        if (comment.line) {
+            Json& place = what["position"] = {{"position_type", "text"}, {"base_sha", content.base}, {"start_sha", content.start}, {"head_sha", pull.commit}, {"old_path", comment.from.empty() ? comment.file : comment.from}, {"new_path", comment.file}, {"new_line", comment.line}};
+            if (comment.before) place["old_line"] = comment.before;
+        }
+        if (!send("/discussions", what, 1)) break;
+    }
+    return sent;
 }
 
 // ─── The file ───────────────────────────────────────────────────────────────

@@ -2,6 +2,7 @@
 #include "platform/files.h"
 #include "platform/later.h"
 #include "pulls/forge.h"
+#include "pulls/review.h"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -48,6 +49,24 @@ public:
     size_t NewCount() const;
     void MarkSeen(const PullRequest& pull);
 
+    // ─── The review ──────────────────────────────────────────────────────
+    // One click of the person starts it, on the commit that is on the screen. The editor never starts one by itself.
+    /// What is known about it, null when nobody asked for one.
+    const PullReview* ReviewOf(const std::string& key) const;
+    /// It is about the commit and the target branch of now.
+    static bool IsCurrent(const PullReview& review, const PullRequest& pull) { return review.commit == pull.commit && review.target == pull.target; }
+    /// Why it cannot start, for people. Empty when it can.
+    std::string WhyNoReview(const App& app, const std::string& key) const;
+    void StartReview(App& app, const PullRequest& pull);
+    void StopReview(const std::string& key);
+    /// What the review of this window does now, null when it has none.
+    const std::string* StepOf(const std::string& key) const;
+    /// The person changed the comments. They are written a moment later.
+    void EditDraft(const std::string& key, std::vector<ReviewProblem> draft);
+    /// Sends the comments in the name of the person, on the commit that was reviewed. Only after a click for exactly this.
+    void SendDraft(const PullRequest& pull);
+    bool IsSending() const { return m_sending.IsWorking(); }
+
     /// Asks the servers now, whichever window does it.
     void Refresh();
     bool IsAsking() const { return m_asking.IsWorking(); }
@@ -66,8 +85,14 @@ private:
     /// Reads the files again when another window wrote them. Returns true when the list is a newer one.
     bool FollowFiles();
     void TakeNews(App& app, ForgeNews news, double now);
-    /// Over the window in front, or by Windows when none of the editor is.
     void Tell(App& app, const std::vector<std::string>& keys);
+    /// Over the window in front, or by Windows when none of the editor is and `isBySystem`. `key` is the one that a click on it opens.
+    void Say(App& app, const std::string& title, const std::vector<std::string>& texts, const std::string& key, bool isBySystem);
+    void ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change);
+    void UpdateReviews(App& app, double now);
+    /// What a window that is gone left in the middle of its work.
+    void EndLostReviews();
+    void WriteDrafts();
 
     ForgePrograms m_programs;
     std::filesystem::path m_folder;
@@ -78,7 +103,20 @@ private:
     Later<ForgeNews> m_asking;
     std::unique_ptr<Notice> m_notice;
 
+    /// The pull request that the last notice of Windows is about, empty for more than one.
+    std::string m_noticed;
+
+    std::map<std::string, std::unique_ptr<ReviewWork>> m_works;
+    /// Drafts that the person changed and that are not written yet.
+    std::set<std::string> m_unwritten;
+    double m_writeAt = 0;
+    Later<SentComments> m_sending;
+    std::string m_sendingKey;
+    std::unique_ptr<ReviewPlace> m_sendingPlace;
+    double m_sendingUntil = 0;
+
     // What the files have.
+    std::map<std::string, PullReview> m_reviews;
     Json m_state = Json::object();
     std::vector<ForgeRepository> m_chosen;
     std::set<std::string> m_seen;
@@ -95,6 +133,8 @@ private:
 
     /// The one of m_wanted that was asked for last.
     int64_t m_askedFor = 0;
+    /// How many times this window asked the servers. A check waits for the next one, which can begin and end between two looks.
+    int m_rounds = 0;
     double m_nextLook = 0;
     double m_nextAsk = 0;
     double m_giveUp = 0;

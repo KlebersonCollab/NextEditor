@@ -225,7 +225,7 @@ class WorkingWindowsTest(InstalledTest, AgentTest):
 
     def line(self, folder, *steps, extra=()):
         line = [str(self.current / "nexteditor.exe"), str(folder), *UNSIZED, *self.options(*extra)]
-        for step in ("wait 20", *steps, "open notes.txt", "run agent.focus", "wait 5", "type do t", SEND, "until the test ends it"):
+        for step in ("wait 20", *steps, "open notes.txt", "run agent.focus", "wait 5", "type do t", SEND, "wait 1000000"):
             line += ["--step", step]
         return line
 
@@ -265,7 +265,11 @@ class WorkingWindowsTest(InstalledTest, AgentTest):
         def look():
             texts = self.texts(session)
             return any(text.startswith(GO_ON) for text in texts) and texts
-        texts = wait_until(look, 30, f"the work in {folder.name} did not go on")
+        try:
+            texts = wait_until(look, 30)
+        except AssertionError:
+            editor = self.having(folder)
+            raise AssertionError(f"the work in {folder.name} did not go on: {self.texts(session)}, {self.kept(folder)}, {editor and editor.log(limit=40)['messages']}") from None
         self.assertTrue(any("ended before their work was done" in text and "castle" in text for text in texts), texts)
 
     def test_restart_without_a_new_build_leaves_the_other_window_alone(self):

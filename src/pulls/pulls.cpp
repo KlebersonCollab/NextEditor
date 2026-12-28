@@ -32,6 +32,13 @@ constexpr double kLongestAnswer = 2 * 60;
 constexpr size_t kToldOneByOne = 3;
 /// The servers tell no more than this for each repository, so one that is missing then may still be open.
 constexpr size_t kMostOfRepository = 50;
+/// Reviews that are remembered, the last ones.
+constexpr size_t kMostReviews = 200;
+/// The person stopped writing in a comment for so long.
+constexpr double kWritesAfter = 0.5;
+/// After the id of a review, while its comments are sent.
+constexpr const char* kSends = "-sends";
+constexpr const char* kLookFirst = "Look in the browser before you send again";
 
 int64_t Clock() { return static_cast<int64_t>(std::time(nullptr)); }
 
@@ -65,11 +72,11 @@ bool IsEditorInFront() {
 } // namespace
 
 Pulls::Pulls() : m_notice(std::make_unique<Notice>()) {}
-Pulls::~Pulls() = default;
+Pulls::~Pulls() { WriteDrafts(); }
 
 void Pulls::Open(const fs::path& store, ForgePrograms programs) {
     m_programs = std::move(programs);
-    if (!store.empty()) m_folder = store / "pulls";
+    if (!store.empty()) m_folder = store / "pulls", SweepReviews(m_folder);
     FollowFiles();
     m_told = m_newsNumber; // what came before this window opened is in the list
     m_nextAsk = 0;
@@ -84,6 +91,16 @@ void Pulls::TakeState(const Json& state) {
         for (const Json& each : list) m_chosen.push_back(RepositoryFrom(each));
     m_seen = SetOf(PartOf(m_state, "seen"));
     m_wanted = static_cast<int64_t>(NumberOf(m_state, "wanted"));
+    const std::map<std::string, PullReview> before = std::exchange(m_reviews, {});
+    if (const Json& reviews = PartOf(m_state, "reviews"); reviews.is_object())
+        for (const auto& [key, review] : reviews.items()) m_reviews[key] = ReviewFrom(review);
+    std::erase_if(m_unwritten, [&](const std::string& key) { // another window started a new one, or removed it
+        const auto now = m_reviews.find(key);
+        const auto old = before.find(key);
+        if (now == m_reviews.end() || old == before.end() || now->second.id != old->second.id) return true;
+        now->second.draft = old->second.draft;
+        return false;
+    });
     std::erase_if(m_pulls, [&](const PullRequest& pull) { return !IsChosen(pull.repository); });
     std::erase_if(m_problems, [&](const auto& each) { return std::ranges::none_of(m_chosen, [&](const ForgeRepository& repository) { return repository.Key() == each.first; }); });
 }
@@ -179,7 +196,167 @@ std::string Pulls::State() const {
     for (const PullRequest& pull : m_pulls) pulls.push_back({{"key", pull.Key()}, {"title", pull.title}, {"new", IsNew(pull)}, {"checks", static_cast<int>(pull.checks)}, {"merge", pull.merge}});
     Json chosen = Json::array();
     for (const ForgeRepository& repository : m_chosen) chosen.push_back(repository.Key());
-    return OneLine({{"asks", m_turn != nullptr || (m_folder.empty() && !m_programs.isOff)}, {"asked", m_asked}, {"chosen", chosen}, {"list", pulls}, {"problems", m_problems}, {"told", m_told}, {"said", m_said}, {"asking", m_asking.IsWorking()}});
+    Json reviews = Json::object();
+    for (const auto& [key, review] : m_reviews) reviews[key] = ToJson(review)["state"];
+    return OneLine({{"asks", m_turn != nullptr || (m_folder.empty() && !m_programs.isOff)}, {"asked", m_asked}, {"chosen", chosen}, {"list", pulls}, {"problems", m_problems}, {"told", m_told}, {"said", m_said}, {"asking", m_asking.IsWorking()}, {"rounds", m_rounds}, {"reviews", reviews}});
+}
+
+// ─── The review ─────────────────────────────────────────────────────────────
+
+const PullReview* Pulls::ReviewOf(const std::string& key) const {
+    const auto found = m_reviews.find(key);
+    return found == m_reviews.end() || found->second.state == ReviewState::None ? nullptr : &found->second;
+}
+
+const std::string* Pulls::StepOf(const std::string& key) const {
+    const auto work = m_works.find(key);
+    return work == m_works.end() ? nullptr : &work->second->Step();
+}
+
+std::string Pulls::WhyNoReview(const App& app, const std::string& key) const {
+    const PullReview* review = ReviewOf(key);
+    if (m_folder.empty()) return "This editor remembers nothing, so it has no place for a review";
+    if (!app.chat.HasProgram()) return "Claude Code was not found on this computer";
+    if (m_works.contains(key) || (review && review->state == ReviewState::Working)) return "Another window of the editor reviews it now";
+    if (review && review->isSending) return "Its comments are on their way";
+    if (review && review->draft != review->problems && !review->draft.empty()) return "Send or discard your comments first: a new review writes new ones";
+    return "";
+}
+
+void Pulls::ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change) {
+    Change([&](Json& state) {
+        const Json& reviews = PartOf(state, "reviews");
+        PullReview review = ReviewFrom(PartOf(reviews, key.c_str()));
+        if (!reviews.is_object() || !reviews.contains(key) || review.id != id) return;
+        change(review);
+        state["reviews"][key] = ToJson(review);
+    });
+}
+
+void Pulls::StartReview(App& app, const PullRequest& pull) {
+    const std::string key = pull.Key();
+    if (!WhyNoReview(app, key).empty()) return;
+    WriteDrafts();
+    PullReview review;
+    review.id = NewUuid(), review.commit = pull.commit, review.target = pull.target, review.state = ReviewState::Working, review.when = Clock();
+    auto place = std::make_shared<ReviewPlace>(m_folder, review.id);
+    if (!place->IsMine()) return app.Notify(LogLevel::Error, "Pull Requests", "The folder of the reviews cannot be written: " + PathText(m_folder));
+    bool isMine = false;
+    Change([&](Json& state) {
+        Json& reviews = state["reviews"];
+        if (!reviews.is_object()) reviews = Json::object();
+        if (const PullReview other = ReviewFrom(PartOf(reviews, key.c_str())); other.state == ReviewState::Working || other.isSending) return; // another window was faster
+        isMine = true;
+        reviews[key] = ToJson(review);
+        while (reviews.size() > kMostReviews) {
+            auto oldest = reviews.begin();
+            for (auto each = reviews.begin(); each != reviews.end(); ++each)
+                if (NumberOf(*each, "when") < NumberOf(*oldest, "when")) oldest = each;
+            reviews.erase(oldest);
+        }
+    });
+    if (!isMine) return;
+    const Account& account = app.chat.shared.accounts.InUse();
+    const Settings& settings = GetSettings();
+    ClaudeStart start;
+    start.program = app.chat.shared.program, start.account = account.folder;
+    start.model = settings.Text("agent.model");
+    if (settings.Choice("agent.effort") > 0) start.effort = settings.Text("agent.effort");
+    m_works[key] = std::make_unique<ReviewWork>(m_programs, pull, std::move(review), std::move(place), std::move(start), account.Id());
+    app.Log(LogLevel::Info, "Pull Requests", std::format("Review of {} started with the account {}", key, account.name));
+}
+
+void Pulls::StopReview(const std::string& key) {
+    if (const auto work = m_works.find(key); work != m_works.end()) work->second->Stop();
+}
+
+void Pulls::EditDraft(const std::string& key, std::vector<ReviewProblem> draft) {
+    const auto review = m_reviews.find(key);
+    if (review == m_reviews.end() || review->second.isSending) return;
+    review->second.draft = std::move(draft);
+    m_unwritten.insert(key);
+    m_writeAt = ImGui::GetTime() + kWritesAfter;
+}
+
+void Pulls::WriteDrafts() {
+    for (const std::string& key : std::set(m_unwritten)) {
+        const auto review = m_reviews.find(key);
+        if (review == m_reviews.end()) continue;
+        const std::vector<ReviewProblem> draft = review->second.draft;
+        ChangeReview(key, std::string(review->second.id), [&](PullReview& written) { written.draft = draft; });
+    }
+    m_unwritten.clear();
+}
+
+void Pulls::SendDraft(const PullRequest& pull) {
+    const std::string key = pull.Key();
+    WriteDrafts();
+    const PullReview* found = ReviewOf(key);
+    if (!found || found->isSending || found->draft.empty() || IsSending()) return;
+    const std::string id = found->id;
+    auto place = std::make_unique<ReviewPlace>(m_folder, id + kSends); // the folder of the review may still be on its way out
+    PullContent content;
+    std::vector<PullComment> comments;
+    // Written before the first one leaves, so that a window that ends in the middle never sends one twice.
+    if (place->IsMine())
+        ChangeReview(key, id, [&](PullReview& review) {
+            if (review.isSending || review.draft.empty()) return;
+            review.isSending = true, review.sendProblem.clear();
+            content.pull = pull, content.pull.commit = review.commit, content.base = review.base, content.start = review.start;
+            for (const ReviewProblem& each : review.draft) {
+                const std::string text = each.isInDiff || !each.line ? each.text : std::format("(line {}) {}", each.line, each.text);
+                comments.push_back({each.file, each.from, each.isInDiff ? each.line : 0, each.before, text});
+            }
+        });
+    if (comments.empty()) return;
+    m_sendingKey = key, m_sendingPlace = std::move(place), m_sendingUntil = 0;
+    m_sending.Start([programs = m_programs, content, comments] { return SendComments(programs, content, comments); });
+}
+
+void Pulls::EndLostReviews() {
+    std::vector<std::pair<std::string, std::string>> lost;
+    for (const auto& [key, review] : m_reviews)
+        if ((review.state == ReviewState::Working && !m_works.contains(key)) || (review.isSending && m_sendingKey != key)) lost.emplace_back(key, review.id);
+    for (const auto& [key, id] : lost) {
+        if (const FileTurn turn(m_folder / PathFrom((id.empty() ? "none" : id) + (m_reviews[key].isSending ? kSends : "")), 0); !turn.IsMine()) continue; // its window is open
+        ChangeReview(key, id, [](PullReview& review) {
+            if (review.state == ReviewState::Working) review.state = ReviewState::Stopped, review.why = "The window that had it was closed. Start it again";
+            if (review.isSending) review.isSending = false, review.sendProblem = std::format("The window was closed while they were sent, and some may be there already. {}", kLookFirst);
+        });
+    }
+}
+
+void Pulls::UpdateReviews(App& app, double now) {
+    std::vector<std::string> done;
+    for (const auto& [key, work] : m_works)
+        if (work->Update(app, now)) done.push_back(key);
+    for (const std::string& key : done) {
+        const std::unique_ptr<ReviewWork> work = std::move(m_works[key]);
+        const PullReview& result = work->Result();
+        ChangeReview(key, result.id, [&](PullReview& review) { review = result; });
+        m_works.erase(key);
+        const char* const state = result.state == ReviewState::Clean ? "Reviewed, clean" : result.state == ReviewState::Problems ? "Problems found" : result.state == ReviewState::Stopped ? "Review stopped" : "Review failed";
+        app.Log(LogLevel::Info, "Pull Requests", std::format("{}: {}", state, key)); // and not why, which can have words of somebody else
+        const Document* front = app.ActiveDocument();
+        const bool isSeen = app.host.IsFocused() && front && front->file == std::string(kPullDocument) + key;
+        if (!isSeen) Say(app, state, {std::format("{}: {}\n{}#{}", state, work->Pull().title, work->Pull().repository.path, work->Pull().number)}, key, true);
+        Refresh(); // a commit that came meanwhile makes it old
+    }
+    if (m_sending.IsWorking() && !m_sendingUntil) m_sendingUntil = now + kLongestAnswer;
+    std::optional<SentComments> sent = m_sending.Take();
+    if (!sent && m_sending.IsWorking() && now > m_sendingUntil) m_sending.Drop(), sent = {0, "The server took too long.", true};
+    if (sent) {
+        const PullReview* review = ReviewOf(m_sendingKey);
+        ChangeReview(m_sendingKey, review ? std::string(review->id) : "", [&](PullReview& written) {
+            written.isSending = false, written.sent += static_cast<int>(sent->count);
+            written.sendProblem = sent->problem.empty() ? "" : sent->isUnsure ? std::format("{} The comment may be there already. {}", sent->problem, kLookFirst) : sent->problem;
+            written.draft.erase(written.draft.begin(), written.draft.begin() + static_cast<std::ptrdiff_t>(std::min(sent->count, written.draft.size())));
+        });
+        app.Log(sent->problem.empty() ? LogLevel::Info : LogLevel::Warning, "Pull Requests", std::format("{} comments sent to {}", sent->count, m_sendingKey));
+        m_sendingKey.clear(), m_sendingPlace.reset();
+    }
+    if (m_sending.IsWorking()) app.host.Wake();
+    if (!m_unwritten.empty() && now > m_writeAt) WriteDrafts();
 }
 
 // ─── The servers ────────────────────────────────────────────────────────────
@@ -240,14 +417,20 @@ void Pulls::Tell(App& app, const std::vector<std::string>& keys) {
             texts.push_back(std::format("{}{}\n{}#{} by {}", isAnswer ? "New commit: " : "", pull->title, pull->repository.path, pull->number, pull->author));
         }
     if (texts.empty()) return;
-    if (texts.size() > kToldOneByOne) texts = {std::format("{} pull requests wait for you", texts.size())};
+    const size_t count = texts.size();
+    if (count > kToldOneByOne) texts = {std::format("{} pull requests wait for you", count)};
+    Say(app, count == 1 ? "A pull request waits for you" : std::format("{} pull requests wait for you", count), texts, keys.size() == 1 ? keys.front() : "", m_turn || m_folder.empty());
+    app.Log(LogLevel::Info, "Pull Requests", std::format("{} new", keys.size()));
+}
+
+void Pulls::Say(App& app, const std::string& title, const std::vector<std::string>& texts, const std::string& key, bool isBySystem) {
     m_said = texts;
     if (app.host.IsFocused()) { // not in the log, which never has a text of somebody else
         for (const std::string& text : texts) app.toasts.push_back({LogLevel::Info, text, static_cast<float>(GetSettings().Number("messages.seconds"))});
-    } else if ((m_turn || m_folder.empty()) && !IsEditorInFront()) {
-        m_notice->Show(texts.size() == 1 ? "A pull request waits for you" : std::format("{} pull requests wait for you", texts.size()), texts.size() == 1 ? texts.front() : texts.front() + "\n\u2026");
+    } else if (isBySystem && !IsEditorInFront()) {
+        m_noticed = key;
+        m_notice->Show(title, texts.size() == 1 ? texts.front() : texts.front() + "\n\u2026");
     }
-    app.Log(LogLevel::Info, "Pull Requests", std::format("{} new", keys.size()));
 }
 
 void Pulls::Update(App& app, double now) {
@@ -255,6 +438,7 @@ void Pulls::Update(App& app, double now) {
     if (now >= m_nextLook) {
         m_nextLook = now + kLookEvery;
         FollowFiles();
+        EndLostReviews();
         if (!m_turn && !m_folder.empty() && !m_chosen.empty())
             if (auto turn = std::make_unique<FileTurn>(m_folder / "asks", 0); turn->IsMine()) m_turn = std::move(turn);
     }
@@ -270,8 +454,10 @@ void Pulls::Update(App& app, double now) {
     if ((m_turn || m_folder.empty()) && !m_chosen.empty() && !m_asking.IsWorking() && (now >= m_nextAsk || m_wanted != m_askedFor)) {
         m_giveUp = now + kLongestAnswer;
         m_askedFor = m_wanted;
+        ++m_rounds;
         m_asking.Start([programs = m_programs, chosen = m_chosen] { return ReadPulls(programs, chosen); });
     }
+    UpdateReviews(app, now);
     if (m_told != m_newsNumber) m_told = m_newsNumber, Tell(app, m_news);
     if (m_notice->WasPressed()) {
         if (void* window = ImGui::GetMainViewport()->PlatformHandleRaw) {
@@ -279,7 +465,7 @@ void Pulls::Update(App& app, double now) {
             SetForegroundWindow(static_cast<HWND>(window));
         }
         app.ShowSide(SideView::Pulls);
-        if (m_news.size() == 1 && Find(m_news.front())) app.OpenDocument(std::string(kPullDocument) + m_news.front());
+        if (Find(m_noticed)) app.OpenDocument(std::string(kPullDocument) + m_noticed);
     }
 }
 

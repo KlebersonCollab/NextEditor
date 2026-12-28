@@ -245,8 +245,6 @@ private:
 std::string AnswerText(const Json& content);
 /// The line between brackets in front of a message, that says what is open in the editor.
 inline constexpr const char* kSeenStart = "[Open in the editor: ";
-/// How a message from the window of another project begins. The name of the project comes after it, in <agent-message from="...">.
-inline constexpr const char* kFromWindow = "Another Claude session sent this, from the window of the project ";
 /// What the editor says for the person when a request goes on in another process. A notice stands for it on the screen.
 inline constexpr const char* kGoOn =
     "Continue from where you left off. The conversation was moved to another process in the middle of your answer, so the last tool may or may not have run: "

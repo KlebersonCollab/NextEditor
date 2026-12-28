@@ -18,6 +18,8 @@ bool TerminalHasKeys();
 bool PassesTerminal(std::string_view command, int keys);
 /// Opens one more shell in the panel, and gives it the keys.
 void NewTerminal(App& app);
+/// Opens one more beside the one in front, with the same program.
+void SplitTerminal(App& app);
 /// The shells that this computer has, as entries of the menu that is open now. A click opens a terminal with that one.
 void DrawShellEntries(App& app);
 /// There is a shell in front, so the three below have something to do.

@@ -7,20 +7,25 @@ server is answered from the first world, the next one from the second, and so on
 
     servers   by host: program (gh or glab), login (True, or why it fails), repositories, and trouble: "offline", "garbage",
               "shape" (valid JSON of another form), or the seconds that each answer about requests takes
-    pulls     repository (host/path), number, title, author, branch, target, commit, updated, draft, checks, merge, body, diff
+    pulls     repository (host/path), number, title, author, branch, target, commit, updated, draft, checks, merge, body, diff,
+              counts (files, added and removed lines, when the server knows of more than the diff has), files (by path, all those of the
+              commit), then (what of these is another one after the diff was read once, or as often as `reads` says), refuses (from which
+              comment on they are refused, with the words of `refusal`), slow (seconds for a comment)
 
-Each call is a line of calls.jsonl. What only a server that changes something would do is refused.
+Each call is a line of calls.jsonl, and each comment that was sent is a line of sent.jsonl. Whatever else would change something is refused.
 """
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import time
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
+import zipfile
 
 FOLDER = Path(os.environ["FAKE_FORGE"])
-CALLS = FOLDER / "calls.jsonl"
+CALLS, SENT = FOLDER / "calls.jsonl", FOLDER / "sent.jsonl"
 COST_OF_PROJECT, MOST_COST = 28, 250  # what a project with 50 merge requests costs at gitlab.com, and what it allows
 REST_PAGE = 100
 
@@ -48,18 +53,38 @@ def world_of(host):
     return worlds[min(max(asked - 1, 0), len(worlds) - 1)] if host else worlds[0]
 
 
+def as_of_now(pull, now=0):
+    """Somebody can send a commit while the editor reads. `now` is 1 in the answer with the changes, which is in the calls already."""
+    path = pull["repository"].partition("/")[2]
+    places = (f"repos/{path}/pulls/{pull['number']}", f"projects/{quote(path, safe='')}/merge_requests/{pull['number']}/raw_diffs")
+    reads = sum(len(call) > 4 and call[4] in places for call in calls()) - now
+    return {**pull, **pull["then"]} if "then" in pull and reads >= pull.get("reads", 1) else pull
+
+
+def counts_of(pull):
+    diff = pull.get("diff", "").splitlines()
+    parts = re.findall(r"(?m)^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@.*$", pull.get("diff", ""))
+    same = sum(line.startswith(" ") for line in diff)
+    before, after = (sum(int(part[side] or 1) for part in parts) for side in (0, 1))
+    return pull.get("counts") or [sum(line.startswith("diff --git ") for line in diff), after - same, before - same]
+
+
 def github(pull, question):
+    files, added, removed = counts_of(pull)
     node = {"number": pull["number"], "title": pull["title"], "url": f"https://{pull['repository']}/pull/{pull['number']}", "isDraft": pull.get("draft", False),
             "author": {"login": pull["author"]}, "headRefName": pull["branch"], "baseRefName": pull["target"], "headRefOid": pull["commit"], "updatedAt": pull["updated"],
             "mergeStateStatus": pull.get("merge", "CLEAN"),
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": pull["checks"]} if pull.get("checks") else None}}]}, "body": pull.get("body", "")}
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": pull["checks"]} if pull.get("checks") else None}}]}, "body": pull.get("body", ""),
+            "changedFiles": files, "additions": added, "deletions": removed}
     return {name: value for name, value in node.items() if re.search(rf"\b{name}\b", question)}
 
 
 def gitlab(pull, question):
+    files, added, removed = counts_of(pull)
     node = {"iid": str(pull["number"]), "title": pull["title"], "webUrl": f"https://{pull['repository']}/-/merge_requests/{pull['number']}", "draft": pull.get("draft", False),
             "author": {"username": pull["author"]}, "sourceBranch": pull["branch"], "targetBranch": pull["target"], "diffHeadSha": pull["commit"], "updatedAt": pull["updated"],
-            "detailedMergeStatus": pull.get("merge", "MERGEABLE"), "headPipeline": {"status": pull["checks"]} if pull.get("checks") else None, "description": pull.get("body", "")}
+            "detailedMergeStatus": pull.get("merge", "MERGEABLE"), "headPipeline": {"status": pull["checks"]} if pull.get("checks") else None, "description": pull.get("body", ""),
+            "diffStatsSummary": {"fileCount": files, "additions": added, "deletions": removed}, "diffRefs": {"baseSha": "b0" * 20, "startSha": "50" * 20}}
     return {name: value for name, value in node.items() if re.search(rf"\b{name}\b", question)}
 
 
@@ -81,7 +106,7 @@ def graphql(program, host, server, world, question):
             data[name] = None
             errors.append({"type": "NOT_FOUND", "message": f"Could not resolve to a Repository with the name '{path}'."})
             continue
-        pulls = [each for each in world["pulls"] if each["repository"] == f"{host}/{path}"]
+        pulls = [as_of_now(each) for each in world["pulls"] if each["repository"] == f"{host}/{path}"]
         if number := re.search(rf'\b{one}\((?:number:|iid:")(\d+)', question):
             data[name] = {one: next((node(each, question) for each in pulls if each["number"] == int(number[1])), None)}
         else:
@@ -99,11 +124,41 @@ def rest(program, host, server, world, address):
         field = "path_with_namespace" if program == "glab" else "full_name"
         print(json.dumps([{field: each, "archived": False} for each in server["repositories"][(page - 1) * size:page * size]]))
         return
+    if found := re.fullmatch(r"projects/([^/]+)/repository/archive\.zip\?sha=(\w+)" if program == "glab" else r"repos/(.+)/zipball/(\w+)", address):
+        files = next((each.get("files") for each in world["pulls"] if each["repository"] == f"{host}/{unquote(found[1])}" and each["commit"] == found[2]), None)
+        if files is None:
+            fail(f"{program}: Not Found (HTTP 404)")
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, text in files.items():
+                archive.writestr("site-" + found[2] + "/" + name, text)
+        sys.stdout.buffer.write(whole.getvalue())
+        return
     found = re.fullmatch(r"projects/([^/]+)/merge_requests/(\d+)/raw_diffs" if program == "glab" else r"repos/(.+)/pulls/(\d+)", address)
     pull = found and next((each for each in world["pulls"] if each["repository"] == f"{host}/{unquote(found[1])}" and each["number"] == int(found[2])), None)
     if not pull:
         fail(f"{program}: Not Found (HTTP 404)")
-    sys.stdout.write(pull.get("diff", ""))
+    sys.stdout.write(as_of_now(pull, 1).get("diff", ""))
+
+
+def send(program, host, world, address):
+    """Takes a comment as the server does: only on a line that is in the changes, and only in the form that it knows."""
+    found = re.fullmatch(r"projects/([^/]+)/merge_requests/(\d+)/discussions" if program == "glab" else r"repos/(.+)/pulls/(\d+)/reviews", address)
+    pull = found and next((each for each in world["pulls"] if each["repository"] == f"{host}/{unquote(found[1])}" and each["number"] == int(found[2])), None)
+    if not pull:
+        fail(f"{program}: Not Found (HTTP 404)")
+    said = json.loads(sys.stdin.buffer.read())
+    before = len(SENT.read_text(encoding="utf-8").splitlines()) if SENT.exists() else 0
+    if before >= pull.get("refuses", 1000):
+        fail(f"{program}: {pull.get('refusal', 'Validation Failed (HTTP 422)')}")
+    if program == "gh" and (set(said) != {"commit_id", "event", "body", "comments"} or said["event"] != "COMMENT" or not said["body"] or any(set(each) != {"path", "line", "side", "body"} for each in said["comments"])):
+        fail("gh: Unprocessable Entity (HTTP 422)")
+    if program == "glab" and (not said["body"] or ("position" in said and not {"base_sha", "start_sha", "head_sha", "new_path", "old_path", "new_line"} <= set(said["position"]))):
+        fail("glab: 400 Bad request (HTTP 400)")
+    with SENT.open("a", encoding="utf-8") as file:
+        file.write(json.dumps({"address": address, **said}) + "\n")
+    time.sleep(pull.get("slow", 0))
+    print("{}")
 
 
 def status(program, world):
@@ -132,7 +187,8 @@ def main():
     if arguments in (["auth", "status", "--json", "hosts"], ["auth", "status", "--all"]):
         status(program, world)
         return
-    if arguments[:2] != ["api", "--hostname"] or any(each in arguments for each in ("-X", "--method", "--input", "-F")):
+    is_comment = arguments[4:8] == ["--method", "POST", "--input", "-"]
+    if arguments[:2] != ["api", "--hostname"] or (not is_comment and any(each in arguments for each in ("-X", "--method", "--input", "-F"))):
         fail(f"{program}: this call is not known here: {arguments}")
     server = world["servers"].get(host)
     if not server or server["program"] != program:
@@ -148,7 +204,9 @@ def main():
     elif trouble == "shape":
         print(json.dumps({"data": {"r0": {"pullRequests": {"nodes": [None, 7, {"number": "x", "title": ["a"]}, {"number": 3}]}, "mergeRequests": {"nodes": [None, {"iid": 5, "author": 1}]}}}}))
         return
-    if arguments[3] == "graphql":
+    if is_comment:
+        send(program, host, world, arguments[3])
+    elif arguments[3] == "graphql":
         graphql(program, host, server, world, value_of(arguments, "-f").removeprefix("query="))
     else:
         rest(program, host, server, world, arguments[3])

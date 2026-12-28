@@ -3,6 +3,7 @@
 #include "app/app.h"
 #include "app/commands.h"
 #include "code/editor_code.h"
+#include "code/editor_picture.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "ui/icons.h"
@@ -434,14 +435,16 @@ std::string PreviewEditor::State() const {
 
 bool IsMarkdown(const std::string& path) { return LanguageOf(path).grammar == Grammar::Markdown; }
 
+bool HasPreview(const std::string& path) { return IsMarkdown(path) || IsSvg(path); }
+
 bool CanPreview(const App& app) {
     const Document* front = app.ActiveDocument();
-    return front && (front->IsPreview() || IsMarkdown(front->path));
+    return front && (front->IsPreview() || HasPreview(front->path));
 }
 
 void TogglePreview(App& app) {
     const Document& front = *app.ActiveDocument();
-    if (front.IsPreview()) app.OpenText(front.Previewed());
+    if (front.IsPreview()) app.OpenDocument(front.Previewed());
     else app.OpenDocument(std::string(kPreviewDocument) + front.path);
 }
 

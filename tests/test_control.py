@@ -12,7 +12,7 @@ import subprocess
 import sys
 import unittest
 
-from editor import PROGRAM, FolderTest, nexteditor, remove, wait_until
+from editor import HIDDEN, PROGRAM, FolderTest, nexteditor, remove, wait_until
 
 SCRIPT = "import nexteditor\ned = nexteditor.connect()\n"
 
@@ -307,6 +307,22 @@ class WindowOperationTest(ControlTest):
         self.refuses("Commands for the terminal", ed.window_input, steps=["key enter"])
         width, height = ed.window()["size"]
         self.refuses("Commands for the terminal", ed.window_input, steps=[f"click {width // 2} {height - 80}"])
+
+    def test_terminal_of_the_first_frames_has_the_keys(self):
+        """The editor takes calls before its first frame, which is long without a graphics card."""
+        process = subprocess.Popen([PROGRAM, self.folder, *HIDDEN], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        ed = None
+        while not ed:  # without a pause, which would let some frames go by
+            self.assertIsNone(process.poll())
+            try:
+                ed = nexteditor.connect(process=process.pid, client="Test")
+            except nexteditor.EditorError:
+                pass
+        self.addCleanup(ed.disconnect)
+        ed.command("panel.terminal")
+        self.refuses("Commands for the terminal", ed.window_input, steps=["wait 60", "type dir"])
 
     def test_settings_and_plugins_are_refused(self):
         ed = self.start()

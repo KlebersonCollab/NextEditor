@@ -125,9 +125,9 @@ public:
     void Update(App& app);
     /// Shows a message and sends it. In the middle of an answer Claude Code reads it as soon as it can.
     void Say(App& app, Draft draft);
-    /// A message of a conversation in the window of another project, `from`. The person did not write it: Claude is told so, and on
+    /// A message of a conversation in the window of another `project`. The person did not write it: Claude is told so, and on
     /// the screen it is not one of the person. It goes in line as those do. False when Claude Code does not start.
-    bool Relay(App& app, const std::string& from, const std::string& text);
+    bool Relay(App& app, const std::string& project, const std::string& text);
     /// Ends the turn, and what the person wrote meanwhile is read after it. When Claude Code does not listen in time, a second
     /// time ends its process with its agents.
     void Stop();

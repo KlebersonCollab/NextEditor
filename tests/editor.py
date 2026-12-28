@@ -59,7 +59,7 @@ def play(*steps, folder=None, extra=(), seconds=90):
     done = subprocess.run(command("wait 20", *steps, folder=folder, extra=extra), capture_output=True, encoding="utf-8", timeout=seconds, check=False)
     if done.returncode:
         raise AssertionError(f"The editor ended with code {done.returncode}: {done.stdout}{done.stderr}")
-    states = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    states = [json.loads(line) for line in done.stdout.split("\n") if line.startswith("{")]  # splitlines also cuts inside of a text
     lost = [state["error"] for state in states if state.get("error", "").startswith(LOST)]
     if lost:
         raise AssertionError("; ".join(lost))
