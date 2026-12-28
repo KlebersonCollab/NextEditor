@@ -110,6 +110,7 @@ std::vector<AgyModeInfo> AgyModesOf(const Assistant& assistant) {
 
 std::string TitleOfMode(const Assistant& assistant, const std::string& id) {
     if (assistant.Active().Provider() == AgentProvider::Antigravity) {
+        if (id == "bypassPermissions") return "Bypass permissions";
         const std::vector<AgyModeInfo> modes = AgyModesOf(assistant);
         const auto found = std::ranges::find(modes, id, &AgyModeInfo::id);
         return found != modes.end() ? found->name : modes.front().name;

@@ -161,7 +161,7 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | **Mods, MCP server** | Work |
 | **Plugins in separate processes** | Being adapted |
 | **Update and reopen** | Works with local builds. Releases are planned |
-| **Other AI providers, choice of model by task, assistant** | Planned |
+| **Other AI providers** (Antigravity ACP works; Gemini, Codex, Kimi, opencode planned), choice of model by task, assistant | Works (Antigravity) / Planned (others) |
 | **Limits for what agents use of the computer, mod panels as tabs** | Coming next |
 
 What changed so far is in the [changelog](CHANGELOG.md). Phases and order are in the [roadmap](docs/roadmap.md).
@@ -224,7 +224,8 @@ NextEditor starts the official command-line program of each provider and talks t
 | Provider | Program | Protocol | Status |
 |---|---|---|---|
 | **Claude** | `claude` | stream-json | Works |
-| **Gemini** | `gemini --acp` | [Agent Client Protocol](https://agentclientprotocol.com/) | Planned |
+| **Antigravity** | `agy acp --stdio` | [Agent Client Protocol](https://agentclientprotocol.com/) | Works |
+| **Gemini** | `gemini --acp` | Agent Client Protocol | Planned |
 | **OpenAI Codex** | `codex app-server` | JSON-RPC | Planned |
 | **Kimi** | `kimi acp` | Agent Client Protocol | Planned |
 | **opencode** | `opencode acp` | Agent Client Protocol | Planned |
@@ -234,7 +235,7 @@ Any other agent that speaks the Agent Client Protocol will be added with a few l
 - **Accounts.** Each account has its own folder, so logins never mix.
 - **One account for each project.** The account chosen in a window belongs to the folder of that window. It comes back with it, and no other window changes. A folder without a choice starts with the last account that was chosen.
 - **Changing account.** The same conversation goes on under the other account of that provider.
-- **Changing provider** (planned). The editor keeps the conversation in a neutral form and hands it to the next AI, with the files that were touched and the open task.
+- **Changing provider.** The editor keeps the conversation in a neutral form and hands it to the next AI (e.g. Claude Code ↔ Antigravity), with the files that were touched and the open task.
 
 </details>
 

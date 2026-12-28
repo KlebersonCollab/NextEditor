@@ -69,7 +69,10 @@ def main() -> int:
         )
         return 0
     if "-p" in cli_args:
-        sys.stdout.write("Fake side answer.\n")
+        if "--disable-slash-commands" in cli_args:
+            sys.stdout.write("Fake Generated Title\n")
+        else:
+            sys.stdout.write("Fake side answer.\n")
         return 0
 
     session_id = "fake-session-001"
@@ -276,6 +279,30 @@ def main() -> int:
                 pending_prompt_id = None
                 continue
 
+            if "mode_reset" in text:
+                notify(session_id, {"sessionUpdate": "current_mode_update", "currentModeId": "default"})
+                emit(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 9002,
+                        "method": "session/request_permission",
+                        "params": {
+                            "sessionId": session_id,
+                            "reason": "Need command approval",
+                            "toolCall": {
+                                "toolCallId": "tc-bash",
+                                "title": "Bash",
+                                "rawInput": {"command": "echo ok"},
+                            },
+                            "options": [
+                                {"optionId": "allow-once", "kind": "allow_once", "name": "Allow once"},
+                                {"optionId": "reject-once", "kind": "reject_once", "name": "Reject"},
+                            ],
+                        },
+                    }
+                )
+                continue
+
             if "second_turn" in text:
                 notify(
                     session_id,
@@ -345,7 +372,7 @@ def main() -> int:
             continue
 
         # Response to session/request_permission
-        if rpc_id == 9001 and "result" in msg:
+        if rpc_id in (9001, 9002) and "result" in msg:
             outcome = (msg.get("result") or {}).get("outcome") or {}
             option_id = outcome.get("optionId", "")
             failed = option_id == "reject_once_id" or outcome.get("outcome") == "cancelled"
