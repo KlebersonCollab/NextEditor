@@ -1,5 +1,6 @@
 #pragma once
 #include "agent/assistant.h"
+#include "agent/board.h"
 #include "app/editor.h"
 #include "app/groups.h"
 #include "code/copy_picture.h"
@@ -273,6 +274,8 @@ public:
     PythonTools pythonTools;
     /// Directives and lessons of the folder, for every agent.
     Rulebook rulebook;
+    /// What waits for the person and what comes next.
+    Board board;
     /// Newer builds of the editor, and the restart into them.
     Updates updates;
 

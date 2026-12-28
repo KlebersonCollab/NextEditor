@@ -70,6 +70,7 @@ bool ActivityButton(const char* id, const char* image, const char* tooltip, bool
     Tooltip(tooltip);
     if (count > 0) {
         const std::string text = count > 99 ? "99+" : std::to_string(count);
+        NameItem(std::format("{}: {}", tooltip, text));
         const ImVec2 corner = ImGui::GetItemRectMax();
         PushText(GetFonts().bold, metric::kBadgeText);
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
@@ -97,6 +98,7 @@ void DrawActivityBar(App& app) {
     if (ActivityButton("tools.plugins", icon::kPuzzle, TitleWithKeys("tools.plugins").c_str(), document == "Plugins")) RunCommand(app, "tools.plugins");
     if (ActivityButton("tools.learning", icon::kLightbulb, TitleWithKeys("tools.learning").c_str(), document == "Learning")) RunCommand(app, "tools.learning");
     if (ActivityButton("tools.agent", icon::kBot, TitleWithKeys("tools.agent").c_str(), app.chat.IsSeen())) RunCommand(app, "tools.agent");
+    if (GetSettings().On("agent.board") && ActivityButton("tools.board", icon::kListTodo, TitleWithKeys("tools.board").c_str(), document == kBoardDocument, app.board.Waiting(app))) RunCommand(app, "tools.board");
     if (ActivityButton("panel.terminal", icon::kSquareTerminal, TitleWithKeys("panel.terminal").c_str(), IsInFront(app, BottomTab::Terminal))) RunCommand(app, "panel.terminal");
     ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - Px(metric::kActivityButton + metric::kGap + 1)));
     if (ActivityButton("tools.settings", icon::kSettings, TitleWithKeys("tools.settings").c_str(), document == "Settings")) RunCommand(app, "tools.settings");

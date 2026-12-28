@@ -294,7 +294,7 @@ class ProgramTest(AgentTest):
     def test_what_the_settings_and_the_menus_chose_reaches_claude_code(self):
         said = self.talk("options", ENDS, extra=("--set", "agent.model=haiku", "--set", "agent.effort=high", "--set", "agent.permission=Plan mode"))[-1]
         self.assertEqual(said["agentLast"], "model haiku, effort high, mode plan, account .claude")
-        self.talk("say one", ENDS, 'click "The model, and how much it thinks"', "wait 5", 'click "Opus"', "wait 5", "run agent.focus", "wait 3", "key shift+tab", "wait 5")
+        self.talk("say one", ENDS, 'click "The model, and how much it thinks"', "wait 5", 'click "Opus"', "wait 5", "run agent.focus", "wait 3", "key shift+tab", *say("say two"), ENDS)  # its answer comes after what was asked before it
         self.assertEqual([each["model"] for each in self.asked("set_model")], ["opus"])
         self.assertEqual([each["mode"] for each in self.asked("set_permission_mode")], ["acceptEdits"])
 

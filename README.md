@@ -87,6 +87,7 @@ editor.panel("High water today", draw)
 - **The VS Code look.** Activity bar, side bar, tabs, bottom panel, status bar and command palette, with familiar shortcuts.
 - **Files and chats side by side.** A conversation is a tab like a file. Editor groups split the window right or down.
 - **Agents you can see.** Each one has a face, its steps and its tokens.
+- **A board for what waits for you.** Questions with ready answers, the agents at work and the queue, in one tab. Only you can answer there. [How it works](docs/specs/board.md).
 - **Accounts and limits.** Each project keeps its Claude account. The status bar shows the plan and how much of the limit is used.
 - **Claude across windows.** A conversation in one project can ask the one in another window to go on.
 - **One push for all.** Push All, or one request to Claude, sends the project and its submodules in the right order, and says what went and what did not.
@@ -326,7 +327,7 @@ python scripts/readme_picture.py   # the pictures of this page, after a build (n
 - **No warnings.** `-Wall -Wextra -Werror` in all of our own code, and `clang-tidy` for mistakes.
 - **Tests on the real program.** The suites in [`tests/`](tests/) open the editor and use it through the control channel.
 - **Looks are checked by picture.** A change to the interface is verified on a screenshot, not only by a test.
-- **CI.** The workflows build, test and lint on each push, search for secrets and known flaws in the packages, and run CodeQL.
+- **CI.** The workflows build and lint on each push, run the tests in four parts at the same time, each with that build, search for secrets and known flaws in the packages, and run CodeQL.
 
 </details>
 

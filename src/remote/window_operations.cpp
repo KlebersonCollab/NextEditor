@@ -39,6 +39,7 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
         if (isIn("/##documentSettings_")) return "Settings are changed with the operation set_settings, or by the person";
         if (isIn("/##document" + std::string(kPullDocument)) || isIn("/##document" + std::string(kRepositoriesDocument) + "_")) return "Pull requests are for the person: a click there can spend their account or write in their name";
         if (isIn("/##document" + std::string(kServicesDocument) + "_")) return "AI Services are for the person: their keys, their order and what they may cost. The tool services tells how they are";
+        if (isIn("/##document" + std::string(kBoardDocument) + "_")) return "The board is for the person: an answer there is a word of theirs. The tool board changes what it shows";
         if (isIn("/##documentPlugins_")) return "Plugins are for the operation plugin, and only the person allows one to run";
     }
     return "";
