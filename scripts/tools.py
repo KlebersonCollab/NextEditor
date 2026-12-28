@@ -11,6 +11,7 @@ TOOLS = ROOT / ".tools/lint"
 ZIG = "0.15.2"
 TURN, HAS_TURN = ROOT / "zig-out/turn.txt", "NEXTEDITOR_HAS_TURN"
 FAR = 1 << 30  # the part of the file that is held, after its text, so that who waits can read who has it
+CACHE = ROOT / ".zig-cache/h"
 
 # What a script prints of other programs can have letters that a file or a pipe in the code page of Windows does not take.
 for stream in (sys.stdout, sys.stderr):
@@ -54,6 +55,24 @@ def is_free(file):
     return True
 
 
+def forget_changed(start, root=ROOT, cache=CACHE):
+    """Zig notes the text of a source after it compiled it. One that was saved while that ran is noted as new beside an object of the
+    old text, and every later build takes that object: seen as crashes at random places, after a header had changed. So what was
+    compiled since `start` from a source that changed since then is compiled again the next time. Returns those sources."""
+    changed = [file for folder in ("src", "tests", "thirdparty") for file in (root / folder).rglob("*") if file.is_file() and file.stat().st_mtime >= start]
+    names = {file.relative_to(root).as_posix().lower() for file in changed}
+    found = set()
+    for note in cache.glob("*.txt") if names else ():
+        if note.stat().st_mtime < start:
+            continue
+        # Some are noted with their whole path, and some from the folder of the project.
+        used = {line.split(" ", 5)[-1].strip().replace("\\", "/").lower().removeprefix(f"{root.as_posix().lower()}/") for line in note.read_text("utf-8", "replace").splitlines()}
+        if used & names:
+            found |= used & names
+            note.unlink(missing_ok=True)
+    return sorted(found)
+
+
 @contextmanager
 def turn():
     """One build, test run or look at the code at a time in this folder, so that several agents do not take the whole computer.
@@ -74,7 +93,10 @@ def turn():
         file.write(f"{' '.join([Path(sys.argv[0]).name, *sys.argv[1:]])[:150]}, process {os.getpid()}\n")
         file.flush()
         os.environ[HAS_TURN] = str(os.getpid())
+        start = time.time()
         try:
             yield
         finally:
             del os.environ[HAS_TURN]
+            if changed := forget_changed(start):
+                print(f"saved while it was compiled, so build again before a test: {', '.join(changed)}", flush=True)
