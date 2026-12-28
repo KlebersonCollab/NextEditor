@@ -87,7 +87,8 @@ void DrawPaneCell(ImDrawList* draw, const DiffLine* item, bool isLeft, ImVec2 fr
 
 } // namespace
 
-DiffEditor::DiffEditor(App& app, std::string path, bool isStaged) : m_path(std::move(path)), m_isStaged(isStaged) {
+DiffEditor::DiffEditor(App& app, std::string path, bool isStaged, std::string commitHash)
+    : m_path(std::move(path)), m_isStaged(isStaged), m_commitHash(std::move(commitHash)) {
     Reload(app);
 }
 
@@ -97,11 +98,19 @@ void DiffEditor::Reload(App& app) {
     const std::filesystem::path absPath = app.Resolve(m_path);
     const std::string rel = app.git.IsRepository() ? app.git.RelativePath(absPath) : std::string();
     const bool isStaged = m_isStaged;
-    m_loading.Start([root, absPath, rel, isStaged]() -> LoadedDiff {
+    const std::string commitHash = m_commitHash;
+    m_loading.Start([root, absPath, rel, isStaged, commitHash]() -> LoadedDiff {
         LoadedDiff out;
         std::string leftText;
         std::string rightText;
-        if (isStaged) {
+        if (!commitHash.empty()) {
+            out.leftLabel = commitHash + "^";
+            out.rightLabel = commitHash;
+            if (!rel.empty()) {
+                if (auto before = Git::ShowFile(root, commitHash + "^:" + rel)) leftText = std::move(*before);
+                if (auto after = Git::ShowFile(root, commitHash + ":" + rel)) rightText = std::move(*after);
+            }
+        } else if (isStaged) {
             out.leftLabel = "HEAD";
             out.rightLabel = "Index (Staged)";
             if (!rel.empty()) {
@@ -136,7 +145,8 @@ void DiffEditor::BeginFrame(App& app, float) {
 }
 
 std::string DiffEditor::Status() const {
-    return std::format("{}    +{}  -{}    {}", m_isStaged ? "Staged Diff" : "Working Tree Diff", m_loaded.added, m_loaded.removed, m_isSideBySide ? "Side by Side" : "Inline");
+    const std::string mode = !m_commitHash.empty() ? "Commit " + m_commitHash : (m_isStaged ? "Staged Diff" : "Working Tree Diff");
+    return std::format("{}    +{}  -{}    {}", mode, m_loaded.added, m_loaded.removed, m_isSideBySide ? "Side by Side" : "Inline");
 }
 
 std::string DiffEditor::State() const {

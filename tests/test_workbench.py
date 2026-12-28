@@ -399,6 +399,25 @@ class SourceControlTest(FolderTest):
         )[-1]
         self.assertEqual(switched["branch"], "trunk")
 
+    def test_history_commit_expands_files_and_opens_diff(self):
+        opened = self.play(
+            *self.SHOW,
+            *self.press("new.txt", "Stage Changes"),
+            "see side/Staged Changes (1)",
+            'click "side/##message"',
+            "type Added new",
+            'click "side/Commit"',
+            'until "changes":1',
+            'see side/Added new',
+            'click "side/Added new"',
+            'see side/new.txt',
+            'click "side/new.txt"',
+            'until "diffAdded":1',
+            "state",
+        )[-1]
+        self.assertEqual(opened["diffPath"], "new.txt")
+        self.assertGreater(opened["diffAdded"], 0)
+
     def test_empty_box_of_the_message_has_a_hint(self):
         self.place.joinpath("pictures").mkdir()
         empty, written = (self.place / f"pictures/{name}.png" for name in ("empty", "written"))

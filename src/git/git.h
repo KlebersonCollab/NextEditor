@@ -23,6 +23,9 @@ struct GitChange {
 
 struct GitCommit {
     std::string hash;
+    std::vector<std::string> parents;
+    std::vector<std::string> refs;
+    bool isHead = false;
     std::string subject;
     std::string author;
     std::string when;
@@ -79,6 +82,7 @@ public:
     void Pull();
     static std::vector<std::string> Branches(const std::filesystem::path& root);
     static std::vector<GitCommit> History(const std::filesystem::path& root, const std::string& path = "", int limit = 40);
+    static std::vector<GitChange> CommitFiles(const std::filesystem::path& root, const std::string& hash);
     bool IsWorking() const { return m_action.IsWorking(); }
     const std::string& Problem() const { return m_problem; }
 
