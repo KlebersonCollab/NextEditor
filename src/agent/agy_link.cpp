@@ -194,8 +194,16 @@ void AgyLink::OpenSession(const AgyStart& start, SessionCallback onSession, Mode
                     const std::string name = TextOf(each, "name");
                     if (!id.empty()) models.push_back({id, name.empty() ? id : name});
                 }
-                const std::string currentMode = FromAgyMode(TextOf(PartOf(result, "modes"), "currentModeId"));
-                if (onModels) onModels(models, currentModel, currentMode);
+                std::vector<AgyModeInfo> modes;
+                const Json& modesObj = PartOf(result, "modes");
+                for (const Json& each : PartOf(modesObj, "availableModes")) {
+                    const std::string id = FromAgyMode(TextOf(each, "id"));
+                    const std::string name = TextOf(each, "name");
+                    const std::string desc = TextOf(each, "description");
+                    if (!id.empty()) modes.push_back({id, name.empty() ? id : name, desc});
+                }
+                const std::string currentMode = FromAgyMode(TextOf(modesObj, "currentModeId"));
+                if (onModels) onModels(models, modes, currentModel, currentMode);
 
                 m_isReady = true;
                 if (!m_pendingModel.empty()) SetModel(m_pendingModel);

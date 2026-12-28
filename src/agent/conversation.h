@@ -46,6 +46,7 @@ struct AgentShared {
     std::vector<SlashCommand> commands;
     std::vector<ModelChoice> models;
     std::vector<ModelChoice> agyModels;
+    std::vector<AgyModeInfo> agyModes;
     /// The conversations that this editor wrote to. Another program can be in the middle of any of the rest.
     std::set<std::string> written;
     /// Something that the file of the editor keeps has changed.

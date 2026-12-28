@@ -292,12 +292,13 @@ bool Conversation::Start(App& app) {
                 [this](const std::string& sessionId) {
                     if (!sessionId.empty()) m_session = m_nextSession = sessionId, Changed();
                 },
-                [this](const std::vector<AgyModelInfo>& models, const std::string& currentModel, const std::string& currentMode) {
+                [this](const std::vector<AgyModelInfo>& models, const std::vector<AgyModeInfo>& modes, const std::string& currentModel, const std::string& currentMode) {
                     if (!models.empty()) {
                         m_shared.agyModels.clear();
                         const std::vector<std::string> efforts = {"low", "medium", "high", "xhigh"};
                         for (const AgyModelInfo& each : models) m_shared.agyModels.push_back({each.id, each.name, "", efforts, false});
                     }
+                    if (!modes.empty()) m_shared.agyModes = modes;
                     if (!currentModel.empty() && m_modelInUse.empty()) m_modelInUse = currentModel;
                     if (!currentMode.empty() && m_mode.empty()) m_mode = currentMode;
                 });

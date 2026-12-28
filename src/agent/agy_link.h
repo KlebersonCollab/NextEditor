@@ -35,6 +35,13 @@ struct AgyModelInfo {
     std::string name;
 };
 
+/// A mode reported by Antigravity during session/new or session/load.
+struct AgyModeInfo {
+    std::string id;
+    std::string name;
+    std::string description;
+};
+
 /// One quota limit line reported by `agy usage`.
 struct AgyUsageLimit {
     std::string group;
@@ -66,7 +73,7 @@ struct AgyConversationInfo {
 /// Timeline and Conversation already consume from ClaudeLink.
 class AgyLink {
 public:
-    using ModelsCallback = std::function<void(const std::vector<AgyModelInfo>& models, const std::string& currentModel, const std::string& currentMode)>;
+    using ModelsCallback = std::function<void(const std::vector<AgyModelInfo>& models, const std::vector<AgyModeInfo>& modes, const std::string& currentModel, const std::string& currentMode)>;
     using SessionCallback = std::function<void(const std::string& sessionId)>;
 
     /// Finds agy.exe on PATH or in %LOCALAPPDATA%\agy\bin\agy.exe. Empty when absent.

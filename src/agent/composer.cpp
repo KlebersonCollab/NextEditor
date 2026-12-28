@@ -100,6 +100,23 @@ const AgentMode& ModeOf(const std::string& id) {
     return found == AgentModes().end() ? AgentModes().front() : *found;
 }
 
+std::vector<AgyModeInfo> AgyModesOf(const Assistant& assistant) {
+    if (!assistant.shared.agyModes.empty()) return assistant.shared.agyModes;
+    return {{"default", "Default", "Ask before edits and commands, per your permission settings."},
+            {"acceptEdits", "Accept edits", "Approve file edits in the workspace without asking."},
+            {"auto", "Auto", "Approve edits and safe commands; ask before irreversible actions."},
+            {"plan", "Plan", "Plan carefully before executing a task."}};
+}
+
+std::string TitleOfMode(const Assistant& assistant, const std::string& id) {
+    if (assistant.Active().Provider() == AgentProvider::Antigravity) {
+        const std::vector<AgyModeInfo> modes = AgyModesOf(assistant);
+        const auto found = std::ranges::find(modes, id, &AgyModeInfo::id);
+        return found != modes.end() ? found->name : modes.front().name;
+    }
+    return ModeOf(id).title;
+}
+
 /// A button of the footer: no plate until the mouse is over it, and 26 high.
 bool FooterButton(const char* id, const std::string& text, const char* tooltip, ImU32 tint = color::kMuted) {
     ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32_BLACK_TRANS);
@@ -346,9 +363,16 @@ Composer::Asked Composer::DrawField(App& app, Assistant& assistant, float width)
     m_dropsTab = ImGui::IsKeyPressed(ImGuiKey_Tab);
     if (m_isActive && !m_hasList && m_dropsTab) {
         if (ImGui::GetIO().KeyShift) {
-            const auto& modes = AgentModes();
-            const size_t now = static_cast<size_t>(&ModeOf(tab.Mode()) - modes.data()), count = 3; // the ones that are always there
-            tab.SetMode(modes[(now + 1) % count].id);
+            if (tab.Provider() == AgentProvider::Antigravity) {
+                const std::vector<AgyModeInfo> modes = AgyModesOf(assistant);
+                const auto found = std::ranges::find(modes, tab.Mode(), &AgyModeInfo::id);
+                const size_t now = found == modes.end() ? 0 : static_cast<size_t>(found - modes.begin());
+                tab.SetMode(modes[(now + 1) % modes.size()].id);
+            } else {
+                const auto& modes = AgentModes();
+                const size_t now = static_cast<size_t>(&ModeOf(tab.Mode()) - modes.data()), count = 3; // the ones that are always there
+                tab.SetMode(modes[(now + 1) % count].id);
+            }
         } else if (text.empty() && !tab.Suggestion().empty()) {
             Change(text, {0, 0, tab.Suggestion()});
         }
@@ -417,6 +441,30 @@ void Composer::DrawModelMenu(Assistant& assistant) {
 void Composer::DrawModeMenu(Assistant& assistant) {
     if (!BeginMenuPopup("##mode")) return;
     Conversation& tab = assistant.Active();
+    if (tab.Provider() == AgentProvider::Antigravity) {
+        for (const AgyModeInfo& mode : AgyModesOf(assistant)) {
+            const bool isChosen = mode.id == tab.Mode() || (tab.Mode().empty() && mode.id == "default");
+            if (MenuEntry(mode.name.c_str(), isChosen ? icon::kCheck : "", mode.id == "default" ? "Shift+Tab" : nullptr)) tab.SetMode(mode.id), m_wantsFocus = true;
+            if (!mode.description.empty()) {
+                PushText(nullptr, metric::kTinyText);
+                ImGui::SetCursorPos({ImGui::GetCursorPosX() + Px(24), ImGui::GetCursorPosY() - Px(metric::kGap)});
+                Tinted(mode.description.c_str(), color::kFaint);
+                ImGui::PopFont();
+            }
+            ImGui::Dummy({0, Px(2)});
+        }
+        if (GetSettings().On("agent.bypass")) {
+            const bool isChosen = tab.Mode() == "bypassPermissions";
+            if (MenuEntry("Bypass permissions", isChosen ? icon::kCheck : "")) tab.SetMode("bypassPermissions"), m_wantsFocus = true;
+            PushText(nullptr, metric::kTinyText);
+            ImGui::SetCursorPos({ImGui::GetCursorPosX() + Px(24), ImGui::GetCursorPosY() - Px(metric::kGap)});
+            Tinted("Auto-approve all tool permission requests without prompting", color::kFaint);
+            ImGui::PopFont();
+            ImGui::Dummy({0, Px(2)});
+        }
+        ImGui::EndPopup();
+        return;
+    }
     const auto model = std::ranges::find(assistant.shared.models, tab.Model().empty() ? "default" : tab.Model(), &ModelChoice::value);
     for (const AgentMode& mode : AgentModes()) {
         const std::string_view id = mode.id;
@@ -467,9 +515,9 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     PutMenuOverLast(false);
     DrawModelMenu(assistant);
 
-    const AgentMode& mode = ModeOf(tab.Mode());
+    const std::string modeTitle = TitleOfMode(assistant, tab.Mode());
     const char* modeIcon = tab.Mode() == "plan" ? icon::kListTodo : tab.Mode() == "acceptEdits" ? icon::kPencil : tab.Mode() == "bypassPermissions" ? icon::kTriangleAlert : icon::kShieldCheck;
-    std::string modeText = Labeled(modeIcon, mode.title);
+    std::string modeText = Labeled(modeIcon, modeTitle);
     const float send = Px(metric::kField);
     ImGui::SameLine();
     // In a narrow group the icon alone says the mode, as the text would go under the button that sends.
