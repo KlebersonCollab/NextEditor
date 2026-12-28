@@ -188,49 +188,71 @@ void AssistantView::DrawMenu(App& app, Assistant& assistant) {
 
 void AssistantView::DrawAccountMenu(App& app, Assistant& assistant) {
     if (!BeginMenuPopup("##account")) return;
-    Accounts& accounts = assistant.shared.accounts;
-    ImGui::SeparatorText("Go on with");
-    const Account* chosen = nullptr;
-    for (const auto& account : accounts.All()) {
-        ImGui::PushID(account.get());
-        const bool isUsed = account.get() == &accounts.InUse(), isOut = account->state == Account::State::Out;
-        const std::string note = isOut ? "not logged in" : RoomText(*account);
-        if (MenuEntry(account->name.c_str(), isUsed ? icon::kCheck : icon::kUser, note.c_str(), false, !isOut) && !isUsed) chosen = account.get();
-        if (!account->detail.empty()) Tooltip(account->detail.c_str());
-        ImGui::PopID();
+    Conversation& tab = assistant.Active();
+    const bool hasClaude = !assistant.shared.program.empty();
+    const bool hasAgy = !assistant.shared.agyProgram.empty();
+    if (hasClaude && hasAgy) {
+        ImGui::SeparatorText("Provider");
+        if (MenuEntry("Claude Code", tab.Provider() == AgentProvider::Claude ? icon::kCheck : icon::kUser)) tab.SetProvider(AgentProvider::Claude), assistant.wantsFocus = true;
+        if (MenuEntry("Antigravity", tab.Provider() == AgentProvider::Antigravity ? icon::kCheck : icon::kUser)) tab.SetProvider(AgentProvider::Antigravity), assistant.wantsFocus = true;
+        ImGui::Separator();
     }
-    ImGui::Separator();
+    const Account* chosen = nullptr;
+    if (tab.Provider() == AgentProvider::Claude) {
+        Accounts& accounts = assistant.shared.accounts;
+        ImGui::SeparatorText("Go on with");
+        for (const auto& account : accounts.All()) {
+            ImGui::PushID(account.get());
+            const bool isUsed = account.get() == &accounts.InUse(), isOut = account->state == Account::State::Out;
+            const std::string note = isOut ? "not logged in" : RoomText(*account);
+            if (MenuEntry(account->name.c_str(), isUsed ? icon::kCheck : icon::kUser, note.c_str(), false, !isOut) && !isUsed) chosen = account.get();
+            if (!account->detail.empty()) Tooltip(account->detail.c_str());
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+    }
     if (MenuEntry("Accounts and limits...", icon::kUsers)) OpenPage(app, assistant, Page::Accounts);
     ImGui::EndPopup();
     if (chosen) assistant.UseAccount(app, *chosen, false), assistant.wantsFocus = true;
 }
 
 void AssistantView::DrawAccountRow(App& app, Assistant& assistant) {
+    const Conversation& tab = assistant.Active();
+    const bool isAgy = tab.Provider() == AgentProvider::Antigravity;
     const Account& account = assistant.shared.accounts.InUse();
     const float height = Px(metric::kRow), width = ImGui::GetContentRegionAvail().x, side = Px(metric::kWideMargin);
     const ImVec2 from = ImGui::GetCursorScreenPos();
     if (ImGui::InvisibleButton("##account-row", {width, height})) {
         ImGui::OpenPopup("##account");
-        for (const auto& each : assistant.shared.accounts.All())
-            if (each->state == Account::State::Unknown) assistant.shared.accounts.AskStatus(*each);
+        if (!isAgy) {
+            for (const auto& each : assistant.shared.accounts.All())
+                if (each->state == Account::State::Unknown) assistant.shared.accounts.AskStatus(*each);
+        }
     }
     const bool isOver = ImGui::IsItemHovered();
-    Tooltip("The account of Claude Code that the conversations of this project use. Click to go on with another one");
+    Tooltip(isAgy ? "The Antigravity account that this conversation uses. Click to switch provider or view quotas"
+                  : "The account of Claude Code that the conversations of this project use. Click to go on with another one");
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (isOver) draw->AddRectFilled(from, {from.x + width, from.y + height}, color::kHover);
     draw->AddLine({from.x, from.y + height}, {from.x + width, from.y + height}, color::kEdge);
     PushText(nullptr, metric::kSmallText);
     const float y = from.y + ImFloor((height - ImGui::GetFontSize()) / 2);
-    const bool isOut = account.state == Account::State::Out, isFull = account.FullUntil(Now()) > 0;
-    const AccountLimit* fullest = account.Fullest(Now());
-    const std::string right = isOut ? "Not logged in" : isFull ? "Limit reached, " + ClockText(account.FullUntil(Now())) : RoomText(account);
-    const float rightWidth = ImGui::CalcTextSize(right.c_str()).x, end = from.x + width - side - rightWidth - Px(metric::kMargin);
-    const std::string name = Labeled(icon::kUser, account.name) + "  " + icon::kChevronDown;
+    const bool isOut = isAgy ? assistant.shared.agyNeedsLogin : account.state == Account::State::Out;
+    const bool isFull = isAgy ? false : account.FullUntil(Now()) > 0;
+    const AccountLimit* fullest = isAgy ? nullptr : account.Fullest(Now());
+    const std::string right = isAgy ? (isOut ? "Not logged in" : "")
+                                    : (isOut ? "Not logged in" : isFull ? "Limit reached, " + ClockText(account.FullUntil(Now())) : RoomText(account));
+    const float rightWidth = right.empty() ? 0 : ImGui::CalcTextSize(right.c_str()).x;
+    const float end = from.x + width - side - rightWidth - (right.empty() ? 0 : Px(metric::kMargin));
+    const std::string label = isAgy ? "Antigravity" : account.name;
+    const std::string name = Labeled(icon::kUser, label) + "  " + icon::kChevronDown;
     ImGui::PushStyleColor(ImGuiCol_Text, isOver ? color::kText : color::kMuted);
     ImGui::RenderTextEllipsis(draw, {from.x + side, y}, {end, from.y + height}, end, name.c_str(), nullptr, nullptr);
     ImGui::PopStyleColor();
-    const ImU32 tint = isOut || isFull ? color::kGold : fullest && fullest->used >= 0.8 ? color::kGold : color::kFaint;
-    draw->AddText({from.x + width - side - rightWidth, y}, tint, right.c_str());
+    if (!right.empty()) {
+        const ImU32 tint = isOut || isFull ? color::kGold : fullest && fullest->used >= 0.8 ? color::kGold : color::kFaint;
+        draw->AddText({from.x + width - side - rightWidth, y}, tint, right.c_str());
+    }
     ImGui::PopFont();
     ImGui::SetNextWindowPos({from.x + side, from.y + height + Px(2)});
     DrawAccountMenu(app, assistant);
