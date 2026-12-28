@@ -1,4 +1,5 @@
 #pragma once
+#include "agent/agent_link.h"
 #include "platform/json_text.h"
 #include "platform/process.h"
 #include <filesystem>
@@ -9,8 +10,8 @@
 
 namespace next {
 
-/// Which CLI backend runs a conversation.
-enum class AgentProvider { Claude, Antigravity };
+/// Legacy provider enum kept for compatibility; Conversation tracks ProviderId() for all providers.
+enum class AgentProvider { Claude, Antigravity, Acp, Codex };
 
 /// How Antigravity (agy acp --stdio) starts.
 struct AgyStart {
@@ -31,18 +32,8 @@ struct AgyStart {
     bool canBypass = false;
 };
 
-/// A model reported by Antigravity during session/new or session/load.
-struct AgyModelInfo {
-    std::string id;
-    std::string name;
-};
-
-/// A mode reported by Antigravity during session/new or session/load.
-struct AgyModeInfo {
-    std::string id;
-    std::string name;
-    std::string description;
-};
+using AgyModelInfo = ProviderModelInfo;
+using AgyModeInfo = ProviderModeInfo;
 
 /// One quota limit line reported by `agy usage`.
 struct AgyUsageLimit {

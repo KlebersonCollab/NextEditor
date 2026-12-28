@@ -1,0 +1,141 @@
+#pragma once
+#include "agent/claude_link.h"
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace next {
+
+/// Underlying wire protocol used to talk to an agent CLI.
+enum class AgentProtocol { Claude, Acp, Codex };
+
+/// A model reported by a provider at session startup or via model listing.
+struct ProviderModelInfo {
+    std::string id;
+    std::string name;
+};
+
+/// An execution mode reported by a provider at session startup.
+struct ProviderModeInfo {
+    std::string id;
+    std::string name;
+    std::string description;
+};
+
+/// Built-in or user-configured agent provider descriptor.
+struct ProviderSpec {
+    std::string id;
+    std::string name;
+    AgentProtocol protocol = AgentProtocol::Acp;
+    std::filesystem::path program;
+    std::vector<std::string> args;
+    /// Environment variable pointing to the isolated account/config directory (never reads credentials).
+    std::string envHomeVar;
+    /// Arguments passed to the CLI to open an interactive login in a terminal.
+    std::vector<std::string> loginArgs;
+    std::vector<std::string> logoutArgs;
+    bool isCustom = false;
+};
+
+/// Unified start options for any AgentLink implementation.
+struct LinkStart {
+    std::string providerId;
+    std::filesystem::path program;
+    std::vector<std::string> args;
+    std::string envHomeVar;
+    std::filesystem::path account;
+    std::filesystem::path folder;
+    std::filesystem::path server;
+    std::string model;
+    std::string effort;
+    std::string mode;
+    bool canBypass = false;
+    bool suggests = false;
+    std::string session;
+    std::filesystem::path from;
+    bool goesOn = false;
+    std::string until;
+};
+
+/// Common interface implemented by Claude, ACP, and Codex links.
+/// Every implementation translates wire messages into the same Timeline/Conversation JSON events.
+class AgentLink {
+public:
+    using Reply = ClaudeLink::Reply;
+    using SessionCallback = std::function<void(const std::string& sessionId)>;
+    using ModelsCallback = std::function<void(const std::vector<ProviderModelInfo>& models, const std::vector<ProviderModeInfo>& modes, const std::string& currentModel, const std::string& currentMode)>;
+
+    virtual ~AgentLink() = default;
+
+    virtual AgentProtocol Protocol() const = 0;
+    virtual std::string Start(const LinkStart& start, SessionCallback onSession = {}, ModelsCallback onModels = {}) = 0;
+    virtual bool IsRunning() const = 0;
+    virtual bool IsReady() const = 0;
+    virtual void End() = 0;
+    virtual unsigned long ExitCode() const = 0;
+    virtual const std::string& LastWords() const = 0;
+
+    /// Sends a user prompt turn (Claude-format content string or content block array).
+    virtual void SendPrompt(const Json& content, const std::string& uuid = {}) = 0;
+    virtual void Interrupt() = 0;
+    virtual void SetModel(const std::string& model) = 0;
+    virtual void SetMode(const std::string& mode) = 0;
+    virtual void SetEffort(const std::string& effort) = 0;
+    /// Answers a pending permission/tool approval request.
+    /// `answer` uses Claude control_response shape: {"behavior":"allow"|"deny", "updatedPermissions":..., "message":...}.
+    virtual void AnswerPermission(const std::string& requestId, const Json& answer) = 0;
+    /// Sends a protocol control request (supported natively by Claude; optional elsewhere).
+    virtual void AskControl(Json request, Reply reply = {});
+    /// Reads new wire messages and returns translated Timeline/Conversation JSON events.
+    virtual std::vector<Json> Read() = 0;
+};
+
+/// Wraps ClaudeLink behind the unified AgentLink interface.
+class ClaudeLinkAdapter : public AgentLink {
+public:
+    AgentProtocol Protocol() const override { return AgentProtocol::Claude; }
+    std::string Start(const LinkStart& start, SessionCallback onSession = {}, ModelsCallback onModels = {}) override;
+    bool IsRunning() const override { return m_link.IsRunning(); }
+    bool IsReady() const override { return m_link.IsReady(); }
+    void End() override { m_link.End(); }
+    unsigned long ExitCode() const override { return m_link.ExitCode(); }
+    const std::string& LastWords() const override { return m_link.LastWords(); }
+
+    void SendPrompt(const Json& content, const std::string& uuid = {}) override;
+    void Interrupt() override { m_link.Ask({{"subtype", "interrupt"}}); }
+    void SetModel(const std::string& model) override { m_link.Ask({{"subtype", "set_model"}, {"model", model.empty() ? "default" : model}}); }
+    void SetMode(const std::string& mode) override { m_link.Ask({{"subtype", "set_permission_mode"}, {"mode", mode}}); }
+    void SetEffort(const std::string& effort) override { m_link.Ask({{"subtype", "apply_flag_settings"}, {"settings", {{"effortLevel", effort.empty() ? Json() : Json(effort)}}}}); }
+    void AnswerPermission(const std::string& requestId, const Json& answer) override { m_link.Answer(requestId, answer); }
+    void AskControl(Json request, Reply reply = {}) override { m_link.Ask(std::move(request), std::move(reply)); }
+    std::vector<Json> Read() override { return m_link.Read(); }
+
+private:
+    ClaudeLink m_link;
+};
+
+/// Builds a Windows environment block inheriting the current process environment and overriding `varName` with `value`.
+/// Returns an empty string if `varName` or `value` is empty (causing ChildProcess to inherit the parent environment as-is).
+std::wstring EnvWithOverride(std::string_view varName, const std::filesystem::path& value);
+
+/// Prepares a script (.py) or batch (.cmd/.bat) command for ChildProcess::Start.
+bool PrepareProgramLaunch(std::filesystem::path& program, std::vector<std::string>& arguments);
+
+/// Searches PATH and common Windows installation locations for a CLI executable.
+std::filesystem::path FindCliOnSystem(const std::vector<std::string>& names, const std::vector<std::filesystem::path>& extraPaths = {});
+
+/// Parses custom ACP agent definitions from the `agent.acp-agents` setting.
+/// Supports either a JSON array of objects ({"id","name","command","args","envHomeVar","loginArgs"})
+/// or newline/semicolon-separated entries of the form `Name=command arg1 arg2`.
+std::vector<ProviderSpec> ParseCustomAcpAgents(std::string_view settingText);
+
+/// Creates the appropriate AgentLink instance for the given protocol.
+std::unique_ptr<AgentLink> MakeAgentLink(AgentProtocol protocol);
+
+/// Opens an interactive login or logout terminal for any provider using an optional isolated account folder.
+bool OpenProviderLogin(ChildProcess& process, const ProviderSpec& spec, const std::filesystem::path& accountFolder, bool isLogin);
+
+} // namespace next

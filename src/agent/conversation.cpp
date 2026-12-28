@@ -103,22 +103,23 @@ ModelChoice ModelFrom(const Json& json) {
     return model;
 }
 
-std::string WhyItEnded(const ClaudeLink& process) {
-    if (!process.LastWords().empty()) return process.LastWords();
-    if (process.ExitCode() == kNoRoomForAgent) return "Claude Code did not start: the agents of all the windows have as many programs open as they may. Settings > Agent has the limit";
-    return std::format("Claude Code ended with code {}", process.ExitCode());
+std::string WhyLinkEnded(const AgentLink& link, std::string_view name) {
+    if (!link.LastWords().empty()) return link.LastWords();
+    if (link.ExitCode() == kNoRoomForAgent) return std::format("{} did not start: the agents of all the windows have as many programs open as they may. Settings > Agent has the limit", name);
+    return std::format("{} ended with code {}", name, link.ExitCode());
 }
 
-std::string WhyAgyEnded(const AgyLink& agy) {
-    if (!agy.LastWords().empty()) return agy.LastWords();
-    return std::format("Antigravity ended with code {}", agy.ExitCode());
-}
-
-std::string BuildHandoff(const Timeline& timeline, AgentProvider from) {
+std::string BuildHandoff(const Timeline& timeline, std::string_view fromName, size_t upTo = std::string::npos) {
     constexpr size_t kMaxHandoff = 16 * 1024;
+    const std::vector<ChatEntry>& entries = timeline.Entries();
+    const size_t limit = std::min(upTo, entries.size());
+    std::string goal;
+    std::vector<std::string> files;
     std::vector<std::string> lines;
-    for (const ChatEntry& entry : timeline.Entries()) {
+    for (size_t i = 0; i < limit; ++i) {
+        const ChatEntry& entry = entries[i];
         if (entry.kind == Kind::Person && !entry.text.empty()) {
+            if (goal.empty()) goal = entry.text.substr(0, 400);
             lines.push_back("User: " + entry.text);
         } else if (entry.kind == Kind::Relayed && !entry.text.empty()) {
             lines.push_back("Relayed: " + entry.text);
@@ -129,22 +130,33 @@ std::string BuildHandoff(const Timeline& timeline, AgentProvider from) {
                                 : entry.tool.state == ToolUse::State::Failed  ? "failed"
                                 : entry.tool.state == ToolUse::State::Refused ? "refused"
                                                                               : "in_progress";
-            lines.push_back(std::format("Tool: {} ({})", entry.tool.name, state));
+            std::string target = TextOf(entry.tool.input, "file_path");
+            if (target.empty()) target = TextOf(entry.tool.input, "path");
+            if (target.empty()) target = TextOf(entry.tool.input, "TargetFile");
+            if (!target.empty() && !std::ranges::contains(files, target) && files.size() < 20) files.push_back(target);
+            lines.push_back(target.empty() ? std::format("Tool: {} ({})", entry.tool.name, state) : std::format("Tool: {} {} ({})", entry.tool.name, target, state));
         }
     }
     if (lines.empty()) return "";
 
-    // Keep the most recent entries that fit within kMaxHandoff.
+    std::string header = std::format("[Conversation handoff from {} — continue from this prior context:]\n", fromName);
+    if (!goal.empty()) header += "Goal: " + goal + "\n";
+    if (!files.empty()) {
+        header += "Files touched: ";
+        for (size_t i = 0; i < files.size(); ++i) header += (i ? ", " : "") + files[i];
+        header += "\n";
+    }
+
     std::string body;
     size_t kept = 0;
+    const size_t budget = kMaxHandoff > header.size() ? kMaxHandoff - header.size() : 2048;
     for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
-        if (body.size() + it->size() + 1 > kMaxHandoff && kept > 0) break;
+        if (body.size() + it->size() + 1 > budget && kept > 0) break;
         body = *it + (body.empty() ? "" : "\n") + body;
         ++kept;
     }
-    const char* fromName = from == AgentProvider::Antigravity ? "Antigravity" : "Claude Code";
     const std::string truncated = kept < lines.size() ? "(earlier messages omitted)\n" : "";
-    return std::format("[Conversation handoff from {} — continue from this prior context:]\n{}{}", fromName, truncated, body);
+    return header + truncated + body;
 }
 
 } // namespace
@@ -162,7 +174,7 @@ const std::vector<AgentMode>& AgentModes() {
 
 Json Conversation::Saved() const {
     Json saved = {{"session", m_session}, {"account", m_account}, {"title", m_title}, {"named", m_isNamed}, {"earlier", m_earlier}, {"mode", m_mode}, {"model", m_model}, {"effort", m_effort}};
-    if (m_provider == AgentProvider::Antigravity) saved["provider"] = "antigravity";
+    if (m_providerId != "claude") saved["provider"] = m_providerId;
     if (m_session.empty() && !m_file.empty()) saved["from"] = PathText(m_file.stem()); // a fork that said nothing yet
     if (!m_file.empty() && GoesOnWith().Id() != m_account) saved["goesWith"] = GoesOnWith().Id(); // chosen, and nothing was said there yet
     if (m_cut) saved["cut"] = *m_cut;
@@ -195,7 +207,8 @@ Json Conversation::Saved() const {
 
 void Conversation::Restore(const Json& saved, bool goesOn) {
     m_isNamed = FlagOf(saved, "named");
-    m_provider = TextOf(saved, "provider") == "antigravity" ? AgentProvider::Antigravity : AgentProvider::Claude;
+    const std::string savedProvider = TextOf(saved, "provider");
+    m_providerId = savedProvider.empty() ? "claude" : savedProvider;
     m_mode = TextOf(saved, "mode"), m_model = TextOf(saved, "model"), m_effort = TextOf(saved, "effort");
     for (const Json& each : PartOf(saved, "earlier"))
         if (each.is_string()) m_earlier.push_back(each.get<std::string>());
@@ -205,10 +218,10 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         if (kind != std::end(kAttachments)) draft.attachments.push_back({static_cast<Attachment::Kind>(kind - std::begin(kAttachments)), TextOf(each, "name"), TextOf(each, "text"), TextOf(each, "data"), TextOf(each, "media")});
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId != "claude") {
         m_session = session;
         m_title = TextOf(saved, "title");
-        if (!m_session.empty()) m_needsAgyLoad = true;
+        if (m_providerId == "antigravity" && !m_session.empty()) m_needsAgyLoad = true;
         return;
     }
     const Account* owner = m_shared.accounts.Find(account);
@@ -232,7 +245,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
 void Conversation::Open(const PastConversation& past) {
     if (past.account == "antigravity") {
         CloseProcess();
-        m_provider = AgentProvider::Antigravity;
+        m_providerId = "antigravity";
         m_session = past.session;
         m_account.clear();
         m_file.clear();
@@ -241,6 +254,7 @@ void Conversation::Open(const PastConversation& past) {
         m_needsAgyLoad = !m_session.empty();
         return;
     }
+    m_providerId = "claude";
     m_session = past.session, m_account = past.account, m_file = past.file, m_title = past.title;
     m_reading.Start([file = m_file] { return ReadTranscript(file, kLargestRead); });
 }
@@ -266,7 +280,7 @@ void Conversation::TakePast(const ReadConversation& read) {
 
 void Conversation::Rename(const std::string& title) {
     m_title = title, m_isNamed = true;
-    if (m_process.IsRunning()) m_process.Ask({{"subtype", "rename_session"}, {"title", title}});
+    if (m_link && m_link->IsRunning() && m_providerId == "claude") m_link->AskControl({{"subtype", "rename_session"}, {"title", title}});
     Changed();
 }
 
@@ -286,65 +300,80 @@ double Conversation::WorkingSeconds() const { return m_isWorking ? ImGui::GetTim
 // ─── The process ────────────────────────────────────────────────────────────
 
 bool Conversation::Start(App& app) {
-    if (m_provider == AgentProvider::Antigravity) {
-        if (m_agy.IsRunning()) return true;
-        const Settings& settings = GetSettings();
-        AgyStart start;
-        start.program = m_shared.agyProgram;
-        start.folder = m_folder;
-        start.server = app.ProgramFile("python/nexteditor_mcp.py");
-        start.model = m_model;
-        start.mode = m_mode;
-        start.canBypass = m_canBypass = settings.On("agent.bypass");
-        start.session = m_session;
-        start.goesOn = !m_session.empty();
-        if (const std::string problem = m_agy.Start(
-                start,
-                [this](const std::string& sessionId) {
-                    if (!sessionId.empty()) m_session = m_nextSession = sessionId, Changed();
-                },
-                [this](const std::vector<AgyModelInfo>& models, const std::vector<AgyModeInfo>& modes, const std::string& currentModel, const std::string& currentMode) {
-                    if (!models.empty()) {
-                        m_shared.agyModels.clear();
-                        const std::vector<std::string> efforts = {"low", "medium", "high", "xhigh"};
-                        for (const AgyModelInfo& each : models) m_shared.agyModels.push_back({each.id, each.name, "", efforts, false});
-                    }
-                    if (!modes.empty()) m_shared.agyModes = modes;
-                    if (!currentModel.empty() && m_modelInUse.empty()) m_modelInUse = currentModel;
-                    if (!currentMode.empty() && m_mode.empty()) m_mode = currentMode;
-                });
-            !problem.empty()) {
-            return m_timeline.Add(Kind::Problem, problem), false;
-        }
-        m_nextSession = m_session.empty() ? "agy-pending" : m_session;
-        app.Log(LogLevel::Info, "Agent", "Antigravity CLI started");
-        return true;
-    }
-    if (m_process.IsRunning()) return true;
+    if (m_link && m_link->IsRunning()) return true;
     const Settings& settings = GetSettings();
-    const Account& account = GoesOnWith();
-    ClaudeStart start;
-    start.program = m_shared.program, start.account = account.folder, start.folder = m_folder;
+    const ProviderSpec* spec = m_shared.FindProvider(m_providerId);
+    const AgentProtocol protocol = spec ? spec->protocol : (m_providerId == "claude" ? AgentProtocol::Claude : AgentProtocol::Acp);
+
+    LinkStart start;
+    start.providerId = m_providerId;
+    start.folder = m_folder;
     start.server = app.ProgramFile("python/nexteditor_mcp.py");
-    start.model = m_model, start.effort = m_effort, start.mode = m_mode;
+    start.model = m_model;
+    start.effort = m_effort;
+    start.mode = m_mode;
     start.canBypass = m_canBypass = settings.On("agent.bypass");
     start.suggests = settings.On("agent.suggestions");
-    const bool isElsewhere = !m_cut && !m_file.empty() && !m_shared.written.contains(m_session) && IsFresh(m_file);
-    start.goesOn = !m_cut && !m_file.empty() && m_account == account.Id() && !isElsewhere;
-    start.session = start.goesOn ? m_session : NewUuid();
-    if (!start.goesOn && !(m_cut && m_cut->empty())) start.from = m_file, start.until = m_cut.value_or("");
-    if (const std::string problem = m_process.Start(start); !problem.empty()) return m_timeline.Add(Kind::Problem, problem), false;
-    m_nextSession = start.session;
-    if (isElsewhere) m_session.clear(), m_timeline.Add(Kind::Notice, "Another program wrote to this conversation a moment ago, so it goes on here as a copy");
-    m_processAccount = account.Id();
-    AskAbilities();
-    app.Log(LogLevel::Info, "Agent", "Claude Code started with the account " + account.name);
+
+    if (protocol == AgentProtocol::Claude) {
+        const Account& account = GoesOnWith();
+        start.program = spec && !spec->program.empty() ? spec->program : m_shared.program;
+        start.account = account.folder;
+        const bool isElsewhere = !m_cut && !m_file.empty() && !m_shared.written.contains(m_session) && IsFresh(m_file);
+        start.goesOn = !m_cut && !m_file.empty() && m_account == account.Id() && !isElsewhere;
+        start.session = start.goesOn ? m_session : NewUuid();
+        if (!start.goesOn && !(m_cut && m_cut->empty())) start.from = m_file, start.until = m_cut.value_or("");
+        m_link = MakeAgentLink(AgentProtocol::Claude);
+        if (const std::string problem = m_link->Start(start); !problem.empty()) return m_link.reset(), m_timeline.Add(Kind::Problem, problem), false;
+        m_nextSession = start.session;
+        if (isElsewhere) m_session.clear(), m_timeline.Add(Kind::Notice, "Another program wrote to this conversation a moment ago, so it goes on here as a copy");
+        m_processAccount = account.Id();
+        AskAbilities();
+        app.Log(LogLevel::Info, "Agent", "Claude Code started with the account " + account.name);
+        return true;
+    }
+
+    start.program = spec ? spec->program : (m_providerId == "antigravity" ? m_shared.agyProgram : std::filesystem::path());
+    if (spec) start.args = spec->args, start.envHomeVar = spec->envHomeVar;
+    start.account = m_shared.providerAccounts.ActiveFolder(m_providerId);
+    start.session = m_session;
+    start.goesOn = !m_session.empty();
+
+    m_link = MakeAgentLink(protocol);
+    const std::string providerId = m_providerId;
+    if (const std::string problem = m_link->Start(
+            start,
+            [this](const std::string& sessionId) {
+                if (!sessionId.empty()) m_session = m_nextSession = sessionId, Changed();
+            },
+            [this, providerId](const std::vector<ProviderModelInfo>& models, const std::vector<ProviderModeInfo>& modes, const std::string& currentModel, const std::string& currentMode) {
+                if (!models.empty()) {
+                    std::vector<ModelChoice> choices;
+                    const std::vector<std::string> efforts = providerId == "antigravity" ? std::vector<std::string>{"low", "medium", "high", "xhigh"} : std::vector<std::string>{};
+                    for (const ProviderModelInfo& each : models) choices.push_back({each.id, each.name, "", efforts, false});
+                    m_shared.providerModels[providerId] = choices;
+                    if (providerId == "antigravity") m_shared.agyModels = std::move(choices);
+                }
+                if (!modes.empty()) {
+                    m_shared.providerModes[providerId] = modes;
+                    if (providerId == "antigravity") m_shared.agyModes = modes;
+                }
+                if (!currentModel.empty() && m_modelInUse.empty()) m_modelInUse = currentModel;
+                if (!currentMode.empty() && m_mode.empty()) m_mode = currentMode;
+            });
+        !problem.empty()) {
+        m_link.reset();
+        return m_timeline.Add(Kind::Problem, problem), false;
+    }
+    m_nextSession = m_session.empty() ? providerId + "-pending" : m_session;
+    app.Log(LogLevel::Info, "Agent", ProviderName() + " started");
     return true;
 }
 
 void Conversation::AskAbilities() {
+    if (!m_link || m_providerId != "claude") return;
     const Json hooks = {{"PreToolUse", Json::array({{{"matcher", "Read|Edit|MultiEdit|Write"}, {"hookCallbackIds", Json::array({kBeforeFile})}}})}};
-    m_process.Ask({{"subtype", "initialize"}, {"hooks", hooks}}, [this](const Json& answer, const std::string&) {
+    m_link->AskControl({{"subtype", "initialize"}, {"hooks", hooks}}, [this](const Json& answer, const std::string&) {
         if (!PartOf(answer, "models").empty()) {
             m_shared.models.clear();
             for (const Json& each : PartOf(answer, "models")) m_shared.models.push_back(ModelFrom(each));
@@ -356,7 +385,7 @@ void Conversation::AskAbilities() {
 }
 
 void Conversation::KeepFile() {
-    if (m_provider == AgentProvider::Antigravity) return;
+    if (m_providerId != "claude") return;
     if (m_nextSession.empty() || (m_nextSession == m_session && !m_file.empty())) return;
     const Account* account = m_shared.accounts.Find(m_processAccount);
     const std::filesystem::path file = account ? FindConversation(m_shared.accounts.FolderOf(*account), m_nextSession) : std::filesystem::path();
@@ -369,15 +398,10 @@ void Conversation::KeepFile() {
 }
 
 void Conversation::CloseProcess() {
-    if (m_provider == AgentProvider::Antigravity) {
-        std::ranges::move(m_timeline.EndProcess(), std::back_inserter(m_lostAgents));
-        m_agy.End();
-        m_nextSession.clear();
-        return;
-    }
-    KeepFile();
+    if (m_providerId == "claude") KeepFile();
     std::ranges::move(m_timeline.EndProcess(), std::back_inserter(m_lostAgents));
-    m_process.End();
+    if (m_link) m_link->End();
+    m_link.reset();
     m_nextSession.clear();
 }
 
@@ -396,27 +420,15 @@ void Conversation::Update(App& app) {
     }
     if (!m_relayed.empty() && !IsReading())
         for (auto& [from, whole] : std::exchange(m_relayed, {})) Deliver(app, {NewUuid(), Json::array({TextBlock(whole)}), {whole, {}, ""}, m_leaves, from});
-    if (!m_nextSession.empty()) {
-        if (m_provider == AgentProvider::Antigravity) {
-            const bool isAlive = m_agy.IsRunning();
-            for (const Json& message : m_agy.Read()) Take(app, message);
-            if (!isAlive && !m_agy.IsRunning() && !m_nextSession.empty()) {
-                const bool isStrange = m_isWorking && !m_isInterrupted;
-                const std::string words = WhyAgyEnded(m_agy);
-                CloseProcess();
-                EndTurn();
-                if (isStrange) m_timeline.Add(Kind::Problem, words);
-            }
-        } else {
-            const bool isAlive = m_process.IsRunning(); // asked before reading, so that the last lines are not lost
-            for (const Json& message : m_process.Read()) Take(app, message);
-            if (!isAlive && !m_process.IsRunning() && !m_nextSession.empty()) {
-                const bool isStrange = m_isWorking && !m_isInterrupted;
-                const std::string words = WhyItEnded(m_process);
-                CloseProcess();
-                EndTurn();
-                if (isStrange) m_timeline.Add(Kind::Problem, words);
-            }
+    if (!m_nextSession.empty() && m_link) {
+        const bool isAlive = m_link->IsRunning(); // asked before reading, so that the last lines are not lost
+        for (const Json& message : m_link->Read()) Take(app, message);
+        if (!isAlive && (!m_link || !m_link->IsRunning()) && !m_nextSession.empty()) {
+            const bool isStrange = m_isWorking && !m_isInterrupted;
+            const std::string words = m_link ? WhyLinkEnded(*m_link, ProviderName()) : ProviderName() + " ended";
+            CloseProcess();
+            EndTurn();
+            if (isStrange) m_timeline.Add(Kind::Problem, words);
         }
     }
     if (!m_file.empty()) {
@@ -438,7 +450,7 @@ void Conversation::Update(App& app) {
         if (!isAlive && !m_agyServers.IsRunning()) {
             m_isAskingAgyServers = false;
             m_servers.clear();
-            m_servers.push_back({"nexteditor", m_agy.IsRunning() ? "connected" : "idle", "", "editor"});
+            m_servers.push_back({"nexteditor", (m_link && m_link->IsRunning()) ? "connected" : "idle", "", "editor"});
             for (const AgyMcpServer& each : AgyLink::ParseServers(m_agyServersBuffer)) {
                 const std::string state = each.status == "enabled" ? "connected" : each.status == "disabled" ? "disabled" : each.status;
                 m_servers.push_back({each.name, state, "", "agy"});
@@ -480,7 +492,7 @@ void Conversation::Update(App& app) {
             if (!generated.empty() && !m_isNamed) m_title = generated, Changed();
         }
     }
-    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning() || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle) app.host.Wake();
+    if (m_isWorking || IsReading() || (m_link && m_link->IsRunning()) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle) app.host.Wake();
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -497,9 +509,10 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
     if (!isInLine) m_open.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = false, m_workingSince = ImGui::GetTime();
     const bool isThere = Start(app);
     m_wasCutOff = false;
-    bool sentAgy = false;
+    bool sentTurn = false;
+    const bool serialTurns = m_providerId != "claude";
     for (Queued& message : messages) {
-        if (m_provider == AgentProvider::Antigravity && (isInLine || sentAgy)) {
+        if (serialTurns && (isInLine || sentTurn)) {
             message.isHeld = true;
             m_queue.push_back(std::move(message));
             continue;
@@ -507,9 +520,9 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
         message.isHeld = false;
         if (isThere && !m_lostAgents.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(LostText(std::exchange(m_lostAgents, {}))));
         if (isThere && !m_handoff.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(std::exchange(m_handoff, {})));
-        if (isThere) {
-            if (m_provider == AgentProvider::Antigravity) m_agy.SendPrompt(message.content), sentAgy = true;
-            else m_process.Send({{"type", "user"}, {"uuid", message.id}, {"message", {{"role", "user"}, {"content", message.content}}}});
+        if (isThere && m_link) {
+            m_link->SendPrompt(message.content, message.id);
+            sentTurn = true;
         }
         (isInLine ? m_queue : m_open).push_back(std::move(message)); // also when it did not start, to send it again later
     }
@@ -521,7 +534,7 @@ void Conversation::Say(App& app, Draft said) {
     Json content = ContentOf(said);
     const std::string text = said.text;
     Deliver(app, {NewUuid(), std::move(content), std::move(said), m_leaves});
-    if (m_title.empty() && (m_process.IsRunning() || m_agy.IsRunning())) AskTitle(text);
+    if (m_title.empty() && m_link && m_link->IsRunning()) AskTitle(text);
 }
 
 void Conversation::Deliver(App& app, Queued message) {
@@ -535,13 +548,13 @@ bool Conversation::Relay(App& app, const std::string& from, const std::string& t
     if (IsReading() || m_goesOnAfterStart) return m_relayed.emplace_back(from, std::move(whole)), Changed(), true;
     Json content = Json::array({TextBlock(whole)});
     Deliver(app, {NewUuid(), std::move(content), {std::move(whole), {}, ""}, m_leaves, from});
-    if (m_title.empty() && (m_process.IsRunning() || m_agy.IsRunning())) AskTitle(text);
+    if (m_title.empty() && m_link && m_link->IsRunning()) AskTitle(text);
     return m_leaves || m_isWorking;
 }
 
 void Conversation::AskTitle(const std::string& text) {
     m_title = ShortTitle(text); // until the provider gives a better one
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId == "antigravity") {
         Changed();
         if (!m_shared.agyProgram.empty() && !m_isAskingAgyTitle) {
             m_agyTitleBuffer.clear();
@@ -549,7 +562,8 @@ void Conversation::AskTitle(const std::string& text) {
         }
         return;
     }
-    m_process.Ask({{"subtype", "generate_session_title"}, {"description", text}, {"persist", true}}, [this](const Json& answer, const std::string&) {
+    if (m_providerId != "claude" || !m_link) return Changed();
+    m_link->AskControl({{"subtype", "generate_session_title"}, {"description", text}, {"persist", true}}, [this](const Json& answer, const std::string&) {
         if (const std::string title = TextOf(answer, "title"); !title.empty() && !m_isNamed) m_title = title, Changed();
     });
 }
@@ -558,8 +572,7 @@ void Conversation::Interrupt() {
     for (size_t i = m_questions.size(); i-- > 0;) Refuse(i, "");
     m_isInterrupted = true;
     m_stopBy = ImGui::GetTime() + kStopsWithin;
-    if (m_provider == AgentProvider::Antigravity) m_agy.Interrupt();
-    else m_process.Ask({{"subtype", "interrupt"}}); // what the person wrote meanwhile stays, to be read next
+    if (m_link) m_link->Interrupt();
 }
 
 void Conversation::Stop() {
@@ -620,8 +633,8 @@ void Conversation::FollowAccount(App& app, bool now) {
     if (!m_isWorking && (now || m_isBlocked || m_timeline.Agents().empty())) return Leave(app);
     m_leaves = true;
     for (const Queued& message : m_queue) {
-        if (message.isHeld) continue;
-        m_process.Ask({{"subtype", "cancel_async_message"}, {"message_uuid", message.id}}, [this, id = message.id](const Json& answer, const std::string&) {
+        if (message.isHeld || !m_link || m_providerId != "claude") continue;
+        m_link->AskControl({{"subtype", "cancel_async_message"}, {"message_uuid", message.id}}, [this, id = message.id](const Json& answer, const std::string&) {
             const auto found = std::ranges::find(m_queue, id, &Queued::id);
             if (found != m_queue.end() && FlagOf(answer, "cancelled")) found->isHeld = true;
         });
@@ -646,8 +659,8 @@ void Conversation::SendHeld(App& app) { Send(app, std::exchange(m_queue, {})); }
 void Conversation::RemoveQueued(const std::string& id) {
     const auto found = std::ranges::find(m_queue, id, &Queued::id);
     if (found == m_queue.end()) return;
-    if (!found->isHeld && m_provider == AgentProvider::Claude && m_process.IsRunning())
-        m_process.Ask({{"subtype", "cancel_async_message"}, {"message_uuid", id}});
+    if (!found->isHeld && m_providerId == "claude" && m_link && m_link->IsRunning())
+        m_link->AskControl({{"subtype", "cancel_async_message"}, {"message_uuid", id}});
     m_queue.erase(found);
     m_timeline.Remove(id);
     Changed();
@@ -668,8 +681,8 @@ void Conversation::SendQueuedNow(App& app, const std::string& id) {
     chosen.isHeld = true;
     m_queue.erase(found);
     for (Queued& other : m_queue) {
-        if (!other.isHeld && m_provider == AgentProvider::Claude && m_process.IsRunning())
-            m_process.Ask({{"subtype", "cancel_async_message"}, {"message_uuid", other.id}});
+        if (!other.isHeld && m_providerId == "claude" && m_link && m_link->IsRunning())
+            m_link->AskControl({{"subtype", "cancel_async_message"}, {"message_uuid", other.id}});
         other.isHeld = true;
     }
     m_queue.insert(m_queue.begin(), std::move(chosen));
@@ -695,7 +708,7 @@ void Conversation::Take(App& app, const Json& message) {
     if (type == "system" && subtype == "session_title_changed" && !m_isNamed) m_title = TextOf(message, "title"), Changed();
     if (type == "system" && subtype == "status") {
         m_status = TextOf(message, "status");
-        if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty() && !(m_provider == AgentProvider::Antigravity && m_mode == "bypassPermissions"))
+        if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty() && !(m_providerId != "claude" && m_mode == "bypassPermissions"))
             m_mode = mode;
     }
     if (type == "system" && subtype == "pre_tool_use") {
@@ -720,9 +733,11 @@ void Conversation::Take(App& app, const Json& message) {
         return;
     }
     if (type == "system" && subtype == "commands") {
-        m_shared.agyCommands.clear();
+        std::vector<SlashCommand> cmds;
         for (const Json& each : PartOf(message, "commands"))
-            m_shared.agyCommands.push_back({TextOf(each, "name"), TextOf(each, "description"), TextOf(each, "argumentHint")});
+            cmds.push_back({TextOf(each, "name"), TextOf(each, "description"), TextOf(each, "argumentHint")});
+        m_shared.providerCommands[m_providerId] = cmds;
+        if (m_providerId == "antigravity") m_shared.agyCommands = std::move(cmds);
         return;
     }
     const Timeline::News news = m_timeline.Take(message, false);
@@ -746,7 +761,7 @@ void Conversation::TakeReplay(const Json& message) {
 }
 
 void Conversation::TakeLimit(const Json& info) {
-    if (m_provider == AgentProvider::Antigravity) return;
+    if (m_providerId != "claude") return;
     if (Account* account = m_shared.accounts.Find(m_processAccount)) m_shared.accounts.TakeLimit(*account, info);
     m_isLimited |= TextOf(info, "status") == "rejected" && !FlagOf(info, "isUsingOverage"); // with extra usage it goes on
 }
@@ -758,9 +773,11 @@ void Conversation::TakeResult(const Json& result) {
     EndTurn();
     const auto endsWith = [&](Kind kind, std::string_view text = {}) { return !m_timeline.Entries().empty() && m_timeline.Entries().back().kind == kind && (text.empty() || m_timeline.Entries().back().text == text); };
     m_isBlocked = failed && !wasInterrupted && (m_isLimited || IsLimitText(text));
-    if (m_provider == AgentProvider::Antigravity) {
-        if (failed && !wasInterrupted && IsAgyLoginText(text)) m_shared.agyNeedsLogin = true;
-        else if (!failed) m_shared.agyNeedsLogin = false;
+    if (m_providerId != "claude") {
+        if (m_providerId == "antigravity") {
+            if (failed && !wasInterrupted && IsAgyLoginText(text)) m_shared.agyNeedsLogin = true;
+            else if (!failed) m_shared.agyNeedsLogin = false;
+        }
         if (const Json& usage = PartOf(result, "usage"); usage.is_object()) {
             const double input = NumberOf(usage, "inputTokens", NumberOf(usage, "input_tokens"));
             const double output = NumberOf(usage, "outputTokens", NumberOf(usage, "output_tokens"));
@@ -776,7 +793,7 @@ void Conversation::TakeResult(const Json& result) {
             if (total > 0 || maxTokens > 0) m_context = {total, maxTokens, std::move(parts)};
         }
     }
-    if (m_provider == AgentProvider::Claude) {
+    if (m_providerId == "claude") {
         if (Account* account = m_shared.accounts.Find(m_processAccount)) {
             if (m_isBlocked) m_shared.accounts.TakeRefusal(*account);
             else if (!failed && account == &GoesOnWith()) account->isSpent = false;
@@ -792,14 +809,14 @@ void Conversation::TakeResult(const Json& result) {
 }
 
 void Conversation::AskMeters() {
-    if (m_provider == AgentProvider::Antigravity) return;
-    m_process.Ask({{"subtype", "get_context_usage"}, {"detail", "summary"}}, [this](const Json& answer, const std::string& problem) {
+    if (m_providerId != "claude" || !m_link) return;
+    m_link->AskControl({{"subtype", "get_context_usage"}, {"detail", "summary"}}, [this](const Json& answer, const std::string& problem) {
         if (!problem.empty()) return;
         m_context = {NumberOf(answer, "totalTokens"), NumberOf(answer, "maxTokens"), {}};
         for (const Json& part : PartOf(answer, "categories"))
             if (const double tokens = NumberOf(part, "tokens"); tokens > 0) m_context.parts.emplace_back(TextOf(part, "name"), tokens);
     });
-    m_process.Ask({{"subtype", "get_usage"}}, [this, id = m_processAccount](const Json& answer, const std::string&) {
+    m_link->AskControl({{"subtype", "get_usage"}}, [this, id = m_processAccount](const Json& answer, const std::string&) {
         if (Account* account = m_shared.accounts.Find(id)) Accounts::TakeUsage(*account, answer);
     });
 }
@@ -811,15 +828,18 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     const Json& asked = PartOf(message, "request");
     if (TextOf(asked, "subtype") == "hook_callback" && TextOf(asked, "callback_id") == kBeforeFile) {
         SaveForTool(app, PartOf(PartOf(asked, "input"), "tool_input"));
-        return m_process.Answer(request, {{"continue", true}});
+        if (m_link) m_link->AnswerPermission(request, {{"continue", true}});
+        return;
     }
-    if (TextOf(asked, "subtype") != "can_use_tool")
-        return m_process.Send({{"type", "control_response"}, {"response", {{"subtype", "error"}, {"request_id", request}, {"error", "The editor does not answer this"}}}});
+    if (TextOf(asked, "subtype") != "can_use_tool") {
+        if (m_link) m_link->AnswerPermission(request, {{"behavior", "deny"}, {"message", "The editor does not answer this"}});
+        return;
+    }
     Question question;
     question.request = request;
     question.id = TextOf(asked, "tool_use_id"), question.tool = TextOf(asked, "tool_name");
     question.input = PartOf(asked, "input"), question.rules = PartOf(asked, "permission_suggestions"), question.reason = TextOf(asked, "decision_reason");
-    if (m_provider == AgentProvider::Antigravity) SaveForTool(app, question.input);
+    if (m_providerId != "claude") SaveForTool(app, question.input);
     m_timeline.ToolOf(question.id, question.tool, question.input).tool.state = ToolUse::State::Asking;
     m_questions.push_back(question);
     if (m_mode == "bypassPermissions" && GetSettings().On("agent.bypass")) {
@@ -838,12 +858,10 @@ void Conversation::Allow(size_t index, const Json& rules, const Json& input) {
     if (index >= m_questions.size()) return;
     const Question question = std::move(m_questions[index]);
     m_questions.erase(m_questions.begin() + static_cast<std::ptrdiff_t>(index));
-    if (m_provider == AgentProvider::Antigravity) {
-        m_agy.AnswerPermission(question.request, true, rules.is_array() && !rules.empty());
-    } else {
+    if (m_link) {
         Json answer = {{"behavior", "allow"}, {"updatedInput", input.is_object() ? input : question.input}};
         if (rules.is_array() && !rules.empty()) answer["updatedPermissions"] = rules;
-        m_process.Answer(question.request, answer);
+        m_link->AnswerPermission(question.request, answer);
     }
     if (ChatEntry* entry = m_timeline.FindTool(question.id)) entry->tool.state = ToolUse::State::Working, ++entry->revision;
     for (const Json& rule : rules)
@@ -854,28 +872,46 @@ void Conversation::Refuse(size_t index, const std::string& message) {
     if (index >= m_questions.size()) return;
     const Question question = std::move(m_questions[index]);
     m_questions.erase(m_questions.begin() + static_cast<std::ptrdiff_t>(index));
-    if (m_provider == AgentProvider::Antigravity) m_agy.AnswerPermission(question.request, false);
-    else m_process.Answer(question.request, {{"behavior", "deny"}, {"message", message.empty() ? kStop : message}, {"interrupt", message.empty()}});
+    if (m_link) m_link->AnswerPermission(question.request, {{"behavior", "deny"}, {"message", message.empty() ? kStop : message}, {"interrupt", message.empty()}});
     m_isInterrupted |= message.empty();
     if (ChatEntry* entry = m_timeline.FindTool(question.id)) entry->tool.state = ToolUse::State::Refused, ++entry->revision;
 }
 
 // ─── In the middle ──────────────────────────────────────────────────────────
 
+AgentProvider Conversation::Provider() const {
+    if (m_providerId == "claude") return AgentProvider::Claude;
+    if (m_providerId == "antigravity") return AgentProvider::Antigravity;
+    if (const ProviderSpec* spec = m_shared.FindProvider(m_providerId); spec && spec->protocol == AgentProtocol::Codex) return AgentProvider::Codex;
+    return AgentProvider::Acp;
+}
+
+std::string Conversation::ProviderName() const {
+    if (const ProviderSpec* spec = m_shared.FindProvider(m_providerId)) return spec->name;
+    if (m_providerId == "antigravity") return "Antigravity";
+    if (m_providerId == "claude") return "Claude Code";
+    return m_providerId;
+}
+
 void Conversation::SetProvider(AgentProvider provider) {
-    if (m_provider == provider) return;
-    const AgentProvider previous = m_provider;
+    if (provider == AgentProvider::Claude) SetProvider(std::string("claude"));
+    else if (provider == AgentProvider::Antigravity) SetProvider(std::string("antigravity"));
+    else if (provider == AgentProvider::Codex) SetProvider(std::string("codex"));
+    else SetProvider(std::string("opencode"));
+}
+
+void Conversation::SetProvider(const std::string& providerId) {
+    if (providerId.empty() || m_providerId == providerId) return;
+    const std::string previousName = ProviderName();
     const bool hadWork = m_isWorking;
     CloseProcess();
     if (hadWork) EndTurn();
+    m_providerId = providerId;
     if (!m_timeline.Entries().empty()) {
-        m_handoff = BuildHandoff(m_timeline, previous);
-        if (!m_handoff.empty()) {
-            const char* targetName = provider == AgentProvider::Antigravity ? "Antigravity" : "Claude Code";
-            m_timeline.Add(Kind::Notice, std::format("Switched to {} — prior context will be sent with your next message", targetName));
-        }
+        m_handoff = BuildHandoff(m_timeline, previousName);
+        if (!m_handoff.empty())
+            m_timeline.Add(Kind::Notice, std::format("Switched to {} — prior context will be sent with your next message", ProviderName()));
     }
-    m_provider = provider;
     m_model.clear();
     m_modelInUse.clear();
     m_session.clear();
@@ -887,67 +923,62 @@ void Conversation::SetProvider(AgentProvider provider) {
 void Conversation::SetMode(const std::string& mode) {
     m_mode = mode;
     Changed();
-    if (m_provider == AgentProvider::Antigravity) {
-        if (!m_agy.IsRunning()) return;
-        if (mode == "bypassPermissions" && !m_isWorking) return CloseProcess();
-        m_agy.SetMode(mode);
-        return;
+    if (!m_link || !m_link->IsRunning()) return;
+    if (mode == "bypassPermissions" && (!m_canBypass || m_providerId != "claude") && !m_isWorking) return CloseProcess();
+    if (m_providerId == "claude") {
+        m_link->AskControl({{"subtype", "set_permission_mode"}, {"mode", mode}}, [this](const Json&, const std::string& problem) {
+            if (!problem.empty()) m_timeline.Add(Kind::Problem, problem), m_mode = "default";
+        });
+    } else {
+        m_link->SetMode(mode);
     }
-    if (!m_process.IsRunning()) return;
-    if (mode == "bypassPermissions" && !m_canBypass && !m_isWorking) return CloseProcess(); // the next message starts one that can
-    m_process.Ask({{"subtype", "set_permission_mode"}, {"mode", mode}}, [this](const Json&, const std::string& problem) {
-        if (!problem.empty()) m_timeline.Add(Kind::Problem, problem), m_mode = "default";
-    });
 }
 
 void Conversation::SetModel(const std::string& model) {
     m_model = model;
-    if (m_provider == AgentProvider::Antigravity) {
-        if (m_agy.IsRunning()) m_agy.SetModel(model);
-    } else if (m_process.IsRunning()) {
-        m_process.Ask({{"subtype", "set_model"}, {"model", model.empty() ? "default" : model}});
-    }
+    if (m_link && m_link->IsRunning()) m_link->SetModel(model);
     Changed();
 }
 
 void Conversation::SetEffort(const std::string& effort) {
     m_effort = effort;
-    if (m_provider == AgentProvider::Antigravity) {
-        if (m_agy.IsRunning()) m_agy.SetEffort(effort);
-    } else if (m_process.IsRunning()) {
-        m_process.Ask({{"subtype", "apply_flag_settings"}, {"settings", {{"effortLevel", effort.empty() ? Json() : Json(effort)}}}});
-    }
+    if (m_link && m_link->IsRunning()) m_link->SetEffort(effort);
     Changed();
 }
 
 void Conversation::AskServers(App& app) {
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId == "antigravity") {
         m_servers.clear();
-        m_servers.push_back({"nexteditor", m_agy.IsRunning() ? "connected" : "idle", "", "editor"});
+        m_servers.push_back({"nexteditor", (m_link && m_link->IsRunning()) ? "connected" : "idle", "", "editor"});
         if (!m_shared.agyProgram.empty() && !m_isAskingAgyServers) {
             m_agyServersBuffer.clear();
             m_isAskingAgyServers = AgyLink::AskServers(m_agyServers, m_shared.agyProgram);
         }
         return;
     }
-    if (!Start(app)) return;
-    m_process.Ask({{"subtype", "mcp_status"}}, [this](const Json& answer, const std::string&) {
+    if (m_providerId != "claude") {
+        m_servers.clear();
+        m_servers.push_back({"nexteditor", (m_link && m_link->IsRunning()) ? "connected" : "idle", "", "editor"});
+        return;
+    }
+    if (!Start(app) || !m_link) return;
+    m_link->AskControl({{"subtype", "mcp_status"}}, [this](const Json& answer, const std::string&) {
         m_servers.clear();
         for (const Json& each : PartOf(answer, "mcpServers")) m_servers.push_back({TextOf(each, "name"), TextOf(each, "status"), TextOf(each, "error"), TextOf(each, "scope")});
     });
 }
 
 void Conversation::ChangeServer(const std::string& name, bool isOn) {
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId == "antigravity") {
         if (name == "nexteditor" || m_shared.agyProgram.empty() || m_isRunningAgyServerOp) return;
         m_agyReconnectAfter.clear();
         m_isRunningAgyServerOp = AgyLink::SetServerEnabled(m_agyServerOp, m_shared.agyProgram, name, isOn);
         return;
     }
-    m_process.Ask({{"subtype", "mcp_toggle"}, {"serverName", name}, {"enabled", isOn}});
+    if (m_providerId == "claude" && m_link) m_link->AskControl({{"subtype", "mcp_toggle"}, {"serverName", name}, {"enabled", isOn}});
 }
 void Conversation::ReconnectServer(const std::string& name) {
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId == "antigravity") {
         if (name == "nexteditor") {
             if (!m_isWorking) CloseProcess();
             return;
@@ -957,26 +988,28 @@ void Conversation::ReconnectServer(const std::string& name) {
         m_isRunningAgyServerOp = AgyLink::SetServerEnabled(m_agyServerOp, m_shared.agyProgram, name, false);
         return;
     }
-    m_process.Ask({{"subtype", "mcp_reconnect"}, {"serverName", name}});
+    if (m_providerId == "claude" && m_link) m_link->AskControl({{"subtype", "mcp_reconnect"}, {"serverName", name}});
 }
 void Conversation::StopTask(const std::string& task) {
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId != "claude") {
         for (RunningAgent& agent : m_timeline.Agents())
             if (agent.task == task) agent.isStopping = true;
-        m_timeline.Add(Kind::Notice, "Antigravity ACP does not support stopping a single subagent; use Esc to stop the turn");
+        m_timeline.Add(Kind::Notice, ProviderName() + " does not support stopping a single subagent; use Esc to stop the turn");
         return;
     }
     for (RunningAgent& agent : m_timeline.Agents())
         if (agent.task == task) agent.isStopping = true;
-    m_process.Ask({{"subtype", "stop_task"}, {"task_id", task}}, [this, task](const Json&, const std::string& problem) {
-        if (problem.empty()) return;
-        for (RunningAgent& agent : m_timeline.Agents())
-            if (agent.task == task) agent.isStopping = false;
-    });
+    if (m_link) {
+        m_link->AskControl({{"subtype", "stop_task"}, {"task_id", task}}, [this, task](const Json&, const std::string& problem) {
+            if (problem.empty()) return;
+            for (RunningAgent& agent : m_timeline.Agents())
+                if (agent.task == task) agent.isStopping = false;
+        });
+    }
 }
 
 void Conversation::AskAside(App& app, const std::string& text) {
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId == "antigravity") {
         if (m_shared.agyProgram.empty()) {
             m_timeline.Add(Kind::Problem, "Antigravity CLI (agy.exe) was not found");
             return;
@@ -991,9 +1024,13 @@ void Conversation::AskAside(App& app, const std::string& text) {
         if (!m_isAskingAgyAside) m_timeline.Add(Kind::Problem, "Could not run /btw side question");
         return;
     }
-    if (!Start(app)) return;
+    if (m_providerId != "claude") {
+        m_timeline.Add(Kind::Notice, ProviderName() + " does not support /btw side questions");
+        return;
+    }
+    if (!Start(app) || !m_link) return;
     m_timeline.Add(Kind::Notice, "Beside the conversation: " + text);
-    m_process.Ask({{"subtype", "side_question"}, {"question", text}}, [this](const Json& answer, const std::string& problem) {
+    m_link->AskControl({{"subtype", "side_question"}, {"question", text}}, [this](const Json& answer, const std::string& problem) {
         m_timeline.Add(problem.empty() ? Kind::Local : Kind::Problem, problem.empty() ? TextOf(answer, "response") : problem);
     });
 }
@@ -1002,13 +1039,13 @@ void Conversation::AskAside(App& app, const std::string& text) {
 
 void Conversation::RewindFiles(App& app, size_t index, bool isAll) {
     if (index >= m_timeline.Entries().size() || m_isWorking) return;
-    if (m_provider == AgentProvider::Antigravity) {
+    if (m_providerId != "claude") {
         if (isAll) return void(m_rewinds = index);
-        m_timeline.Add(Kind::Notice, "Antigravity ACP does not expose file checkpoint rewind");
+        m_timeline.Add(Kind::Notice, ProviderName() + " does not expose file checkpoint rewind");
         return;
     }
-    if (!Start(app)) return;
-    m_process.Ask({{"subtype", "rewind_files"}, {"user_message_id", m_timeline.Entries()[index].id}}, [this, index, isAll](const Json& answer, const std::string& problem) {
+    if (!Start(app) || !m_link) return;
+    m_link->AskControl({{"subtype", "rewind_files"}, {"user_message_id", m_timeline.Entries()[index].id}}, [this, index, isAll](const Json& answer, const std::string& problem) {
         if (!problem.empty() || !FlagOf(answer, "canRewind")) {
             const std::string reason = problem.empty() ? TextOf(answer, "error") : problem;
             return void(m_timeline.Add(Kind::Problem, "The files were not changed. " + (reason.empty() ? "Claude Code has no copy of them from that moment" : reason)));
@@ -1023,20 +1060,20 @@ Draft Conversation::RewindTo(size_t index) {
     if (index >= m_timeline.Entries().size() || m_isWorking) return {};
     const ChatEntry entry = m_timeline.Entries()[index];
     CloseProcess();
-    if (m_provider == AgentProvider::Antigravity) m_session.clear();
+    if (m_providerId != "claude") m_session.clear();
     m_cut = entry.before;
     m_open.clear();
     m_isBlocked = false;
     m_timeline.CutFrom(index);
-    if (m_provider == AgentProvider::Antigravity && !m_timeline.Entries().empty())
-        m_handoff = BuildHandoff(m_timeline, AgentProvider::Antigravity);
+    if (m_providerId != "claude" && !m_timeline.Entries().empty())
+        m_handoff = BuildHandoff(m_timeline, ProviderName());
     m_context = {};
     return {entry.text, entry.attachments, ""};
 }
 
 std::unique_ptr<Conversation> Conversation::ForkAt(size_t index) const {
     auto fork = std::make_unique<Conversation>(m_shared, m_folder);
-    fork->m_provider = m_provider;
+    fork->m_providerId = m_providerId;
     fork->m_timeline = m_timeline;
     fork->m_file = m_file, fork->m_account = m_account, fork->m_goesWith = m_goesWith;
     fork->m_mode = m_mode, fork->m_model = m_model, fork->m_effort = m_effort;
@@ -1044,17 +1081,32 @@ std::unique_ptr<Conversation> Conversation::ForkAt(size_t index) const {
     fork->m_timeline.EndTurn();
     if (index >= m_timeline.Entries().size()) {
         fork->m_cut = m_timeline.Last();
-        if (m_provider == AgentProvider::Antigravity && !fork->m_timeline.Entries().empty())
-            fork->m_handoff = BuildHandoff(fork->m_timeline, AgentProvider::Antigravity);
+        if (m_providerId != "claude" && !fork->m_timeline.Entries().empty())
+            fork->m_handoff = BuildHandoff(fork->m_timeline, ProviderName());
         return fork;
     }
     const ChatEntry& entry = m_timeline.Entries()[index];
     fork->m_cut = entry.before;
     fork->draft = {entry.text, entry.attachments, ""};
     fork->m_timeline.CutFrom(index);
-    if (m_provider == AgentProvider::Antigravity && !fork->m_timeline.Entries().empty())
-        fork->m_handoff = BuildHandoff(fork->m_timeline, AgentProvider::Antigravity);
+    if (m_providerId != "claude" && !fork->m_timeline.Entries().empty())
+        fork->m_handoff = BuildHandoff(fork->m_timeline, ProviderName());
     return fork;
+}
+
+std::unique_ptr<Conversation> Conversation::HandOffAt(size_t index, const std::string& targetProviderId) const {
+    auto next = std::make_unique<Conversation>(m_shared, m_folder);
+    next->m_providerId = targetProviderId;
+    next->m_mode = m_mode;
+    next->m_title = m_title;
+    next->m_isNamed = m_isNamed;
+    next->m_timeline = m_timeline;
+    next->m_timeline.EndTurn();
+    if (index < next->m_timeline.Entries().size()) next->m_timeline.CutFrom(index + 1);
+    next->m_handoff = BuildHandoff(next->m_timeline, ProviderName());
+    if (!next->m_handoff.empty())
+        next->m_timeline.Add(Kind::Notice, std::format("Handed off from {} to {} — prior context will be sent with your next message", ProviderName(), next->ProviderName()));
+    return next;
 }
 
 } // namespace next

@@ -175,6 +175,16 @@ void AssistantView::DrawMenu(App& app, Assistant& assistant) {
     if (MenuEntry("Copy all as Markdown", icon::kCopy, nullptr, false, !tab.IsNew())) Do(app, assistant, Composer::Asked{ChatCommand::Export, ""});
     if (MenuEntry("Copy the id", icon::kCopy, nullptr, false, !tab.Session().empty())) CopyId(app, tab);
     if (MenuEntry("Open the last closed one", icon::kHistory, "Ctrl+Shift+T", false, assistant.CanReopen())) assistant.Reopen();
+    if (!tab.IsNew()) {
+        const auto installed = assistant.shared.InstalledProviders();
+        if (installed.size() > 1) {
+            ImGui::SeparatorText("Hand off to");
+            for (const ProviderSpec* spec : installed) {
+                if (spec->id == tab.ProviderId()) continue;
+                if (MenuEntry(spec->name.c_str(), icon::kRepeat)) assistant.HandOff(tab.Lines().Entries().size(), spec->id);
+            }
+        }
+    }
     ImGui::Separator();
     if (MenuEntry("Accounts and limits", icon::kUsers)) OpenPage(app, assistant, Page::Accounts);
     if (MenuEntry("MCP servers", icon::kPlug)) OpenPage(app, assistant, Page::Servers);
@@ -189,16 +199,17 @@ void AssistantView::DrawMenu(App& app, Assistant& assistant) {
 void AssistantView::DrawAccountMenu(App& app, Assistant& assistant) {
     if (!BeginMenuPopup("##account")) return;
     Conversation& tab = assistant.Active();
-    const bool hasClaude = !assistant.shared.program.empty();
-    const bool hasAgy = !assistant.shared.agyProgram.empty();
-    if (hasClaude && hasAgy) {
+    const auto installed = assistant.shared.InstalledProviders();
+    if (installed.size() > 1) {
         ImGui::SeparatorText("Provider");
-        if (MenuEntry("Claude Code", tab.Provider() == AgentProvider::Claude ? icon::kCheck : icon::kUser)) tab.SetProvider(AgentProvider::Claude), assistant.wantsFocus = true;
-        if (MenuEntry("Antigravity", tab.Provider() == AgentProvider::Antigravity ? icon::kCheck : icon::kUser)) tab.SetProvider(AgentProvider::Antigravity), assistant.wantsFocus = true;
+        for (const ProviderSpec* spec : installed) {
+            if (MenuEntry(spec->name.c_str(), tab.ProviderId() == spec->id ? icon::kCheck : icon::kUser))
+                tab.SetProvider(spec->id), assistant.wantsFocus = true;
+        }
         ImGui::Separator();
     }
     const Account* chosen = nullptr;
-    if (tab.Provider() == AgentProvider::Claude) {
+    if (tab.ProviderId() == "claude") {
         Accounts& accounts = assistant.shared.accounts;
         ImGui::SeparatorText("Go on with");
         for (const auto& account : accounts.All()) {
@@ -210,6 +221,23 @@ void AssistantView::DrawAccountMenu(App& app, Assistant& assistant) {
             ImGui::PopID();
         }
         ImGui::Separator();
+    } else {
+        ProviderAccounts& provAccounts = assistant.shared.providerAccounts;
+        const auto& list = provAccounts.List(tab.ProviderId());
+        if (list.size() > 1) {
+            const std::string activeId = provAccounts.Active(tab.ProviderId()).id;
+            ImGui::SeparatorText("Account");
+            for (const ProviderAccount& acc : list) {
+                const bool isUsed = acc.id == activeId;
+                if (MenuEntry(acc.name.c_str(), isUsed ? icon::kCheck : icon::kUser) && !isUsed) {
+                    provAccounts.Use(tab.ProviderId(), acc.id);
+                    tab.Rest();
+                    assistant.shared.hasChanged = true;
+                    assistant.wantsFocus = true;
+                }
+            }
+            ImGui::Separator();
+        }
     }
     if (MenuEntry("Accounts and limits...", icon::kUsers)) OpenPage(app, assistant, Page::Accounts);
     ImGui::EndPopup();
@@ -218,39 +246,45 @@ void AssistantView::DrawAccountMenu(App& app, Assistant& assistant) {
 
 void AssistantView::DrawAccountRow(App& app, Assistant& assistant) {
     const Conversation& tab = assistant.Active();
-    const bool isAgy = tab.Provider() == AgentProvider::Antigravity;
+    const bool isClaude = tab.ProviderId() == "claude";
+    const bool isAgy = tab.ProviderId() == "antigravity";
     const Account& account = assistant.shared.accounts.InUse();
     const float height = Px(metric::kRow), width = ImGui::GetContentRegionAvail().x, side = Px(metric::kWideMargin);
     const ImVec2 from = ImGui::GetCursorScreenPos();
     if (ImGui::InvisibleButton("##account-row", {width, height})) {
         ImGui::OpenPopup("##account");
-        if (!isAgy) {
+        if (isClaude) {
             for (const auto& each : assistant.shared.accounts.All())
                 if (each->state == Account::State::Unknown) assistant.shared.accounts.AskStatus(*each);
         }
     }
     const bool isOver = ImGui::IsItemHovered();
-    Tooltip(isAgy ? "The Antigravity account that this conversation uses. Click to switch provider or view quotas"
-                  : "The account of Claude Code that the conversations of this project use. Click to go on with another one");
+    Tooltip(isClaude ? "The account of Claude Code that the conversations of this project use. Click to go on with another one"
+                     : "The provider and account that this conversation uses. Click to switch provider or account");
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (isOver) draw->AddRectFilled(from, {from.x + width, from.y + height}, color::kHover);
     draw->AddLine({from.x, from.y + height}, {from.x + width, from.y + height}, color::kEdge);
     PushText(nullptr, metric::kSmallText);
     const float y = from.y + ImFloor((height - ImGui::GetFontSize()) / 2);
-    const bool isOut = isAgy ? assistant.shared.agyNeedsLogin : account.state == Account::State::Out;
+    const bool isOut = isAgy ? assistant.shared.agyNeedsLogin : isClaude ? account.state == Account::State::Out : false;
     double agyMaxUsed = -1;
     if (isAgy) {
         for (const AgyUsageLimit& limit : assistant.shared.agyLimits)
             if (!limit.disabled && limit.used > agyMaxUsed) agyMaxUsed = limit.used;
     }
-    const bool isFull = isAgy ? agyMaxUsed >= 1.0 : account.FullUntil(Now()) > 0;
-    const AccountLimit* fullest = isAgy ? nullptr : account.Fullest(Now());
+    const bool isFull = isAgy ? agyMaxUsed >= 1.0 : isClaude ? account.FullUntil(Now()) > 0 : false;
+    const AccountLimit* fullest = isClaude ? account.Fullest(Now()) : nullptr;
     const std::string agyRight = isOut ? "Not logged in" : isFull ? "Limit reached" : agyMaxUsed >= 0 ? std::format("{}% used", static_cast<int>(std::round(agyMaxUsed * 100))) : "";
     const std::string right = isAgy ? agyRight
-                                    : (isOut ? "Not logged in" : isFull ? "Limit reached, " + ClockText(account.FullUntil(Now())) : RoomText(account));
+                              : isClaude ? (isOut ? "Not logged in" : isFull ? "Limit reached, " + ClockText(account.FullUntil(Now())) : RoomText(account))
+                                         : "";
     const float rightWidth = right.empty() ? 0 : ImGui::CalcTextSize(right.c_str()).x;
     const float end = from.x + width - side - rightWidth - (right.empty() ? 0 : Px(metric::kMargin));
-    const std::string label = isAgy ? "Antigravity" : account.name;
+    std::string label = isClaude ? account.name : tab.ProviderName();
+    if (!isClaude) {
+        const ProviderAccount& provAcc = assistant.shared.providerAccounts.Active(tab.ProviderId());
+        if (!provAcc.id.empty()) label += " (" + provAcc.name + ")";
+    }
     const std::string name = Labeled(icon::kUser, label) + "  " + icon::kChevronDown;
     ImGui::PushStyleColor(ImGuiCol_Text, isOver ? color::kText : color::kMuted);
     ImGui::RenderTextEllipsis(draw, {from.x + side, y}, {end, from.y + height}, end, name.c_str(), nullptr, nullptr);
@@ -300,9 +334,9 @@ void AssistantView::DrawWelcome(const App& app, Assistant& assistant, float widt
     ImGui::SetCursorPosX(left);
     ImGui::BeginChild("##welcome", {width, 0}, ImGuiChildFlags_AutoResizeY);
     if (!assistant.HasProgram()) {
-        Wrapped("No supported agent CLI (Claude Code or Antigravity) was found on this computer.", color::kGold);
+        Wrapped("No supported agent CLI (Claude Code, Antigravity, OpenCode, Gemini, Kimi, or Codex) was found on this computer.", color::kGold);
         ImGui::Spacing();
-        Wrapped("Install Claude Code or Antigravity and look again.", color::kText);
+        Wrapped("Install an agent CLI or configure a custom ACP agent in Settings > Agent, then look again.", color::kText);
         ImGui::TextLinkOpenURL("claude.com/claude-code", kSite);
         ImGui::Spacing();
         if (TextButton(icon::kRefreshCw, "Look again")) assistant.FindProgram();
@@ -445,13 +479,20 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
 
 void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
     Conversation& tab = assistant.Active();
-    if (tab.Provider() == AgentProvider::Antigravity) {
+    if (tab.ProviderId() != "claude") {
         const Card card("##limit", ImGui::GetContentRegionAvail().x, color::kGold);
-        Wrapped("Antigravity reached its quota or rate limit.", color::kText);
-        if (!assistant.shared.program.empty()) {
-            Wrapped("Switch to Claude Code with a handoff of this conversation, or wait for your quota to reset.", color::kMuted, metric::kSmallText);
+        Wrapped(tab.ProviderName() + " reached its quota or rate limit.", color::kText);
+        const auto installed = assistant.shared.InstalledProviders();
+        const ProviderSpec* alt = nullptr;
+        for (const ProviderSpec* spec : installed)
+            if (spec->id != tab.ProviderId()) {
+                alt = spec;
+                break;
+            }
+        if (alt) {
+            Wrapped("Switch to " + alt->name + " with a handoff of this conversation, or wait for your quota to reset.", color::kMuted, metric::kSmallText);
             ImGui::Dummy({0, Px(2)});
-            if (TextButton(icon::kRepeat, "Switch to Claude Code", true)) tab.SetProvider(AgentProvider::Claude), tab.Continue(app), assistant.wantsFocus = true;
+            if (TextButton(icon::kRepeat, ("Switch to " + alt->name).c_str(), true)) tab.SetProvider(alt->id), tab.Continue(app), assistant.wantsFocus = true;
             ImGui::SameLine();
         } else {
             Wrapped("Your message is kept here, and goes when you try again.", color::kMuted, metric::kSmallText);

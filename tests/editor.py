@@ -71,7 +71,7 @@ class FolderTest(unittest.TestCase):
     """Each test gets an empty folder of its own, with the store of the editor beside it."""
 
     def setUp(self):
-        short = hashlib.sha1(f"{type(self).__name__}-{self._testMethodName}".encode("utf-8")).hexdigest()[:10]
+        short = hashlib.sha1(f"{type(self).__name__}-{self._testMethodName}".encode()).hexdigest()[:10]
         self.place = FOLDERS / f"t-{short}"
         remove(self.place)
         self.folder, self.store = self.place / "folder", self.place / "store"

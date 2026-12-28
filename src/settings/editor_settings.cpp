@@ -213,18 +213,24 @@ void SettingsEditor::DrawControl(App& app, const Setting& setting) {
     case SettingType::Keys: DrawKeys(app, setting); break;
     case SettingType::Text: {
         if (setting.id != "agent.model") {
+            const std::string before = std::get<std::string>(value);
             DrawText(setting);
+            if (setting.id == "agent.acp-agents" && GetSettings().Text("agent.acp-agents") != before) app.chat.FindProgram();
             break;
         }
         const std::string current = std::get<std::string>(value);
         const std::string provider = GetSettings().Text("agent.provider");
-        const bool isAgy = (provider == "Antigravity" && !app.chat.shared.agyProgram.empty()) || (app.chat.shared.program.empty() && !app.chat.shared.agyProgram.empty());
-        const auto& loaded = isAgy ? app.chat.shared.agyModels : app.chat.shared.models;
+        const ProviderSpec* spec = app.chat.shared.FindProviderByName(provider);
+        const std::string providerId = spec && !spec->program.empty() ? spec->id
+                                       : !app.chat.shared.InstalledProviders().empty() ? app.chat.shared.InstalledProviders().front()->id
+                                                                                       : std::string("claude");
+        const bool isClaude = providerId == "claude";
+        const auto& loaded = app.chat.shared.ModelsOf(providerId);
         std::vector<std::pair<std::string, std::string>> choices = {{"", "Default model"}};
         if (!loaded.empty()) {
             for (const ModelChoice& model : loaded)
                 if (!model.value.empty()) choices.emplace_back(model.value, model.name.empty() ? model.value : model.name);
-        } else if (!isAgy) {
+        } else if (isClaude) {
             choices.emplace_back("opus", "Opus");
             choices.emplace_back("sonnet", "Sonnet");
             choices.emplace_back("haiku", "Haiku");

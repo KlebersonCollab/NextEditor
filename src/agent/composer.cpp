@@ -75,20 +75,24 @@ ChatCommand NativeOf(std::string_view word) {
 }
 
 std::string NameOfModel(const Assistant& assistant, const std::string& value) {
-    const auto& list = assistant.Active().Provider() == AgentProvider::Antigravity ? assistant.shared.agyModels : assistant.shared.models;
+    const Conversation& tab = assistant.Active();
+    const auto& list = assistant.shared.ModelsOf(tab.ProviderId());
     const auto found = std::ranges::find(list, value, &ModelChoice::value);
     if (found != list.end()) return found->name;
-    if (value.empty()) return assistant.Active().Provider() == AgentProvider::Antigravity ? "Antigravity" : "Default model";
+    if (value.empty()) return tab.ProviderId() == "claude" ? "Default model" : tab.ProviderName();
     std::string name = value;
     name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
     return name;
 }
 
-/// Before Claude Code told its list, the names that it always takes.
+/// Before a provider tells its list, the names that it always takes.
 std::vector<ModelChoice> ModelsOf(const Assistant& assistant) {
-    if (assistant.Active().Provider() == AgentProvider::Antigravity) {
-        if (!assistant.shared.agyModels.empty()) return assistant.shared.agyModels;
-        return {{"", "Default model", "Loading models from Antigravity...", {}, false}};
+    const Conversation& tab = assistant.Active();
+    const std::string& providerId = tab.ProviderId();
+    if (providerId != "claude") {
+        const auto& cached = assistant.shared.ModelsOf(providerId);
+        if (!cached.empty()) return cached;
+        return {{"", "Default model", "Loading models from " + tab.ProviderName() + "...", {}, false}};
     }
     if (!assistant.shared.models.empty()) return assistant.shared.models;
     const std::vector<std::string> efforts = {"low", "medium", "high"};
@@ -100,8 +104,10 @@ const AgentMode& ModeOf(const std::string& id) {
     return found == AgentModes().end() ? AgentModes().front() : *found;
 }
 
-std::vector<AgyModeInfo> AgyModesOf(const Assistant& assistant) {
-    if (!assistant.shared.agyModes.empty()) return assistant.shared.agyModes;
+std::vector<ProviderModeInfo> ProviderModesOf(const Assistant& assistant) {
+    const std::string& id = assistant.Active().ProviderId();
+    if (const auto it = assistant.shared.providerModes.find(id); it != assistant.shared.providerModes.end() && !it->second.empty()) return it->second;
+    if (id == "antigravity" && !assistant.shared.agyModes.empty()) return assistant.shared.agyModes;
     return {{"default", "Default", "Ask before edits and commands, per your permission settings."},
             {"acceptEdits", "Accept edits", "Approve file edits in the workspace without asking."},
             {"auto", "Auto", "Approve edits and safe commands; ask before irreversible actions."},
@@ -109,10 +115,10 @@ std::vector<AgyModeInfo> AgyModesOf(const Assistant& assistant) {
 }
 
 std::string TitleOfMode(const Assistant& assistant, const std::string& id) {
-    if (assistant.Active().Provider() == AgentProvider::Antigravity) {
+    if (assistant.Active().ProviderId() != "claude") {
         if (id == "bypassPermissions") return "Bypass permissions";
-        const std::vector<AgyModeInfo> modes = AgyModesOf(assistant);
-        const auto found = std::ranges::find(modes, id, &AgyModeInfo::id);
+        const std::vector<ProviderModeInfo> modes = ProviderModesOf(assistant);
+        const auto found = std::ranges::find(modes, id, &ProviderModeInfo::id);
         return found != modes.end() ? found->name : modes.front().name;
     }
     return ModeOf(id).title;
@@ -248,9 +254,9 @@ std::vector<Composer::Item> Composer::SlashItems(const Assistant& assistant, std
     for (const Native& each : kNatives)
         if (Lower(each.title).contains(wanted) || std::string_view(each.word).contains(wanted) || hasAlias(each.command)) items.push_back({each.icon, each.title, std::string("/") + each.word + (*each.detail ? std::string("  ") + each.detail : ""), each.group, each.command, "", {}});
     std::vector<Item> theirs;
-    const bool isAgy = assistant.Active().Provider() == AgentProvider::Antigravity;
-    const auto& cmds = isAgy ? assistant.shared.agyCommands : assistant.shared.commands;
-    const char* group = isAgy ? "Commands of Antigravity" : "Commands of Claude Code";
+    const Conversation& tab = assistant.Active();
+    const auto& cmds = assistant.shared.CommandsOf(tab.ProviderId());
+    const std::string group = "Commands of " + tab.ProviderName();
     for (const SlashCommand& each : cmds)
         if (NativeOf(each.name) == ChatCommand::None && Lower(each.name).contains(wanted)) theirs.push_back({icon::kSquareTerminal, "/" + each.name, each.detail.substr(0, each.detail.find('\n')), group, ChatCommand::None, "/" + each.name + " ", {}});
     std::ranges::stable_sort(theirs, std::greater(), [&](const Item& item) { return Lower(item.name).starts_with("/" + wanted); });
@@ -261,7 +267,7 @@ std::vector<Composer::Item> Composer::SlashItems(const Assistant& assistant, std
 void Composer::FillList(App& app, Assistant& assistant) {
     const std::string word(WordAtCursor(assistant.Active().draft.text));
     if (word != m_query) m_isRefused = false;
-    const size_t cmdCount = assistant.Active().Provider() == AgentProvider::Antigravity ? assistant.shared.agyCommands.size() : assistant.shared.commands.size();
+    const size_t cmdCount = assistant.shared.CommandsOf(assistant.Active().ProviderId()).size();
     const size_t known = m_files.All().size() + cmdCount;
     if (word.starts_with('@')) m_files.Update(assistant.Active().Folder());
     m_hasList = !word.empty() && !m_isRefused && m_isActive;
@@ -368,9 +374,9 @@ Composer::Asked Composer::DrawField(App& app, Assistant& assistant, float width)
     m_dropsTab = ImGui::IsKeyPressed(ImGuiKey_Tab);
     if (m_isActive && !m_hasList && m_dropsTab) {
         if (ImGui::GetIO().KeyShift) {
-            if (tab.Provider() == AgentProvider::Antigravity) {
-                const std::vector<AgyModeInfo> modes = AgyModesOf(assistant);
-                const auto found = std::ranges::find(modes, tab.Mode(), &AgyModeInfo::id);
+            if (tab.ProviderId() != "claude") {
+                const std::vector<ProviderModeInfo> modes = ProviderModesOf(assistant);
+                const auto found = std::ranges::find(modes, tab.Mode(), &ProviderModeInfo::id);
                 const size_t now = found == modes.end() ? 0 : static_cast<size_t>(found - modes.begin());
                 tab.SetMode(modes[(now + 1) % modes.size()].id);
             } else {
@@ -416,12 +422,11 @@ Composer::Asked Composer::DrawField(App& app, Assistant& assistant, float width)
 void Composer::DrawModelMenu(Assistant& assistant) {
     if (!BeginMenuPopup("##model")) return;
     Conversation& tab = assistant.Active();
-    const bool hasClaude = !assistant.shared.program.empty();
-    const bool hasAgy = !assistant.shared.agyProgram.empty();
-    if (hasClaude && hasAgy) {
+    const auto installed = assistant.shared.InstalledProviders();
+    if (installed.size() > 1) {
         ImGui::SeparatorText("Provider");
-        if (MenuEntry("Claude Code", tab.Provider() == AgentProvider::Claude ? icon::kCheck : "")) tab.SetProvider(AgentProvider::Claude), m_wantsFocus = true;
-        if (MenuEntry("Antigravity", tab.Provider() == AgentProvider::Antigravity ? icon::kCheck : "")) tab.SetProvider(AgentProvider::Antigravity), m_wantsFocus = true;
+        for (const ProviderSpec* spec : installed)
+            if (MenuEntry(spec->name.c_str(), tab.ProviderId() == spec->id ? icon::kCheck : "")) tab.SetProvider(spec->id), m_wantsFocus = true;
     }
     const std::vector<ModelChoice> models = ModelsOf(assistant);
     ImGui::SeparatorText("Model");
@@ -446,8 +451,8 @@ void Composer::DrawModelMenu(Assistant& assistant) {
 void Composer::DrawModeMenu(Assistant& assistant) {
     if (!BeginMenuPopup("##mode")) return;
     Conversation& tab = assistant.Active();
-    if (tab.Provider() == AgentProvider::Antigravity) {
-        for (const AgyModeInfo& mode : AgyModesOf(assistant)) {
+    if (tab.ProviderId() != "claude") {
+        for (const ProviderModeInfo& mode : ProviderModesOf(assistant)) {
             const bool isChosen = mode.id == tab.Mode() || (tab.Mode().empty() && mode.id == "default");
             if (MenuEntry(mode.name.c_str(), isChosen ? icon::kCheck : "", mode.id == "default" ? "Shift+Tab" : nullptr)) tab.SetMode(mode.id), m_wantsFocus = true;
             if (!mode.description.empty()) {

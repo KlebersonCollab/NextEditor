@@ -1,6 +1,7 @@
 #pragma once
 #include "agent/accounts.h"
 #include "agent/agy_link.h"
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@ private:
     void DrawOffers(App& app, Assistant& assistant);
     void DrawNew(App& app, Assistant& assistant);
     void DrawAntigravity(App& app, Assistant& assistant);
+    void DrawOtherProviders(App& app, Assistant& assistant);
     void UpdateAntigravity(Assistant& assistant);
 
     /// Account whose name is being written, or whose login is about to end.
@@ -37,6 +39,9 @@ private:
 
     ChildProcess m_agyUsage;
     ChildProcess m_agyLogin;
+    ChildProcess m_providerLogin;
+    std::map<std::string, std::string, std::less<>> m_providerNew;
+    std::map<std::string, std::string, std::less<>> m_providerProblem;
     std::string m_agyUsageBuffer;
     bool m_agyAskingUsage = false;
 };

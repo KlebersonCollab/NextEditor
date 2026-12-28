@@ -23,10 +23,16 @@ struct AssistantPlaces {
     std::filesystem::path program;
     /// Antigravity CLI, or what stands for it. Empty looks for the one of this computer.
     std::filesystem::path agyProgram;
+    /// OpenCode / generic ACP CLI, or what stands for it. Empty looks for the one of this computer.
+    std::filesystem::path acpProgram;
+    /// Codex CLI, or what stands for it. Empty looks for the one of this computer.
+    std::filesystem::path codexProgram;
     /// There is none, whatever this computer has.
     bool hasNone = false;
     bool hasNoClaude = false;
     bool hasNoAgy = false;
+    bool hasNoAcp = false;
+    bool hasNoCodex = false;
     /// Folder with the accounts. Empty is none.
     std::filesystem::path home;
     /// It is the real one of the person.
@@ -89,7 +95,7 @@ public:
     /// Files dropped on the panel go with the message. False when they were dropped somewhere else.
     bool TakeDropped(App& app, const std::vector<std::filesystem::path>& files);
 
-    bool HasProgram() const { return !shared.program.empty() || !shared.agyProgram.empty(); }
+    bool HasProgram() const { return !shared.InstalledProviders().empty(); }
     /// Looks for Claude Code again, after the person installed it.
     void FindProgram();
 
@@ -110,6 +116,8 @@ public:
     void Reopen();
     void Open(const PastConversation& past);
     void Fork(size_t entry);
+    /// Opens a new conversation tab on `targetProviderId` carrying a handoff from the active timeline.
+    void HandOff(size_t entry, const std::string& targetProviderId);
 
     // ─── The ones of before ──────────────────────────────────────────────
     struct Past {

@@ -61,6 +61,8 @@ For checks
   --step "<step>"                      play a step, as in src/app/driver.h; can be repeated
   --claude <program>                   what the agent uses in the place of Claude Code; "off" for none
   --agy <program>                      what the agent uses in the place of Antigravity CLI; "off" for none
+  --acp <program>                      what the agent uses in the place of OpenCode ACP CLI; "off" for none
+  --codex <program>                    what the agent uses in the place of Codex CLI; "off" for none
   --accounts <folder>                  stands for the folder of the person, with the accounts of the agents
   --apart                              with --hidden: do what a window of the person does when it opens. It leaves the program
                                        that started it, and brings back the windows that were cut off
@@ -93,6 +95,8 @@ struct Arguments {
     /// Program that stands for Claude Code in the checks, or "off".
     std::string claude;
     std::string agy;
+    std::string acp;
+    std::string codex;
     /// Stands for the folder of the person in the checks. A check without it has no accounts.
     fs::path accounts;
     /// Set when an editor that broke started this program to write its report.
@@ -153,6 +157,8 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
     else if (name == L"--host") arguments.host = Words(PlainText(value));
     else if (name == L"--claude") arguments.claude = PlainText(value);
     else if (name == L"--agy") arguments.agy = PlainText(value);
+    else if (name == L"--acp") arguments.acp = PlainText(value);
+    else if (name == L"--codex") arguments.codex = PlainText(value);
     else if (name == L"--accounts") arguments.accounts = value;
     else if (name == L"--crash-report") arguments.crashReport = PlainText(value);
     else if (name == L"--log") arguments.log = value;
@@ -291,9 +297,13 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     places.home = places.isOwnHome && home ? fs::path(home) : arguments.accounts;
     places.hasNoClaude = arguments.claude == "off" || (arguments.window.hidden && arguments.claude.empty());
     places.hasNoAgy = arguments.agy == "off" || (arguments.window.hidden && arguments.agy.empty());
-    places.hasNone = places.hasNoClaude && places.hasNoAgy;
+    places.hasNoAcp = arguments.acp == "off" || (arguments.window.hidden && arguments.acp.empty());
+    places.hasNoCodex = arguments.codex == "off" || (arguments.window.hidden && arguments.codex.empty());
+    places.hasNone = places.hasNoClaude && places.hasNoAgy && places.hasNoAcp && places.hasNoCodex;
     if (!places.hasNoClaude) places.program = next::PathFrom(arguments.claude);
     if (!places.hasNoAgy) places.agyProgram = next::PathFrom(arguments.agy);
+    if (!places.hasNoAcp) places.acpProgram = next::PathFrom(arguments.acp);
+    if (!places.hasNoCodex) places.codexProgram = next::PathFrom(arguments.codex);
     places.store = store;
     places.goesOn = wasCutOff || !arguments.afterCrash.empty() || !arguments.ready.empty();
     return places;
