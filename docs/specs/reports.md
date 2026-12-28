@@ -31,6 +31,7 @@ In `%APPDATA%\NextEditor\reports`, or `reports` in the folder of `--settings`:
 - Each 5 seconds: processor and memory of the computer, what the agents use, and the programs that work most or have most memory, by name.
 - For each command that an agent starts: its line without the secrets, its process, and later its code and time. What was asked of an agent is never written.
 - While agents work, once a minute for all the windows together: how long `cmd.exe` and Git Bash take to start and end. They run outside of the fence of the agents, and the editor ends its own try after 20 seconds.
+- A window without a store, such as a check of the editor or one that an agent opened hidden, has no recorder and does not look back: the others that run beside it are not its own.
 - It also says when a line came late, when the disk took more than a second, and when the computer slept.
 
 ## A window that hangs

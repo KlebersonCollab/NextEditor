@@ -10,7 +10,7 @@ import re
 import subprocess
 import time
 
-from editor import FolderTest, command, connect, nexteditor, wait_until
+from editor import PROGRAM, FolderTest, command, connect, nexteditor, play, wait_until
 from test_agent import AgentTest, say
 
 SIZE = 2 << 20
@@ -84,6 +84,20 @@ class ReportTest(FolderTest):
     def look_back(self, *extra):
         """Opens the editor until it looked back, and gives its state."""
         return self.play_remembering('until "lookedBack":true', "state", extra=extra)[-1]
+
+
+class CheckTest(ReportTest):
+    def test_one_without_a_store_says_nothing_of_another(self):
+        """Checks run side by side, and some of them are ended on purpose."""
+        ended = subprocess.Popen(command("wait 1000000", folder=self.folder), stdout=subprocess.DEVNULL)
+        self.addCleanup(ended.wait)
+        self.addCleanup(ended.kill)
+        connect(ended.pid, self)
+        ended.kill()
+        ended.wait()
+        state = play("wait 60", "state", folder=self.folder)[0]
+        self.assertNotIn("ended without closing", state["log"] or "")
+        self.assertEqual(list((PROGRAM.parent / "reports-of-checks").glob(f"recorder/*_{ended.pid}.txt")), [])
 
 
 class RecorderTest(ReportTest):

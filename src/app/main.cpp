@@ -358,9 +358,10 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.updates.Open(store, arguments.carried);
     app.link.Open(app, {.store = store, .forced = arguments.forced, .isHidden = arguments.window.hidden, .options = arguments.host});
     next::GetAgentCeiling().Open(next::HostIdOf(store), LimitsOfAgents());
-    recorder.Open(app.reports, std::format("NextEditor, process {}, {}", next::OwnId(), folder.empty() ? "no folder" : next::PathText(folder)), arguments.pace, next::GetAgentCeiling().All(), next::GetAgentCeiling().Own());
+    // A check has no windows of before: the others that run now are not its own.
+    if (!store.empty()) recorder.Open(app.reports, std::format("NextEditor, process {}, {}", next::OwnId(), folder.empty() ? "no folder" : next::PathText(folder)), arguments.pace, next::GetAgentCeiling().All(), next::GetAgentCeiling().Own());
     next::Later<std::vector<next::CrashSummary>> past;
-    past.Start([reports = app.reports, log = arguments.window.hidden || !arguments.windowsLog.empty() ? std::optional(arguments.windowsLog) : std::nullopt] { return next::LookBack(reports, log); });
+    if (!store.empty()) past.Start([reports = app.reports, log = arguments.window.hidden || !arguments.windowsLog.empty() ? std::optional(arguments.windowsLog) : std::nullopt] { return next::LookBack(reports, log); });
     app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
