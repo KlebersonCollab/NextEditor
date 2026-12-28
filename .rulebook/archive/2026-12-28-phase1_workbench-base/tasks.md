@@ -6,12 +6,12 @@
 - [x] 1.5 terminal: default shell, PowerShell, cmd, Git Bash and WSL
 - [x] 1.6 agent: Claude conversations and accounts working in the open folder
 - [x] 1.7 settings: defaults and page without engine options
-- [ ] 1.8 plugins and remote: remove the scene protocol, keep commands, panels and the control channel
+- [x] 1.8 plugins and remote: remove the scene protocol, keep commands, panels and the control channel
 - [x] 1.9 basic explorer with the folder tree
-- [ ] 1.10 tests that open the real editor pass
-- [ ] 1.11 screenshot shown to the operator
+- [x] 1.10 tests that open the real editor pass
+- [x] 1.11 screenshot shown to the operator
 
 ## 2. Tail (docs + tests — check or waive with tailWaiver)
-- [ ] 2.1 Update or create documentation covering the implementation (user-visible change: a `rulebook changelog add` fragment, never CHANGELOG.md edits)
-- [ ] 2.2 Write tests covering the new behavior
-- [ ] 2.3 Run tests and confirm they pass
+- [x] 2.1 Update or create documentation covering the implementation (user-visible change: a `rulebook changelog add` fragment, never CHANGELOG.md edits)
+- [x] 2.2 Write tests covering the new behavior
+- [x] 2.3 Run tests and confirm they pass
