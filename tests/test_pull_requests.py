@@ -64,7 +64,7 @@ class ForgeTest(FolderTest):
 
     def worlds(self, *worlds):
         (self.forge / "worlds.json").write_text(json.dumps(worlds), encoding="utf-8")
-        (self.forge / "calls.jsonl").unlink(missing_ok=True)
+        remove(self.forge / "calls.jsonl")
 
     def choose(self, *keys, **state):
         """What an editor of before left: the chosen repositories, and nothing of what the servers said."""
@@ -648,7 +648,7 @@ class DraftTest(ReviewTest):
 
     def closed(self, count, key, **more):
         """What the next window says about comments when the one that sent them was closed after this many were there."""
-        (self.forge / "sent.jsonl").unlink(missing_ok=True)
+        remove(self.forge / "sent.jsonl")
         self.one(key, **more)
         self.account(answer(*FOUND))
         remove(self.store / "sessions")
@@ -706,7 +706,7 @@ class MergeTest(ReviewTest):
         return last["pull"]["review"]["merge"]
 
     def one(self, key=HUB, **more):
-        (self.forge / "done.jsonl").unlink(missing_ok=True)
+        remove(self.forge / "done.jsonl")
         super().one(key, **more)
 
 
