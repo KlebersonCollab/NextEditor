@@ -44,6 +44,7 @@ struct AgentShared {
     std::string accountNews;
     /// What the newest process said that it can do.
     std::vector<SlashCommand> commands;
+    std::vector<SlashCommand> agyCommands;
     std::vector<ModelChoice> models;
     std::vector<ModelChoice> agyModels;
     std::vector<AgyModeInfo> agyModes;
@@ -319,6 +320,9 @@ private:
     std::string m_agyReconnectAfter;
     bool m_isAskingAgyServers = false;
     bool m_isRunningAgyServerOp = false;
+    ChildProcess m_agyAside;
+    std::string m_agyAsideBuffer;
+    bool m_isAskingAgyAside = false;
     bool m_needsAgyLoad = false;
 };
 

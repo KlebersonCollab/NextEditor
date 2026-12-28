@@ -349,6 +349,7 @@ void Conversation::AskAbilities() {
 }
 
 void Conversation::KeepFile() {
+    if (m_provider == AgentProvider::Antigravity) return;
     if (m_nextSession.empty() || (m_nextSession == m_session && !m_file.empty())) return;
     const Account* account = m_shared.accounts.Find(m_processAccount);
     const std::filesystem::path file = account ? FindConversation(m_shared.accounts.FolderOf(*account), m_nextSession) : std::filesystem::path();
@@ -447,7 +448,17 @@ void Conversation::Update(App& app) {
             m_isAskingAgyServers = AgyLink::AskServers(m_agyServers, m_shared.agyProgram);
         }
     }
-    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning() || m_isAskingAgyServers || m_isRunningAgyServerOp) app.host.Wake();
+    if (m_isAskingAgyAside) {
+        const bool isAlive = m_agyAside.IsRunning();
+        for (const std::string& line : m_agyAside.ReadLines()) m_agyAsideBuffer += (m_agyAsideBuffer.empty() ? "" : "\n") + line;
+        if (!isAlive && !m_agyAside.IsRunning()) {
+            m_isAskingAgyAside = false;
+            const std::string reply = std::exchange(m_agyAsideBuffer, {});
+            if (!reply.empty()) m_timeline.Add(Kind::Local, reply);
+            else m_timeline.Add(Kind::Problem, "No response received for side question");
+        }
+    }
+    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning() || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside) app.host.Wake();
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -464,12 +475,18 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
     if (!isInLine) m_open.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = false, m_workingSince = ImGui::GetTime();
     const bool isThere = Start(app);
     m_wasCutOff = false;
+    bool sentAgy = false;
     for (Queued& message : messages) {
+        if (m_provider == AgentProvider::Antigravity && (isInLine || sentAgy)) {
+            message.isHeld = true;
+            m_queue.push_back(std::move(message));
+            continue;
+        }
         message.isHeld = false;
         if (isThere && !m_lostAgents.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(LostText(std::exchange(m_lostAgents, {}))));
         if (isThere && !m_handoff.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(std::exchange(m_handoff, {})));
         if (isThere) {
-            if (m_provider == AgentProvider::Antigravity) m_agy.SendPrompt(message.content);
+            if (m_provider == AgentProvider::Antigravity) m_agy.SendPrompt(message.content), sentAgy = true;
             else m_process.Send({{"type", "user"}, {"uuid", message.id}, {"message", {{"role", "user"}, {"content", message.content}}}});
         }
         (isInLine ? m_queue : m_open).push_back(std::move(message)); // also when it did not start, to send it again later
@@ -482,7 +499,7 @@ void Conversation::Say(App& app, Draft said) {
     Json content = ContentOf(said);
     const std::string text = said.text;
     Deliver(app, {NewUuid(), std::move(content), std::move(said), m_leaves});
-    if (m_title.empty() && m_process.IsRunning()) AskTitle(text);
+    if (m_title.empty() && (m_process.IsRunning() || m_agy.IsRunning())) AskTitle(text);
 }
 
 void Conversation::Deliver(App& app, Queued message) {
@@ -496,7 +513,7 @@ bool Conversation::Relay(App& app, const std::string& from, const std::string& t
     if (IsReading() || m_goesOnAfterStart) return m_relayed.emplace_back(from, std::move(whole)), Changed(), true;
     Json content = Json::array({TextBlock(whole)});
     Deliver(app, {NewUuid(), std::move(content), {std::move(whole), {}, ""}, m_leaves, from});
-    if (m_title.empty() && m_process.IsRunning()) AskTitle(text);
+    if (m_title.empty() && (m_process.IsRunning() || m_agy.IsRunning())) AskTitle(text);
     return m_leaves || m_isWorking;
 }
 
@@ -616,6 +633,12 @@ void Conversation::Take(App& app, const Json& message) {
         m_status = TextOf(message, "status");
         if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty()) m_mode = mode;
     }
+    if (type == "system" && subtype == "commands") {
+        m_shared.agyCommands.clear();
+        for (const Json& each : PartOf(message, "commands"))
+            m_shared.agyCommands.push_back({TextOf(each, "name"), TextOf(each, "description"), TextOf(each, "argumentHint")});
+        return;
+    }
     const Timeline::News news = m_timeline.Take(message, false);
     m_didSomething |= news.didSomething;
     if (news.didSomething) KeepFile();
@@ -637,6 +660,7 @@ void Conversation::TakeReplay(const Json& message) {
 }
 
 void Conversation::TakeLimit(const Json& info) {
+    if (m_provider == AgentProvider::Antigravity) return;
     if (Account* account = m_shared.accounts.Find(m_processAccount)) m_shared.accounts.TakeLimit(*account, info);
     m_isLimited |= TextOf(info, "status") == "rejected" && !FlagOf(info, "isUsingOverage"); // with extra usage it goes on
 }
@@ -648,10 +672,21 @@ void Conversation::TakeResult(const Json& result) {
     EndTurn();
     const auto endsWith = [&](Kind kind, std::string_view text = {}) { return !m_timeline.Entries().empty() && m_timeline.Entries().back().kind == kind && (text.empty() || m_timeline.Entries().back().text == text); };
     m_isBlocked = failed && !wasInterrupted && (m_isLimited || IsLimitText(text));
-    if (Account* account = m_shared.accounts.Find(m_processAccount)) {
-        if (m_isBlocked) m_shared.accounts.TakeRefusal(*account);
-        else if (!failed && account == &GoesOnWith()) account->isSpent = false;
-        else if (failed && !wasInterrupted && text.contains(kAsksLogin)) account->state = Account::State::Out;
+    if (m_provider == AgentProvider::Antigravity) {
+        if (const Json& usage = PartOf(result, "usage"); usage.is_object()) {
+            const double input = NumberOf(usage, "inputTokens", NumberOf(usage, "input_tokens"));
+            const double output = NumberOf(usage, "outputTokens", NumberOf(usage, "output_tokens"));
+            const double total = NumberOf(usage, "totalTokens", input + output);
+            const double maxTokens = NumberOf(usage, "maxTokens", NumberOf(usage, "contextWindow", m_context.most));
+            if (total > 0 || maxTokens > 0) m_context = {total, maxTokens, {}};
+        }
+    }
+    if (m_provider == AgentProvider::Claude) {
+        if (Account* account = m_shared.accounts.Find(m_processAccount)) {
+            if (m_isBlocked) m_shared.accounts.TakeRefusal(*account);
+            else if (!failed && account == &GoesOnWith()) account->isSpent = false;
+            else if (failed && !wasInterrupted && text.contains(kAsksLogin)) account->state = Account::State::Out;
+        }
     }
     if (wasInterrupted && !endsWith(Kind::Notice, "Interrupted")) m_timeline.Add(Kind::Notice, "Interrupted");
     if (failed && !wasInterrupted && !endsWith(Kind::Problem)) m_timeline.Add(Kind::Problem, text);
@@ -837,7 +872,18 @@ void Conversation::StopTask(const std::string& task) {
 
 void Conversation::AskAside(App& app, const std::string& text) {
     if (m_provider == AgentProvider::Antigravity) {
-        m_timeline.Add(Kind::Notice, "Side questions are not yet supported in Antigravity ACP mode");
+        if (m_shared.agyProgram.empty()) {
+            m_timeline.Add(Kind::Problem, "Antigravity CLI (agy.exe) was not found");
+            return;
+        }
+        if (m_isAskingAgyAside) {
+            m_timeline.Add(Kind::Notice, "A side question is already running");
+            return;
+        }
+        m_timeline.Add(Kind::Notice, "Beside the conversation (/btw): " + text);
+        m_agyAsideBuffer.clear();
+        m_isAskingAgyAside = AgyLink::AskAside(m_agyAside, m_shared.agyProgram, m_folder, text);
+        if (!m_isAskingAgyAside) m_timeline.Add(Kind::Problem, "Could not run /btw side question");
         return;
     }
     if (!Start(app)) return;

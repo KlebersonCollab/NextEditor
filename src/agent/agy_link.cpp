@@ -239,7 +239,7 @@ void AgyLink::FlushWaiting() {
 }
 
 void AgyLink::SendPrompt(const Json& content) {
-    if (!m_isReady) {
+    if (!m_isReady || m_turnActive) {
         m_waitingPrompts.push_back(content);
         return;
     }
@@ -416,6 +416,11 @@ bool AgyLink::AskConversations(ChildProcess& process, const fs::path& program, i
     return process.Start(program, {"conversations", "list", "--limit", std::to_string(limit)}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
 }
 
+bool AgyLink::AskAside(ChildProcess& process, const fs::path& program, const fs::path& folder, const std::string& question) {
+    if (program.empty() || question.empty()) return false;
+    return process.Start(program, {"-p", "--output-format", "text", "/btw " + question}, folder, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+}
+
 bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isLogin) {
     if (program.empty()) return false;
     return process.StartInTerminal(program, {isLogin ? "login" : "logout"}, {});
@@ -522,6 +527,18 @@ void AgyLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
         out.push_back({{"type", "system"}, {"subtype", "status"}, {"permissionMode", mode}});
         return;
     }
+
+    if (kind == "available_commands_update") {
+        Json commands = Json::array();
+        for (const Json& each : PartOf(update, "availableCommands")) {
+            const std::string name = TextOf(each, "name");
+            if (name.empty()) continue;
+            std::string hint = TextOf(PartOf(each, "input"), "hint");
+            commands.push_back({{"name", name}, {"description", TextOf(each, "description")}, {"argumentHint", std::move(hint)}});
+        }
+        out.push_back({{"type", "system"}, {"subtype", "commands"}, {"commands", std::move(commands)}});
+        return;
+    }
 }
 
 void AgyLink::HandlePermissionRequest(const Json& message, std::vector<Json>& out) {
@@ -586,8 +603,12 @@ void AgyLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
             if (message.contains("error")) {
                 out.push_back({{"type", "result"}, {"is_error", true}, {"result", TextOf(PartOf(message, "error"), "message")}});
             } else {
-                const std::string stopReason = TextOf(PartOf(message, "result"), "stopReason");
-                out.push_back({{"type", "result"}, {"is_error", false}, {"stop_reason", stopReason}});
+                const Json& res = PartOf(message, "result");
+                const std::string stopReason = TextOf(res, "stopReason");
+                Json evt = {{"type", "result"}, {"is_error", false}, {"stop_reason", stopReason}};
+                if (const Json& usage = PartOf(res, "usage"); usage.is_object()) evt["usage"] = usage;
+                else if (const Json& turnUsage = PartOf(PartOf(PartOf(res, "_meta"), "antigravity"), "turnUsage"); turnUsage.is_object()) evt["usage"] = turnUsage;
+                out.push_back(std::move(evt));
             }
         }
         return;

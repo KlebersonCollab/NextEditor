@@ -195,6 +195,11 @@ void Timeline::TakePiece(const Json& event) {
         return;
     }
     const auto live = std::ranges::find(m_live, index, &std::pair<int, size_t>::first);
+    if (type == "content_block_stop") {
+        if (live != m_live.end() && live->second < m_entries.size()) m_entries[live->second].isLive = false, ++m_entries[live->second].revision;
+        if (live != m_live.end()) m_live.erase(live);
+        return;
+    }
     if (type != "content_block_delta" || live == m_live.end() || live->second >= m_entries.size()) return;
     ChatEntry& entry = m_entries[live->second];
     const Json& delta = PartOf(event, "delta");
@@ -257,7 +262,9 @@ void Timeline::TakeResult(const Json& part, const Json& message, News& news) {
     if (tool.state == State::Failed && (tool.output.starts_with("The user doesn't want") || tool.output.starts_with("The tool use was rejected"))) tool.state = State::Refused;
     ++entry->revision;
     news.didSomething = true;
-    news.changedFiles |= tool.state == State::Done && (tool.name == "Edit" || tool.name == "Write" || tool.name == "NotebookEdit" || tool.name == "Bash");
+    news.changedFiles |= tool.state == State::Done &&
+                         (tool.name == "Edit" || tool.name == "Write" || tool.name == "NotebookEdit" || tool.name == "Bash" ||
+                          tool.name == "edit_file" || tool.name == "write_file" || tool.name == "run_command");
     if (tool.state == State::Done) FollowTodos(tool);
     // The file of the conversation says it too, so an agent that is called again after a restart is known by who began it.
     if (const std::string agent = TextOf(tool.details, "agentId"); !agent.empty() && IsOfAgent(tool)) m_begun.try_emplace(agent, tool.id);

@@ -247,8 +247,11 @@ std::vector<Composer::Item> Composer::SlashItems(const Assistant& assistant, std
     for (const Native& each : kNatives)
         if (Lower(each.title).contains(wanted) || std::string_view(each.word).contains(wanted) || hasAlias(each.command)) items.push_back({each.icon, each.title, std::string("/") + each.word + (*each.detail ? std::string("  ") + each.detail : ""), each.group, each.command, "", {}});
     std::vector<Item> theirs;
-    for (const SlashCommand& each : assistant.shared.commands)
-        if (NativeOf(each.name) == ChatCommand::None && Lower(each.name).contains(wanted)) theirs.push_back({icon::kSquareTerminal, "/" + each.name, each.detail.substr(0, each.detail.find('\n')), "Commands of Claude Code", ChatCommand::None, "/" + each.name + " ", {}});
+    const bool isAgy = assistant.Active().Provider() == AgentProvider::Antigravity;
+    const auto& cmds = isAgy ? assistant.shared.agyCommands : assistant.shared.commands;
+    const char* group = isAgy ? "Commands of Antigravity" : "Commands of Claude Code";
+    for (const SlashCommand& each : cmds)
+        if (NativeOf(each.name) == ChatCommand::None && Lower(each.name).contains(wanted)) theirs.push_back({icon::kSquareTerminal, "/" + each.name, each.detail.substr(0, each.detail.find('\n')), group, ChatCommand::None, "/" + each.name + " ", {}});
     std::ranges::stable_sort(theirs, std::greater(), [&](const Item& item) { return Lower(item.name).starts_with("/" + wanted); });
     std::ranges::move(theirs, std::back_inserter(items));
     return items;
@@ -257,7 +260,8 @@ std::vector<Composer::Item> Composer::SlashItems(const Assistant& assistant, std
 void Composer::FillList(App& app, Assistant& assistant) {
     const std::string word(WordAtCursor(assistant.Active().draft.text));
     if (word != m_query) m_isRefused = false;
-    const size_t known = m_files.All().size() + assistant.shared.commands.size();
+    const size_t cmdCount = assistant.Active().Provider() == AgentProvider::Antigravity ? assistant.shared.agyCommands.size() : assistant.shared.commands.size();
+    const size_t known = m_files.All().size() + cmdCount;
     if (word.starts_with('@')) m_files.Update(assistant.Active().Folder());
     m_hasList = !word.empty() && !m_isRefused && m_isActive;
     if (word == m_query && known == m_known) return m_hasList = m_hasList && !m_items.empty(), void();
