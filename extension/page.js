@@ -32,7 +32,7 @@ globalThis.nextPage ??= (() => {
         return line.length > longest ? `${line.slice(0, longest)}…` : line;
     };
     const plain = text => (text ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    const shadowOf = element => element.shadowRoot ?? globalThis.chrome?.dom?.openOrClosedShadowRoot?.(element) ?? null;
+    const shadowOf = element => element.shadowRoot ?? (element instanceof HTMLElement ? globalThis.chrome?.dom?.openOrClosedShadowRoot?.(element) : null) ?? null; // Chrome takes no picture (svg) here
     const parentOf = element => element.assignedSlot ?? element.parentElement ?? (element.getRootNode() instanceof ShadowRoot ? element.getRootNode().host : null);
     const childrenOf = element => {
         if (element.tagName === "SLOT" && element.assignedNodes().length) return element.assignedNodes();
@@ -62,10 +62,15 @@ globalThis.nextPage ??= (() => {
     /// A field that was one once stays one: pages have a button that shows the password.
     function isSecret(element) {
         if (!isField(element) || /^(checkbox|radio|range|color|file)$/.test(element.type)) return false;
-        const remember = () => element.value?.length >= kShortestSecret && known.add(element.value);
+        const {value} = element;
+        const remember = () => {
+            if (!(value?.length >= kShortestSecret)) return;
+            known.add(value);
+            if (nextSecrets.isCardNumber(value)) known.add(value.replace(/\D/g, "")).add(value.replace(/\D/g, "").replace(/(.{4})(?=.)/g, "$1 ")); // as a page writes it on the picture of a card
+        };
         if (secrets.has(element)) return remember(), true;
         const names = [element.name, element.id, element.getAttribute("placeholder"), labelOf(element), element.getAttribute("data-testid")];
-        const is = element.type === "password" || kSecretKinds.test(element.getAttribute("autocomplete") ?? "") || (element.tagName !== "SELECT" && nextSecrets.isField(names, element.tagName === "INPUT")) || /disc|circle|square/.test(getComputedStyle(element).webkitTextSecurity ?? "");
+        const is = element.type === "password" || kSecretKinds.test(element.getAttribute("autocomplete") ?? "") || (element.tagName !== "SELECT" && nextSecrets.isField(names, element.tagName === "INPUT", value)) || /disc|circle|square/.test(getComputedStyle(element).webkitTextSecurity ?? "");
         if (is) secrets.add(element), remember();
         return is;
     }
@@ -186,16 +191,39 @@ globalThis.nextPage ??= (() => {
         return element;
     }
 
+    /// If the mouse is a hand on it, as on what a script listens to. What is inside of such a thing has it too.
+    const hasHand = element => getComputedStyle(element).cursor === "pointer";
+    const kMessage = /^\W*(message|mensagem|mensaje|reply|responder|resposta|respuesta|comment|coment)/; // codespell:ignore coment
+
     function describe(element) {
         const role = roleOf(element), form = element.form ?? element.closest?.("form"), kind = element.type;
-        const isSearch = each => role === "searchbox" || (role === "combobox" && !element.isContentEditable) || each?.getAttribute("role") === "search" || !!each?.closest?.("[role=search], search") || /search|busca|pesquis|buscar/.test(plain(`${element.name ?? ""} ${element.id} ${element.getAttribute("placeholder") ?? ""} ${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("enterkeyhint") ?? ""}`)) || element.name === "q";
+        const isMultiline = element.tagName === "TEXTAREA" || element.isContentEditable;
+        // A box for messages can have the name of whom they go to, such as "Message to search-team".
+        const canSaySearch = !isMultiline && ![element.getAttribute("placeholder"), labelOf(element)].some(each => kMessage.test(plain(each)));
+        const isSearch = each => role === "searchbox" || each?.getAttribute("role") === "search" || !!each?.closest?.("[role=search], search") || (canSaySearch && /(?<!re)search|busca|pesquis|filt(er|r)/.test(plain(`${element.name ?? ""} ${element.id} ${element.getAttribute("placeholder") ?? ""} ${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("enterkeyhint") ?? ""}`))) || element.name === "q";
         return {
             role: role || element.tagName.toLowerCase(), name: nameOf(element), isSecret: isSecret(element), isField: isField(element), isCheck: /^(checkbox|radio)$/.test(kind) || role === "checkbox" || role === "switch",
             isButton: kButtons.has(role), isLink: role === "link" && !!element.href && !/^(javascript:|#)/.test(element.getAttribute("href") ?? ""), isControl: kControls.has(role),
-            isSubmit: !!form && (kind === "submit" || kind === "image"), isMultiline: element.tagName === "TEXTAREA" || element.isContentEditable, isSearch: isField(element) && isSearch(form),
-            isFile: kind === "file", isSelect: element.tagName === "SELECT", isDisabled: !!element.disabled,
+            isSubmit: !!form && (kind === "submit" || kind === "image"), isMultiline, isSearch: isField(element) && isSearch(form),
+            isClickable: hasHand(element), isFile: kind === "file", isSelect: element.tagName === "SELECT", isDisabled: !!element.disabled,
             form: form && {isPost: form.method === "post", isSearch: isSearch(form) || form.getAttribute("role") === "search"},
         };
+    }
+
+    /// What a click on this element uses. When only its onclick says so, or nothing, the words that were hit can hear the click too, and so
+    /// can the things around it on which the mouse is a hand, and the control around it: they are its `others`.
+    function met(element) {
+        const own = targetOf(element), others = [];
+        if (!kControls.has(roleOf(own))) {
+            if (element !== own) others.push(element);
+            for (let outer = parentOf(own), isHand = true; outer; outer = parentOf(outer)) {
+                const isControl = kControls.has(roleOf(outer));
+                isHand &&= hasHand(outer);
+                if (isHand || isControl) others.push(outer);
+                if (isControl) break;
+            }
+        }
+        return {...describe(own), others: others.map(describe)};
     }
 
     const byRef = ref => {
@@ -203,11 +231,12 @@ globalThis.nextPage ??= (() => {
         return element?.isConnected ? element : null;
     };
 
+    /// The top element at a point of this frame, through open and closed shadows. Not our own border: the mouse of the agent goes through it.
     function hit(x, y) {
         let element = null;
         for (let root = document; root;) {
-            const inside = root.elementFromPoint(x, y);
-            if (!inside || inside === element) break;
+            const inside = root.elementsFromPoint(x, y).find(each => each !== border && each.getRootNode() === root);
+            if (!inside) break;
             element = inside;
             root = shadowOf(element);
         }
@@ -219,7 +248,7 @@ globalThis.nextPage ??= (() => {
         const element = hit(x, y);
         if (!element) return null;
         if (/^I?FRAME$/.test(element.tagName)) return {frame: frameNumber(element)};
-        return describe(targetOf(element));
+        return met(element);
     }
 
     /// Brings the thing of a ref into view, when it does not have to be still. Gives its middle, or the first point of it that nothing covers.

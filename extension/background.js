@@ -2,7 +2,7 @@
 import {answerAsk, askPerson} from "./ask.js";
 import {change, keepStopped, note, rules, state} from "./store.js";
 import {CLOSED, addressForLog, hostFrom, plainHost} from "./guard.js";
-import {Refusal, isOurDownload, isWorking, leaveTab, ourTabs, releaseAll, siteOf, takeTab} from "./tabs.js";
+import {Refusal, isWorking, leaveTab, ourTabs, releaseAll, siteOf, takeDownload, takeTab, watch} from "./tabs.js";
 import {framed} from "./frame.js";
 import {TOOLS, forget} from "./tools.js";
 
@@ -104,21 +104,14 @@ async function showIcon() {
 
 // ─── Downloads ──────────────────────────────────────────────────────────────
 
-/// If a download can be one of an agent. Chrome does not say which tab began it, so while one works each is asked about, and later
-/// those of the sites that its tabs have.
-async function isOfAgent(item) {
-    if (calls.size || isWorking()) return true;
-    const sites = new Set([item.referrer, item.url, item.finalUrl].map(siteOf).filter(Boolean));
-    return (await ourTabs()).some(tab => sites.has(siteOf(tab.url)));
-}
-
+/// A download is asked about while a call of an agent works, because Chrome does not say here which tab began it, and later only when the
+/// debugger saw that one of our tabs did. All others are of the person.
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    const isAtWork = calls.size > 0, addresses = [item.url, item.finalUrl];
     (async () => {
-        if (!await isOfAgent(item)) return suggest();
-        const addresses = [item.url, item.finalUrl];
-        for (let i = 0; i < 6 && !isOurDownload(addresses); ++i) await new Promise(done => setTimeout(done, 50));
-        const session = isOurDownload(addresses);
-        if (session) session.downloads = session.downloads.filter(each => !addresses.includes(each));
+        let session = takeDownload(addresses);
+        for (let i = 0; i < 6 && !session && (isAtWork || isWorking()); ++i) await new Promise(done => setTimeout(done, 50)), session = takeDownload(addresses);
+        if (!session && !isAtWork) return suggest();
         await chrome.downloads.pause(item.id).catch(() => {});
         const call = [...calls.values()][0] ?? {who: "an agent", signal: new AbortController().signal};
         const isYes = await askPerson(call, {kind: "download", site: siteOf(item.finalUrl || item.url), detail: item.filename.slice(0, 200) + (session ? "" : "\n\nIt can also be one that you began yourself.")});
@@ -140,7 +133,7 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 /// A page that an agent uses opens a tab: it belongs to the same work.
 chrome.tabs.onCreated.addListener(async tab => {
     if (!tab.openerTabId || !calls.size || !(await ourTabs()).some(each => each.id === tab.openerTabId)) return;
-    if ((await chrome.windows.get(tab.windowId)).type === "normal") await takeTab(tab).catch(() => {});
+    if ((await chrome.windows.get(tab.windowId)).type === "normal") await takeTab(tab).then(() => watch(tab)).catch(() => {}); // it can be gone already
 });
 
 // ─── The pages of the extension ─────────────────────────────────────────────

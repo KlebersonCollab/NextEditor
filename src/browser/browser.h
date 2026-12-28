@@ -9,8 +9,6 @@ class App;
 /// The browser of the person, for the agents. See docs/specs/browser.md.
 namespace next::browser {
 
-/// If a person can install it. Not before the faults of its safety review are corrected, each with its test.
-inline constexpr bool kIsReady = false;
 /// Name of the pipe of a bridge, before its process.
 inline constexpr const char* kPipe = "NextBrowser-";
 inline constexpr const char* kProgram = "nextbrowser.exe";

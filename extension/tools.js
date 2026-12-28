@@ -1,5 +1,5 @@
 // The tools of the agents. Each gets the call, which ends all of its waits when the person stops it, and the parameters.
-import {addressForLog, carriesData, closedFor, isKeyFile, kindOfClick, kindOfKey} from "./guard.js";
+import {addressForLog, carriesData, closedFor, isKeyFile, kindOfKey, riskOfClick} from "./guard.js";
 import {LONGEST_PART, framed, part} from "./frame.js";
 import {pressKey, readKeys} from "./keys.js";
 import {encodeGif} from "./gif.js";
@@ -17,18 +17,19 @@ async function inTab(call, id, work, {isBlank = false} = {}) {
     id ??= lastTab.get(call.process);
     if (!id) throw new Refusal("Which tab? browser_tabs lists them and opens one");
     const before = locks.get(id) ?? Promise.resolve();
-    let free;
+    let free, isMine = false;
     const mine = new Promise(done => free = done);
     locks.set(id, before.then(() => mine));
     try {
         await Promise.race([before, call.stopped]);
+        isMine = true;
         const page = new Page(call, id);
         if (!isBlank) await page.open(), await page.frames(), await page.border({isOn: true});
         lastTab.set(call.process, id);
         return await work(page);
     } finally {
         free();
-        rest(id);
+        if (isMine) rest(id);
     }
 }
 
@@ -85,6 +86,7 @@ async function meet(page, frames, point) {
     throw new Refusal("There is a frame at that place that cannot be looked into");
 }
 
+const HOVER = 150, MOST_MOVES = 5; // milliseconds for the page to show what comes with the mouse
 const START = ["ref", "x", "y"], END = ["to", "to_x", "to_y"];
 
 /// The point of a step, and the thing there. A ref is brought into view first, or has to be there when `isStill`.
@@ -110,26 +112,47 @@ async function aim(page, step, names = START, isStill = false) {
         problem.said = found.above;
         throw problem;
     }
-    if (frame.id) await page.findPlaces(frames);
+    if (frames.length > 1) await page.findPlaces(frames);
     if (!frame.offset) throw new Refusal("The frame of that ref cannot be found");
     const point = {x: found.x + frame.offset.x, y: found.y + frame.offset.y};
-    if (frame.id && (await meet(page, frames, point)).frame !== frame.id) throw new Refusal(`Ref ${ref} is covered by something else`);
-    return {...point, frame: frame.id, site: frame.site, target: found, box: found.box};
+    // A ref can be of a part of the page with much in it, also a frame. What the click lands on counts as much as its name.
+    const met = await meet(page, frames, point), isInside = id => id === frame.id || (!!id && isInside(frames.find(each => each.id === id)?.parent));
+    if (!isInside(met.frame)) throw new Refusal(`Ref ${ref} is covered by something else`);
+    return {...point, site: met.site, target: {...found, others: met.target ? [met.target, ...met.target.others] : []}, box: found.box};
 }
+
+const thingsAt = ({target}) => target ? [target, ...target.others ?? []] : [];
+
+const riskOf = place => riskOfClick(thingsAt(place));
 
 /// For a question: the site of the thing, which can be in a frame of another one.
 const whereOf = (tab, site) => site === siteOf(tab.url) ? site : `${site}, in a page of ${siteOf(tab.url)}`;
-const isSame = (one, other) => one.site === other.site && one.target?.name === other.target?.name && one.target?.role === other.target?.role;
+const isSame = (one, other) => one.site === other.site && [each => each.target, each => riskOf(each)?.target].every(thing => thing(one)?.name === thing(other)?.name && thing(one)?.role === thing(other)?.role);
 const OTHER_NOW = "The page changed while the person was asked. Look at it again";
+
+/// Aims with the mouse on it: pages show buttons only then, such as the one that deletes a row, and the click would meet them.
+async function aimWithMouse(page, step, names) {
+    let place = await aim(page, step, names);
+    return withoutBorder(page, async () => {
+        for (let i = 0; i < MOST_MOVES; ++i) {
+            await mouse(page, "mouseMoved", place);
+            await page.on(pause(HOVER));
+            const now = await aim(page, step, names);
+            if (Math.hypot(now.x - place.x, now.y - place.y) < 2) return now;
+            place = now;
+        }
+        throw new Refusal("It moves away from the mouse. Look at it again");
+    });
+}
 
 /// Aims, asks when it can do something that needs a yes, and makes sure that the thing is still the same after that.
 async function aimSafely(page, step, names = START) {
-    const first = await aim(page, step, names), kind = first.target && kindOfClick(first.target);
-    if (first.target?.isFile) throw new Refusal("A field for files opens a window of Windows. Use the step upload");
-    if (!kind) return first;
+    const first = await aimWithMouse(page, step, names), risk = riskOf(first);
+    if (thingsAt(first).some(each => each.isFile)) throw new Refusal("A field for files opens a window of Windows. Use the step upload");
+    if (!risk) return first;
     const tab = await page.check();
-    await needYes(page.call, {kind, site: whereOf(tab, first.site), detail: `${first.target.role} “${first.target.name || "without a name"}”`}, tab.url);
-    const now = await page.check(), again = await aim(page, step, names);
+    await needYes(page.call, {kind: risk.kind, site: whereOf(tab, first.site), detail: `${risk.target.role} “${risk.target.name || "without a name"}”`}, tab.url);
+    const now = await page.check(), again = await aimWithMouse(page, step, names);
     if (now.url !== tab.url || !isSame(again, first)) throw new Refusal(OTHER_NOW);
     return again;
 }
@@ -183,7 +206,8 @@ async function type(page, text) {
 const STEPS = {
     async go(page, {url}) {
         const tab = await page.on(chrome.tabs.get(page.id));
-        const address = await openable(page.call, String(url ?? ""), tab.url);
+        const address = page.agreed ?? await openable(page.call, String(url ?? ""), tab.url);
+        page.agreed = undefined;
         await page.join();
         await page.on(chrome.tabs.update(page.id, {url: address}));
         await page.settle(20);
@@ -213,7 +237,7 @@ const STEPS = {
         const from = await aimSafely(page, step), to = await aimSafely(page, step, END);
         // The second one can have scrolled the page, and the page can have changed while the person was asked.
         const start = await aim(page, step), end = await aim(page, step, END, true);
-        for (const [now, before] of [[start, from], [end, to]]) if (now.target && kindOfClick(now.target) && !isSame(now, before)) throw new Refusal(OTHER_NOW);
+        for (const [now, before] of [[start, from], [end, to]]) if (riskOf(now) && !isSame(now, before)) throw new Refusal(OTHER_NOW);
         await withoutBorder(page, async () => {
             await mouse(page, "mouseMoved", start);
             await mouse(page, "mousePressed", start, {button: "left", buttons: 1, clickCount: 1});
@@ -409,7 +433,7 @@ export const TOOLS = {
             lastTab.set(call.process, made.id);
             call.note("new tab", address);
             if (address === "about:blank") return {text: `Tab ${made.id}`};
-            return TOOLS.browser_do(call, {tab: made.id, steps: [{do: "go", url: address}]}, true);
+            return TOOLS.browser_do(call, {tab: made.id, steps: [{do: "go", url: address}]}, address);
         }
         if (action === "close") return inTab(call, tab, async page => {
             if (!(await ourTabs()).some(each => each.id === page.id)) throw new Refusal("That tab is not in the group of NextEditor");
@@ -420,7 +444,8 @@ export const TOOLS = {
         throw new Refusal("do is list, new or close");
     },
 
-    async browser_do(call, {tab, steps}, isAsked = false) {
+    /// `agreed` is the address of the first step, when it was looked at and asked about already.
+    async browser_do(call, {tab, steps}, agreed) {
         if (!Array.isArray(steps) || !steps.length || steps.length > MOST_STEPS) throw new Refusal(`steps is a list of 1 to ${MOST_STEPS} steps`);
         const wrong = steps.find(step => !Object.hasOwn(STEPS, step?.do));
         if (wrong) throw new Refusal(`There is no step ${JSON.stringify(wrong?.do ?? wrong).slice(0, 60)}. There are ${Object.keys(STEPS).join(", ")}`);
@@ -429,6 +454,7 @@ export const TOOLS = {
         return inTab(call, id, async page => {
             if (isBlank && !(await ourTabs()).some(each => each.id === page.id)) await page.check(); // says why
             const known = new Set((await ourTabs()).map(each => each.id));
+            page.agreed = agreed;
             let done = 0;
             const end = async () => {
                 const now = (await ourTabs()).find(each => each.id === page.id), said = await readable(page.session?.said.splice(0) ?? []);

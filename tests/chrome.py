@@ -41,8 +41,9 @@ class Chrome:
         self.profile, self.bridge, self.watched = profile, None, profile.parent / "watched"
         shutil.copytree(EXTENSION, self.watched)
         # Chrome asks a person before it opens a page without https, and the pages of the tests have none.
+        # Its downloads stay in the folder of the test, not in the one of the person.
         (profile / "Default").mkdir(parents=True)
-        (profile / "Default/Preferences").write_text(json.dumps({"https_only_mode_enabled": False, "https_first_balanced_mode_enabled": False, "https_only_mode_auto_enabled": False}), encoding="utf-8")
+        (profile / "Default/Preferences").write_text(json.dumps({"download": {"default_directory": str(profile.parent / "downloads"), "prompt_for_download": False}, "https_only_mode_enabled": False, "https_first_balanced_mode_enabled": False, "https_only_mode_auto_enabled": False}), encoding="utf-8")
         self._start()
 
     def _start(self):

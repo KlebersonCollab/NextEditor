@@ -36,7 +36,6 @@ bool IsConnected() {
 
 void Connect(App& app) {
     if (IsConnected()) return app.Notify(LogLevel::Info, "Browser", "Chrome is connected. Its extension has the settings and the log");
-    if (!kIsReady) return app.Notify(LogLevel::Warning, "Browser", "The extension for Chrome is not ready yet. It comes with a later version");
     if (app.host.IsHidden()) return app.Notify(LogLevel::Warning, "Browser", "Chrome is not connected");
     if (!Start(OwnBridge(), L"")) app.Notify(LogLevel::Error, "Browser", "nextbrowser.exe did not start. It is beside the editor");
 }

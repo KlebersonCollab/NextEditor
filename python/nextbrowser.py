@@ -50,8 +50,7 @@ TOOLS = [
     tool("browser_record", "Records the steps in a tab as a GIF, from start to stop.", {"tab": TAB, "do": {"enum": ["start", "stop"]}, "file": {"type": "string", "description": "stop: whole path of the .gif"}}, ["do"]),
 ]
 NAMES = {each["name"] for each in TOOLS}
-IS_READY = False  # as kIsReady in src/browser/browser.h
-INSTRUCTIONS = "" if not IS_READY else "\nThe browser_ tools use the Chrome of the person. When they are missing, the person connects it with the command 'Browser: Connect Chrome' of the editor. The files and settings of its extension are only for the person."
+INSTRUCTIONS = "\nThe browser_ tools use the Chrome of the person. When they are missing, the person connects it with the command 'Browser: Connect Chrome' of the editor. The files and settings of its extension are only for the person."
 NOT_THERE = "Chrome is not connected. Is it open, with the extension NextEditor on? The person connects it with the command 'Browser: Connect Chrome' of the editor"
 
 

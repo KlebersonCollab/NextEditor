@@ -6,7 +6,7 @@ export const CLOSED = {
     "Password managers": ["passwords.google.com", "1password.com", "1password.ca", "1password.eu", "bitwarden.com", "bitwarden.eu", "lastpass.com", "dashlane.com", "keepersecurity.com", "keepersecurity.eu",
         "nordpass.com", "pass.proton.me", "enpass.io", "roboform.com", "zohovault.com", "vault.zoho.com", "passbolt.com", "psono.com", "logmeonce.com", "stickypassword.com", "authy.com",
         "keeper.io", "padloc.app", "heylogin.com", "passky.org", "aliasvault.net", "teampassword.com", "delinea.com"],
-    "Banks": ["b.br", "bank", "itau.com.br", "bradesco.com.br", "banco.bradesco", "bb.com.br", "santander.com.br", "santander.com", "santander.co.uk", "caixa.gov.br", "nubank.com.br", "inter.co", "bancointer.com.br",
+    "Banks": ["b.br", "bank", "itau.com.br", "bradesco.com.br", "banco.bradesco", "bb.com.br", "santander.com.br", "santander.com", "santander.co.uk", "santander.pt", "santander.cl", "santander.com.ar", "santander.com.mx", "santander.com.uy", "santander.com.co", "santander.pl", "santander.de", "santander.no", "caixa.gov.br", "nubank.com.br", "inter.co", "bancointer.com.br",
         "c6bank.com.br", "btgpactual.com", "sicoob.com.br", "sicredi.com.br", "safra.com.br", "banrisul.com.br", "original.com.br", "bancopan.com.br", "neon.com.br", "next.me", "xpi.com.br", "rico.com.vc", "bmgmoney.com",
         "bancobmg.com.br", "daycoval.com.br", "bv.com.br", "chase.com", "bankofamerica.com", "wellsfargo.com", "citi.com", "citibank.com", "capitalone.com", "usbank.com", "americanexpress.com", "discover.com", "schwab.com",
         "fidelity.com", "hsbc.com", "hsbc.co.uk", "barclays.co.uk", "barclays.com", "lloydsbank.com", "natwest.com", "monzo.com", "starlingbank.com", "revolut.com", "n26.com", "ing.com", "bbva.com", "bbva.es", "bbva.mx",
@@ -32,12 +32,12 @@ export const CLOSED = {
 const CLOSED_HOSTS = Object.values(CLOSED).flat();
 
 /// Parts of a host, between its dots and without hyphens, that say what it is as a whole.
-const MONEY_PARTS = /^(bank|e?banking|(net|internet|online|home|mobile|web|phone|digital|my|personal|business|corporate|secure)banking|ibank|pay|payments?|pagamentos?|pagos|wallet|bitwarden|vaultwarden|passbolt|keeweb|1password|lastpass|dashlane)$/;
+const MONEY_PARTS = /^(bank|e?banking|(net|internet|online|home|mobile|web|phone|digital|my|personal|business|corporate|secure)banking|ibank|pay|payments?|pagamentos?|pagos|wallet|bitwarden|vaultwarden|passbolt|keeweb|1password|lastpass|dashlane|bbva|btgpactual(digital)?|itau|hsbc|bradesco|nubank)$/;
 /// Beginnings and ends that names of banks have, and the ordinary words that have them too. A word in the middle says nothing.
 const BANK_NAMES = /^bankof|bank$|^banco|banco$|^banque(?!t)|sparkasse|raiffeisen|creditunion$|fcu$/;
 const NO_BANK = new RegExp("(food|blood|plasma|data|image|photo|picture|video|audio|sound|sample|stock|font|icon|text|word|phrase|question|test|exam|quiz|item|problem|knowledge|idea|story|recipe|joke|talent|job|skill|time|memory|brain|bio|gene|tissue|organ|eye|milk|sperm|egg|seed|toy|tool|parts|clothes|diaper|baby|"
-    + "power|battery|solar|river|sand|snow|fog|cloud|piggy|world|bur|eu|em|clyde|mill|south|north|left|right|out|mounte|fair|hal)bank$"
-    + "|^bancos(de|$)|^bancode(imagen|dados|datos|serie|sangue|sangre|talento|questoe|pregunta|alimento|leite|leche|prova|tese|foto|tempo|tiempo|hora|ideia|idea|iten|curriculo|emprego|vaga|palavra|jogo|semente|olho|osso|madeira|madera|jardi)|tabanco$"); // codespell:ignore serie,tese,foto,iten
+    + "power|battery|solar|river|sand|snow|fog|cloud|piggy|world|bur|eu|em|clyde|mill|south|north|left|right|out|mounte|fair|hal|soft)bank$"
+    + "|^bancomundial$|^bancos(de|$)|^bancode(imagen|dados|datos|serie|sangue|sangre|talento|questoe|pregunta|alimento|leite|leche|prova|tese|foto|tempo|tiempo|hora|ideia|idea|iten|curriculo|emprego|vaga|palavra|jogo|semente|olho|osso|madeira|madera|jardi)|tabanco$"); // codespell:ignore serie,tese,foto,iten
 /// If the name of a host says that it is a bank, a payment page or a password manager.
 const saysMoney = host => host.split(".").slice(0, -1).map(part => part.replaceAll("-", "")).some(part => MONEY_PARTS.test(part) || (BANK_NAMES.test(part) && !NO_BANK.test(part)));
 /// Letters after the host of an address that are not asked about.
@@ -60,13 +60,27 @@ export function isLocal(host) {
     return !host.includes(".") || /\.(localhost|local|lan|internal|intranet|home|corp|arpa)$/.test(host);
 }
 
-const leadsHome = new Set();
-/// Remembers if a host with an ordinary name was answered by this computer or its network. Behind a proxy the address is the one of
-/// the proxy and says nothing of the site: its port is another one.
+/// Hosts with an ordinary name that lead to this computer or its network. Beside each the address, when it was said without a port.
+const leadsHome = new Map(), proxies = new Set();
+/// Remembers if a host was answered by this computer or its network. Behind a proxy the address is the one of the proxy and says nothing
+/// of the site: its port is another one. What was said without a port counts until the address is known as a proxy.
 export function learnAddress(address, ip, port) {
     if (!ip || !URL.canParse(address)) return;
-    const url = new URL(address), own = Number(url.port) || (/s:$/.test(url.protocol) ? 443 : 80);
-    leadsHome[port === own && isLocal(ip) ? "add" : "delete"](plainHost(url.host));
+    const url = new URL(address), host = plainHost(url.host), own = Number(url.port) || (/s:$/.test(url.protocol) ? 443 : 80);
+    if (port === undefined) {
+        if (proxies.has(ip)) return;
+        if (!isLocal(ip)) leadsHome.delete(host);
+        else if (!leadsHome.has(host)) leadsHome.set(host, ip);
+        return;
+    }
+    if (isLocal(ip) && port === own) {
+        leadsHome.set(host, "");
+        return;
+    }
+    leadsHome.delete(host);
+    if (!isLocal(ip) || proxies.has(ip)) return;
+    proxies.add(ip);
+    for (const [each, from] of leadsHome) if (from === ip) leadsHome.delete(each);
 }
 
 /// What the person typed as a site, as a host. Empty when it is none.
@@ -117,8 +131,8 @@ export function carriesData(address, from) {
 }
 
 /// Files with keys or passwords, by their whole path. They never go to a page.
-const KEY_FILES = new RegExp("(^|[\\\\/])(\\.env(?!\\.(example|sample|template|dist)$)(\\.[^\\\\/]*)?|[^\\\\/]*\\.(env|pem|key|pfx|p12|ppk|jks|keystore|kdbx?|ovpn)|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\\.(npmrc|pypirc|netrc|pgpass|git-credentials|htpasswd)|_netrc|"
-    + "credentials?(\\.\\w+)?|secrets?\\.(json|ya?ml|toml)|(auth|tokens?)\\.json|client_secret[^\\\\/]*\\.json|service[-_]?account[^\\\\/]*\\.json|login data|cookies|local state|key4\\.db|logins\\.json|wallet\\.dat)$|[\\\\/]\\.(ssh|aws|gnupg|azure|kube|docker)[\\\\/]", "i");
+const KEY_FILES = new RegExp("(^|[\\\\/])(\\.env(rc)?(?![._-](example|sample|template|dist)$)([._-][^\\\\/]*)?|[^\\\\/]*\\.(env|pem|key|pfx|p12|ppk|jks|keystore|kdbx?|ovpn)|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\\.(npmrc|pypirc|netrc|pgpass|git-credentials|htpasswd)|_netrc|"
+    + "\\.?credentials?(\\.\\w+)?|secrets?\\.(json|ya?ml|toml)|(auth|tokens?)\\.json|client_secret[^\\\\/]*\\.json|service[-_]?account[^\\\\/]*\\.json|login data|cookies|local state|key4\\.db|logins\\.json|wallet\\.dat)$|[\\\\/]\\.(ssh|aws|gnupg|azure|kube|docker)[\\\\/]", "i");
 export const isKeyFile = ({path, data}) => KEY_FILES.test(path) || atob(data).includes("PRIVATE KEY-----");
 
 /// For the log: an address without what can be a secret in it.
@@ -175,6 +189,17 @@ export function kindOfClick(target) {
     return null;
 }
 
+/// The first of these things, which one click meets, that needs a yes, and for what.
+export function riskOfClick(targets) {
+    for (const target of targets) {
+        const kind = kindOfClick(target);
+        if (kind) return {kind, target};
+    }
+    // A button that a page made of a plain part of it, with only a picture inside.
+    const isNameless = targets.some(each => each.isClickable) && targets.every(each => !plain(each.name) && !each.isLink && !each.isField);
+    return isNameless ? {kind: "unknown", target: targets[0]} : null;
+}
+
 /// Letters that change only the text with ctrl: all, bold, italic, underline, redo, undo.
 const OF_TEXT = /^[abiuyz]$/i;
 
@@ -183,7 +208,7 @@ export function kindOfKey(key, modifiers, target) {
     const isWriting = !!target?.isField && !target.isCheck;
     if (key === "Enter" || (key === " " && !isWriting)) {
         if (!target) return null;
-        if (!isWriting) return kindOfClick(target);
+        if (!isWriting) return riskOfClick([target])?.kind ?? null;
         if (target.isSearch || target.form?.isSearch) return null;
         return target.isMultiline && modifiers.shift && !modifiers.ctrl ? null : "send"; // pages send with a script, so the form says nothing
     }

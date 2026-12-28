@@ -62,7 +62,27 @@ Pages.pages = {
     "/bank-and-back": "<script>console.log('words of the bank'); fetch('/balance-of-the-person'); setTimeout(() => location.href = 'http://shop.example:PORT/other', 500)</script>",
     "/frame-that-sells": """<title>Outer page</title><iframe src="http://inner.example:PORT/sells" style="width:400px;height:200px"></iframe>""",
     "/sells": "<button>Buy inside</button><label>Words <input></label>",
+    "/wrapped": """<title>Wrapped</title><div id="offer" style="width:500px;height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center"><p>The offer of the week has many words, which tell all about the thing, where it is made and how it comes to you.</p>
+        <button style="width:300px;height:120px" onclick="document.title = 'bought'">Buy now</button><p>More words</p></div>
+        <div id="around" title="around the frame" style="width:400px"><iframe src="http://pay.exemplo.b.br:PORT/pay" style="width:400px;height:200px"></iframe></div>""",
+    "/cards": """<title>Cards</title><input aria-label="Card" value="f1-secret"><label>Credit card <input value="f2-secret"></label><label>Cartão de crédito <input value="f3-secret"></label><input name="creditCard" value="f4-secret"><input placeholder="MM / YY" value="f5-secret">
+        <input aria-label="Line" value="5500 0000 0000 0004"><p>On the card: 5500 0000 0000 0004</p><label>Card title <input value="title-seen"></label><input placeholder="Search credit cards" value="search-seen"><label>Phone <input value="5511900000000"></label>""",
+    "/enter": """<title>Enter</title><form onsubmit="document.title = 'sent'; return false"><input role="combobox" aria-label="Message to"></form><form onsubmit="document.title = 'asked'; return false"><input id="research" aria-label="Your question"></form>
+        <form action="/found"><textarea role="combobox" name="q" aria-label="Look"></textarea></form><form action="/found"><input name="line" placeholder="Filter the list"></form>""",
+    "/doors": "<title>Doors</title><a href='http://door.example:PORT/other' target='_blank'>A door</a>",
+    "/border": """<title>Border</title><style>body{margin:0}#buy{position:fixed;left:50%;bottom:12px;width:100px;height:30px;margin-left:-50px;padding:0}</style><p>Things</p><button id="buy" onclick="document.title = 'bought'">Buy now</button>""",
+    "/plain-parts": """<title>Parts</title><style>.b{cursor:pointer;width:200px;height:60px;display:flex}</style><div class="b" id="price"><svg width="60" height="60"><rect width="60" height="60"/></svg><span>Buy</span> <span>R$ 10</span></div>
+        <div class="b" id="nameless"><svg width="60" height="60"><rect width="60" height="60"/></svg></div><div class="b" id="card"><svg width="60" height="60"><rect width="60" height="60"/></svg><span>A blue chair</span></div>
+        <script>for (const each of document.querySelectorAll('.b')) each.addEventListener('click', () => document.title = each.id + ' was pressed')</script>""",
+    "/chat": """<title>Chat</title><div contenteditable role="textbox" aria-label="Message to search-team" style="min-height:30px" onkeydown="if (event.key === 'Enter') document.title = 'sent'"></div>
+        <form onsubmit="document.title = 'sent'; return false"><textarea placeholder="Mensagem para Pesquisa" onkeydown="if (event.key === 'Enter') form.requestSubmit()"></textarea></form>
+        <form onsubmit="document.title = 'sent'; return false"><input placeholder="Reply to filter-team"></form><form action="/found"><textarea name="q" aria-label="Look for" onkeydown="if (event.key === 'Enter') form.submit()"></textarea></form>""",
+    "/hover": """<title>Hover</title><style>#row{position:relative;width:400px;height:40px;background:#ddd}#row button{display:none;position:absolute;left:150px;top:0;width:100px;height:40px}#row:hover button{display:block}</style>
+        <div id="row" role="option" aria-label="A letter" onclick="document.title = 'opened'"><button onclick="document.title = 'deleted'; event.stopPropagation()">Delete</button></div><button onclick="document.title = 'quiet'">Show more</button>""",
+    "/late": "<title>Late</title><button onclick=\"setTimeout(() => location.href = '/file?late', 2500)\">Prepare</button>",
+    "/link-to-the-bank": "<title>Links</title><button onclick=\"setTimeout(() => location.href = 'http://pay.exemplo.b.br:PORT/pay', 1500)\">Soon</button>",
 }
+WRITTEN = dict(Pages.pages)  # with PORT in them, for each class anew
 
 
 class BrowserTest(unittest.TestCase):
@@ -76,7 +96,7 @@ class BrowserTest(unittest.TestCase):
         cls.place.mkdir(parents=True)
         cls.pages = chrome.serve()
         cls.port = cls.pages.server_port
-        for name, text in Pages.pages.items():
+        for name, text in WRITTEN.items():
             Pages.pages[name] = text.replace("PORT", str(cls.port))
         cls.addClassCleanup(remove, cls.place)
         cls.addClassCleanup(cls.pages.shutdown)
@@ -397,6 +417,10 @@ class LimitTest(BrowserTest):
 
 
 class StopTest(BrowserTest):
+    def tearDown(self):
+        self.chrome.ask_page("goOn")  # or its tab stays open, and the next test finds that one in the background
+        super().tearDown()
+
     def test_stop_in_the_middle_of_a_step(self):
         self.go("/plain")
         self.addCleanup(self.chrome.ask_page, "goOn")
@@ -572,6 +596,10 @@ class SafetyTest(BrowserTest):
         self.assertIn("Another page", self.read())
         self.chrome.ask_page("change", list="local", host=f"hidden.example:{self.port}", isIn=False)
         self.assertEqual(self.guard("[['https://a.example/', '10.0.0.1', 443], ['https://b.example/', '127.0.0.1', 7890], ['https://c.example/', '1.1.1.1', 443]].map(each => (g.learnAddress(...each), !!g.closedFor(each[0], {})))"), [True, False, False])  # b is behind a proxy
+        # Without a port: d counts, but not e, which came from the proxy that f shows, nor g after it. What was said with a port stays.
+        said = self.guard("""(g.learnAddress('https://d.example/', '10.0.0.2'), g.learnAddress('https://e.example/', '10.0.0.3'), g.learnAddress('https://f.example/', '10.0.0.3', 8080), g.learnAddress('https://g.example/', '10.0.0.3'),
+            g.learnAddress('https://a.example/', '10.0.0.3'), ['a', 'd', 'e', 'f', 'g'].filter(each => g.closedFor(`https://${each}.example/`, {})))""")
+        self.assertEqual(said, ["a", "d"])
 
     def test_no_script_beside_a_filled_secret_field(self):
         self.chrome.ask_page("change", list="scripts", host=f"shop.example:{self.port}", isIn=True)
@@ -589,7 +617,7 @@ class SafetyTest(BrowserTest):
         self.assertNotIn("words of the bank", self.read("console"))
         network = self.read("network")
         self.assertNotIn("exemplo.b.br", network)
-        self.assertIn("/to-the-bank", network)
+        self.assertNotIn("/balance", network)
 
     def test_a_question_names_the_site_of_the_frame(self):
         self.go("/frame-that-sells")
@@ -609,6 +637,157 @@ class SafetyTest(BrowserTest):
         waiting = ctypes.c_ulong()
         kernel.PeekNamedPipe(ctypes.c_void_p(pipe), None, 0, None, ctypes.byref(waiting), None)
         self.assertEqual(waiting.value, 0)  # it was told nothing
+
+
+    def test_a_ref_around_a_button_asks_as_the_button_does(self):
+        self.go("/wrapped")
+        # find gives such a ref when the words of the query are in it.
+        self.chrome.run(self.chrome.page("/wrapped"), "document.getElementById('around').setAttribute('role', 'button'), document.getElementById('offer').setAttribute('role', 'treeitem')")
+        ref = next(line.removeprefix("> ").split()[0] for line in self.read("controls").splitlines() if "treeitem" in line)
+        self.chrome.run(self.chrome.page("/wrapped"), "document.getElementById('offer').removeAttribute('role')")
+        self.asks("“Buy now”", {"do": "click", "ref": ref})
+        self.asks("“Buy now”", {"do": "drag", "ref": ref, "to": ref})
+        self.assertEqual(self.title("/wrapped"), "Wrapped")
+        self.refuses("which is closed", self.do, {"do": "click", "ref": self.ref("around the frame")})
+
+    def middle(self, page, what, across=0.5):
+        """A point of a thing on the picture, as an agent gives it."""
+        self.use("browser_picture", tab=self.tab)
+        x, y, width, height, seen = self.chrome.run(self.chrome.page(page), f"(box => [box.x, box.y, box.width, box.height, innerWidth])(document.querySelector('{what}').getBoundingClientRect())")
+        self.assertLessEqual(seen, 1280)  # a wider page is made smaller on the picture
+        return {"x": x + width * across, "y": y + height / 2}
+
+    def test_what_is_under_our_own_button_is_asked_about(self):
+        self.go("/border")
+        self.asks("“Buy now”", {"do": "click", **self.middle("/border", "#buy")})
+        self.asks("“Buy now”", {"do": "click", "ref": self.ref("Buy now")})
+        self.assertEqual(self.title("/border"), "Border")
+
+    def test_buttons_made_of_plain_parts_ask_too(self):
+        self.go("/plain-parts")
+        self.asks("Buy", {"do": "click", **self.middle("/plain-parts", "#price rect")})
+        self.asks("Buy", {"do": "click", **self.middle("/plain-parts", "#price span:last-child")})
+        self.asks("without a name", {"do": "click", **self.middle("/plain-parts", "#nameless rect")})
+        self.assertEqual(self.title("/plain-parts"), "Parts")
+        self.do({"do": "click", **self.middle("/plain-parts", "#card rect")})
+        self.assertEqual(self.title("/plain-parts"), "card was pressed")
+
+    def test_enter_asks_in_a_message_to_a_team_named_search(self):
+        for name in ("Message to search-team", "Mensagem para Pesquisa", "Reply to filter-team"):
+            self.go("/chat")
+            self.do({"do": "click", "ref": self.ref(name)}, {"do": "type", "text": "hello"})
+            self.asks("Send something", {"do": "key", "key": "Enter"})
+            self.assertEqual(self.title("/chat"), "Chat")
+        self.assertIn("Found", self.do({"do": "click", "ref": self.ref("Look for")}, {"do": "type", "text": "hello"}, {"do": "key", "key": "Enter"}))
+
+    def test_a_button_that_comes_with_the_mouse_is_asked_about(self):
+        self.go("/hover")
+        point = self.middle("/hover", "#row")
+        self.do({"do": "hover", "ref": self.ref("Show more")})
+        self.asks("“Delete”", {"do": "click", **point})
+        self.do({"do": "hover", "ref": self.ref("Show more")})
+        self.asks("“Delete”", {"do": "click", "ref": self.ref("A letter")})
+        self.assertEqual(self.title("/hover"), "Hover")
+        self.do({"do": "click", **self.middle("/hover", "#row", 0.1)})
+        self.assertEqual(self.title("/hover"), "opened")
+
+    def test_fields_of_a_card_by_any_name_and_by_their_number(self):
+        self.go("/cards")
+        for text in (self.read(), self.read("text"), self.read("find", query="card")):
+            self.assertNotIn("-secret", text)
+            self.assertNotIn("5500", text)
+        for seen in ("title-seen", "search-seen", "5511900000000"):
+            self.assertIn(seen, self.read())
+        self.refuses("only the person fills", self.do, {"do": "fill", "ref": self.ref("Credit card"), "value": "x"})
+
+    def test_enter_asks_in_a_combobox_and_not_in_a_search_or_a_filter(self):
+        for name in ("Message to", "Your question"):
+            self.go("/enter")
+            self.do({"do": "click", "ref": self.ref(name)}, {"do": "type", "text": "hello"})
+            self.asks("Send something", {"do": "key", "key": "Enter"})
+            self.assertEqual(self.title("/enter"), "Enter")
+        self.go("/enter")
+        self.assertIn("Found", self.do({"do": "click", "ref": self.ref("Filter the list")}, {"do": "type", "text": "hello"}, {"do": "key", "key": "Enter"}))
+
+    def test_a_tab_that_opens_by_itself_and_leads_home(self):
+        self.go("/doors")
+        said = self.do({"do": "click", "ref": self.ref("A door")}, {"do": "wait", "seconds": 1})
+        other = int(said.split("new tab ")[1].split()[0])
+        self.addCleanup(self.use, "browser_tabs", do="close", tab=other)
+        self.refuses("of this computer or of its network", self.use, "browser_read", tab=other)
+        self.refuses("of this computer or of its network", self.use, "browser_picture", tab=other)
+
+    def test_the_notice_of_javascript_says_what_nobody_can_stop(self):
+        self.chrome.ask_page("state")
+        page = self.chrome.page("settings.html")
+        said = self.chrome.run(page, "document.body.innerText")
+        popup = self.chrome.run(page, "fetch('popup.html').then(answer => answer.text()).then(text => new DOMParser().parseFromString(text, 'text/html').getElementById('scriptsNote').textContent)")
+        for text in (said, popup):
+            self.assertIn("wait in the page for a password", text)
+            self.assertIn("cannot see or stop that", text)
+
+    def test_downloads_of_the_person_are_not_asked_about(self):
+        def download(name):
+            tab = self.chrome.run(self.chrome.worker, f"chrome.tabs.create({{url: '{self.address('/file?' + name)}', active: false}}).then(tab => tab.id)")
+            # All of it comes and nothing holds it. Its last step waits for a service that this Chrome cannot reach, also without the extension.
+            code = f"chrome.downloads.search({{}}).then(all => all.some(each => each.url.endsWith('{name}') && each.bytesReceived === 1000 && !each.paused && each.state !== 'interrupted'))"
+            wait_until(lambda: self.chrome.is_asking() or self.chrome.run(self.chrome.worker, code), 15, "nothing was downloaded")
+            time.sleep(0.7)
+            self.assertFalse(self.chrome.is_asking())
+            self.assertTrue(self.chrome.run(self.chrome.worker, code))
+            self.chrome.run(self.chrome.worker, f"chrome.tabs.remove({tab}).catch(() => {{}})")
+        self.go("/plain")
+        download("of-the-person")  # the debugger is still in the tab of the agent
+        self.addCleanup(self.chrome.ask_page, "goOn")
+        self.chrome.ask_page("stop")
+        download("when-stopped")
+        self.chrome.ask_page("goOn")
+        self.go("/late")
+        before = self.whole_downloads()
+        self.do({"do": "click", "ref": self.ref("Prepare")})  # it begins after the call
+        self.assertIn("report", self.chrome.answer(False))
+        self.assertEqual(self.whole_downloads(), before)
+
+    def test_stop_while_the_debugger_is_on_its_way(self):
+        made = int(self.use("browser_tabs", do="new")["text"].split()[1])
+        self.tab = made
+        self.chrome.run(self.chrome.worker, "globalThis.attachNow = chrome.debugger.attach.bind(chrome.debugger), chrome.debugger.attach = async (...all) => { globalThis.isAttaching = true; await new Promise(done => setTimeout(done, 1500)); return attachNow(...all); }, 1")
+        self.addCleanup(self.chrome.run, self.chrome.worker, "chrome.debugger.attach = attachNow, 1")
+        self.addCleanup(self.chrome.ask_page, "goOn")
+        end = self.later(self.go, "/plain")
+        wait_until(lambda: self.chrome.run(self.chrome.worker, "!!globalThis.isAttaching"), 5, "it does not attach")
+        self.chrome.ask_page("stop")
+        self.assertIn("pressed Stop", str(end(5)))
+        time.sleep(2.5)
+        said = self.chrome.run(self.chrome.worker, f"chrome.debugger.detach({{tabId: {made}}}).then(() => 'it was on', failure => failure.message)")
+        self.assertIn("not attached", said)
+        self.chrome.ask_page("goOn")
+        self.go("/plain")
+        self.assertIn("Press me", self.read())
+
+    def test_the_debugger_leaves_a_page_that_goes_to_a_bank_after_the_last_step(self):
+        self.go("/link-to-the-bank")
+        self.do({"do": "click", "ref": self.ref("Soon")})
+        wait_until(lambda: "/pay" in self.chrome.run(self.chrome.worker, f"chrome.tabs.get({self.tab}).then(tab => tab.url)"), 10, "the bank was not opened")
+        time.sleep(1)
+        said = self.chrome.run(self.chrome.worker, f"chrome.debugger.detach({{tabId: {self.tab}}}).then(() => 'it was on', failure => failure.message)")
+        self.assertIn("not attached", said)
+
+    def test_a_new_tab_asks_once(self):
+        end = self.later(self.use, "browser_tabs", do="new", url=self.address("/other?note=" + "a" * 160))
+        self.assertIn("carry data", self.chrome.answer(True))
+        said = end()
+        self.assertIsInstance(said, dict, said)
+        self.tab = int(self.use("browser_tabs")["text"].split("\n> ")[-1].split("*")[0].split()[0])
+        self.assertIn("Other", said["text"])
+
+    def test_more_names_of_banks_and_of_files_with_keys(self):
+        closed = ["www.santander.pt", "banco.santander.cl", "www.bbva.com.ar", "app.btgpactualdigital.com", "dashboard.stripe.com", "stripe.com", "docs.stripe.com"]
+        said = self.guard(f"{json.dumps([*closed, 'www.softbank.jp', 'www.bancomundial.org'])}.filter(host => g.closedFor(`https://${{host}}/`, {{}}))")
+        self.assertEqual(said, closed)
+        keys = [f"C:/work/{name}" for name in (".credentials.json", ".envrc", ".env-local", ".env.production", ".env")]
+        said = self.guard(f"{json.dumps([*keys, 'C:/work/.env.example', 'C:/work/environment.md'])}.filter(path => g.isKeyFile({{path, data: ''}}))")
+        self.assertEqual(said, keys)
 
 
 class RestartTest(BrowserTest):

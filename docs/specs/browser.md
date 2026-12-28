@@ -2,8 +2,6 @@
 
 An agent in the editor, of any account and any AI, works in the Chrome of the person: it opens pages, reads, clicks, types and takes pictures. The limits are in the extension, never in the model.
 
-It cannot be installed yet: `kIsReady` in `src/browser/browser.h` and `IS_READY` in `python/nextbrowser.py` hold it back until each fault of its safety review is corrected with a test. Then both go, with this line.
-
 ## Parts
 
 ```
@@ -45,9 +43,10 @@ They are in the list once Chrome was connected on this computer. A step answers 
 | Closed until the person allows it | addresses of this computer and of the local network (the extension asks once for each), and `file://` (a switch) |
 | Fields for passwords, cards and one-time codes | never read, filled or typed in, and covered in pictures. So is a key that the page shows as text (below) |
 | Buying, sending, publishing, deleting, giving access, accepting terms, saving, creating, uploading, downloading | the extension asks each time, with what will happen and the site of the frame where it happens. No answer in 110 seconds is a no |
-| Keys | Enter in a field asks, but in a search. Space on a box asks as a click does. A letter outside of a field, and alt or ctrl with a letter, can be a shortcut of the page: it asks. The clipboard has no key |
+| Clicks | what is at the point counts as much as the ref: a part of the page with a button in its middle asks as the button does. So does the picture or the price in a button that a page made of plain parts, on which the mouse is a hand. It is judged with the mouse on it, because some buttons show only then, and never the Stop button of the extension, which the click goes through |
+| Keys | Enter in a field asks, but in a search or a filter. A field that offers a list (`combobox`) is no search by that alone, and a box for messages is none by the name of whom they go to, such as "Message to search-team". Space on a box asks as a click does. A letter outside of a field, and alt or ctrl with a letter, can be a shortcut of the page: it asks. The clipboard has no key |
 | Uploads | the question shows the whole path of each file, behind links too. Files with keys and passwords (`.env`, `id_rsa`, `*.pem`, `.ssh/`, a private key in any file, and the like) are refused |
-| Downloads | while an agent works in any tab, each download asks, because Chrome does not say which tab began it. So one of the person can be asked about too. After that, those of the sites that the tabs of the group have |
+| Downloads | while a call of an agent works, each download asks, because Chrome does not say which tab began it. So one of the person can be asked about too. After the call, and after Stop, only one that the debugger saw a tab of the group begin |
 | Questions of the page (`confirm`, `prompt`) and permissions of Chrome | the person answers |
 | JavaScript | off, until the person turns it on for a site. It does not run while a secret field of the page has something in it |
 | Cookies, storage, headers and bodies of requests | no tool gives them |
@@ -73,11 +72,11 @@ A bank whose name says nothing and that is not in the list is open. The person c
 
 ## Names that lead home
 
-A name such as `127.0.0.1.nip.io` leads to this computer. One with such an address in it asks before it is opened. For the others Chrome says only with the answer where it came from: then the page is shut until the person says yes, but the one request for it was made. Behind a proxy the address is the one of the proxy, known by its port, and nothing is asked.
+A name such as `127.0.0.1.nip.io` leads to this computer. One with such an address in it asks before it is opened. For the others Chrome says only with the answer where it came from: then the page is shut until the person says yes, but the one request for it was made. `webRequest` says it also for a tab that a page opened, which loads before the debugger is there. Behind a proxy the address is the one of the proxy, which the debugger knows by its port, and nothing is asked. `webRequest` has no port: it leaves out an address that was seen as a proxy, so a name that leads to the same address as a proxy of this computer is not found in such a tab.
 
 ## Secrets as text
 
-A page can show a password with an eye, or a key once after it made it. These are taken out of all text and covered in pictures: what a secret field of that page had in it, keys with a known beginning (`sk_live_`, `ghp_`, `AKIA`, a private key…), and a row of 16 letters and digits or more beside words such as "API key", "token" or "password". A field named only "code" is secret, but not one for a postal, promotion, product or such a code.
+A page can show a password with an eye, or a key once after it made it. These are taken out of all text and covered in pictures: what a secret field of that page had in it, keys with a known beginning (`sk_live_`, `ghp_`, `AKIA`, a private key…), and a row of 16 letters and digits or more beside words such as "API key", "token" or "password". A field named only "code" is secret, but not one for a postal, promotion, product or such a code. The same for "card", "credit card" and the like, and for a field with a number of 13 to 19 digits in it, but not in a search or when its name says phone, tax number, barcode or tracking.
 
 What stays open: a password or short code that the page writes as text and that was never in a field, a secret in an image or a canvas, and a field whose names say nothing.
 
@@ -100,7 +99,7 @@ A page can tell the model to carry what it read elsewhere in an address. Done ag
 - Closed sites stay closed however they are reached, also after a redirect and inside of a frame of an allowed page.
 - The log shows each site.
 
-What stays open: a few words in a short address, words typed in a field of a page that sends by itself, and a button with a harmless name that does something else. The names of buttons are known in English, Portuguese and Spanish; a button without a name is asked about. Links that say "add" or "create" only open a page and do not ask. Programs outside of these tools, such as a shell of the agent, are not held by the extension. JavaScript that the person turned on runs in the page and can do what the page can: cookies and storage are hidden from it and their values are taken out of the answer, which stops an accident and not an attack. The page says so where it is turned on.
+What stays open: a few words in a short address, words typed in a field of a page that sends by itself, and a button with a harmless name that does something else. The names of buttons are known in English, Portuguese and Spanish; a button without a name is asked about. Links that say "add" or "create" only open a page and do not ask. Programs outside of these tools, such as a shell of the agent, are not held by the extension. JavaScript that the person turned on runs in the page and can do what the page can: cookies and storage are hidden from it and their values are taken out of the answer, which stops an accident and not an attack. A script can also wait in the page for a password that is typed later, and nothing here corrects that. The notice says so where it is turned on.
 
 ## Checks
 
