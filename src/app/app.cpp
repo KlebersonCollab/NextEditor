@@ -3,6 +3,7 @@
 #include "app/session.h"
 #include "code/editor_code.h"
 #include "code/editor_preview.h"
+#include "git/editor_diff.h"
 #include "mods/editor_panel.h"
 #include "platform/files.h"
 #include "platform/host.h"
@@ -59,6 +60,14 @@ std::optional<Document> OwnDocument(const App& app, std::string_view name) {
         const std::string path(name.substr(kPreviewDocument.size()));
         std::error_code problem;
         if (app.HasTab(path) || fs::is_regular_file(app.Resolve(path), problem)) return Document{std::string(name), icon::kEye, "Preview", "", [path](App&) -> std::shared_ptr<Editor> { return std::make_shared<PreviewEditor>(path); }, nullptr, {}};
+    }
+    if (name.starts_with(kDiffDocument)) {
+        std::string_view rest = name.substr(kDiffDocument.size());
+        const bool isStaged = rest.starts_with(kDiffStagedPrefix);
+        if (isStaged) rest.remove_prefix(kDiffStagedPrefix.size());
+        const std::string path(rest);
+        if (!path.empty())
+            return Document{std::string(name), icon::kGitBranch, "Diff", "", [path, isStaged](App& owner) -> std::shared_ptr<Editor> { return std::make_shared<DiffEditor>(owner, path, isStaged); }, nullptr, {}};
     }
     return {};
 }
