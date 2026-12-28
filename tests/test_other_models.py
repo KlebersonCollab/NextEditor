@@ -109,6 +109,8 @@ class AddressTest(HostTest):
         ready = self.said()
         self.port = ready["port"]
         self.tell(do="open", id="1", token=self.token, model=MODEL)
+        # The order goes by another way than the messages, so on a busy computer the first message can be there before it.
+        wait_until(lambda: self.post(path="/v1/nothing").status == 404, 20, "the conversation never got its token")
         return ready
 
     def tell(self, **order):

@@ -75,9 +75,14 @@ class MessageTest(AgentTest):
         return play(*OPEN, *steps, "state", folder=self.other, extra=self.options(), seconds=120)[-1]
 
     def refuses(self, reason, call, /, **parameters):
-        with self.assertRaises(nexteditor.EditorError) as raised:
-            call(**parameters)
-        self.assertIn(reason, str(raised.exception))
+        def said():
+            with self.assertRaises(nexteditor.EditorError) as raised:
+                call(**parameters)
+            text = str(raised.exception)
+            # On a busy computer the other window can take longer to answer than the message waits for it.
+            return None if text.startswith("No other window has") and reason not in text else text
+
+        self.assertIn(reason, wait_until(said, 40, "the other window never answered"))
 
     def described(self, ed):
         """What the list says about the other window. On a busy computer one that is slow to answer is not in every list."""
