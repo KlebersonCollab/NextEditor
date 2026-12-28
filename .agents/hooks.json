@@ -1,0 +1,16 @@
+{
+  "protect-task-scaffolding": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/protect_task_scaffolding.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

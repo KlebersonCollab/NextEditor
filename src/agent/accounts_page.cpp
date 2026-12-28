@@ -93,6 +93,59 @@ void AccountsPage::Open(Assistant& assistant) {
     m_problem.clear(), m_isRenaming = m_isLeaving = false;
     Accounts& accounts = assistant.shared.accounts;
     for (const auto& account : accounts.All()) accounts.AskStatus(*account), accounts.AskUsage(*account);
+    if (!assistant.shared.agyProgram.empty() && !m_agyAskingUsage) {
+        m_agyUsageBuffer.clear();
+        m_agyAskingUsage = AgyLink::AskUsage(m_agyUsage, assistant.shared.agyProgram);
+    }
+}
+
+void AccountsPage::UpdateAntigravity() {
+    if (!m_agyAskingUsage) return;
+    const bool isAlive = m_agyUsage.IsRunning();
+    for (const std::string& line : m_agyUsage.ReadLines()) m_agyUsageBuffer += line + "\n";
+    if (!isAlive && !m_agyUsage.IsRunning()) {
+        m_agyAskingUsage = false;
+        const auto parsed = AgyLink::ParseUsage(m_agyUsageBuffer);
+        if (!parsed.empty()) m_agyLimits = parsed, m_agyUsageRead = Now();
+    }
+}
+
+void AccountsPage::DrawAntigravity(App& app, Assistant& assistant) {
+    if (assistant.shared.agyProgram.empty()) return;
+    UpdateAntigravity();
+    if (m_agyAskingUsage) app.host.Wake();
+    ImGui::SeparatorText("Antigravity");
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(10)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, Px(metric::kCorner));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kSurface);
+    ImGui::BeginChild("##agy_account", {0, 0}, ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    PushText(GetFonts().bold, metric::kText);
+    Tinted("Antigravity CLI", color::kText);
+    ImGui::PopFont();
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (m_agyAskingUsage) {
+        Wrapped("Reading quota usage...", color::kFaint, metric::kTinyText);
+    } else if (m_agyLimits.empty()) {
+        Wrapped("No quota information yet.", color::kFaint, metric::kTinyText);
+    } else {
+        for (const AgyUsageLimit& limit : m_agyLimits) {
+            if (limit.disabled) continue;
+            DrawLimit({limit.group + " - " + limit.window, limit.used, limit.returns}, width);
+        }
+        if (m_agyUsageRead) Wrapped(Now() - m_agyUsageRead < 60 ? "Read now" : "Read " + AgoText(m_agyUsageRead) + " ago", color::kFaint, metric::kTinyText);
+    }
+    ImGui::Dummy({0, Px(2)});
+    if (TextButton(icon::kRefreshCw, "Refresh")) {
+        m_agyUsageBuffer.clear();
+        m_agyAskingUsage = AgyLink::AskUsage(m_agyUsage, assistant.shared.agyProgram);
+    }
+    ImGui::SameLine();
+    if (TextButton(icon::kLogIn, "Log in")) AgyLink::OpenLogin(m_agyLogin, assistant.shared.agyProgram, true);
+    ImGui::SameLine();
+    if (TextButton(icon::kLogOut, "Log out")) AgyLink::OpenLogin(m_agyLogin, assistant.shared.agyProgram, false);
+    ImGui::EndChild();
 }
 
 void AccountsPage::DrawName(Assistant& assistant, Account& account) {
@@ -238,6 +291,7 @@ void AccountsPage::Draw(App& app, Assistant& assistant) {
     }
     DrawOffers(app, assistant);
     DrawNew(app, assistant);
+    DrawAntigravity(app, assistant);
     ImGui::Dummy({0, Px(metric::kMargin)});
     Wrapped("Use only accounts that are yours. Anthropic does not allow an account to be shared with another person, and the limits of a member of a team are of that member.", color::kFaint, metric::kTinyText);
     PushText(nullptr, metric::kTinyText);

@@ -1,6 +1,8 @@
 #pragma once
 #include "agent/accounts.h"
+#include "agent/agy_link.h"
 #include <string>
+#include <vector>
 
 namespace next {
 
@@ -20,6 +22,8 @@ private:
     void DrawButtons(App& app, Assistant& assistant, Account& account, size_t index);
     void DrawOffers(App& app, Assistant& assistant);
     void DrawNew(App& app, Assistant& assistant);
+    void DrawAntigravity(App& app, Assistant& assistant);
+    void UpdateAntigravity();
 
     /// Account whose name is being written, or whose login is about to end.
     std::string m_renamed;
@@ -30,6 +34,13 @@ private:
     bool m_isLeaving = false;
     std::string m_new;
     std::string m_problem;
+
+    ChildProcess m_agyUsage;
+    ChildProcess m_agyLogin;
+    std::string m_agyUsageBuffer;
+    std::vector<AgyUsageLimit> m_agyLimits;
+    bool m_agyAskingUsage = false;
+    int64_t m_agyUsageRead = 0;
 };
 
 /// How much of a limit is used, as a line that fills, with when it starts again.

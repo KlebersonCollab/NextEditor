@@ -60,6 +60,7 @@ void Assistant::Open(const App& app, const AssistantPlaces& places) {
 
 void Assistant::FindProgram() {
     shared.program = m_places.hasNone ? fs::path() : m_places.program.empty() ? ClaudeLink::Find() : m_places.program;
+    shared.agyProgram = m_places.hasNone ? fs::path() : AgyLink::Find();
     shared.accounts.Update(shared.program);
 }
 

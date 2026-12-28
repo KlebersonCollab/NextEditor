@@ -1,5 +1,6 @@
 #pragma once
 #include "agent/accounts.h"
+#include "agent/agy_link.h"
 #include "agent/claude_link.h"
 #include "agent/timeline.h"
 #include "agent/transcripts.h"
@@ -36,12 +37,15 @@ struct ModelChoice {
 struct AgentShared {
     /// Claude Code, empty on a computer without it.
     std::filesystem::path program;
+    /// Antigravity CLI (agy.exe), empty on a computer without it.
+    std::filesystem::path agyProgram;
     Accounts accounts;
     /// What the conversations say about the last change of the account.
     std::string accountNews;
     /// What the newest process said that it can do.
     std::vector<SlashCommand> commands;
     std::vector<ModelChoice> models;
+    std::vector<ModelChoice> agyModels;
     /// The conversations that this editor wrote to. Another program can be in the middle of any of the rest.
     std::set<std::string> written;
     /// Something that the file of the editor keeps has changed.
@@ -163,6 +167,8 @@ public:
     void Refuse(size_t index, const std::string& message);
 
     // ─── What can be changed in the middle ───────────────────────────────
+    AgentProvider Provider() const { return m_provider; }
+    void SetProvider(AgentProvider provider);
     /// Name of Claude Code, such as "acceptEdits".
     const std::string& Mode() const { return m_mode; }
     void SetMode(const std::string& mode);
@@ -245,7 +251,9 @@ private:
 
     AgentShared& m_shared;
     std::filesystem::path m_folder;
+    AgentProvider m_provider = AgentProvider::Claude;
     ClaudeLink m_process;
+    AgyLink m_agy;
     Timeline m_timeline;
     AgentFiles m_agentFiles;
     Later<ReadConversation> m_reading;
