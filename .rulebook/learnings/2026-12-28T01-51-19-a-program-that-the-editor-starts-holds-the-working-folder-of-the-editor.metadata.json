@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-28T01-51-19-a-program-that-the-editor-starts-holds-the-working-folder-of-the-editor",
+  "title": "A program that the editor starts holds the working folder of the editor",
+  "content": "The Explorer starts a program in the folder of the program. The updater got that folder from the editor, and Windows does not move a folder that a program is in, so the swap of app/current failed. The installed editor now leaves app/current when it starts. A test has to start the editor with cwd=app/current, because the tests start in tests/ and never saw it.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-28T01:51:19.596Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-28T01:51:19.596Z",
+  "technique": "native-editor",
+  "check": "test_update: test_new_build_takes_the_place_of_an_editor_that_began_in_its_own_folder",
+  "proven": true
+}

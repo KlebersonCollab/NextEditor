@@ -144,7 +144,7 @@ void TerminalScreen::Escape(char32_t letter) {
         if (m_row == m_top) Scroll(m_top, -1);
         else m_row = std::max(0, m_row - 1);
     } else if (letter == 'c') {
-        m_style = {}, m_top = 0, m_bottom = m_rows - 1, m_showsCursor = true, m_hasApplicationKeys = m_marksPaste = false;
+        m_style = {}, m_top = 0, m_bottom = m_rows - 1, m_showsCursor = true, m_hasApplicationKeys = m_marksPaste = m_hasLongMouse = false, m_mouse = 0;
         EraseRows(0, m_rows), MoveTo(0, 0);
     }
 }
@@ -187,7 +187,7 @@ void TerminalScreen::Sequence(char letter) {
         if (what == 0) EraseCells(m_row, column, m_columns), EraseRows(m_row + 1, m_rows);
         else if (what == 1) EraseRows(0, m_row), EraseCells(m_row, 0, column + 1);
         else if (what == 2) EraseRows(0, m_rows);
-        else m_forgotten += m_past.size(), m_past.clear();
+        else ForgetPast();
         return;
     }
     case 'K': {
@@ -229,6 +229,8 @@ void TerminalScreen::SetMode(bool on) {
         if (mode == 1) m_hasApplicationKeys = on;
         else if (mode == 25) m_showsCursor = on;
         else if (mode == 2004) m_marksPaste = on;
+        else if (mode == 1000 || mode == 1002 || mode == 1003) m_mouse = on ? mode : 0;
+        else if (mode == 1006) m_hasLongMouse = on;
         else if (mode == 47 || mode == 1047 || mode == 1049) ShowFullScreen(on);
     }
 }

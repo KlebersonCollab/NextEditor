@@ -140,6 +140,10 @@ std::vector<Command> BuildCommands() {
         PanelCommand("panel.problems", "Problems", icon::kCircleAlert, kCtrl | kShift | ImGuiKey_M, BottomTab::Problems),
         PanelCommand("panel.output", "Output", icon::kScrollText, kCtrl | kShift | ImGuiKey_U, BottomTab::Output),
         PanelCommand("panel.terminal", "Terminal", icon::kSquareTerminal, kCtrl | ImGuiKey_GraveAccent, BottomTab::Terminal),
+        {"terminal.new", "Terminal: New Terminal", icon::kPlus, kCtrl | kShift | ImGuiKey_GraveAccent, NewTerminal, {}, {}},
+        {"terminal.find", "Terminal: Find", icon::kSearch, 0, FindInTerminal, [](const App&) { return HasTerminal(); }, {}},
+        {"terminal.clear", "Terminal: Clear", icon::kEraser, 0, ClearTerminal, [](const App&) { return HasTerminal(); }, {}},
+        {"terminal.kill", "Terminal: Kill Terminal", icon::kTrash2, 0, KillTerminal, [](const App&) { return HasTerminal(); }, {}},
         {"tools.plugins", "Plugins", icon::kPuzzle, kCtrl | kShift | ImGuiKey_X, [](App& app) { app.OpenDocument("Plugins"); }, {}, {}},
         {"mods.new", "Mods: New Mod", icon::kFilePlus, 0, [](App& app) { app.mods.Make(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
         {"mods.folder", "Mods: Open Folder", icon::kFolderOpen, 0, [](App& app) { app.mods.OpenFolder(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
@@ -209,7 +213,7 @@ const std::vector<Steps>& KeysInUse() {
     if (version == GetSettings().Version()) return keys;
     version = GetSettings().Version();
     keys.clear();
-    for (const Command& command : Commands()) keys.push_back(ParseSteps(KeysText(command)));
+    for (const Command& command : Commands()) keys.push_back(ParseSteps(GetSettings().Text(ShortcutId(command))));
     return keys;
 }
 
@@ -283,7 +287,7 @@ void CommandMenuItem(App& app, std::string_view id, const char* title) {
     const Command* command = FindCommand(id);
     if (!command) return;
     const bool checked = command->checked && command->checked(app);
-    if (MenuEntry(title ? title : command->title, command->icon, KeysText(*command), checked, IsAvailable(app, *command)))
+    if (MenuEntry(title ? title : command->title, command->icon, KeysText(*command).c_str(), checked, IsAvailable(app, *command)))
         RunCommand(app, command->id);
 }
 
@@ -306,7 +310,14 @@ void DrawCommandRow(App& app, std::initializer_list<const char*> ids, ImVec2 fro
     ImGui::PopStyleVar();
 }
 
-const char* KeysText(const Command& command) { return GetSettings().Text(ShortcutId(command)).c_str(); }
+std::string ShownKeys(const std::string& kept) {
+    const auto [keys, then] = ParseSteps(kept);
+    return !keys ? kept : LabelOfKeys(keys) + (then ? " " + LabelOfKeys(then) : std::string());
+}
+
+std::string KeysText(const Command& command) { return ShownKeys(GetSettings().Text(ShortcutId(command))); }
+
+bool IsShortcut(ImGuiKeyChord keys) { return std::ranges::contains(KeysInUse(), keys, &Steps::keys); }
 
 std::string TitleWithKeys(std::string_view id) {
     const Command* command = FindCommand(id);

@@ -16,8 +16,10 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/// GitLab refuses a question about many more projects than this.
+/// GitLab refuses a question that costs more than 250. Five projects cost about 140.
 constexpr size_t kProjectsAtOnce = 5;
+/// The question is an argument of a program, which Windows limits, and GitHub gives up a question that takes long.
+constexpr size_t kRepositoriesAtOnce = 20;
 /// Pages of 100 repositories to choose from, for each server.
 constexpr int kMostPages = 5;
 /// Part of the hourly limit of GitHub that is left for the person.
@@ -144,7 +146,7 @@ void ReadSome(const ForgePrograms& programs, const std::vector<ForgeRepository>&
             continue;
         }
         for (const Json& node : nodes)
-            if (!FlagOf(node, "isDraft") && !FlagOf(node, "draft")) news.pulls.push_back(PullOf(node, some[i]));
+            if (PullRequest pull = PullOf(node, some[i]); pull.number > 0 && !pull.commit.empty() && !FlagOf(node, "isDraft") && !FlagOf(node, "draft")) news.pulls.push_back(std::move(pull));
     }
     const Json& limit = PartOf(data, "rateLimit");
     if (!limit.is_object() || NumberOf(limit, "remaining") >= NumberOf(limit, "limit") * kLeftForThePerson) return;
@@ -152,26 +154,48 @@ void ReadSome(const ForgePrograms& programs, const std::vector<ForgeRepository>&
     if (std::istringstream when(TextOf(limit, "resetAt")); when >> std::get_time(&until, "%Y-%m-%dT%H:%M:%S")) news.restsUntil = std::max(news.restsUntil, static_cast<int64_t>(_mkgmtime(&until)));
 }
 
-/// The servers where the person is logged in, without their repositories.
-std::vector<ForgeRepository> Servers(const ForgePrograms& programs, bool isGitLab, std::string& problem) {
+/// The servers where the person is logged in, without their repositories, and what is wrong with the others.
+std::vector<ForgeRepository> Servers(const ForgePrograms& programs, bool isGitLab, std::vector<std::string>& problems) {
     std::vector<ForgeRepository> servers;
+    const std::string login = isGitLab ? "glab auth login" : "gh auth login";
     const ProgramResult result = Run(programs, isGitLab, isGitLab ? std::vector<std::string>{"auth", "status", "--all"} : std::vector<std::string>{"auth", "status", "--json", "hosts"});
-    if (!result.started) return problem = WhyFailed(result, isGitLab), servers;
-    if (isGitLab) { // each server is a line of its own, and what it says about one is under it
+    if (!result.started) return problems.push_back(WhyFailed(result, isGitLab)), servers;
+    const auto refuse = [&](const std::string& host, const std::string& why) { problems.push_back(std::format("{}: {}. When it stays so, type in a terminal: {} --hostname {}", host, why.empty() ? "the login does not work" : why, login, host)); };
+    bool isAny = false;
+    if (isGitLab) { // each server is a line of its own, and what glab says about it is under it
         std::istringstream lines(result.output + "\n" + result.errors);
-        std::string host;
+        std::string host, why;
+        bool isIn = false;
+        const auto end = [&] {
+            if (host.empty()) return;
+            isAny = true;
+            if (isIn) servers.push_back({true, host, ""});
+            else refuse(host, why);
+            host.clear(), why.clear(), isIn = false;
+        };
         for (std::string line; std::getline(lines, line);) {
             while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
             if (line.empty()) continue;
-            if (!std::isspace(static_cast<unsigned char>(line.front()))) host = line.contains(' ') ? "" : line;
-            else if (!host.empty() && line.contains("Logged in to " + host)) servers.push_back({true, host, ""});
+            if (!std::isspace(static_cast<unsigned char>(line.front()))) {
+                end();
+                if (!line.contains(' ')) host = line;
+            } else if (!host.empty()) {
+                isIn = isIn || line.contains("Logged in to " + host);
+                if (const size_t at = line.find(host + ": "); why.empty() && at != std::string::npos) why = line.substr(at + host.size() + 2, 300);
+            }
         }
+        end();
     } else {
         const Json answer = Json::parse(result.output, nullptr, false), &hosts = PartOf(answer, "hosts");
-        for (const auto& [host, logins] : hosts.items())
-            if (logins.is_array() && std::ranges::any_of(logins, [](const Json& login) { return TextOf(login, "state") == "success"; })) servers.push_back({false, host, ""});
+        if (!hosts.is_object()) return problems.push_back("gh did not tell its logins: " + WhyFailed(result, isGitLab)), servers;
+        for (const auto& [host, logins] : hosts.items()) {
+            if (!logins.is_array() || logins.empty()) continue;
+            isAny = true;
+            if (std::ranges::any_of(logins, [](const Json& each) { return TextOf(each, "state") == "success"; })) servers.push_back({false, host, ""});
+            else refuse(host, TextOf(logins.front(), "error"));
+        }
     }
-    if (servers.empty()) problem = isGitLab ? "glab has no login. Type in a terminal: glab auth login" : "gh has no login. Type in a terminal: gh auth login";
+    if (!isAny) problems.push_back(std::format("{} has no login. Type in a terminal: {}", isGitLab ? "glab" : "gh", login));
     return servers;
 }
 
@@ -185,7 +209,7 @@ ForgeNews ReadPulls(const ForgePrograms& programs, const std::vector<ForgeReposi
         const ForgeRepository first = left.front();
         std::vector<ForgeRepository> some;
         std::erase_if(left, [&](const ForgeRepository& each) {
-            if (each.isGitLab != first.isGitLab || each.host != first.host || (first.isGitLab && some.size() == kProjectsAtOnce)) return false;
+            if (each.isGitLab != first.isGitLab || each.host != first.host || some.size() == (first.isGitLab ? kProjectsAtOnce : kRepositoriesAtOnce)) return false;
             some.push_back(each);
             return true;
         });
@@ -198,8 +222,7 @@ ForgeNews ReadPulls(const ForgePrograms& programs, const std::vector<ForgeReposi
 ForgeRepositories ReadRepositories(const ForgePrograms& programs) {
     ForgeRepositories known;
     for (const bool isGitLab : {false, true}) {
-        std::string missing;
-        for (const ForgeRepository& server : Servers(programs, isGitLab, missing)) {
+        for (const ForgeRepository& server : Servers(programs, isGitLab, known.problems)) {
             std::string problem;
             for (int page = 1; page <= kMostPages; ++page) {
                 const std::string address = isGitLab ? "projects?membership=true&archived=false&simple=true&order_by=last_activity_at" : "user/repos?sort=pushed";
@@ -211,7 +234,6 @@ ForgeRepositories ReadRepositories(const ForgePrograms& programs) {
             }
             if (!problem.empty()) known.problems.push_back(server.host + ": " + problem);
         }
-        if (!missing.empty()) known.problems.push_back(missing);
     }
     return known;
 }

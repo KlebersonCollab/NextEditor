@@ -28,9 +28,25 @@ struct MarkLook {
     std::function<const Picture*(const std::string& address)> picture;
 };
 
-/// Draws one block with the space above it, wrapped at `width`. `before` is the block over it, null for the first one. `isOpen` is
-/// of a <details>, and a click changes it. Returns the link that was pressed, empty almost always.
-std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock* before, const MarkBlock& block, float width, bool* isOpen = nullptr);
+/// What is kept of a block between two frames.
+struct MarkState {
+    /// Of a <details>. A click changes it.
+    bool isOpen = false;
+    /// Of a table without pictures: its columns and the heights of its rows, measured for this width and this size of text, so that
+    /// a long one is not measured again in each frame.
+    std::vector<float> columns;
+    std::vector<float> heights;
+    float width = 0;
+    float size = 0;
+};
+
+/// The space between a block and the one over it, 0 for the first one.
+float SpaceAbove(const MarkLook& look, const MarkBlock* before, const MarkBlock& block);
+/// Where the first line of code is in its box.
+inline constexpr float kCodePadding = 8;
+/// Draws one block with the space above it, wrapped at `width`. `before` is the block over it, null for the first one. Without a
+/// `state`, everything is measured in each frame. Returns the link that was pressed, empty almost always.
+std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock* before, const MarkBlock& block, float width, MarkState* state = nullptr);
 /// Draws an answer, wrapped at `width`. Returns the link that was pressed, empty almost always.
 std::string DrawMarkdown(TextPage& page, const std::vector<MarkBlock>& blocks, float width);
 

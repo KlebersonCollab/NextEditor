@@ -1,0 +1,14 @@
+{
+  "id": "2026-12-28T01-46-24-a-new-value-of-an-enum-needs-its-name-in-every-list-beside-it",
+  "title": "A new value of an enum needs its name in every list beside it",
+  "content": "SideView::Pulls was added and the list of names in driver.cpp was not, so the step state read past its end and the editor closed with 0xC0000005. The crash report in <store>/reports/crashes named the line. Search for the value before the new one in src/ and look at each list.",
+  "source": "manual",
+  "relatedTask": "phase5_pull-requests",
+  "tags": [],
+  "createdAt": "2026-12-28T01:46:24.472Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-28T01:46:24.472Z",
+  "technique": "native-editor",
+  "check": "A test opens the new view and plays the step state",
+  "proven": true
+}

@@ -3,6 +3,7 @@
 #include "platform/screen_beat.h"
 #include "ui/theme.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <d3d11.h>
 #include <dwmapi.h>
@@ -370,6 +371,11 @@ bool Host::Open(const Options& options, const std::filesystem::path& icon) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (!options.hidden) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
+    if (options.hidden) { // a check copies too, and what the person copied stays as it is
+        static std::string copied;
+        ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { copied = text; };
+        ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) { return copied.c_str(); };
+    }
     ImGui_ImplWin32_Init(state.window);
     ImGui_ImplDX11_Init(state.device, state.context);
     return true;
@@ -453,6 +459,27 @@ void Host::SetTitle(const std::string& title) const { SetWindowTextW(m_state->wi
 
 uint32_t Host::Card() { return g_card; }
 void Host::LoseCard() { m_state->isLossAsked = true; }
+
+bool Host::UseKeyboard(unsigned long language) const {
+    std::array<HKL, 32> keyboards{};
+    const int count = GetKeyboardLayoutList(static_cast<int>(keyboards.size()), keyboards.data());
+    const auto end = keyboards.begin() + count, found = std::find_if(keyboards.begin(), end, [&](HKL each) { return LOWORD(each) == language; });
+    return found != end && ActivateKeyboardLayout(*found, 0);
+}
+
+void Host::PressWithCtrl(unsigned long place) const {
+    std::array<BYTE, 256> before{};
+    GetKeyboardState(before.data());
+    std::array<BYTE, 256> keys = before;
+    keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80;
+    const WPARAM key = MapVirtualKeyW(place, MAPVK_VSC_TO_VK);
+    const LPARAM where = static_cast<LPARAM>(place) << 16 | 1;
+    SetKeyboardState(keys.data());
+    SendMessageW(m_state->window, WM_KEYDOWN, key, where);
+    SetKeyboardState(before.data());
+    SendMessageW(m_state->window, WM_KEYUP, key, where | 0xC0000000);
+}
+
 void* Host::Device() const { return m_state->device; }
 void* Host::Context() const { return m_state->context; }
 

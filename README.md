@@ -89,6 +89,7 @@ editor.panel("High water today", draw)
 - **Agents you can see.** Each one has a face, its steps and its tokens.
 - **Accounts and limits.** Each project keeps its Claude account. The status bar shows the plan and how much of the limit is used.
 - **Claude across windows.** A conversation in one project can ask the one in another window to go on.
+- **One push for all.** Push All, or one request to Claude, sends the project and its submodules in the right order, and says what went and what did not.
 - **SSH keys once.** Type the passphrase, and git push, pull and fetch work for 24 hours in every window, also after a restart. Windows encrypts it for your user.
 - **Nothing lost on restart.** A new build replaces the old one, and tabs, unsaved text, terminals and conversations come back.
 - **Feels like home.** Import your settings from VS Code.
@@ -114,7 +115,7 @@ zig-out\bin\nextupdate.exe
 
 The first build needs the internet: Zig downloads what it needs, such as the Python that runs the mods.
 
-The editor in use never runs from the folder of the builds. After the next `zig build` it shows **Restart to update** in the status bar. `--register` also puts "Open with NextEditor" in the menu of the Explorer, and `--unregister` takes both back.
+The editor in use never runs from the folder of the builds. After the next `zig build` it shows **Restart to update** in the status bar. It puts itself in the Start menu, so the search of Windows finds it. `--register` also puts "Open with NextEditor" in the menu of the Explorer, and `--unregister` takes both back.
 
 ## Connect an AI agent
 
@@ -151,9 +152,10 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | **Platform** | Windows 10/11 x64 with Direct3D 11. Linux and macOS are not started |
 | **Window and workbench** | Works: activity bar, side bar, tabs, editor groups, panels |
 | **Text editor** | A basic version works. Monaco-class features are planned |
-| **Terminal** (ConPTY, WSL) | Works |
+| **Terminal** (ConPTY, WSL): several with names, search, links to files, programs with a mouse | Works |
 | **Explorer and search in files** | A basic version works |
 | **Git** | Changes, stage and commit work. Diff view and history are planned |
+| **Pull requests** | The list, the page and the notices work, for GitHub and GitLab. Review by Claude, approval and merge are planned |
 | **Claude, accounts, work of its agents** | Works |
 | **SSH key vault, settings import from VS Code** | Works |
 | **Mods, MCP server** | Work |
@@ -177,8 +179,9 @@ The command palette (`Ctrl+Shift+P`) lists every command.
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+B`, `Ctrl+J` | Show or hide the side bar, the bottom panel |
 | `Ctrl+Shift+E`, `F`, `G` | Explorer, Search, Source Control |
-| ``Ctrl+` `` | Terminal |
+| ``Ctrl+` ``, ``Ctrl+Shift+` `` | Show or hide the terminal, open one more. It is the key left of `1`, which is `'` on a keyboard of Brazil |
 | `Ctrl+\` | Split the editor to the right |
+| `Ctrl+Shift+V`, `Ctrl+K V` | Preview of Markdown in place, beside the text |
 | `Ctrl+1`, `2`, `3` | Go to an editor group |
 | `Ctrl+Tab`, `Ctrl+Shift+T` | Next tab, reopen a closed one |
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, back |
@@ -295,6 +298,7 @@ src/
 ├── terminal/   Terminal emulator over ConPTY
 ├── plugins/    Plugin host, manifest, permissions
 ├── git/        Changes, stage, commit, SSH key vault
+├── pulls/      Pull requests of GitHub and GitLab, through gh and glab
 ├── rulebook/   Rulebook of the folder, lessons and memory
 ├── update/     nextupdate.exe and the search for a new build
 ├── remote/     Control channel used by Python, MCP and the tests

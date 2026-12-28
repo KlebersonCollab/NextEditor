@@ -136,6 +136,27 @@ class OrderTest(PushTest):
         self.assertIn("core: 1 commit to send to origin/main", state["repositories"])
         self.assertTrue(state["last"]["rehearsal"])
 
+    def test_never_forced(self):
+        other = self.place / "other"
+        for name in ("core", "tools"):
+            self.git(self.place, "clone", "-q", str(self.remote(name)), str(other / name))
+            self.git(other / name, "commit", "-q", "--allow-empty", "-m", "of somebody else")
+            self.git(other / name, "push", "-q")
+            self.git(self.folder / name, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*")
+            self.git(self.folder / name, "config", "push.default", "matching")
+        self.git(self.folder / "tools", "fetch", "-q")
+        before = [self.git(self.remote(name), "rev-parse", "main") for name in ("core", "tools")]
+        self.commit_all()
+        said, lines = self.push()
+        self.assertFalse(said["ok"])
+        self.assertEqual(lines["core"], "not sent: the remote has commits that are not here. Pull first; nothing was forced")
+        self.assertEqual(lines["tools"], "not sent: origin/main has 1 commit that is not here. Pull first")
+        self.assertIn("because its submodule", lines["folder"])
+        self.assertEqual([self.git(self.remote(name), "rev-parse", "main") for name in ("core", "tools")], before)
+        self.assertEqual(self.arrived("tools/shapes"), ["tools/shapes"])
+
+
+class HeldTest(PushTest):
     def test_one_that_fails_holds_only_those_around_it(self):
         self.commit_all()
         self.refuse("tools/shapes")
@@ -155,25 +176,6 @@ class OrderTest(PushTest):
         _, lines = self.push()
         self.assertEqual((lines["tools"].split(".")[0], lines["folder"]), ("nothing to send", "not sent, because its submodule tools/shapes was not"))
         self.assertEqual(self.arrived("folder"), [])
-
-    def test_never_forced(self):
-        other = self.place / "other"
-        for name in ("core", "tools"):
-            self.git(self.place, "clone", "-q", str(self.remote(name)), str(other / name))
-            self.git(other / name, "commit", "-q", "--allow-empty", "-m", "of somebody else")
-            self.git(other / name, "push", "-q")
-            self.git(self.folder / name, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*")
-            self.git(self.folder / name, "config", "push.default", "matching")
-        self.git(self.folder / "tools", "fetch", "-q")
-        before = [self.git(self.remote(name), "rev-parse", "main") for name in ("core", "tools")]
-        self.commit_all()
-        said, lines = self.push()
-        self.assertFalse(said["ok"])
-        self.assertEqual(lines["core"], "not sent: the remote has commits that are not here. Pull first; nothing was forced")
-        self.assertEqual(lines["tools"], "not sent: origin/main has 1 commit that is not here. Pull first")
-        self.assertIn("because its submodule", lines["folder"])
-        self.assertEqual([self.git(self.remote(name), "rev-parse", "main") for name in ("core", "tools")], before)
-        self.assertEqual(self.arrived("tools/shapes"), ["tools/shapes"])
 
     def test_what_git_cannot_know_is_said_and_not_guessed(self):
         for name in ("tools/shapes", "core", "tools"):
@@ -216,10 +218,9 @@ class HookTest(PushTest):
         beat = self.place / "beat.txt"
         self.hook(self.folder / ".git", "pre-push", f"echo check 1 of 900\nfor i in $(seq 900); do echo $i >> {shlex.quote(beat.as_posix())}; sleep 0.2; done\n")
         self.editor = self.start("--set", "remote.patience=5")
-        said, lines = self.again()
-        self.assertTrue(said["running"])
-        self.assertIn("git and its hooks are running", lines["folder"])
-        self.assertIn("folder: check 1 of 900", self.log())
+        self.assertTrue(self.editor.push_all()["running"])  # on a busy computer it answers before the repositories are read
+        wait_until(lambda: any(line.startswith("folder: git and its hooks are running") for line in self.editor.push_state()["repositories"]), problem="the push of the project never began")
+        wait_until(lambda: "folder: check 1 of 900" in self.log(), problem="the words of the hook never came")
         with self.assertRaisesRegex(nexteditor.EditorError, "running already"):
             self.editor.push_all()
         self.assertTrue(self.editor.push_state()["running"])
@@ -264,12 +265,15 @@ class PageTest(PushTest):
         self.refuse("tools")
         picture = self.place / "page.png"
         after = self.place / "after.png"
-        states = self.play("run side.changes", "see Push All (5)", "wait 30", f"shot {picture}", "names", 'click "Push All (5)"', "until 2 repositories sent, 2 not", "see not sent, because its submodule tools was not", "wait 10", f"shot {after}", "wait 10", "names", "state")
+        states = self.play("run side.changes", "see Push All (5)", "wait 30", f"shot {picture}", "names", 'click "Push All (5)"', "until 2 repositories sent, 2 not. Sent: tools/shapes, core. Not sent: tools, folder",
+                           "names", "wait 400", f"shot {after}", "wait 10", "names", "state")
         names = json.dumps(states[0])
         for name in ("tools/shapes: 1 commit", "core: 2 commits", "tools: 1 commit", "folder: 1 commit"):
             self.assertIn(name, names)
         self.assertNotIn("vendor", names)
-        self.assertIn("not today", json.dumps(states[1]))
+        for shown in map(json.dumps, states[1:3]):  # at the end of the push, and after git looked again
+            for name in ("not sent, because its submodule tools was not", "core: 2 commits sent", "tools/shapes: 1 commit sent", "Push All (2)", "not today"):
+                self.assertIn(name, shown)
         self.assertEqual(self.arrived(), ["tools/shapes", "core", "vendor/thing"])
         for file in (picture, after):
             self.assertTrue(file.is_file())
@@ -278,7 +282,8 @@ class PageTest(PushTest):
 
     def test_command_of_the_palette(self):
         self.commit("core")
-        states = self.play(READ, "run git.push-all", "until 1 repository sent", "state")
+        states = self.play(READ, "run git.push-all", "until 1 repository sent: core", "names", "state")
+        self.assertNotIn("Push All (", json.dumps(states[0]), "what went is offered again")
         self.assertEqual(self.arrived("core"), ["core"])
         self.assertFalse(states[-1].get("error"))
 
@@ -286,13 +291,20 @@ class PageTest(PushTest):
 class QuestionTest(AgentTest):
     def test_agent_is_asked_as_for_a_git_push(self):
         """In the mode that edits alone too, and in the plan mode it does not go. The folder is in no repository, so nothing could go."""
-        done = self.talk(own("push_all"), ASKS, "state", 'click "No"', ENDS, extra=("--set", "agent.permission=Edit automatically"))
+        done = self.talk(own("push_all"), ASKS, "see What is committed goes to the remotes, and that cannot be taken back", "state", 'click "No"', ENDS, extra=("--set", "agent.permission=Edit automatically"))
         self.assertEqual((done[0]["agentWaiting"], done[0]["agentSteps"]), (1, ["mcp__nexteditor__push_all asking"]))
         self.assertEqual(done[0]["agentQuestion"], "Push this project and its submodules?")
         self.assertEqual(done[-1]["agentSteps"], ["mcp__nexteditor__push_all refused"])
         refused = self.talk(own("push_all"), ENDS, extra=("--set", "agent.permission=Plan mode"))[-1]
         self.assertEqual((refused["agentWaiting"], refused["agentSteps"]), (0, ["mcp__nexteditor__push_all refused"]))
 
+
+class RequestTest(AgentTest, PushTest):
+    def test_one_yes_sends_the_project_and_its_submodules(self):
+        self.commit_all()
+        done = self.talk(own("push_all"), ASKS, 'click "Yes"', "until 4 repositories sent: tools/shapes, core, tools, folder", ENDS)[-1]
+        self.assertEqual(self.arrived(), list(self.NAMES))
+        self.assertIn("folder: 1 commit went to origin/main", done["agentLast"])
 
 
 class WithoutLogin:

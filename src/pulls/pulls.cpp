@@ -49,6 +49,12 @@ fs::file_time_type TimeOf(const fs::path& file) {
     return problem ? fs::file_time_type() : time;
 }
 
+/// A review found problems, and nobody was told yet that the pull request changed after it.
+bool HasProblems(const Json& review) { return TextOf(review, "state") == "problems" && !FlagOf(review, "isAnswered"); }
+
+/// The window that asks does it at once when this number is another one.
+void Want(Json& state) { state["wanted"] = static_cast<int64_t>(NumberOf(state, "wanted")) + 1; }
+
 /// If the window in front of the screen is one of the editor.
 bool IsEditorInFront() {
     DWORD process = 0;
@@ -79,6 +85,7 @@ void Pulls::TakeState(const Json& state) {
     m_seen = SetOf(PartOf(m_state, "seen"));
     m_wanted = static_cast<int64_t>(NumberOf(m_state, "wanted"));
     std::erase_if(m_pulls, [&](const PullRequest& pull) { return !IsChosen(pull.repository); });
+    std::erase_if(m_problems, [&](const auto& each) { return std::ranges::none_of(m_chosen, [&](const ForgeRepository& repository) { return repository.Key() == each.first; }); });
 }
 
 void Pulls::TakeList(const Json& list) {
@@ -137,15 +144,11 @@ void Pulls::Choose(const ForgeRepository& repository, bool isChosen) {
             looked.erase(repository.Key());
             state["looked"] = looked;
         }
-        if (isChosen) state["wanted"] = Clock();
+        if (isChosen) Want(state);
     });
-    if (isChosen) m_nextAsk = 0;
 }
 
-void Pulls::Refresh() {
-    m_nextAsk = 0;
-    Change([](Json& state) { state["wanted"] = Clock(); });
-}
+void Pulls::Refresh() { Change(Want); }
 
 void Pulls::MarkSeen(const PullRequest& pull) {
     if (!IsNew(pull)) return;
@@ -176,7 +179,7 @@ std::string Pulls::State() const {
     for (const PullRequest& pull : m_pulls) pulls.push_back({{"key", pull.Key()}, {"title", pull.title}, {"new", IsNew(pull)}, {"checks", static_cast<int>(pull.checks)}, {"merge", pull.merge}});
     Json chosen = Json::array();
     for (const ForgeRepository& repository : m_chosen) chosen.push_back(repository.Key());
-    return OneLine({{"asks", m_turn != nullptr || (m_folder.empty() && !m_programs.isOff)}, {"asked", m_asked}, {"chosen", chosen}, {"list", pulls}, {"problems", m_problems}, {"told", m_told}});
+    return OneLine({{"asks", m_turn != nullptr || (m_folder.empty() && !m_programs.isOff)}, {"asked", m_asked}, {"chosen", chosen}, {"list", pulls}, {"problems", m_problems}, {"told", m_told}, {"said", m_said}, {"asking", m_asking.IsWorking()}});
 }
 
 // ─── The servers ────────────────────────────────────────────────────────────
@@ -201,6 +204,13 @@ void Pulls::TakeNews(App& app, ForgeNews news, double now) {
             for (const std::string& key : open)
                 if (told.insert(key).second && isKnown) fresh.push_back(key);
         }
+        // What was reviewed with problems is told again when somebody sent more, and once.
+        if (state.contains("reviews") && state["reviews"].is_object())
+            for (const PullRequest& pull : news.pulls)
+                if (const auto review = state["reviews"].find(pull.Key()); review != state["reviews"].end() && HasProblems(*review) && TextOf(*review, "commit") != pull.commit) {
+                    (*review)["isAnswered"] = true;
+                    if (!std::ranges::contains(fresh, pull.Key())) fresh.push_back(pull.Key());
+                }
         state["looked"] = looked, state["told"] = told, state["seen"] = seen;
     });
 
@@ -225,13 +235,17 @@ void Pulls::TakeNews(App& app, ForgeNews news, double now) {
 void Pulls::Tell(App& app, const std::vector<std::string>& keys) {
     std::vector<std::string> texts;
     for (const std::string& key : keys)
-        if (const PullRequest* pull = Find(key)) texts.push_back(std::format("{}\n{}#{} by {}", pull->title, pull->repository.path, pull->number, pull->author));
+        if (const PullRequest* pull = Find(key)) {
+            const bool isAnswer = FlagOf(PartOf(PartOf(m_state, "reviews"), key.c_str()), "isAnswered");
+            texts.push_back(std::format("{}{}\n{}#{} by {}", isAnswer ? "New commit: " : "", pull->title, pull->repository.path, pull->number, pull->author));
+        }
     if (texts.empty()) return;
-    if (texts.size() > kToldOneByOne) texts = {std::format("{} new pull requests", texts.size())};
+    if (texts.size() > kToldOneByOne) texts = {std::format("{} pull requests wait for you", texts.size())};
+    m_said = texts;
     if (app.host.IsFocused()) { // not in the log, which never has a text of somebody else
         for (const std::string& text : texts) app.toasts.push_back({LogLevel::Info, text, static_cast<float>(GetSettings().Number("messages.seconds"))});
     } else if ((m_turn || m_folder.empty()) && !IsEditorInFront()) {
-        m_notice->Show(texts.size() == 1 ? "New pull request" : std::format("{} new pull requests", texts.size()), texts.size() == 1 ? texts.front() : texts.front() + "\n\u2026");
+        m_notice->Show(texts.size() == 1 ? "A pull request waits for you" : std::format("{} pull requests wait for you", texts.size()), texts.size() == 1 ? texts.front() : texts.front() + "\n\u2026");
     }
     app.Log(LogLevel::Info, "Pull Requests", std::format("{} new", keys.size()));
 }
@@ -253,9 +267,9 @@ void Pulls::Update(App& app, double now) {
         for (const ForgeRepository& repository : m_chosen) none.problems[repository.Key()] = "The server took too long";
         TakeNews(app, std::move(none), now);
     }
-    if ((m_turn || m_folder.empty()) && !m_chosen.empty() && !m_asking.IsWorking() && (now >= m_nextAsk || m_wanted > m_asked)) {
+    if ((m_turn || m_folder.empty()) && !m_chosen.empty() && !m_asking.IsWorking() && (now >= m_nextAsk || m_wanted != m_askedFor)) {
         m_giveUp = now + kLongestAnswer;
-        m_asked = std::max(m_asked, m_wanted);
+        m_askedFor = m_wanted;
         m_asking.Start([programs = m_programs, chosen = m_chosen] { return ReadPulls(programs, chosen); });
     }
     if (m_told != m_newsNumber) m_told = m_newsNumber, Tell(app, m_news);

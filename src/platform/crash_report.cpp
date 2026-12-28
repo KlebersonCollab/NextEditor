@@ -19,13 +19,14 @@ namespace {
 constexpr DWORD kLongestReport = 30000;
 /// Stack kept free so that a stack overflow can still be reported.
 constexpr ULONG kReservedStack = 64 * 1024;
-constexpr std::size_t kCommandSize = 4096;
+constexpr std::size_t kCommandSize = 32767, kOpenedSize = 24000; // Windows takes no longer command
 
 // Ready before anything breaks: after a crash nothing here allocates memory.
 HANDLE g_log = INVALID_HANDLE_VALUE;
 wchar_t g_program[MAX_PATH];
 wchar_t g_logPath[MAX_PATH];
-wchar_t g_opened[MAX_PATH];
+/// The folder and the arguments of the editor that opens again, each one in quotes.
+wchar_t g_opened[kOpenedSize] = L"\"\"";
 wchar_t g_command[kCommandSize];
 bool g_quiet = false;
 std::atomic_flag g_broken;
@@ -42,7 +43,7 @@ LONG WINAPI ReportCrash(EXCEPTION_POINTERS* exception) {
     if (g_broken.test_and_set()) Sleep(INFINITE); // another thread is already being reported
     for (const Cleared& each : g_cleared) // through Windows, which does not break again when the memory is gone
         for (std::size_t at = 0; each.data && at < each.size; at += sizeof kZeros) WriteProcessMemory(GetCurrentProcess(), static_cast<char*>(each.data) + at, kZeros, std::min(sizeof kZeros, each.size - at), nullptr);
-    swprintf(g_command, kCommandSize, L"\"%ls\" --crash-report \"%lu %lu %llu %d\" --log \"%ls\" \"%ls\"", g_program, GetCurrentProcessId(), GetCurrentThreadId(),
+    swprintf(g_command, kCommandSize, L"\"%ls\" --crash-report \"%lu %lu %llu %d\" --log \"%ls\" %ls", g_program, GetCurrentProcessId(), GetCurrentThreadId(),
              static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(exception)), g_quiet ? 1 : 0, g_logPath, g_opened);
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
@@ -101,7 +102,11 @@ void StartCrashReports(const std::filesystem::path& folder, bool quiet) {
     std::signal(SIGABRT, ReportAbort);
 }
 
-void OpenAgainAfterCrash(const std::filesystem::path& folder) { wcsncpy(g_opened, folder.generic_wstring().c_str(), MAX_PATH - 1); } // a \ at the end would take the quote after it
+void OpenAgainAfterCrash(const std::filesystem::path& folder, const std::vector<std::string>& carried) {
+    const std::filesystem::path opened = folder.generic_wstring(); // a \ at the end would take the quote after it
+    const std::wstring all = CommandLineOf(opened, carried);
+    wcsncpy(g_opened, (all.size() < kOpenedSize ? all : CommandLineOf(opened, {})).c_str(), kOpenedSize - 1);
+}
 
 void KeepNewestLogs(const std::filesystem::path& folder, int count) {
     std::error_code ignored;

@@ -9,6 +9,7 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/process.h"
+#include "platform/shortcut.h"
 #include "remote/channel.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
@@ -23,6 +24,7 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <thread>
 #include <windows.h>
 
 #include <shellapi.h>
@@ -64,6 +66,8 @@ For checks
   --forge <script>                     stands for gh and glab, for a check; "off" for none. A hidden window has none without it
   --github <address>                   stands for GitHub; "off" for none
   --size <width>x<height>              size of the window
+  --start-menu <folder>                stands for the Start menu of the person. A hidden window, or one with --settings, writes no
+                                       shortcut without it
   --host "<arguments>"                 more arguments for the host that it starts, as in src/nexthost/host_main.cpp
   --scale <number>                     scale instead of the one of the monitor
 )";
@@ -96,12 +100,16 @@ struct Arguments {
     fs::path afterCrash;
     /// Folder of the settings and the sessions, instead of the one of the person.
     fs::path settings;
+    /// Stands for the Start menu of the person in the checks.
+    fs::path startMenu;
     /// Values given with --set id=value, only for this time.
     std::vector<std::string> forced;
     /// "help", "operations", "register" or "unregister", for what ends without opening the window.
     std::string action;
     /// Key of the registry for a check, instead of the one that Windows reads.
     std::wstring classes = next::kUserClasses;
+    /// All of them, as they came.
+    std::vector<std::string> given;
     /// Every window that this one opens gets them too, so that a check stays a check.
     std::vector<std::string> carried;
     /// The updater waits until this window says that it opened.
@@ -147,6 +155,7 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
     else if (name == L"--log") arguments.log = value;
     else if (name == L"--after-crash") arguments.afterCrash = value;
     else if (name == L"--settings") arguments.settings = value;
+    else if (name == L"--start-menu") arguments.startMenu = value;
     else if (name == L"--ready") arguments.ready = PlainText(value);
     else if (name == L"--update-problem") arguments.updateProblem = PlainText(value);
     else if (name == L"--set") arguments.forced.push_back(PlainText(value));
@@ -160,7 +169,7 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
 
 /// What belongs to this window alone, and not to the ones that it opens.
 bool IsOnlyHere(std::wstring_view name) {
-    constexpr std::wstring_view kNames[] = {L"--empty", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash"};
+    constexpr std::wstring_view kNames[] = {L"--empty", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash", L"--crash-report", L"--log"};
     return std::ranges::contains(kNames, name);
 }
 
@@ -168,6 +177,7 @@ Arguments Parse() {
     Arguments arguments;
     int count = 0;
     wchar_t** values = CommandLineToArgvW(GetCommandLineW(), &count);
+    for (int i = 1; i < count; ++i) arguments.given.push_back(PlainText(values[i]));
     for (int i = 1; i < count && arguments.wrong.empty(); ++i) {
         const std::wstring_view name = values[i];
         const int first = i;
@@ -290,10 +300,23 @@ next::AgentLimits LimitsOfAgents() {
 
 /// Writes the report of an editor that broke, and asks the person if it opens again.
 int ReportCrash(const Arguments& arguments) {
-    const int code = next::WriteCrashReport(arguments.crashReport, arguments.log, arguments.targets.empty() ? fs::path() : arguments.targets.front());
+    const int code = next::WriteCrashReport(arguments.crashReport, arguments.log, arguments.targets.empty() ? fs::path() : arguments.targets.front(), arguments.carried);
     // The log is in <store>/reports/logs, and the request begins with the process.
     if (code == next::kStaysClosed) next::ForgetWindow(arguments.log.parent_path().parent_path().parent_path(), std::strtoul(arguments.crashReport.c_str(), nullptr, 10));
     return code;
+}
+
+/// The search of Windows finds the installed editor by its shortcut in the Start menu. Only that one writes it: a build is written
+/// again and again in the same place, and a check never touches the menu of the person.
+std::jthread KeepInStartMenu(const Arguments& arguments) {
+    const fs::path app = next::AppFolder();
+    const bool isOfCheck = arguments.window.hidden || !arguments.settings.empty();
+    if (app.empty() || (isOfCheck && arguments.startMenu.empty())) return {};
+    next::NameProgramForWindows();
+    return std::jthread([folder = app.parent_path(), given = arguments.startMenu] {
+        const fs::path menu = given.empty() ? next::StartMenuOfUser() : given;
+        if (const std::string problem = menu.empty() ? "Windows has none" : next::KeepShortcut(menu, folder); !problem.empty()) next::WriteLog("warning", "Shortcut", "The Start menu could not be written: " + problem);
+    });
 }
 
 /// Runs the window until it closes.
@@ -372,12 +395,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     const bool comesBack = !arguments.afterCrash.empty() || !arguments.ready.empty();
     const bool isOfPerson = !arguments.window.hidden || arguments.isApart;
     // An agent or a check keeps its hidden editor as a child, and the updater waits for the process that it started.
-    if (isOfPerson && !comesBack && next::StartApart()) return EXIT_SUCCESS;
+    if (isOfPerson && !comesBack && (next::OpenInstalled(arguments.given) || next::StartApart())) return EXIT_SUCCESS;
+    next::LeaveCurrentFolder();
     next::WindowEntry entry(store); // lives longer than the window, so that the next one of this folder finds the whole session
     const bool isBrought = !arguments.ready.empty();
     if (!entry.Take(folder, {.isOfPerson = isOfPerson && !isBrought, .isAnyFolder = isOfPerson && !isBrought && arguments.targets.empty() && !arguments.isEmpty, .isOnly = (isOfPerson || isBrought) && files.empty(), .isHidden = arguments.window.hidden, .carried = arguments.carried}))
         return next::SayReady(arguments.ready), EXIT_SUCCESS;
-    next::OpenAgainAfterCrash(folder);
+    next::OpenAgainAfterCrash(folder, arguments.carried);
+    const std::jthread shortcut = KeepInStartMenu(arguments); // the disk may be slow, and the window does not wait for it
     sessions.Remember(folder);
     sessions.Open(folder);
 

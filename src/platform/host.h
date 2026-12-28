@@ -90,6 +90,11 @@ public:
     static uint32_t Card();
     /// Goes through the same without a reset, for the checks.
     void LoseCard();
+    /// For the checks: uses a keyboard that Windows already has for this person, by its language, only in this window. False
+    /// when it has none.
+    bool UseKeyboard(unsigned long language) const;
+    /// For the checks: Ctrl and the key at this place, with the messages that a real keyboard sends.
+    void PressWithCtrl(unsigned long place) const;
 
     /// Shows the dialog of Windows that chooses a file, and goes on drawing. The path is empty when the person gives up.
     void PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const;

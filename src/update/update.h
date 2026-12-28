@@ -14,6 +14,15 @@ inline constexpr const char* kCurrentFolder = "current";
 /// In the folder of what the editor remembers: a file for each window, named by its process, with the folder that is open.
 inline constexpr const char* kWindowsFolder = "windows";
 
+/// Folder that holds current/ with this program. Empty when it is not the installed editor, but a build or a check.
+std::filesystem::path AppFolder();
+/// Opens the installed editor in the place of a build that a person started from zig-out/bin, whose files the next build has to
+/// write. Returns if it did, and then this one ends. False when this is not such a build, or nothing is installed.
+bool OpenInstalled(const std::vector<std::string>& arguments);
+/// The Explorer starts a program in the folder of the program. The updater and all that this editor starts would be in it too,
+/// and Windows does not move a folder that a program is in. So the installed editor goes to the folder that holds app/.
+void LeaveCurrentFolder();
+
 /// Says, while it exists, what this window has open. The updater reads it to open every window again, and so does the next window
 /// that a person opens, for the ones that ended without closing: killed, or with the computer.
 class WindowEntry {

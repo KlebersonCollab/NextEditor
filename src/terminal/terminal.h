@@ -16,6 +16,18 @@ void ReadTerminals(App& app);
 bool TerminalHasKeys();
 /// If a command of the editor runs with these keys while the person types in a shell.
 bool PassesTerminal(std::string_view command, int keys);
+/// Opens one more shell in the panel, and gives it the keys.
+void NewTerminal(App& app);
+/// The shells that this computer has, as entries of the menu that is open now. A click opens a terminal with that one.
+void DrawShellEntries(App& app);
+/// There is a shell in front, so the three below have something to do.
+bool HasTerminal();
+/// Ends the shell in front with what runs in it. After the last one the panel closes, as in VS Code.
+void KillTerminal(App& app);
+/// Forgets the lines of the shell in front, and asks it for an empty screen.
+void ClearTerminal(App& app);
+/// Opens the search over the lines of the shell in front.
+void FindInTerminal(App& app);
 /// Shows what the script prints, which has just started.
 void ShowScriptOutput();
 /// The shells that are open, with the last lines of each one, for the session.

@@ -90,9 +90,10 @@ void CutLongOnes(std::vector<Fragment>& fragments, float width) {
         if (cut >= long_.end) continue;
         Fragment rest = long_;
         rest.begin = cut, rest.letter += static_cast<size_t>(cut - long_.begin), rest.canBreak = true, rest.isNewLine = false, rest.padLeft = 0;
-        rest.width = WidthOf(*rest.piece, rest.begin, rest.end);
+        const float whole = long_.width;
         long_.end = long_.spaceEnd = cut, long_.space = 0, long_.padRight = 0;
         long_.width = WidthOf(*long_.piece, long_.begin, long_.end);
+        rest.width = std::max(whole - long_.width, 0.0f); // measured again for each line, a very long word would take seconds
         fragments.insert(fragments.begin() + static_cast<std::ptrdiff_t>(i) + 1, rest);
     }
 }

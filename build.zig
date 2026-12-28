@@ -21,7 +21,7 @@ pub fn build(b: *std.Build) void {
     // Includes name the folder: #include "code/code_view.h"
     module.addIncludePath(b.path("src"));
     module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, "nexthost/", "nextvoice/" }), .flags = &flags });
-    for ([_][]const u8{ "d3d11", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi" }) |library|
+    for ([_][]const u8{ "d3d11", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version" }) |library|
         module.linkSystemLibrary(library, .{});
     module.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
 

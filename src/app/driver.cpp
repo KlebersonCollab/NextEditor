@@ -45,10 +45,10 @@ std::string PluginState(const App& app) {
 
 /// What is open around the document.
 std::string PanelState(const App& app) {
-    constexpr const char* kViews[] = {"files", "search", "changes"};
+    constexpr const char* kViews[] = {"files", "search", "changes", "pulls"};
     constexpr const char* kTabs[] = {"problems", "output", "terminal"};
     const Panels& panels = app.panels;
-    return std::format("\"side\":\"{}\",\"bottom\":\"{}\"", panels.side ? kViews[static_cast<int>(panels.view)] : "none", panels.bottom ? kTabs[static_cast<int>(panels.tab)] : "none");
+    return std::format("\"terminalKeys\":{},\"side\":\"{}\",\"bottom\":\"{}\"", Quoted(KeysText(*FindCommand("panel.terminal"))), panels.side ? kViews[static_cast<int>(panels.view)] : "none", panels.bottom ? kTabs[static_cast<int>(panels.tab)] : "none");
 }
 
 /// The tree of the groups, with each group by its place from the left and the top: "row[1,column[2,3]]".
@@ -125,6 +125,8 @@ void Driver::Start(App& app, const std::string& step) {
     else if (verb == "break") CrashOnPurpose(rest);
     else if (verb == "shot") app.host.CaptureTo(rest);
     else if (verb == "lose-card") app.host.LoseCard();
+    else if (verb == "keyboard") problem = app.host.UseKeyboard(std::strtoul(rest.c_str(), nullptr, 16)) ? "" : "there is no keyboard " + rest;
+    else if (verb == "scan") app.host.PressWithCtrl(std::strtoul(rest.c_str(), nullptr, 16));
     else if (verb == "wait") m_wait = std::atoi(rest.c_str());
     else if (verb == "later") ImGui::GetCurrentContext()->Time += std::atof(rest.c_str());
     else if (verb == "until") m_until = rest, m_giveUp = ImGui::GetTime() + kLongestWait;

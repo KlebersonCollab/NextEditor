@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <format>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <ranges>
 
 namespace next {
@@ -51,9 +52,18 @@ std::string MergeText(const std::string& merge) {
         {"discussions_not_resolved", "Has open discussions"},
         {"ci_must_pass", "Waits for the checks"},
         {"ci_still_running", "Waits for the checks"},
+        {"requested_changes", "Somebody asked for changes"},
+        {"", "The server still looks if it can be merged"},
+        {"unknown", "The server still looks if it can be merged"},
+        {"unchecked", "The server still looks if it can be merged"},
+        {"checking", "The server still looks if it can be merged"},
+        {"preparing", "The server still looks if it can be merged"},
+        {"approvals_syncing", "The server still looks if it can be merged"},
     };
-    const auto found = kTexts.find(merge);
-    return found == kTexts.end() ? "The server still looks if it can be merged" : found->second;
+    if (const auto found = kTexts.find(merge); found != kTexts.end()) return found->second;
+    std::string words = merge;
+    std::ranges::replace(words, '_', ' ');
+    return "Cannot be merged yet: " + words;
 }
 
 /// Opens what somebody else wrote only when it is an address of the web, and never a file or a program.
@@ -74,10 +84,13 @@ void DrawRow(App& app, const PullRequest& pull) {
     const float line = Px(metric::kRow), gap = (line - ImGui::GetFontSize()) * 0.5f, x = from.x + Px(metric::kMargin + metric::kTwistie), end = from.x + width - Px(24);
     const bool isNew = app.pulls.IsNew(pull);
     draw->AddText({from.x + Px(metric::kMargin), from.y + gap}, isNew ? color::kBlue : color::kMuted, isNew ? icon::kCircleDot : icon::kGitPullRequest);
-    draw->PushClipRect(from, {end, from.y + height}, true);
-    draw->AddText({x, from.y + gap}, color::kText, pull.title.c_str());
-    draw->AddText({x, from.y + line + gap - Px(3)}, color::kFaint, std::format("#{} by {}", pull.number, pull.author).c_str());
-    draw->PopClipRect();
+    const auto text = [&](const std::string& words, float top, ImU32 tint) {
+        ImGui::PushStyleColor(ImGuiCol_Text, tint);
+        ImGui::RenderTextEllipsis(draw, {x, top}, {end, top + line}, end, words.c_str(), nullptr, nullptr);
+        ImGui::PopStyleColor();
+    };
+    text(pull.title, from.y + gap, color::kText);
+    text(std::format("#{} by {}", pull.number, pull.author), from.y + line + gap - Px(3), color::kFaint);
     if (pull.checks != PullChecks::None) draw->AddText({from.x + width - Px(20), from.y + gap}, look.tint, look.image);
     if (isPressed) app.OpenDocument(document);
     ImGui::PopID();

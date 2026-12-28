@@ -17,6 +17,7 @@ namespace fs = std::filesystem;
 constexpr const char* kRole =
     "You run inside NextEditor, a code editor, and the person reads you in a panel beside the code. Read and change files with your own tools. "
     "The MCP server nexteditor is this very editor: it tells what is open, what is not saved and what its log says, and it runs the commands that the person has there. "
+    "When the person asks for a push, use its tool push_all and not git push in a shell: it sends the project and all its submodules, in the right order. "
     "Name a file of the project as a Markdown link, such as [main.cpp:12](src/main.cpp#L12), and a click opens it in the editor. "
     "A message can start with a line between brackets that says what is open in the editor.";
 

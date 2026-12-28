@@ -4,13 +4,13 @@
 #include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <imgui_internal.h>
 
 namespace next {
 namespace {
 
-constexpr float kBoxPadding = 8;
 constexpr float kCellPadding = 8;
 constexpr float kLeastColumn = 48;
 constexpr float kUnderTitle = 6;
@@ -158,8 +158,14 @@ std::vector<TextPiece> CodePieces(const std::string& line, const std::vector<Tok
 }
 
 float WidestOf(const std::vector<std::string>& lines, size_t count) {
+    constexpr float kTab = 4; // letters that a tab is as wide as
+    const auto widthOf = [](std::string_view text) { return GetFonts().mono->CalcTextSizeA(TextPx(metric::kText), FLT_MAX, 0, text.data(), text.data() + text.size()).x; };
+    const float letter = widthOf("M");
     float widest = 0;
-    for (size_t i = 0; i < count; ++i) widest = std::max(widest, GetFonts().mono->CalcTextSizeA(TextPx(metric::kText), FLT_MAX, 0, lines[i].data(), lines[i].data() + lines[i].size()).x);
+    for (size_t i = 0; i < count; ++i) {
+        const float most = static_cast<float>(lines[i].size()) * letter * (lines[i].contains('\t') ? kTab : 1);
+        if (most > widest) widest = std::max(widest, widthOf(lines[i])); // the others cannot be wider, and a long file has many
+    }
     return widest;
 }
 
@@ -167,7 +173,7 @@ float WidestOf(const std::vector<std::string>& lines, size_t count) {
 /// that is in sight, or all of them when they are copied.
 template <typename Line>
 void ScrollBox(TextPage& page, const char* id, size_t count, float textWidth, float width, bool hasEdge, Line draw) {
-    const float row = ReadingLine(), pad = Px(kBoxPadding);
+    const float row = ReadingLine(), pad = Px(kCodePadding);
     const bool scrolls = textWidth + 2 * pad > width;
     const float height = static_cast<float>(count) * row + 2 * pad + (scrolls ? ImGui::GetStyle().ScrollbarSize : 0);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kBox);
@@ -181,26 +187,25 @@ void ScrollBox(TextPage& page, const char* id, size_t count, float textWidth, fl
     if (isSeen || page.IsCopying()) {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImRect clip = ImGui::GetCurrentWindow()->ClipRect;
-        for (size_t i = 0; i < count; ++i) {
-            const float top = origin.y + pad + static_cast<float>(i) * row;
-            if (!page.IsCopying() && (top > clip.Max.y || top + row < clip.Min.y)) {
-                page.Draw({}); // it keeps its number, by which the selection knows it
-                continue;
-            }
-            ImGui::SetCursorScreenPos({origin.x + pad, top});
+        const auto lineAt = [&](float y) { return page.IsCopying() ? count : static_cast<size_t>(std::clamp(std::floor((y - origin.y - pad) / row), 0.0f, static_cast<float>(count))); };
+        const size_t first = page.IsCopying() ? 0 : lineAt(clip.Min.y), last = std::min(lineAt(clip.Max.y) + 1, count);
+        page.Skip(first);
+        for (size_t i = first; i < last; ++i) {
+            ImGui::SetCursorScreenPos({origin.x + pad, origin.y + pad + static_cast<float>(i) * row});
             draw(i, row);
         }
+        page.Skip(count - std::max(first, last));
     }
     ImGui::EndChild();
 }
 
-float DrawTable(TextPage& page, const MarkLook& look, const MarkBlock& block, float width, std::string& pressed) {
-    const size_t columns = block.rows.empty() ? 0 : block.rows.front().size();
-    if (!columns) return 0;
-    const float pad = Px(kCellPadding), left = ImGui::GetCursorPosX();
+/// The widths of the columns of a table, without the space around their cells.
+std::vector<float> ColumnsOf(const MarkLook& look, const MarkBlock& block, float width) {
+    const size_t columns = block.sides.size();
+    const float pad = Px(kCellPadding);
     std::vector<float> widths(columns, 0);
     for (const std::vector<MarkText>& row : block.rows)
-        for (size_t i = 0; i < std::min(columns, row.size()); ++i) widths[i] = std::max(widths[i], WidthOf(row[i], look.text, &row == &block.rows.front(), look, width) + 1);
+        for (size_t i = 0; i < std::min(columns, row.size()); ++i) widths[i] = std::max(widths[i], WidthOf(row[i], look.text, block.hasHead && &row == &block.rows.front(), look, width) + 1);
     float wanted = 0;
     for (const float each : widths) wanted += each + 2 * pad;
     if (wanted > width) { // the wide ones give way first
@@ -214,6 +219,20 @@ float DrawTable(TextPage& page, const MarkLook& look, const MarkBlock& block, fl
         }
         for (float& each : widths) each = std::min(each, std::max(most, Px(kLeastColumn)));
     }
+    return widths;
+}
+
+void DrawTable(TextPage& page, const MarkLook& look, const MarkBlock& block, float width, MarkState* state, std::string& pressed) {
+    const size_t columns = block.sides.size();
+    if (!columns || block.rows.empty()) return;
+    // A picture that comes later changes the columns, so tables with pictures, which are short, are measured each time.
+    const bool hasPictures = std::ranges::any_of(block.rows, [](const auto& row) { return std::ranges::any_of(row, [](const MarkText& cell) { return std::ranges::any_of(cell, [](const MarkSpan& span) { return !span.picture.empty(); }); }); });
+    MarkState own;
+    MarkState& kept = state && !hasPictures ? *state : own;
+    if (kept.width != width || kept.size != TextPx(look.text) || kept.columns.size() != columns) kept.columns = ColumnsOf(look, block, width), kept.heights.assign(block.rows.size(), 0), kept.width = width, kept.size = TextPx(look.text);
+    const std::vector<float>& widths = kept.columns;
+    const float pad = Px(kCellPadding), left = ImGui::GetCursorPosX();
+    const ImRect clip = ImGui::GetCurrentWindow()->ClipRect;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     float all = 0;
@@ -221,24 +240,32 @@ float DrawTable(TextPage& page, const MarkLook& look, const MarkBlock& block, fl
     float y = ImGui::GetCursorPosY();
     for (size_t r = 0; r < block.rows.size(); ++r) {
         const float screenTop = ImGui::GetCursorScreenPos().y;
-        float x = left, bottom = y;
-        const bool isHead = r == 0;
-        for (size_t i = 0; i < std::min(columns, block.rows[r].size()); ++i) {
+        const size_t cells = std::min(columns, block.rows[r].size());
+        const bool isHead = r == 0 && block.hasHead, isKnown = kept.heights[r] > 0;
+        if (isKnown && !page.IsCopying() && (screenTop > clip.Max.y || screenTop + kept.heights[r] < clip.Min.y)) {
+            page.Skip(cells);
+            y += kept.heights[r];
+            ImGui::SetCursorPos({left, y});
+            continue;
+        }
+        float x = left, bottom = y + ReadingLine(look.text) + Px(8);
+        for (size_t i = 0; i < cells; ++i) {
             ImGui::SetCursorPos({x + pad, y + Px(4)});
             if (i) page.Join("\t");
-            if (std::string link = DrawSpans(page, look, block.rows[r][i], look.text, color::kText, isHead, widths[i] + 1, PartOf(i < block.sides.size() ? block.sides[i] : MarkBlock::Side::Left)); !link.empty()) pressed = std::move(link);
+            if (std::string link = DrawSpans(page, look, block.rows[r][i], look.text, color::kText, isHead, widths[i] + 1, PartOf(block.sides[i])); !link.empty()) pressed = std::move(link);
             bottom = std::max(bottom, ImGui::GetCursorPosY() + Px(4));
             x += widths[i] + 2 * pad;
         }
         ImGui::SetCursorPos({left, bottom});
-        const float screenBottom = ImGui::GetCursorScreenPos().y;
-        if (r) draw->AddRectFilled({origin.x, screenTop}, {origin.x + all, screenTop + 1}, isHead ? color::kFaint : color::kLine);
+        if (r) draw->AddRectFilled({origin.x, screenTop}, {origin.x + all, screenTop + 1}, color::kLine);
+        kept.heights[r] = bottom - y;
         y = bottom;
         ImGui::Dummy({0, 0});
         ImGui::SetCursorPos({left, y});
-        if (r + 1 == block.rows.size()) draw->AddRect(origin, {origin.x + all, screenBottom}, color::kLine, Px(metric::kSmallCorner));
     }
-    return y;
+    draw->AddRect(origin, {origin.x + all, ImGui::GetCursorScreenPos().y}, color::kLine, Px(metric::kSmallCorner));
+    ImGui::Dummy({0, 0});
+    ImGui::SetCursorPos({left, y});
 }
 
 } // namespace
@@ -303,11 +330,17 @@ void DrawDiff(TextPage& page, const char* id, const std::vector<DiffLine>& lines
     });
 }
 
-std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock* before, const MarkBlock& block, float width, bool* isOpen) {
+float SpaceAbove(const MarkLook& look, const MarkBlock* before, const MarkBlock& block) {
+    if (!before) return 0;
+    if (block.kind == MarkBlock::Kind::Item && before->kind == MarkBlock::Kind::Item) return Px(look.betweenItems);
+    return Px(block.kind == MarkBlock::Kind::Heading ? look.beforeHeading : look.between);
+}
+
+std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock* before, const MarkBlock& block, float width, MarkState* state) {
     const float left = ImGui::GetCursorPosX(), above = ImGui::GetCursorScreenPos().y;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const bool isItem = block.kind == MarkBlock::Kind::Item;
-    if (before) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + Px(isItem && before->kind == MarkBlock::Kind::Item ? look.betweenItems : block.kind == MarkBlock::Kind::Heading ? look.beforeHeading : look.between));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SpaceAbove(look, before, block));
     const float quote = Px(look.quoteIndent) * static_cast<float>(block.quotes), indent = quote + Px(look.listIndent) * static_cast<float>(block.depth), room = std::max(width - indent, Px(kLeastColumn));
     ImGui::SetCursorPosX(left + indent);
     const ImVec2 from = ImGui::GetCursorScreenPos();
@@ -349,7 +382,7 @@ std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock*
         CopyCorner("##copy", from, to, whole);
         break;
     }
-    case MarkBlock::Kind::Table: DrawTable(page, look, block, room, link); break;
+    case MarkBlock::Kind::Table: DrawTable(page, look, block, room, state, link); break;
     case MarkBlock::Kind::Rule:
         draw->AddRectFilled({from.x, from.y + Px(4)}, {from.x + room, from.y + Px(4) + 1}, color::kLine);
         ImGui::Dummy({0, Px(8)});
@@ -359,10 +392,10 @@ std::string DrawMarkBlock(TextPage& page, const MarkLook& look, const MarkBlock*
         std::string name;
         for (const MarkSpan& span : block.text) name += span.text;
         ImGui::SetNextItemAllowOverlap();
-        if (ImGui::InvisibleButton("##details", {room, line}) && isOpen) *isOpen = !*isOpen;
+        if (ImGui::InvisibleButton("##details", {room, line}) && state) state->isOpen = !state->isOpen;
         NameItem(name);
         if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        draw->AddText({from.x, from.y + ImFloor((line - ImGui::GetFontSize()) / 2)}, color::kMuted, isOpen && *isOpen ? icon::kChevronDown : icon::kChevronRight);
+        draw->AddText({from.x, from.y + ImFloor((line - ImGui::GetFontSize()) / 2)}, color::kMuted, state && state->isOpen ? icon::kChevronDown : icon::kChevronRight);
         ImGui::SetCursorScreenPos({from.x + Px(metric::kTwistie), from.y});
         text(look.text, color::kText, false, room - Px(metric::kTwistie));
         break;

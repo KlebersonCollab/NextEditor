@@ -19,16 +19,11 @@ constexpr double kLookEvery = 2;
 /// A build that was written just now may not have all of its files yet.
 constexpr std::chrono::seconds kSettled{2};
 constexpr const char* kUpdater = "nextupdate.exe";
+constexpr const char* kBuildFolder = "zig-out/bin";
 constexpr ULONGLONG kLongestStart = 10000; // milliseconds
 constexpr DWORD kLongestTurn = 5000, kBetweenLooks = 20; // milliseconds
 /// Clocks of Windows for files and for processes can differ by a moment. In its unit, 100 nanoseconds.
 constexpr uint64_t kClocksDiffer = 20'000'000;
-
-/// Folder that holds current/, empty when this program does not run from there, such as in a check.
-fs::path AppFolder() {
-    const fs::path own = OwnProgram().parent_path();
-    return own.filename() == kCurrentFolder ? own.parent_path() : fs::path();
-}
 
 /// Copies keep the time of the file, so another time is another build.
 bool IsAnotherBuild(const fs::path& program) {
@@ -152,6 +147,29 @@ private:
 
 } // namespace
 
+fs::path AppFolder() {
+    const fs::path own = OwnProgram().parent_path();
+    return own.filename() == kCurrentFolder ? own.parent_path() : fs::path();
+}
+
+bool OpenInstalled(const std::vector<std::string>& arguments) {
+    const fs::path own = OwnProgram(), folder = own.parent_path().parent_path().parent_path(), program = folder / kAppFolder / kCurrentFolder / own.filename();
+    std::error_code problem;
+    if (!fs::equivalent(folder / kBuildFolder, own.parent_path(), problem) || !fs::is_regular_file(program, problem)) return false;
+    const HANDLE process = OpenApart(program, arguments, {});
+    if (!process) return false;
+    AllowSetForegroundWindow(GetProcessId(process));
+    CloseHandle(process);
+    return true;
+}
+
+void LeaveCurrentFolder() {
+    const fs::path app = AppFolder();
+    std::error_code problem;
+    for (fs::path folder = fs::current_path(problem); !app.empty() && folder.has_relative_path(); folder = folder.parent_path())
+        if (fs::equivalent(folder, app / kCurrentFolder, problem)) return fs::current_path(app.parent_path(), problem);
+}
+
 WindowEntry::~WindowEntry() {
     std::error_code problem;
     if (!m_file.empty() && !m_isKept) fs::remove(m_file, problem);
@@ -222,7 +240,7 @@ void Updates::Update(double now) {
     if (now < m_nextLook) return;
     m_nextLook = now + kLookEvery;
     const fs::path app = AppFolder();
-    const fs::path build = app.parent_path() / "zig-out/bin";
+    const fs::path build = app.parent_path() / kBuildFolder;
     m_build = !app.empty() && IsAnotherBuild(build / OwnProgram().filename()) ? build : fs::path();
 }
 

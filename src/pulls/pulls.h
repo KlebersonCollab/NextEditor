@@ -82,6 +82,7 @@ private:
     Json m_state = Json::object();
     std::vector<ForgeRepository> m_chosen;
     std::set<std::string> m_seen;
+    /// Goes up when the person wants to know now, in any window.
     int64_t m_wanted = 0;
     std::vector<PullRequest> m_pulls;
     std::map<std::string, std::string> m_problems;
@@ -89,7 +90,11 @@ private:
     int64_t m_newsNumber = 0;
     int64_t m_told = 0;
     int64_t m_asked = 0;
+    /// What the person was told last, for the checks.
+    std::vector<std::string> m_said;
 
+    /// The one of m_wanted that was asked for last.
+    int64_t m_askedFor = 0;
     double m_nextLook = 0;
     double m_nextAsk = 0;
     double m_giveUp = 0;

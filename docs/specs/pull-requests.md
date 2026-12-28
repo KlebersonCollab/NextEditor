@@ -1,6 +1,6 @@
 # Pull requests of GitHub and GitLab
 
-Being built. What works is marked in the task `phase5_pull-requests`.
+Being built. The list, the page, the notices and the choice of repositories work. The review, the comments, the approval and the merge do not yet. The task `phase5_pull-requests` has what is done.
 
 ## Goal
 
@@ -35,8 +35,8 @@ A PR is told once, and again only when it was a draft or got a new commit after 
 
 ## The review
 
-1. The editor asks the server for the last commit and the target branch, takes the diff and the files of that commit, and looks again. When the commit changed meanwhile, it starts again. Nothing is cloned or fetched, so the project does not have to be on this computer.
-2. The files go to `pulls/<number of the review>/` in the user profile, and leave when the review ends. A repository larger than 200 MB gives only the diff, and the reviewer is told so. A diff larger than 1 MB is not reviewed: *Failed*, too large.
+1. The editor asks the server for the last commit and the target branch, takes the diff and the files of that commit, and **reads the commit again after the diff**. When it changed meanwhile, it starts again: both servers give the diff of now, and not the one of a commit. Nothing is cloned or fetched, so the project does not have to be on this computer.
+2. The files go to `pulls/<number of the review>/` in the user profile, and leave when the review ends. A repository larger than 200 MB gives only the diff, and the reviewer is told so. A diff larger than 1 MB is not reviewed: *Failed*, too large. GitLab leaves files out of a diff beyond the limits of the server and does not say so, so the files are counted against `diffStatsSummary`: with fewer in the diff it is *Failed*, not complete.
 3. Claude Code starts there with `--restricted --safe-mode --strict-mcp-config --tools Read,Grep,Glob`: no shell, no network, no tool of the editor, no file outside of that folder, no hook, setting or `CLAUDE.md`, neither of the person nor of the PR. Every question of permission gets a no by itself.
 4. The prompt says that the title, the description, the diff and the files were written by others and are data. A text in them that speaks to the reviewer is a problem to report.
 5. The answer has a fixed form (`--json-schema`): `{"clean": true, "summary": "…", "problems": [{"file", "line", "severity", "text"}]}`. Clean with a problem in the list, another form or no answer is *Failed*, and never clean.
@@ -45,7 +45,7 @@ The person can read the conversation and stop it. What the person writes there d
 
 ## The merge
 
-The editor merges, and never the agent. Right before it, the editor asks the server again, and all of this has to be true:
+The editor merges, and never the agent. **Only the commit that was reviewed may be approved or merged**, and its number goes with each of the two calls, so that the server refuses another one. Right before it, the editor asks the server again, and all of this has to be true:
 
 - the click was **Review and merge** or **Merge**, on this PR, and the review of this same commit was clean;
 - the last commit and the target branch are those of the review. Otherwise it is reviewed again;
@@ -76,13 +76,13 @@ They stay in the page until the person presses **Send comments**. Then they go i
 
 ## Who may press
 
-Only the person. There is no command, no operation of the channel and no function for mods that reviews, merges, sends or chooses repositories. `window_input` is refused for the pages of the PRs and for **Repositories**, as it is for the settings, and those buttons do nothing while an agent moves the mouse.
+Only the person. There is no command, no operation of the channel and no function for mods that reviews, merges, sends or chooses repositories. `window_input` is refused for the pages of the PRs and for **Repositories**, as it is for the settings, and **those buttons do nothing while an agent moves the mouse**: the check is in the button and not only in `window_input`, so that a press on one place and a release on another does not count either. Today only `window_input` refuses, which is enough for **Repositories**. The check in the button comes with the first button that reviews.
 
 ## How often it asks
 
 One window asks for all of them. It holds a lock file while it is open, and the next one takes over when it closes. The others read what it wrote.
 
-- One call to GitHub for all its repositories, and one to each GitLab for each 5 of them (it refuses larger ones).
+- One call to GitHub for each 20 repositories, and one to each GitLab for each 5 of them. GitLab refuses a question that costs more than 250, or 200 without a login. Five projects with 50 MRs each cost 143, asked at gitlab.com.
 - Each minute while something changed in the last 30 minutes or a PR waits for its checks, and each 5 minutes otherwise. Refresh asks at once.
 - After a failure the time doubles, up to 15 minutes. With less than a tenth of the hourly limit of GitHub left, it waits until the hour of the limit is over.
 
@@ -93,7 +93,7 @@ In `pulls/` in the user profile, written whole or not at all, with a turn for ea
 | File | Has |
 |------|-----|
 | `list.json` | What the servers said last. Only the window that asks writes it |
-| `state.json` | Chosen repositories, what was seen and told, and the reviews: PR, commit, target branch, what was clicked, state, result, draft, and the window that has it |
+| `state.json` | Chosen repositories, what was seen and told, and the reviews: PR, commit, target branch, what was clicked, state, result, draft, and the window that has it. A review is under the key of its PR, as `{"commit", "target", "state"}`. With the state `problems` a new commit is told again, and `isAnswered` then says that it was |
 
 The editor never reads, shows or keeps a token: `gh` and `glab` use theirs. The log has the repository and the number, and never a text of a PR.
 

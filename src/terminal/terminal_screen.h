@@ -1,4 +1,5 @@
 #pragma once
+#include <compare>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -22,6 +23,13 @@ struct TerminalRow {
     std::vector<TerminalCell> cells;
     /// The text goes on in the next row, because it did not fit.
     bool isWrapped = false;
+};
+
+/// A letter by the number of its row since the start, which stays the same when old rows are forgotten.
+struct TerminalPlace {
+    size_t row = 0;
+    int column = 0;
+    auto operator<=>(const TerminalPlace&) const = default;
 };
 
 /// What a program wrote to a terminal, as rows of letters. Understands the sequences of ECMA-48 and of xterm that the
@@ -56,6 +64,12 @@ public:
     bool MarksPaste() const { return m_marksPaste; }
     /// A program that takes the whole screen, such as an editor of text. It has no past.
     bool IsFullScreen() const { return !m_saved.empty(); }
+
+    /// What the program wants to know of the mouse: 1000 for its buttons, 1002 also for a drag and 1003 also for each move. 0
+    /// for nothing.
+    int MouseWanted() const { return m_hasLongMouse ? m_mouse : 0; }
+    /// Forgets the rows that left the screen.
+    void ForgetPast() { m_forgotten += m_past.size(), m_past.clear(); }
 
     /// The letters of a row, without the spaces at the end.
     std::string TextOf(size_t index) const;
@@ -124,6 +138,9 @@ private:
     bool m_showsCursor = true;
     bool m_hasApplicationKeys = false;
     bool m_marksPaste = false;
+    int m_mouse = 0;
+    /// The form of the mouse that has no largest column, the only one that is sent.
+    bool m_hasLongMouse = false;
 };
 
 } // namespace next

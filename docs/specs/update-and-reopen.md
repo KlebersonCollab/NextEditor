@@ -77,6 +77,23 @@ Each window is a process of its own, with a file in `windows/` that has its proc
 
 Windows ends everything that an editor started when that editor ends: the shells, Claude Code and what they start. A window that an agent or a terminal opened would end too, so a window that a person can see starts again as a child of the desktop, and the first process ends (`StartApart` in `src/platform/process.cpp`). The hidden editor of an agent stays a child, because it has to end with the agent. The job of the editor does not let children leave it, because Git Bash would then take out everything that it starts.
 
+After a crash, "Yes" opens the window again with the arguments that every window of it gets, such as `--settings`. The editor gives them to the process that writes the report.
+
+## The Start menu
+
+The search of Windows finds only what has a shortcut in the Start menu. The installed editor writes its own each time that it starts, in the Programs folder of the user (`src/platform/shortcut.cpp`):
+
+| Part | Value |
+|------|-------|
+| Name | `NextEditor.lnk` |
+| Program and icon | `app/current/nexteditor.exe` |
+| Working folder | The folder that holds `app/`, and never `app/current` |
+| AppUserModelID | `NextEditor`, the same as its windows, so that the task bar puts them together |
+
+- A shortcut that is right stays as it is. One with another program, icon, folder or ID is corrected, and what the person added to it, such as arguments, stays.
+- One that the person deleted comes back with the next start.
+- A build in `zig-out/`, a hidden window and one with `--settings` write none. `--start-menu <folder>` gives a check a folder of its own.
+
 ## Where a new build comes from
 
 1. **Local build** (first): the editor sees that `zig build` made a newer program and shows "Restart to update" in the status bar. An agent can ask for the same through the control channel.
@@ -86,6 +103,9 @@ Windows ends everything that an editor started when that editor ends: the shells
 
 Windows locks a running program, so the build must not write over it. `zig build` writes to `zig-out/`; the editor in use runs from its own folder (`app/current/`) and `nextupdate.exe` copies from one to the other.
 
+- **A build that a person starts** from `zig-out/bin` opens `app/current` with the same arguments, when there is one, and ends. A hidden editor stays the build that was started, because it is there for a check of that build.
+- **Its working folder:** Windows does not move a folder that a program is in, and the Explorer starts a program in the folder of the program. The updater would get that folder from the editor and could not change the build. So the installed editor goes to the folder that holds `app/` when it starts in `app/current`.
+
 ## Done when
 
 - [x] A test opens files, types without saving, restarts, and finds the same tabs, cursors, scroll and text.
@@ -94,4 +114,7 @@ Windows locks a running program, so the build must not write over it. `zig build
 - [x] A window that was opened from inside of another one stays open when that one restarts, and its agent does not stop.
 - [x] A restart into a new build brings two windows back, and the agents of both go on in the same conversation.
 - [x] A window that was killed goes on with the work of its agent when it is opened by hand.
+- [x] The installed editor writes its shortcut and corrects a wrong one. A build and a check write none.
+- [x] An editor that began in `app/current`, as the Explorer starts it, gets a new build.
+- [x] A window opens again after a crash with the same `--settings`.
 - [ ] An agent conversation asks for the restart and continues after it.

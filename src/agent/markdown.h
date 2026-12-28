@@ -47,9 +47,11 @@ struct MarkBlock {
     std::string language;
     std::vector<std::string> lines;
     std::vector<std::vector<Token>> tokens;
-    /// Of a table. The first row is its head.
+    /// Of a table, with one side for each column. A row may have fewer cells than that.
     std::vector<std::vector<MarkText>> rows;
     std::vector<Side> sides;
+    /// The first row is its head.
+    bool hasHead = true;
     /// Where a file puts its text or its pictures.
     Side side = Side::Left;
     /// How many blocks before this one the <details> is that hides it, 0 for none.
@@ -61,8 +63,9 @@ struct MarkBlock {
 /// A file of Markdown with its places.
 struct MarkFile {
     std::vector<MarkBlock> blocks;
-    /// Line where each block begins, from 0.
+    /// Lines where each block begins and ends, from 0.
     std::vector<int> lines;
+    std::vector<int> ends;
     /// How many lines the file has.
     int count = 0;
 };

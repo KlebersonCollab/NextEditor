@@ -159,7 +159,7 @@ void QuestionBox::DrawTitle(App& app, const Conversation& tab, float width) {
     if (!m_detail.empty()) m_page.Draw({{.text = m_detail, .tint = color::kMuted}}, width);
     ImGui::SetCursorPosX(left);
     const std::string warning = m_warning.empty() ? "" : Labeled(icon::kTriangleAlert, m_warning);
-    if (!m_warning.empty()) m_page.Draw({{.text = warning, .tint = color::kGold}}, width);
+    if (!m_warning.empty()) m_page.Draw({{.text = warning, .tint = color::kGold}}, width), NameItem(m_warning);
     ImGui::SetCursorPosX(left);
 }
 

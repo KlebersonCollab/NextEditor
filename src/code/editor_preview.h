@@ -28,14 +28,15 @@ public:
     /// The line of the file at the top of the page, counted from 0, with the part of it that is above.
     float FirstLine() const { return m_wantedLine >= 0 ? m_wantedLine : m_firstLine; }
     void ScrollTo(float line) { m_wantedLine = line; }
+    /// Goes to the title that a link names, such as "what-is-inside", when the text is read.
+    void ShowTitle(std::string name) { m_wantedTitle = std::move(name); }
 
 private:
     /// What the page knows about each block.
     struct Shown {
         float height = 0;
         bool isMeasured = false;
-        /// Of a <details>.
-        bool isOpen = false;
+        MarkState state;
     };
     /// A block that no closed <details> hides.
     struct Row {
@@ -50,6 +51,7 @@ private:
     /// Puts the new blocks on the page. Those that are as before keep their heights and what is open.
     void Take(MarkFile file);
     // ─── The page ────────────────────────────────────────────────────────
+    void DrawWhole(App& app);
     void DrawPage(App& app, CodeEditor* code);
     /// Finds the rows, with a guess for the height of those that were never drawn.
     void PlaceRows(float width);
@@ -62,10 +64,15 @@ private:
     /// scrolls to.
     float ScrollWith(CodeEditor* code);
     float LineAt(float y) const;
+    /// The line of the text, from 1, that the block at this place shows there.
+    int LineUnder(float y) const;
+    /// Everything over this place was drawn once, so that it does not move any more.
+    bool IsMeasuredTo(float y) const;
     float PlaceOf(float line) const;
     // ─── Links and pictures ──────────────────────────────────────────────
     void Open(App& app, const std::string& link);
-    bool GoToHeading(const std::string& name);
+    void GoToTitle(App& app, const std::string& name);
+    bool FindTitle(const std::string& name);
     /// The file that an address of the text means. Empty for one that is not on this computer.
     std::filesystem::path FileOf(const App& app, std::string address) const;
     const Picture* PictureOf(App& app, const std::string& address);
@@ -93,8 +100,10 @@ private:
     float m_size = 0;
 
     float m_firstLine = 0;
-    /// Place that somebody asked for, -1 for none.
+    /// Place that somebody asked for, -1 for none. The page is held there while what is above it is measured.
     float m_wantedLine = -1;
+    int m_held = 0;
+    std::string m_wantedTitle;
     float m_scroll = 0;
     /// The line at the top of the code in the last frame, -1 before the first one.
     float m_codeLine = -1;
@@ -115,6 +124,8 @@ private:
         double nextLook = 0;
     };
     std::map<std::string, PictureFile> m_pictures;
+    /// The longest frame in milliseconds, for the checks.
+    float m_slowest = 0;
     /// The last link that was pressed, for the checks.
     std::string m_pressed;
 };

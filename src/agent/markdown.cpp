@@ -11,6 +11,12 @@ namespace next {
 namespace {
 
 constexpr size_t kTab = 4;
+/// Limits for a broken text, far above what anybody writes: a link inside of a link, quotes and lists inside of each other, open
+/// tags, and the letters of a name that links have (the one of CommonMark).
+constexpr int kMostNested = 3;
+constexpr int kMostInside = 32;
+constexpr size_t kMostTags = 64;
+constexpr size_t kLongestName = 999;
 
 bool IsSpace(char letter) { return letter == ' ' || letter == '\t'; }
 bool IsBlank(std::string_view line) { return std::ranges::all_of(line, IsSpace); }
@@ -40,6 +46,14 @@ std::string_view WithoutIndent(std::string_view line, size_t columns) {
         line.remove_prefix(1);
     }
     return line;
+}
+
+std::string WithoutTabs(std::string_view line) {
+    std::string plain;
+    for (const char letter : line)
+        if (letter == '\t') plain.append(kTab - plain.size() % kTab, ' ');
+        else plain += letter;
+    return plain;
 }
 
 /// Addresses of a file by the name that links give them, in small letters.
@@ -72,7 +86,7 @@ float SizeOf(const std::string& text) {
 /// file, it reads what only a file has.
 class SpanReader {
 public:
-    explicit SpanReader(std::string_view text, const LinkNames* names = nullptr) : m_text(text), m_names(names) {}
+    explicit SpanReader(std::string_view text, const LinkNames* names = nullptr, int nested = 0) : m_text(text), m_names(names), m_nested(nested) {}
 
     MarkText Read() {
         while (m_at < m_text.size()) Step();
@@ -108,7 +122,7 @@ private:
         const std::string fence(ticks, '`');
         size_t end = rest.find(fence, ticks);
         while (end != std::string_view::npos && end + ticks < rest.size() && rest[end + ticks] == '`') end = rest.find(fence, rest.find_first_not_of('`', end));
-        if (end == std::string_view::npos) return false;
+        if (end == std::string_view::npos) return m_style.text += fence, m_at += ticks, true;
         std::string_view code = rest.substr(ticks, end - ticks);
         if (code.size() > 2 && code.front() == ' ' && code.back() == ' ') code = code.substr(1, code.size() - 2);
         Close();
@@ -140,24 +154,34 @@ private:
         return true;
     }
 
-    /// Finds the parts of "[text](address)" from its first bracket.
-    static bool FindLink(std::string_view rest, size_t& middle, size_t& end) {
-        int depth = 0;
-        for (middle = 0; middle < rest.size(); ++middle) {
-            if (rest[middle] == '[') ++depth;
-            if (rest[middle] == ']' && --depth == 0) break;
+    /// Finds the bracket that closes each one, in one pass, so that a text full of open ones is read as fast as any other.
+    void MatchBrackets() {
+        std::vector<size_t> square, round;
+        m_closing.assign(m_text.size(), std::string_view::npos);
+        const auto close = [&](std::vector<size_t>& open, size_t at) {
+            if (!open.empty()) m_closing[open.back()] = at, open.pop_back();
+        };
+        for (size_t i = 0; i < m_text.size(); ++i) {
+            if (m_text[i] == '[') square.push_back(i);
+            else if (m_text[i] == '(') round.push_back(i);
+            else if (m_text[i] == ']') close(square, i);
+            else if (m_text[i] == ')') close(round, i);
+            else if (m_text[i] == '\n') round.clear(); // an address is in one line
         }
+    }
+
+    /// Finds the parts of "[text](address)" from its first bracket. `rest` goes to the end of the text.
+    bool FindLink(std::string_view rest, size_t& middle, size_t& end) {
+        if (m_closing.empty()) MatchBrackets();
+        const size_t start = m_text.size() - rest.size(), close = m_closing[start];
+        middle = close == std::string_view::npos ? rest.size() : close - start;
         if (middle + 1 >= rest.size() || rest[middle + 1] != '(') return false;
-        depth = 0;
-        for (end = middle + 1; end < rest.size() && rest[end] != '\n'; ++end) {
-            if (rest[end] == '(') ++depth;
-            if (rest[end] == ')' && --depth == 0) return true;
-        }
-        return false;
+        end = m_closing[start + middle + 1];
+        return end != std::string_view::npos && (end -= start, true);
     }
 
     /// The same with the address, also of "[text][name]" and "[name]" in a file.
-    bool FindTarget(std::string_view rest, size_t& middle, size_t& end, std::string& address) const {
+    bool FindTarget(std::string_view rest, size_t& middle, size_t& end, std::string& address) {
         if (FindLink(rest, middle, end)) return address = AddressOf(rest.substr(middle + 2, end - middle - 2)), true;
         if (!m_names || middle >= rest.size()) return false;
         std::string_view name = rest.substr(1, middle - 1);
@@ -166,6 +190,7 @@ private:
             if (close > middle + 2) name = rest.substr(middle + 2, close - middle - 2);
             end = close;
         }
+        if (name.size() > kLongestName) return false;
         const auto known = m_names->find(Small(name));
         return known != m_names->end() && (address = known->second, true);
     }
@@ -173,9 +198,9 @@ private:
     bool TakeLink(std::string_view rest) {
         size_t middle = 0, end = 0;
         std::string address;
-        if (!FindTarget(rest, middle, end, address)) return false;
+        if (m_nested >= kMostNested || !FindTarget(rest, middle, end, address)) return false;
         Close();
-        for (MarkSpan& span : SpanReader(rest.substr(1, middle - 1), m_names).Read()) {
+        for (MarkSpan& span : SpanReader(rest.substr(1, middle - 1), m_names, m_nested + 1).Read()) {
             span.isBold |= m_style.isBold, span.isItalic |= m_style.isItalic, span.isStruck |= m_style.isStruck;
             span.link = address;
             m_spans.push_back(std::move(span));
@@ -205,8 +230,9 @@ private:
     /// The tags inside of a text that a README uses. The others stay as they are written.
     bool TakeTag(std::string_view rest) {
         if (rest.starts_with("<!--")) {
-            const size_t end = rest.find("-->");
-            return end != std::string_view::npos && (m_at += end + 3, true);
+            const size_t end = m_isOpenComment ? std::string_view::npos : rest.find("-->");
+            m_isOpenComment = end == std::string_view::npos; // nothing closes the ones that follow either
+            return !m_isOpenComment && (m_at += end + 3, true);
         }
         const std::optional<HtmlTag> tag = TagAt(rest);
         if (!tag) return false;
@@ -252,6 +278,11 @@ private:
 
     std::string_view m_text;
     const LinkNames* m_names;
+    /// How many links this text is inside of.
+    int m_nested;
+    /// Where the bracket at each place is closed. Empty until the first one.
+    std::vector<size_t> m_closing;
+    bool m_isOpenComment = false;
     size_t m_at = 0;
     MarkSpan m_style;
     MarkText m_spans;
@@ -339,6 +370,12 @@ int TitleLineOf(std::string_view line) {
     return text.front() == '=' ? 1 : text.front() == '-' ? 2 : 0;
 }
 
+/// Where a tag puts what is inside of it.
+MarkBlock::Side SideOf(const HtmlTag& tag, MarkBlock::Side around) {
+    const std::string side = Small(tag.ValueOf("align"));
+    return side == "center" ? MarkBlock::Side::Middle : side == "right" ? MarkBlock::Side::Right : side == "left" ? MarkBlock::Side::Left : around;
+}
+
 /// Tags that begin or end a block.
 bool IsOfBlocks(std::string_view name) { return std::ranges::contains(std::initializer_list<std::string_view>{"p", "div", "center", "details", "summary", "hr", "h1", "h2", "h3", "h4", "h5", "h6"}, name); }
 
@@ -364,14 +401,26 @@ public:
         }
         while (m_at < m_lines.size()) Step();
         EndText();
-        return {std::move(m_blocks), std::move(m_places), static_cast<int>(m_lines.size())};
+        std::vector<int> ends = EndsOfBlocks();
+        return {std::move(m_blocks), std::move(m_places), std::move(ends), static_cast<int>(m_lines.size())};
     }
 
 private:
+    /// The last line with text before the next block.
+    std::vector<int> EndsOfBlocks() const {
+        std::vector<int> ends;
+        for (size_t i = 0; i < m_places.size(); ++i) {
+            int last = (i + 1 < m_places.size() ? m_places[i + 1] : static_cast<int>(m_lines.size())) - 1;
+            while (last > m_places[i] && IsBlank(m_lines[static_cast<size_t>(last)])) --last;
+            ends.push_back(std::max(last, m_places[i])); // two blocks can be in one line
+        }
+        return ends;
+    }
+
     /// The line without the marks of its quotes.
     std::string_view Line(size_t index, int& quotes) const {
         std::string_view line = m_lines[index];
-        for (quotes = 0; IndentOf(line) < kTab;) {
+        for (quotes = 0; quotes < kMostInside && IndentOf(line) < kTab;) {
             const std::string_view text = Trimmed(line);
             if (!text.starts_with('>')) break;
             line = text.substr(1);
@@ -388,7 +437,7 @@ private:
         if (!m_tags.empty()) block.side = m_tags.back().side;
         if (!m_details.empty()) block.details = static_cast<int>(m_blocks.size() - 1 - m_details.back());
         block.kind = kind;
-        block.depth = static_cast<int>(m_items.size());
+        block.depth = static_cast<int>(std::min<size_t>(m_items.size(), kMostInside));
         block.quotes = m_quotes;
         block.marker = std::exchange(m_marker, {});
         block.ticked = std::exchange(m_ticked, -1);
@@ -472,7 +521,7 @@ private:
             int quotes = 0;
             const std::string_view line = Line(m_at, quotes);
             if (quotes != m_quotes || (!IsBlank(line) && IndentOf(line) < least)) break;
-            block.lines.emplace_back(WithoutIndent(line, least));
+            block.lines.push_back(WithoutTabs(WithoutIndent(line, least)));
         }
         while (IsBlank(block.lines.back())) block.lines.pop_back();
         block.tokens.resize(block.lines.size());
@@ -484,6 +533,7 @@ private:
             while (m_at < m_lines.size() && !m_lines[m_at].contains("-->")) ++m_at;
             return ++m_at, true;
         }
+        if (const std::optional<HtmlTag> tag = TagAt(Trimmed(line)); tag && tag->name == "table" && !tag->isEnd && TakeHtmlTable()) return true;
         bool isCode = false, hasTags = false;
         size_t from = 0;
         const auto addText = [&](size_t to) {
@@ -503,6 +553,51 @@ private:
         return hasTags;
     }
 
+    /// A table with tags, such as the pictures of a README side by side. False when nothing closes it, which leaves it as text.
+    bool TakeHtmlTable() {
+        const auto isEnd = [](std::string_view line) { return Small(line).contains("</table>"); };
+        const auto last = m_isOpenTable ? m_lines.end() : std::find_if(m_lines.begin() + static_cast<std::ptrdiff_t>(m_at), m_lines.end(), isEnd);
+        m_isOpenTable = last == m_lines.end();
+        if (m_isOpenTable) return false;
+        const size_t end = static_cast<size_t>(last - m_lines.begin());
+        std::string all;
+        for (size_t i = m_at; i <= end; ++i) {
+            int quotes = 0;
+            all += std::string(Trimmed(Line(i, quotes))) + " ";
+        }
+        MarkBlock& block = Add(MarkBlock::Kind::Table);
+        block.hasHead = false;
+        MarkBlock::Side rowSide = MarkBlock::Side::Left;
+        std::string cell;
+        bool isInCell = false;
+        const auto endCell = [&] {
+            if (std::exchange(isInCell, false)) block.rows.back().push_back(SpansOf(Trimmed(cell)));
+            cell.clear();
+        };
+        for (size_t at = 0; at < all.size();) {
+            const std::optional<HtmlTag> tag = TagAt(std::string_view(all).substr(at));
+            const bool isRow = tag && tag->name == "tr", isHead = tag && tag->name == "th", isCell = isHead || (tag && tag->name == "td");
+            if (isRow || isCell || (tag && tag->name == "table")) {
+                endCell();
+                if (isRow && !tag->isEnd) block.rows.emplace_back(), rowSide = SideOf(*tag, MarkBlock::Side::Left);
+                if (isCell && !tag->isEnd) {
+                    if (block.rows.empty()) block.rows.emplace_back();
+                    if (block.rows.size() == 1 && isHead) block.hasHead = true;
+                    if (block.rows.back().size() == block.sides.size()) block.sides.push_back(SideOf(*tag, isHead ? MarkBlock::Side::Middle : rowSide));
+                    isInCell = true;
+                }
+            } else if (tag && (tag->name == "p" || tag->name == "div") && isInCell) {
+                if (!Trimmed(cell).empty()) cell += "<br>"; // each one is in a line of its own
+            } else {
+                cell += tag ? all.substr(at, tag->length) : all.substr(at, 1);
+            }
+            at += tag ? tag->length : 1;
+        }
+        endCell();
+        std::erase_if(block.rows, [](const std::vector<MarkText>& row) { return row.empty(); });
+        return m_at = end + 1, true;
+    }
+
     void TakeBlockTag(const HtmlTag& tag) {
         if (tag.name == "hr") return void(Add(MarkBlock::Kind::Rule));
         if (tag.name == "summary") return void(m_isSummary = !tag.isEnd);
@@ -519,11 +614,9 @@ private:
         }
         const auto open = std::ranges::find_last(m_tags, tag.name, &OpenTag::name);
         if (tag.isEnd || tag.name == "p") m_tags.erase(open.begin(), m_tags.end()); // a paragraph ends the one before
-        if (tag.isEnd) return;
-        const std::string side = Small(tag.ValueOf("align"));
+        if (tag.isEnd || m_tags.size() >= kMostTags) return;
         const MarkBlock::Side around = m_tags.empty() ? MarkBlock::Side::Left : m_tags.back().side;
-        m_tags.push_back({tag.name, tag.name == "center" || side == "center" ? MarkBlock::Side::Middle : side == "right" ? MarkBlock::Side::Right : side == "left" ? MarkBlock::Side::Left : around,
-                          tag.name.front() == 'h' ? tag.name.back() - '0' : 0});
+        m_tags.push_back({tag.name, tag.name == "center" ? MarkBlock::Side::Middle : SideOf(tag, around), tag.name.front() == 'h' ? tag.name.back() - '0' : 0});
     }
 
     void TakeItem(const Marker& marker) {
@@ -562,9 +655,7 @@ private:
                 ++m_at;
                 break;
             }
-            std::string code(WithoutIndent(each, indent));
-            for (size_t tab; (tab = code.find('\t')) != std::string::npos;) code.replace(tab, 1, kTab - tab % kTab, ' ');
-            block.lines.push_back(std::move(code));
+            block.lines.push_back(WithoutTabs(WithoutIndent(each, indent)));
         }
         block.tokens = Tokenize(LanguageNamed(block.language), block.lines);
     }
@@ -579,7 +670,7 @@ private:
         const auto add = [&](std::string_view line) {
             std::vector<MarkText>& row = block.rows.emplace_back();
             for (const std::string_view cell : CellsOf(line)) row.push_back(SpansOf(cell));
-            row.resize(block.sides.size());
+            if (row.size() > block.sides.size()) row.resize(block.sides.size()); // a short one stays short: filled up, a small file could need all the memory
         };
         add(head);
         for (m_at += 2; m_at < m_lines.size(); ++m_at) {
@@ -606,6 +697,8 @@ private:
     bool m_isSummary = false;
 
     std::vector<std::string_view> m_lines;
+    /// Nothing closes a table with tags from here on.
+    bool m_isOpenTable = false;
     std::vector<MarkBlock> m_blocks;
     /// Line where each block begins, and where the text that is being read does.
     std::vector<int> m_places;

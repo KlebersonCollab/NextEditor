@@ -37,7 +37,8 @@ Look before changing: status, documents (what is open and not saved), files and 
 open with change_code: each call is one step of undo that the person can take back, and it is not in the file until save. For loops and
 calculations use python, where the module nexteditor does the same. To change the editor itself while it runs, write a mod in .nexteditor/mods/<name>.py of the folder,
 as python/mods/example_mod.py beside the editor shows, and ask for mods to see if it works. What has no tool of its own is done as a person does, with window and
-window_input, and screenshot shows the result. windows lists the other windows of the editor, and of UzEditor, the editor of a game engine, with their conversations,
+window_input, and screenshot shows the result. When the person asks for a push, push_all sends the project and all its submodules in the right order,
+which git push alone does not. windows lists the other windows of the editor, and of UzEditor, the editor of a game engine, with their conversations,
 and send_message says something to one of them."""
 
 OWN_TOOLS = [

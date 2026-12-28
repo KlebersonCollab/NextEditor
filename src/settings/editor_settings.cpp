@@ -253,7 +253,7 @@ void SettingsEditor::DrawNumber(const Setting& setting) {
 void SettingsEditor::DrawKeys(App& app, const Setting& setting) {
     const std::string keys = std::get<std::string>(GetSettings().ValueIn(m_layer, setting));
     const bool isRecording = m_recording == setting.id;
-    if (ImGui::Button(((isRecording ? "Press the keys" : keys.empty() ? "None" : keys) + "###keys").c_str(), {Px(kControlWidth), 0})) m_recording = isRecording ? "" : setting.id;
+    if (ImGui::Button(((isRecording ? "Press the keys" : keys.empty() ? "None" : ShownKeys(keys)) + "###keys").c_str(), {Px(kControlWidth), 0})) m_recording = isRecording ? "" : setting.id;
     Tooltip("Press to change. Then Esc gives up and Backspace leaves it without keys");
     if (!isRecording) return;
     app.isRecordingKeys = true;

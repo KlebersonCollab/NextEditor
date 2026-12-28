@@ -133,7 +133,8 @@ void DrawRepository(const Repository& repository, const PushStep* step) {
     const bool isWrong = !repository.problem.empty() || (step && (step->outcome == PushOutcome::Failed || step->outcome == PushOutcome::Held));
     const char* image = isWrong ? icon::kCircleX : isDone ? icon::kCheck : isActive ? icon::kLoaderCircle : repository.depth ? icon::kPackage : icon::kGitBranch;
     const ImU32 tint = isWrong ? color::kRed : isDone ? color::kGreen : isActive ? color::kBlue : color::kMuted;
-    const std::string commits = repository.unsent ? Counted(static_cast<size_t>(repository.unsent), "commit") : "";
+    const int count = isDone ? step->repository.unsent : repository.unsent;
+    const std::string commits = count ? Counted(static_cast<size_t>(count), "commit") + (isDone ? " sent" : "") : "";
     const float height = Px(metric::kRow), width = ImGui::GetContentRegionAvail().x, right = commits.empty() ? 0 : ImGui::CalcTextSize(commits.c_str()).x + Px(metric::kMargin);
     const ImVec2 from = ImGui::GetCursorScreenPos();
     const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f, x = from.x + Px(metric::kMargin + metric::kTwistie);
@@ -166,13 +167,19 @@ void DrawRepository(const Repository& repository, const PushStep* step) {
 /// What a push of everything would send, repository by repository, and the button for it.
 void DrawPush(App& app) {
     const bool isRunning = app.push.IsRunning();
-    const std::vector<PushStep>& steps = app.push.Report().steps;
+    const PushReport& report = app.push.Report();
+    const std::vector<PushStep>& steps = report.steps;
     std::vector<Repository> shown = app.push.Repositories();
     if (isRunning && !steps.empty()) {
         shown.clear();
         for (const PushStep& step : steps) shown.push_back(step.repository);
     }
-    std::erase_if(shown, [](const Repository& each) { return !each.unsent && each.problem.empty() && (!each.uncommittedCount || !each.depth); });
+    // After a push that did not send everything, those that went stay beside those that did not, until the rest went too.
+    const bool isPartial = report.isOver && !report.isRehearsal && !report.IsGood() && std::ranges::any_of(shown, [](const Repository& each) { return each.unsent || !each.problem.empty(); });
+    const auto went = [&](const Repository& each) {
+        return isPartial && !each.unsent && each.problem.empty() && std::ranges::any_of(steps, [&](const PushStep& step) { return step.outcome == PushOutcome::Sent && step.repository.root == each.root; });
+    };
+    std::erase_if(shown, [&](const Repository& each) { return !each.unsent && each.problem.empty() && (!each.uncommittedCount || !each.depth) && !went(each); });
     if (shown.empty() && !isRunning) return;
     int unsent = 0;
     bool canGo = false;
@@ -180,8 +187,8 @@ void DrawPush(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     if (Section("Push###push"))
         for (const Repository& each : shown) {
-            // What the last push said counts until the repository changes, and one that went is not a reason to say more.
-            const auto step = std::ranges::find_if(steps, [&](const PushStep& other) { return other.repository.name == each.name && (isRunning || (other.repository == each && other.outcome != PushOutcome::Sent)); });
+            // What the last push said counts until the repository changes.
+            const auto step = std::ranges::find_if(steps, [&](const PushStep& other) { return other.repository.name == each.name && (isRunning || went(each) || (other.repository == each && other.outcome != PushOutcome::Sent)); });
             DrawRepository(each, step == steps.end() ? nullptr : &*step);
         }
     ImGui::PopStyleVar();

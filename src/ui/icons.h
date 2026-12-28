@@ -37,6 +37,7 @@ inline constexpr const char* kCrosshair = "\xee\x82\xb0";
 inline constexpr const char* kDiamond = "\xee\x8b\x91";
 inline constexpr const char* kDownload = "\xee\x82\xb6";
 inline constexpr const char* kEllipsis = "\xee\x82\xba";
+inline constexpr const char* kEraser = "\xee\x8a\x8e";
 inline constexpr const char* kExternalLink = "\xee\x82\xbd";
 inline constexpr const char* kEye = "\xee\x82\xbe";
 inline constexpr const char* kEyeOff = "\xee\x82\xbf";

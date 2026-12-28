@@ -78,7 +78,7 @@ bool PrepareSettings(const Arguments& arguments) {
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     Arguments arguments = Parse();
-    if (!arguments.crashReport.empty()) return next::WriteCrashReport(arguments.crashReport, arguments.log, {});
+    if (!arguments.crashReport.empty()) return next::WriteCrashReport(arguments.crashReport, arguments.log, {}, {});
     const wchar_t* data = _wgetenv(L"APPDATA");
     const fs::path ofPerson = data ? fs::path(data) / "NextEditor" : fs::path();
     next::HostServer::Options& host = arguments.host;

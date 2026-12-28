@@ -41,6 +41,8 @@ public:
     /// Draws text at the cursor, wrapped at `width`, or in one line without it. Returns the link that was pressed.
     std::string Draw(std::span<const TextPiece> pieces, float width = 0, float lineHeight = 0);
     std::string Draw(std::initializer_list<TextPiece> pieces, float width = 0, float lineHeight = 0) { return Draw(std::span(pieces.begin(), pieces.size()), width, lineHeight); }
+    /// Passes over texts that are out of sight. Each one keeps its number, by which the selection knows it.
+    void Skip(size_t texts) { m_next += texts; }
     /// What stands between the text of now and the one before when both are copied, usually a new line.
     void Join(const char* text) { m_join = text; }
     /// Where the lines of the text of now stand in its width: 0 is the left, 1 the right.

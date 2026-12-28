@@ -6,6 +6,7 @@
 #include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "terminal/terminal.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
 #include "ui/widgets.h"
@@ -104,6 +105,21 @@ void DrawMenus(App& app) {
     }
     if (BeginBarMenu("View")) {
         Entries(app, {"view.commands", "view.files", "", "side.files", "side.search", "side.changes", "side.pulls", "", "panel.problems", "panel.output", "panel.terminal", "", "view.side", "view.bottom", "tools.agent", "", "view.split-right", "view.split-down", "view.close-group", "", "view.zoom-in", "view.zoom-out", "view.zoom-reset"});
+        ImGui::EndMenu();
+    }
+    if (BeginBarMenu("Terminal")) {
+        CommandMenuItem(app, "terminal.new", "New Terminal");
+        if (BeginMenuOf("New Terminal With")) {
+            DrawShellEntries(app);
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        CommandMenuItem(app, "panel.terminal", "Show or Hide Terminal");
+        CommandMenuItem(app, "view.bottom");
+        ImGui::Separator();
+        if (MenuEntry("Find...", icon::kSearch, "Ctrl+F", false, HasTerminal())) RunCommand(app, "terminal.find"); // only the shell has these keys
+        CommandMenuItem(app, "terminal.clear", "Clear Terminal");
+        CommandMenuItem(app, "terminal.kill", "Kill Terminal");
         ImGui::EndMenu();
     }
     if (BeginBarMenu("Agent")) {

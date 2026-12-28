@@ -225,14 +225,25 @@ private:
     bool m_isSilent = false;
 };
 
-/// What the person is told when it is over.
+/// What the person is told when it is over: how many went, and which ones.
 std::string SummaryOf(const PushReport& report) {
-    const auto count = [&](PushOutcome outcome) { return static_cast<size_t>(std::ranges::count(report.steps, outcome, &PushStep::outcome)); };
-    if (count(PushOutcome::Stopped)) return "The push was stopped";
-    const size_t sent = count(PushOutcome::Sent), left = count(PushOutcome::Failed) + count(PushOutcome::Held);
-    const std::string done = std::format("{} {}", sent == 1 ? "1 repository" : std::format("{} repositories", sent), Would(report.isRehearsal, "sent", "would be sent"));
-    if (left) return std::format("{}, {} not", done, left);
-    return sent ? done : "Nothing to push";
+    size_t sent = 0, left = 0;
+    bool isStopped = false;
+    std::string sentNames, leftNames;
+    for (const PushStep& step : report.steps) {
+        if (step.outcome == PushOutcome::Nothing) continue;
+        const bool isSent = step.outcome == PushOutcome::Sent;
+        isStopped = isStopped || step.outcome == PushOutcome::Stopped;
+        ++(isSent ? sent : left);
+        std::string& names = isSent ? sentNames : leftNames;
+        names += (names.empty() ? "" : ", ") + step.repository.name;
+    }
+    if (!sent && !left) return "Nothing to push";
+    const std::string count = std::format("{} {}", sent == 1 ? "1 repository" : std::format("{} repositories", sent), Would(report.isRehearsal, "sent", "would be sent"));
+    if (!left) return count + ": " + sentNames;
+    std::string text = isStopped ? "The push was stopped" : std::format("{}, {} not", count, left);
+    if (sent) text += std::format(". {}: {}", Would(report.isRehearsal, "Sent", "Would go"), sentNames);
+    return text + std::format(". {}: {}", isStopped ? "Not finished" : Would(report.isRehearsal, "Not sent", "Would not go"), leftNames);
 }
 
 } // namespace
@@ -277,8 +288,12 @@ void PushAll::Update(App& app, double now) {
         for (std::string& line : news) app.Log(LogLevel::Info, kSource, std::move(line));
         if (m_report.isOver) {
             m_run.reset();
-            for (const PushStep& step : m_report.steps)
+            m_repositories.clear(); // what went is not offered again while git looks
+            for (const PushStep& step : m_report.steps) {
+                m_repositories.push_back(step.repository);
+                if (step.outcome == PushOutcome::Sent && !m_report.isRehearsal) m_repositories.back().unsent = 0;
                 if (step.outcome == PushOutcome::Failed || step.outcome == PushOutcome::Held) app.Log(LogLevel::Error, kSource, step.repository.name + ": " + step.text);
+            }
             app.Notify(m_report.IsGood() ? LogLevel::Info : LogLevel::Warning, kSource, SummaryOf(m_report));
             app.git.Refresh();
             LookNow();

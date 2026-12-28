@@ -46,6 +46,19 @@ def send(process, message, wide=0):
     raise AssertionError(f"the editor {process} has no window")
 
 
+def program_of(process):
+    """The path of a program that runs, empty when it ended."""
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_void_p]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    path, size = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+    if handle := kernel.OpenProcess(0x1000, False, process):
+        kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size))
+        kernel.CloseHandle(handle)
+    return path.value
+
+
 class InstalledTest(FolderTest):
     """An editor in app/current, and the folder of the builds as `zig build` leaves it."""
 
@@ -63,9 +76,9 @@ class InstalledTest(FolderTest):
         then = time.time() - hours_ago * 3600
         os.utime(file, (then, then))
 
-    def open(self, folder=None, extra=()):
+    def open(self, folder=None, extra=(), began_in=None):
         line = [str(self.current / "nexteditor.exe"), str(folder or self.folder), *HIDDEN, "--settings", str(self.store), *extra]
-        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=began_in)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         return connect(process.pid, self)
@@ -131,6 +144,16 @@ class UpdateTest(InstalledTest):
         self.assertEqual(again.read("notes.txt"), "one\nnot saved\n\n")
         self.assertEqual((self.folder / "notes.txt").read_text(), "one\ntwo\n")
         self.assertNotIn("newBuild", again.status())
+        self.assertEqual((self.current / "nexteditor.exe").stat().st_mtime, (self.build / "nexteditor.exe").stat().st_mtime)
+
+    def test_new_build_takes_the_place_of_an_editor_that_began_in_its_own_folder(self):
+        """As the Explorer starts it. Windows does not move the folder that any program is in, such as the updater or a shell."""
+        self.newer_build()
+        editor = self.open(began_in=self.current)
+        wait_until(lambda: "newBuild" in editor.status(), 10)
+        editor.command("app.restart")
+        again = self.opened_again([editor])
+        self.assertFalse([line for line in again.log()["messages"] if "could not be moved" in line])
         self.assertEqual((self.current / "nexteditor.exe").stat().st_mtime, (self.build / "nexteditor.exe").stat().st_mtime)
 
     def test_build_that_does_not_open_is_taken_out(self):
@@ -453,20 +476,14 @@ class ReturnTest(InstalledTest):
 
     def question(self):
         """The window that asks if an editor of this test opens again after a crash, and its process. Never one of the person."""
-        user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
-        user.FindWindowExW.restype = kernel.OpenProcess.restype = ctypes.c_void_p
+        user = ctypes.WinDLL("user32")
+        user.FindWindowExW.restype = ctypes.c_void_p
         user.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
         user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        kernel.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_void_p]
-        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
         window, owner = None, ctypes.c_ulong()
         while window := user.FindWindowExW(None, window, "#32770", "NextEditor"):
             user.GetWindowThreadProcessId(window, ctypes.byref(owner))
-            path, size = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
-            if process := kernel.OpenProcess(0x1000, False, owner.value):
-                kernel.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size))
-                kernel.CloseHandle(process)
-            if path.value.lower().startswith(str(self.place).lower()):
+            if program_of(owner.value).lower().startswith(str(self.place).lower()):
                 return window, owner.value
         return None
 
@@ -474,7 +491,8 @@ class ReturnTest(InstalledTest):
         """The question comes only for a window that a person can see, so this one is on the screen for a moment."""
         line = [str(self.current / "nexteditor.exe"), str(folder), "--github", "off", "--set", "rulebook.install=Never", "--claude", "off", "--accounts", str(self.place / "home"),
                 "--settings", str(self.store), "--step", "wait 20", "--step", "break memory"]
-        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # One that forgets its --settings would open what the person has open.
+        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "APPDATA": str(self.place / "not used")})
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         window, reporter = wait_until(self.question, 40, "the question did not come")
@@ -482,11 +500,23 @@ class ReturnTest(InstalledTest):
         self.assertEqual(list(self.entries().values()), [folder.resolve().as_posix()])
         return window, reporter
 
-    def test_after_a_crash_the_person_says_no(self):
-        window, _ = self.crash_in_sight(self.folders["crashed"])
+    def press(self, window, button):
         user = ctypes.WinDLL("user32")
         user.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-        user.PostMessageW(window, 0x111, 7, 0)  # the button No
+        user.PostMessageW(window, 0x111, button, 0)
+
+    def test_after_a_crash_the_person_says_yes(self):
+        window, _ = self.crash_in_sight(self.folders["crashed"])
+        crashed = set(self.entries())
+        self.press(window, 6)  # the button Yes
+        wait_until(lambda: self.entries() and not crashed & set(self.entries()), 40, "it did not open again with its settings")
+        again = self.are_open(self.folders["crashed"])[self.folders["crashed"]]
+        self.assertEqual(again.window()["document"], "b.txt")
+        self.assertFalse((self.place / "not used").exists())
+
+    def test_after_a_crash_the_person_says_no(self):
+        window, _ = self.crash_in_sight(self.folders["crashed"])
+        self.press(window, 7)  # the button No
         wait_until(lambda: not self.entries(), 20, "it was not forgotten")
         self.person(self.folder)
         self.are_open(self.folder)
@@ -520,6 +550,91 @@ class ReturnTest(InstalledTest):
         self.opened_again(editors)
         self.person(self.folder)
         self.are_open(self.folder, self.folders["shut down"], self.folders["killed"])
+
+    def test_build_that_a_person_starts_opens_the_installed_editor(self):
+        self.newer_build()
+
+        def start(*extra):
+            line = [str(self.build / "nexteditor.exe"), str(self.folder), *UNSIZED, "--settings", str(self.store), *extra]
+            process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            return process
+
+        def opened():
+            [process] = self.are_open(self.folder).values()
+            return Path(program_of(process.process)).parent, process.process
+
+        first = start("--apart")
+        folder, process = opened()
+        self.assertEqual((folder, first.wait(20)), (self.current, 0))
+        end(process)
+        self.is_gone(process)
+        start()  # the hidden editor of an agent, which works for a check of that build
+        folder, process = opened()
+        self.assertEqual(folder, self.build)
+        end(process)
+        self.is_gone(process)
+        shutil.rmtree(self.current)
+        start("--apart")
+        self.assertEqual(opened()[0], self.build)
+
+
+class StartMenuTest(InstalledTest):
+    """The search of Windows finds the editor by its shortcut. The one of the person is only looked at."""
+    OF_PERSON = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/NextEditor.lnk"
+    READ = """$file = Get-Item $env:SHORTCUT; $link = (New-Object -ComObject WScript.Shell).CreateShortcut($file.FullName)
+        $id = (New-Object -ComObject Shell.Application).Namespace($file.DirectoryName).ParseName($file.Name).ExtendedProperty('System.AppUserModel.ID')
+        ConvertTo-Json @($link.TargetPath, $link.WorkingDirectory, $link.IconLocation, "$id", $link.Arguments)"""
+    WRITE = """$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SHORTCUT)
+        $link.TargetPath = "$env:SystemRoot\\notepad.exe"; $link.WorkingDirectory = $env:SystemRoot; $link.Arguments = '--empty'; $link.Save()"""
+
+    def setUp(self):
+        super().setUp()
+        self.menu = self.place / "menu"
+        self.shortcut = self.menu / "NextEditor.lnk"
+
+    def shell(self, script):
+        done = subprocess.run(["powershell", "-NoProfile", "-Command", script], env={**os.environ, "SHORTCUT": str(self.shortcut)}, capture_output=True, encoding="utf-8", errors="replace", check=False)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def right(self, arguments=""):
+        program = str(self.current / "nexteditor.exe")
+        return [program, str(self.place), f"{program},0", "NextEditor", arguments]
+
+    def open_and_close(self, *extra, program=None):
+        """The editor waits for its shortcut before it ends."""
+        line = [str(program or self.current / "nexteditor.exe"), str(self.folder), *HIDDEN, "--settings", str(self.store), *extra]
+        process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        connect(process.pid, self)
+        send(process.pid, CLOSE)
+        self.assertEqual(process.wait(20), 0)
+
+    def test_shortcut_is_written_once(self):
+        self.open_and_close("--start-menu", str(self.menu))
+        self.assertEqual(json.loads(self.shell(self.READ)), self.right())
+        os.utime(self.shortcut, (1e9, 1e9))
+        self.open_and_close("--start-menu", str(self.menu))
+        self.assertEqual(self.shortcut.stat().st_mtime, 1e9)
+
+    def test_shortcut_to_another_place_is_corrected(self):
+        self.menu.mkdir()
+        self.shell(self.WRITE)
+        self.open_and_close("--start-menu", str(self.menu))
+        self.assertEqual(json.loads(self.shell(self.READ)), self.right("--empty"))  # what the person added stays
+
+    def test_only_the_installed_editor_of_the_person_writes_it(self):
+        def look():
+            return self.OF_PERSON.stat().st_mtime_ns if self.OF_PERSON.exists() else None
+        before = look()
+        self.newer_build()
+        self.open_and_close("--start-menu", str(self.menu), program=self.build / "nexteditor.exe")
+        self.assertFalse(self.menu.exists())
+        self.open_and_close()  # installed, but in a check
+        self.assertEqual(look(), before)
 
 
 if __name__ == "__main__":

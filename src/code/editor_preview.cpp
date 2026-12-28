@@ -6,6 +6,7 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "ui/icons.h"
+#include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <format>
 #include <imgui_internal.h>
+#include <set>
 
 namespace next {
 namespace {
@@ -131,12 +133,13 @@ void PreviewEditor::Take(MarkFile file) {
     const size_t both = std::min(old.size(), now.size());
     std::vector<Shown> shown(now.size());
     size_t first = 0, last = 0;
-    while (first < both && old[first] == now[first]) shown[first] = m_shown[first], ++first;
-    while (last < both - first && old[old.size() - 1 - last] == now[now.size() - 1 - last]) shown[now.size() - 1 - last] = m_shown[old.size() - 1 - last], ++last;
+    while (first < both && old[first] == now[first]) shown[first] = std::move(m_shown[first]), ++first;
+    while (last < both - first && old[old.size() - 1 - last] == now[now.size() - 1 - last]) shown[now.size() - 1 - last] = std::move(m_shown[old.size() - 1 - last]), ++last;
     for (size_t i = first; i < now.size() - last; ++i) {
         // Typing inside of a block keeps the others in their places, and what the person opened stays open.
         const bool isKnown = old.size() == now.size() && old[i].kind == now[i].kind;
-        shown[i] = {isKnown ? m_shown[i].height : 0, false, isKnown ? m_shown[i].isOpen : now[i].isOpen};
+        shown[i].height = isKnown ? m_shown[i].height : 0;
+        shown[i].state.isOpen = isKnown ? m_shown[i].state.isOpen : now[i].isOpen;
     }
     if (const size_t after = now.size() - last; after < now.size()) shown[after].isMeasured = false; // the space above it may be another one
     if (first + last < std::max(old.size(), now.size())) m_page.Clear();
@@ -164,14 +167,45 @@ float PreviewEditor::PlaceOf(float line) const {
     return from + (to - from) * std::clamp((line - fromLine) / std::max(toLine - fromLine, 1.0f), 0.0f, 1.0f);
 }
 
+bool PreviewEditor::IsMeasuredTo(float y) const {
+    return std::ranges::all_of(m_rows, [&](const Row& row) { return row.top > y || m_shown[row.block].isMeasured || m_file.blocks[row.block].kind == MarkBlock::Kind::Code; });
+}
+
+int PreviewEditor::LineUnder(float y) const {
+    const auto next = std::ranges::upper_bound(m_rows, y, {}, &Row::top);
+    if (next == m_rows.begin()) return 1;
+    const Row& row = *(next - 1);
+    const MarkBlock& block = m_file.blocks[row.block];
+    const Shown& shown = m_shown[row.block];
+    const int first = m_file.lines[row.block], last = m_file.ends[row.block], count = last - first + 1;
+    const float space = SpaceAbove(m_look, next - 1 == m_rows.begin() ? nullptr : &m_file.blocks[(next - 2)->block], block);
+    float inside = std::max(y - row.top - space, 0.0f);
+    int line = 0;
+    if (block.kind == MarkBlock::Kind::Code) {
+        line = static_cast<int>((inside - Px(kCodePadding)) / ReadingLine()) + (count > static_cast<int>(block.lines.size()) ? 1 : 0); // after the fence
+    } else if (block.kind == MarkBlock::Kind::Table && count == static_cast<int>(block.rows.size()) + 1 && shown.state.heights.size() == block.rows.size()) {
+        size_t at = 0;
+        while (at + 1 < block.rows.size() && inside >= shown.state.heights[at]) inside -= shown.state.heights[at++];
+        line = static_cast<int>(at) + (at ? 1 : 0); // after the line under the head
+    } else {
+        line = static_cast<int>(static_cast<float>(count) * inside / std::max(shown.height - space, 1.0f));
+    }
+    return 1 + std::clamp(first + line, first, last);
+}
+
 float PreviewEditor::ScrollWith(CodeEditor* code) {
     const float scroll = ImGui::GetScrollY();
     if (ImGui::GetIO().MouseWheel != 0 || ImGui::IsMouseClicked(ImGuiMouseButton_Left)) m_leads = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     else if (PressedKeys() != ImGuiKey_None) m_leads = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     float target = -1;
     if (m_wantedLine >= 0) {
-        // The rows above it are measured in the next frames, which moves it.
-        if (!m_reading.IsWorking() && !m_rows.empty()) target = PlaceOf(m_wantedLine), m_wantedLine = -1, m_leads = true;
+        const bool isMoved = m_leads && (ImGui::GetIO().MouseWheel != 0 || ImGui::IsMouseClicked(ImGuiMouseButton_Left) || PressedKeys() != ImGuiKey_None);
+        if (!m_reading.IsWorking() && !m_rows.empty()) {
+            target = PlaceOf(m_wantedLine);
+            const bool isThere = ++m_held > kSettling && std::abs(std::min(target, ImGui::GetScrollMaxY()) - scroll) < 1 && IsMeasuredTo(target);
+            if (isThere && code && m_leads) code->ScrollTo(m_wantedLine);
+            if (isThere || (isMoved && m_held > 1)) target = m_wantedLine = -1, m_held = 0;
+        }
     } else if (code && m_leads) {
         if (scroll != m_scroll && m_settling == 0) code->ScrollTo(LineAt(scroll));
     } else if (code && code->FirstLine() != m_codeLine && !m_rows.empty()) {
@@ -205,15 +239,20 @@ const Picture* PreviewEditor::PictureOf(App& app, const std::string& address) {
     return picture.isThere ? app.host.Load(picture.file) : nullptr;
 }
 
-bool PreviewEditor::GoToHeading(const std::string& name) {
+void PreviewEditor::GoToTitle(App& app, const std::string& name) {
+    if (!FindTitle(AnchorOf(name))) app.Notify(LogLevel::Warning, "Preview", "There is no title for #" + name);
+}
+
+bool PreviewEditor::FindTitle(const std::string& name) {
     std::map<std::string, int> times;
     for (size_t i = 0; i < m_file.blocks.size(); ++i) {
         if (m_file.blocks[i].kind != MarkBlock::Kind::Heading) continue;
         const std::string anchor = AnchorOf(PlainText(m_file.blocks[i].text));
         const int before = times[anchor]++; // the second one with the same title has "-1"
         if ((before ? std::format("{}-{}", anchor, before) : anchor) != name) continue;
-        for (size_t at = i; m_file.blocks[at].details;) at -= static_cast<size_t>(m_file.blocks[at].details), m_shown[at].isOpen = true;
+        for (size_t at = i; m_file.blocks[at].details;) at -= static_cast<size_t>(m_file.blocks[at].details), m_shown[at].state.isOpen = true;
         ScrollTo(static_cast<float>(m_file.lines[i]));
+        m_leads = true, m_held = 0;
         return true;
     }
     return false;
@@ -224,13 +263,15 @@ void PreviewEditor::Open(App& app, const std::string& link) {
     if (IsOnTheWeb(link)) return OpenLink(app, link);
     const size_t mark = std::min(link.find('#'), link.size());
     const std::string place = Decoded(std::string_view(link).substr(mark));
-    if (mark == 0) {
-        if (!GoToHeading(AnchorOf(std::string_view(place).substr(1)))) app.Notify(LogLevel::Warning, "Preview", "There is no title for " + place);
-        return;
-    }
+    if (mark == 0) return GoToTitle(app, place.substr(std::min<size_t>(1, place.size())));
     const fs::path file = FileOf(app, Decoded(std::string_view(link).substr(0, mark)));
     if (file.empty()) return app.Notify(LogLevel::Warning, "Preview", link + " is not opened from here");
-    OpenLink(app, PathText(file) + (place.starts_with("#L") ? place : ""));
+    std::error_code problem;
+    const std::string path = ShortPath(app, PathText(file));
+    if (!IsMarkdown(path) || !fs::is_regular_file(file, problem)) return OpenLink(app, PathText(file) + (place.starts_with("#L") ? place : ""));
+    // Who reads goes on reading.
+    app.OpenDocument(std::string(kPreviewDocument) + path);
+    if (PreviewEditor* other = dynamic_cast<PreviewEditor*>(app.ActiveEditor()); other && place.size() > 1) other->ShowTitle(place.substr(1));
 }
 
 // ─── The page ───────────────────────────────────────────────────────────────
@@ -259,7 +300,7 @@ void PreviewEditor::PlaceRows(float width) {
         const MarkBlock& block = m_file.blocks[i];
         if (block.details) {
             const size_t around = i - static_cast<size_t>(block.details);
-            isHidden[i] = isHidden[around] || !m_shown[around].isOpen;
+            isHidden[i] = isHidden[around] || !m_shown[around].state.isOpen;
         }
         if (isHidden[i]) continue;
         if (m_shown[i].height <= 0) m_shown[i].height = GuessHeight(block, width);
@@ -287,12 +328,13 @@ void PreviewEditor::DrawRows(App& app, float left, float width, float place) {
             ImGui::SetCursorPos({left, y});
             ImGui::PushID(static_cast<int>(i));
             m_page.StartPart(static_cast<uint32_t>(i));
-            const bool wasOpen = shown.isOpen;
+            const bool wasOpen = shown.state.isOpen;
             const MarkBlock* before = r ? &m_file.blocks[m_rows[r - 1].block] : nullptr;
             if (before && before->kind == MarkBlock::Kind::Item && block.kind == MarkBlock::Kind::Item) m_page.Join("\n");
-            if (std::string link = DrawMarkBlock(m_page, m_look, before, block, width, &shown.isOpen); !link.empty()) pressed = std::move(link);
+            if (std::string link = DrawMarkBlock(m_page, m_look, before, block, width, &shown.state); !link.empty()) pressed = std::move(link);
             ImGui::PopID();
-            if (wasOpen != shown.isOpen) m_leads = true;
+            if (wasOpen != shown.state.isOpen) m_leads = true;
+            if (block.kind == MarkBlock::Kind::Paragraph || block.kind == MarkBlock::Kind::Item) NameItem(PlainText(block.text));
             const float height = ImGui::GetCursorPosY() - y;
             if (y + shown.height <= place) moved += height - shown.height; // what grows above must not push what is being read
             shown.height = height, shown.isMeasured = true;
@@ -304,7 +346,7 @@ void PreviewEditor::DrawRows(App& app, float left, float width, float place) {
     ImGui::Dummy({width, Px(kBelow)});
     if (std::abs(place + moved - scroll) >= 1) ImGui::SetScrollY(place + moved);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
-        m_clickedLine = 1 + static_cast<int>(LineAt(ImGui::GetMousePos().y - ImGui::GetWindowPos().y + scroll));
+        m_clickedLine = LineUnder(ImGui::GetMousePos().y - ImGui::GetWindowPos().y + scroll);
     m_page.End();
     m_look.picture = nullptr;
     if (!pressed.empty()) Open(app, pressed);
@@ -321,15 +363,25 @@ void PreviewEditor::HandleKeys() {
 
 void PreviewEditor::DrawPage(App& app, CodeEditor* code) {
     HandleKeys();
+    if (!m_wantedTitle.empty() && !m_reading.IsWorking()) GoToTitle(app, std::exchange(m_wantedTitle, {}));
     const float room = ImGui::GetContentRegionAvail().x, width = ImFloor(std::clamp(room - 2 * Px(kMargin), 1.0f, Px(kMostWide))), left = ImFloor((room - width) / 2);
     PlaceRows(width);
     DrawRows(app, left, width, ScrollWith(code));
 }
 
 void PreviewEditor::Draw(App& app) {
+    const auto start = std::chrono::steady_clock::now();
+    DrawWhole(app);
+    m_slowest = std::max(m_slowest, std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+void PreviewEditor::DrawWhole(App& app) {
     const std::shared_ptr<Editor> editor = EditorOfFile(app, m_path);
     ReadText(app, editor);
-    if (m_lastDrawn + 1 < ImGui::GetFrameCount() && m_wantedLine < 0) m_leads = false, m_codeLine = -1; // it shows what the code shows
+    if (m_lastDrawn + 1 < ImGui::GetFrameCount() && m_wantedLine < 0 && m_wantedTitle.empty()) {
+        m_leads = false;
+        if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(editor.get())) ScrollTo(code->FirstLine()); // it shows what the code shows
+    }
     m_lastDrawn = ImGui::GetFrameCount();
     if (m_isMissing) return EmptyState(icon::kFileText, "This file is not there", m_path.c_str());
     if (std::exchange(m_wantsFocus, false)) ImGui::SetNextWindowFocus();
@@ -347,6 +399,18 @@ void PreviewEditor::Draw(App& app) {
 
 // ─── Checks ─────────────────────────────────────────────────────────────────
 
+namespace {
+
+size_t ColoursOf(const MarkBlock& code) {
+    std::set<TokenKind> kinds;
+    for (const std::vector<Token>& line : code.tokens)
+        for (const Token& token : line)
+            if (token.kind != TokenKind::Text) kinds.insert(token.kind);
+    return kinds.size();
+}
+
+} // namespace
+
 std::string PreviewEditor::State() const {
     constexpr const char* kKinds[] = {"text", "title", "item", "code", "table", "line", "details"};
     constexpr size_t kMost = 60;
@@ -355,15 +419,15 @@ std::string PreviewEditor::State() const {
         const MarkBlock& block = m_file.blocks[m_rows[r].block];
         std::string text = std::format("{} {}", m_file.lines[m_rows[r].block] + 1, kKinds[static_cast<int>(block.kind)]);
         if (block.level) text += std::to_string(block.level);
-        if (block.kind == MarkBlock::Kind::Code) text += std::format(" {} {}", block.language, block.lines.size());
+        if (block.kind == MarkBlock::Kind::Code) text += std::format(" {} {} in {} colours", block.language, block.lines.size(), ColoursOf(block));
         else if (block.kind == MarkBlock::Kind::Table) text += std::format(" {}x{}", block.rows.size(), block.sides.size());
         else text += " " + PlainText(block.text);
         blocks += (r ? "," : "") + Quoted(text);
     }
     size_t pictures = 0;
     for (const auto& [address, picture] : m_pictures) pictures += picture.isThere;
-    return std::format("\"preview\":{},\"firstLine\":{:.1f},\"scroll\":{:.0f},\"height\":{:.0f},\"blocks\":[{}],\"count\":{},\"pictures\":{},\"link\":{},\"copied\":{}", Quoted(m_path), m_firstLine + 1, m_scroll, m_height, blocks,
-                       m_file.blocks.size(), pictures, Quoted(m_pressed), Quoted(m_page.Copied()));
+    return std::format("\"preview\":{},\"firstLine\":{:.1f},\"scroll\":{:.0f},\"height\":{:.0f},\"blocks\":[{}],\"count\":{},\"pictures\":{},\"link\":{},\"slowest\":{:.1f},\"copied\":{}", Quoted(m_path), m_firstLine + 1, m_scroll, m_height, blocks,
+                       m_file.blocks.size(), pictures, Quoted(m_pressed), m_slowest, Quoted(m_page.Copied()));
 }
 
 // ─── Commands ───────────────────────────────────────────────────────────────

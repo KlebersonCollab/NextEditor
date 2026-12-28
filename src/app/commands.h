@@ -41,8 +41,12 @@ bool RunCommand(App& app, std::string_view id);
 void HandleShortcuts(App& app);
 /// Menu entry of a command. `title` replaces the title, for entries such as "Undo Move Floor".
 void CommandMenuItem(App& app, std::string_view id, const char* title = nullptr);
-/// Text of the keys in use, empty when the command has none.
-const char* KeysText(const Command& command);
+/// Text of the keys in use, as they are on the keyboard of the person. Empty when the command has none.
+std::string KeysText(const Command& command);
+/// Keys as the settings keep them, "Ctrl+`", as they are on the keyboard of the person, "Ctrl+'" in Brazil.
+std::string ShownKeys(const std::string& kept);
+/// If a command has these keys.
+bool IsShortcut(ImGuiKeyChord keys);
 /// "Undo  (Ctrl+Z)", for a tooltip.
 std::string TitleWithKeys(std::string_view id);
 /// The keys pressed in this frame, or none while only Ctrl, Shift or Alt is down.
