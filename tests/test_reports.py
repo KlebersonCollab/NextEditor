@@ -162,6 +162,10 @@ class HangTest(ReportTest):
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         wait_until(lambda: any((folder / "editor.log").exists() for folder in self.made()), 60, "the report never came")
+        began = time.monotonic()
+        with self.assertRaisesRegex(nexteditor.EditorError, "No editor has"):  # the other windows are found while it hangs
+            nexteditor.connect(self.place / "nowhere")
+        self.assertLess(time.monotonic() - began, 2 * nexteditor.ANSWERS_IN)
         process.kill()
         process.wait()
         self.assertIn("HangOnPurpose", self.look_back()["crashReport"])

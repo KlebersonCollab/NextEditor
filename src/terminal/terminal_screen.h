@@ -122,6 +122,8 @@ private:
     TerminalRow BlankRow() const { return {std::vector<TerminalCell>(static_cast<size_t>(m_columns), Blank()), false}; }
     void Keep(TerminalRow row);
     void ForgetOldest();
+    /// Keeps the rows that left the screen of Windows by text that nobody had seen before it was drawn again.
+    void KeepDrawnOver();
     /// Wraps the last line of the past again. Its rows had two widths, because a part of it was still on the screen.
     void JoinLastOfPast();
     std::vector<TerminalCell>& Cells(int row) { return m_screen[static_cast<size_t>(row)].cells; }
@@ -138,6 +140,8 @@ private:
     bool m_isPastBroken = false;
     /// The size that the terminal of Windows was asked for, until it draws with it.
     std::optional<std::pair<int, int>> m_resize;
+    /// The rows above the cursor when the terminal of Windows began to draw its screen again, until that is done.
+    std::vector<TerminalRow> m_drawnOver;
     /// The cursor was hidden and nothing was written since, as before the whole screen is drawn again.
     bool m_mayRedraw = false;
     int m_row = 0;

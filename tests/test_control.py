@@ -509,6 +509,18 @@ class McpTest(ControlTest):
         self.assertNotEqual(self.open_hidden()["process"], process)
         self.assertEqual(json.loads(self.good("close")[0]["text"]), {"closing": True})
 
+    def test_server_says_what_the_report_of_the_editor_says(self):
+        process = self.open_hidden()["process"]
+        subprocess.run(["taskkill", "/f", "/pid", str(process)], capture_output=True, check=True)
+        own = PROGRAM.parent / f"reports-of-checks/crashes/2026-01-01_00-00-00_{process}"
+        own.mkdir(parents=True)
+        self.addCleanup(remove, own)
+        (own / "crash.txt").write_text("NextEditor, crash report\n\nWhat:    Something ended its process\n", encoding="utf-8")
+        text = self.use("status")[1][0]["text"]
+        for part in ("Something ended its process", "crash.txt", "editor_open"):
+            self.assertIn(part, text)
+        self.assertNotIn("It broke", text)
+
     def test_hidden_editor_ends_with_the_server(self):
         process = self.open_hidden()["process"]
         self.server.stdin.close()

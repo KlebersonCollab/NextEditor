@@ -262,9 +262,12 @@ void TerminalScreen::Put(char32_t letter) {
 
 void TerminalScreen::Sequence(char letter) {
     const int count = Number(0, 1), column = std::min(m_column, m_columns - 1);
-    if (m_mark == '?' && (letter == 'h' || letter == 'l')) return SetMode(letter == 'h');
+    if (m_mark == '?' && (letter == 'h' || letter == 'l')) return KeepDrawnOver(), SetMode(letter == 'h');
     // The terminal of Windows tells its new size or goes to the first letter, and draws all of its screen.
-    if (m_resize && (letter == 't' || (letter == 'H' && m_mayRedraw && count == 1 && Number(1, 1) == 1))) FinishResize();
+    if (m_resize && (letter == 't' || (letter == 'H' && m_mayRedraw && count == 1 && Number(1, 1) == 1))) {
+        FinishResize();
+        if (!IsFullScreen()) m_drawnOver.assign(m_screen.begin(), m_screen.begin() + m_row);
+    }
     m_mayRedraw = false;
     if (m_mark == '>' || m_mark == '=' || m_mark == '<' || m_mark == '!' || m_mark == ' ' || m_mark == '$') return;
     switch (letter) {
@@ -397,6 +400,21 @@ void TerminalScreen::ForgetOldest() {
     for (; m_past.size() > m_keptRows; ++m_forgotten) m_past.pop_front();
 }
 
+void TerminalScreen::KeepDrawnOver() {
+    const std::vector<TerminalRow> before = std::exchange(m_drawnOver, {});
+    if (before.empty() || (m_row < m_rows - 1 && !LengthOf(m_screen.back()))) return; // there was room for all of it
+    const auto isSame = [](const TerminalRow& one, const TerminalRow& other) { return std::ranges::equal(one.cells, other.cells, {}, &TerminalCell::letter, &TerminalCell::letter); };
+    // The new text moved the rows up by as many as make the most of them the same. None is the same when all of them left.
+    size_t moved = before.size();
+    for (size_t by = before.size(), most = 0; by-- > 0;) {
+        size_t same = 0;
+        for (size_t row = by; row < before.size(); ++row) same += isSame(before[row], m_screen[row - by]);
+        const size_t others = before.size() - by - same;
+        if (same > others && same - others >= most) most = same - others, moved = by;
+    }
+    for (size_t row = 0; row < moved; ++row) Keep(before[row]);
+}
+
 void TerminalScreen::JoinLastOfPast() {
     m_isPastBroken = false;
     size_t first = m_past.size() - 1;
@@ -413,6 +431,7 @@ void TerminalScreen::JoinLastOfPast() {
 }
 
 void TerminalScreen::Scroll(int top, int count) {
+    KeepDrawnOver();
     const auto first = m_screen.begin() + top, end = m_screen.begin() + m_bottom + 1;
     const int moved = std::min(std::abs(count), m_bottom + 1 - top);
     if (count < 0) {
@@ -440,6 +459,7 @@ void TerminalScreen::EraseCells(int row, int from, int to) {
 
 void TerminalScreen::Resize(int columns, int rows) {
     m_resize.reset();
+    KeepDrawnOver();
     if (columns == m_columns && rows == m_rows) return;
     const bool isFull = IsFullScreen();
     std::vector<TerminalRow>& screen = isFull ? m_saved : m_screen;

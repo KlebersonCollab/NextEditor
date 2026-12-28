@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import struct
+import sys
 import unittest
 from unittest import mock
 
@@ -176,6 +177,12 @@ class WidthTest(FolderTest):
     def test_nothing_is_lost_or_twice_when_the_width_changes_while_text_comes(self):
         lines = f"type for /L %i in (1,1,3000) do @echo ^<%i-{'a' * 60}-{'b' * 60}^>", "key enter", "until <100-"
         self.assertEqual(self.numbers(*lines, *(*NARROW, *WIDE) * 3, "until <3000-", "wait 5"), [*range(1, 3001)])
+
+    def test_text_that_comes_with_the_new_width_moves_the_lines_before_it(self):
+        """The last line has no end yet, so Windows sends it only when it draws its screen again."""
+        script = self.write("lines.py", f"import sys\nfor i in range(1, 3001):\n    sys.stdout.write(f'\\n<{{i}}-{'a' * 60}-{'b' * 60}>')\n    sys.stdout.flush()\n")
+        run = f'type "{sys.executable}" {script.name}', "key enter", "until <100-"
+        self.assertEqual(self.numbers(*run, *(*NARROW, *WIDE) * 3, "until <3000-", "wait 5"), [*range(1, 3001)])
 
     def test_selection_and_search_stay_at_their_text(self):
         states = self.play("run terminal.new", "until >", f"type echo {LONG}", "key enter", f"until \\n{LONG}", "wait 5", "key ctrl+f", "wait 5", "type 023-024", "wait 5", "state", *NARROW, "state", *WIDE, "state", extra=CMD)

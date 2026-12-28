@@ -57,9 +57,15 @@ def shortened(text):
 
 
 def crash_of(process, since):
-    """The report of an editor that broke, None when it wrote none. Another editor may break at the same time."""
+    """The report of an editor that is gone, None when there is none. Another editor may break at the same time."""
     reports = [file for folder in REPORTS for file in (folder / "crashes").glob(f"*_{process}/crash.txt")]
     return next((file for file in reports if file.stat().st_mtime >= since), None)
+
+
+def what_happened(report):
+    """In the words of the report, which tells an editor that broke from one that something ended."""
+    lines = report.read_text("utf-8", "replace").splitlines()
+    return next((line.removeprefix("What:").strip() for line in lines if line.startswith("What:")), "It broke")
 
 
 def host_pipe():
@@ -189,7 +195,7 @@ class Server:
             self.disconnect()
             for _ in range(20):  # another process writes the report
                 if report := crash_of(editor.process, before - 1):
-                    raise nexteditor.EditorError(f"{problem}. It broke, and the report is in {report}") from None
+                    raise nexteditor.EditorError(f"{problem}. {what_happened(report)}. The report is in {report}. Open it again with editor_open") from None
                 time.sleep(0.1)
             raise nexteditor.EditorError(f"{problem}. Open it again with editor_open") from None
 
