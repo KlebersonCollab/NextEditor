@@ -268,7 +268,7 @@ class TurnTest(AgentTest):
         """Its agents would end with it."""
         warned, done = self.talk("say begun|deaf 12", 'until "agentLast":"begun"', "key escape", 'until did not stop yet', "state", ENDS, *say("say again"), ENDS)
         self.assertTrue(warned["agentAnswering"])
-        self.assertEqual(warned["agentLast"], "Claude Code did not stop yet. Press Esc again to end its process; its agents stop too")
+        self.assertEqual(warned["agentLast"], "The agent did not stop yet. Press Esc again to end its process; its agents stop too")
         self.assertEqual((done["agentLast"], self.processes()), ("again", 1))
 
     def test_second_escape_after_the_wait_ends_the_process(self):
