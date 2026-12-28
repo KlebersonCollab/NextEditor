@@ -238,6 +238,66 @@ class SplitTest(FolderTest):
         self.assertEqual((after["shells"], after["shellWidths"]), (3, before["shellWidths"]))
 
 
+class PlaceTest(FolderTest):
+    """A terminal comes back after a restart in the folder where its shell was."""
+
+    def go(self, shell, folder, *steps):
+        """Goes there in a new terminal, and returns the state of the next start."""
+        where = f'until "shellFolder":{json.dumps(self.place_of(folder), ensure_ascii=False)}'
+        self.play_remembering("run terminal.new", *steps, f'type cd "{folder}"', "key enter", where, "wait 5", extra=("--set", f"terminal.shell={shell}"))
+        return self.play_remembering("run panel.output", "run panel.terminal", "wait 20", "state", extra=("--set", f"terminal.shell={shell}"))[0]
+
+    def place_of(self, folder):
+        return str(self.folder / folder).replace("\\", "/")
+
+    def check(self, shell, prompt, end):
+        # PowerShell keeps the lines that are typed in the history of the person, but none with this word.
+        folder = "secret ação 日本"
+        (self.folder / folder).mkdir()
+        after = self.go(shell, folder, f"until {prompt}")
+        self.assertEqual((after["shellFolder"], after["shellNotice"], after["shellNames"]), (self.place_of(folder), "", [shell]))
+        # What the new shell itself says, below the lines of before.
+        ready = self.play_remembering("run panel.output", "run panel.terminal", "run terminal.clear", "wait 20", f"until {end}", "state", extra=("--set", f"terminal.shell={shell}"))[0]
+        self.assertIn(end.replace(r"\n", "\n"), ready["shell"])
+
+    def test_command_prompt(self):
+        self.check("Command Prompt", ">", "secret ação 日本>")
+
+    def test_powershell(self):
+        self.check("PowerShell", ">", "secret ação 日本>")
+
+    @unittest.skipUnless(shutil.which("bash", path="C:/Program Files/Git/bin"), "There is no Git Bash")
+    def test_git_bash(self):
+        self.check("Git Bash", "$", r"secret ação 日本\n$")
+
+    def test_each_one_side_by_side_has_its_own(self):
+        for name in ("left", "right"):
+            (self.folder / name).mkdir()
+        self.play_remembering("run terminal.new", "until >", "type cd left", "key enter", "until left>", "run terminal.split", "wait 20", "until >", "type cd right", "key enter", "until right>", "wait 5", extra=CMD)
+        right, left = self.play_remembering("run panel.output", "run panel.terminal", "wait 20", "state", "key alt+leftarrow", "wait 5", "state", extra=CMD)
+        self.assertEqual([right["shellFolder"], left["shellFolder"]], [self.place_of("right"), self.place_of("left")])
+
+    def test_a_folder_that_is_gone_says_so_until_the_person_types(self):
+        (self.folder / "gone").mkdir()
+        self.play_remembering("run terminal.new", "until >", "type cd gone", "key enter", "until gone>", "wait 5", extra=CMD)
+        remove(self.folder / "gone")
+        said, typed = self.play_remembering("run panel.output", "run panel.terminal", "wait 20", "state", "type x", "wait 5", "state", extra=CMD)
+        self.assertEqual((said["shellFolder"], said["shellProblem"]), (str(self.folder).replace("\\", "/"), ""))
+        self.assertIn("gone is gone, so this terminal opened in", said["shellNotice"])
+        self.assertEqual(typed["shellNotice"], "")
+
+    def test_a_drive_of_the_network_that_does_not_answer_does_not_hold_the_window(self):
+        self.play_remembering("run terminal.new", "until >", "wait 5", extra=CMD)
+        away = "//192.0.2.1/share/folder"  # an address that is only for documents, so nobody is there
+        kept = next(file for file in self.store.rglob("*.json") if '"terminals"' in file.read_text(encoding="utf-8"))
+        session = json.loads(kept.read_text(encoding="utf-8"))
+        session["terminals"]["list"][0]["folder"] = away
+        kept.write_text(json.dumps(session), encoding="utf-8")
+        opened, said = self.play_remembering("state", f'until "shellNotice":"{away}', "until >", "state", extra=CMD)
+        self.assertEqual((opened["shells"], opened["shellFolder"], opened["shellNotice"]), (1, away, ""))
+        self.assertEqual((said["shellFolder"], said["shellProblem"]), (str(self.folder).replace("\\", "/"), ""))
+
+
 def make_store_link(file, target):
     """The link that Windows makes for a program of the Store: no bytes, and only the start of a program follows it."""
     text = "\0".join(("Microsoft.PowerShell_8wekyb3d8bbwe", "Microsoft.PowerShell_8wekyb3d8bbwe!App", str(target), "0")) + "\0"

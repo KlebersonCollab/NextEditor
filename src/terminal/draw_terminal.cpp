@@ -5,6 +5,7 @@
 #include "code/script_run.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "platform/later.h"
 #include "platform/process.h"
 #include "settings/settings.h"
 #include "terminal/pseudo_console.h"
@@ -39,6 +40,8 @@ constexpr float kRowOfLetter = 1.2f;
 constexpr double kSizeSettles = 0.12;
 /// The terminal of Windows draws again at once. One that did not has nothing to draw.
 constexpr double kLongestRedraw = 2;
+/// A folder that does not answer for so long is not waited for.
+constexpr double kLongestLook = 3;
 constexpr int kWheelRows = 3;
 constexpr float kPasteWidth = 560;
 /// What the question before a paste shows of it.
@@ -63,6 +66,14 @@ struct Shell {
     ShellKind kind;
     /// Why it ended or did not start. The shell stays, so that the person can read it.
     std::string problem;
+    /// The last folder that it was known to be in.
+    fs::path folder;
+    /// Shown over its last lines until the person types in it.
+    std::string notice;
+    /// If the folder is still there, asked outside of the window: a drive of the network can take long to say it. The program
+    /// starts after the answer.
+    Later<bool> looking;
+    double lookingSince = 0;
     int columns;
     int rows;
     /// The size that its place on the panel has, and since when.
@@ -139,8 +150,32 @@ fs::path StartFolder(const App& app) {
     return home ? fs::path(home) : fs::path();
 }
 
-/// `past` is what a shell of before left on the screen. The new one is on the right of `beside`, or alone.
-void Open(const App& app, const ShellKind& kind, const std::vector<std::string>& past = {}, const Shell* beside = nullptr) {
+void FollowFolder(Shell& shell) {
+    const FolderFrom from = shell.kind.folder;
+    const fs::path now = from == FolderFrom::Text ? PathFrom(shell.screen.Folder()) : from == FolderFrom::Nobody ? fs::path() : shell.console.Folder(from == FolderFrom::Child);
+    if (now.is_absolute()) shell.folder = now;
+}
+
+void StartShell(Shell& shell, const fs::path& folder) {
+    shell.folder = folder;
+    if (shell.screen.IsResizing()) shell.screen.FinishResize(); // nothing draws it again before the program starts
+    if (const std::string problem = shell.console.Start(shell.kind.program, shell.kind.arguments, folder, shell.columns, shell.rows); !problem.empty()) shell.problem = "The terminal could not be started: " + problem;
+}
+
+/// Starts it in its folder of before, or in the usual one when that is gone or does not answer.
+void StartWhenKnown(const App& app, Shell& shell) {
+    const std::optional<bool> isThere = shell.looking.Take();
+    if (!isThere && ImGui::GetTime() - shell.lookingSince < kLongestLook) return;
+    shell.looking.Drop();
+    if (isThere.value_or(false)) return StartShell(shell, fs::path(shell.folder));
+    const fs::path usual = StartFolder(app);
+    shell.notice = std::format("{} {}, so this terminal opened in {}", PathText(shell.folder), isThere ? "is gone" : "does not answer", PathText(usual));
+    StartShell(shell, usual);
+}
+
+/// `past` is what a shell of before left on the screen. The new one is on the right of `beside`, or alone. It starts in `folder`
+/// when that is still there.
+void Open(const App& app, const ShellKind& kind, const std::vector<std::string>& past = {}, const Shell* beside = nullptr, const fs::path& folder = {}) {
     Terminals& all = All();
     const auto place = beside ? std::next(std::ranges::find(all.shells, beside->id, &Shell::id)) : all.shells.end();
     Shell& shell = *all.shells.emplace(place, all.columns, all.rows, static_cast<size_t>(GetSettings().Number("terminal.kept-lines")));
@@ -156,7 +191,12 @@ void Open(const App& app, const ShellKind& kind, const std::vector<std::string>&
         // The new shell begins with an empty screen, so the lines go above it.
         shell.screen.Write(text + "\x1b[0m" + std::string(static_cast<size_t>(shell.rows), '\n') + "\x1b[H");
     }
-    if (const std::string problem = shell.console.Start(kind.program, kind.arguments, StartFolder(app), shell.columns, shell.rows); !problem.empty()) shell.problem = "The terminal could not be started: " + problem;
+    if (folder.empty()) return StartShell(shell, StartFolder(app));
+    shell.folder = folder, shell.lookingSince = ImGui::GetTime();
+    shell.looking.Start([folder] {
+        std::error_code problem;
+        return fs::is_directory(folder, problem);
+    });
 }
 
 void CloseShell(int id) {
@@ -197,6 +237,10 @@ void ReadShells(App& app) {
     std::vector<int> ended;
     for (Shell& shell : all.shells) {
         if (!shell.problem.empty()) continue;
+        if (shell.looking.IsWorking()) {
+            StartWhenKnown(app, shell);
+            continue;
+        }
         const bool isRunning = shell.console.IsRunning(); // asked before reading, so that the last lines are not lost
         Take(shell, shell.console.Read());
         shell.console.Write(shell.screen.TakeAnswers());
@@ -387,6 +431,7 @@ void TakeKeys(Shell& shell) {
     }
     io.InputQueueCharacters.resize(0);
     if (sent.empty()) return;
+    shell.notice.clear();
     shell.from.reset();
     shell.followsEnd = true;
     shell.console.Write(sent);
@@ -571,6 +616,14 @@ void FollowSize(Shell& shell, int columns, int rows) {
     shell.console.Resize(columns, rows);
 }
 
+/// Over the last lines, because the terminal of Windows draws the screen and leaves no row for it.
+void DrawNotice(const std::string& notice, float width) {
+    const float margin = Px(metric::kGap), room = width - 2 * margin, height = ImGui::CalcTextSize(notice.c_str(), nullptr, false, room).y + 2 * margin;
+    const ImVec2 from(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - height);
+    ImGui::GetWindowDrawList()->AddRectFilled(from, {from.x + width, from.y + height}, color::kSurface);
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {from.x + margin, from.y + margin}, color::kGold, notice.c_str(), nullptr, room);
+}
+
 void DrawShellText(App& app, Shell& shell, float width) {
     if (All().shown == shell.id && (std::exchange(All().wantsFocus, false) || ImGui::IsWindowFocused())) ImGui::SetNextWindowFocus();
     ImGui::PushID(shell.id);
@@ -600,6 +653,7 @@ void DrawShellText(App& app, Shell& shell, float width) {
     ImGui::Dummy({area.x, std::max(height, area.y)});
     ImGui::PopFont();
     if (!shell.problem.empty()) Tinted(shell.problem.c_str(), color::kRed);
+    if (!shell.notice.empty()) DrawNotice(shell.notice, area.x);
     if (const std::optional<size_t> row = std::exchange(shell.rowToShow, {}); row && *row >= shell.screen.Forgotten()) {
         shell.followsEnd = false;
         ImGui::SetScrollY(static_cast<float>(*row - shell.screen.Forgotten()) * cell.y - area.y * 0.5f);
@@ -778,6 +832,7 @@ void ClearTerminal(App& app) {
     All().wantsFocus = true;
     Shell& shell = *Shown();
     shell.screen.ForgetPast();
+    shell.notice.clear();
     shell.from.reset();
     shell.followsEnd = true;
     shell.console.Write(shell.kind.name == "Command Prompt" ? "\x1b" "cls\r" : "\x0c"); // the others know Ctrl+L
@@ -791,8 +846,9 @@ void FindInTerminal(App& app) {
 Json KeepTerminals() {
     Json list = Json::array();
     size_t shown = 0;
-    for (const Shell& shell : All().shells) {
+    for (Shell& shell : All().shells) {
         if (!shell.problem.empty()) continue;
+        FollowFolder(shell);
         if (shell.id == All().shown) shown = list.size();
         Json lines = Json::array();
         size_t end = shell.screen.IsFullScreen() ? 0 : shell.screen.Count(); // a program had the whole screen, and it is gone
@@ -802,7 +858,7 @@ Json KeepTerminals() {
             line += shell.screen.TextOf(i);
             if (!shell.screen.Row(i).isWrapped || i + 1 == end) lines.push_back(std::exchange(line, {}));
         }
-        list.push_back({{"shell", shell.kind.name}, {"name", shell.name}, {"group", shell.group}, {"share", shell.share}, {"lines", std::move(lines)}});
+        list.push_back({{"shell", shell.kind.name}, {"name", shell.name}, {"group", shell.group}, {"share", shell.share}, {"folder", PathText(shell.folder)}, {"lines", std::move(lines)}});
     }
     return {{"list", std::move(list)}, {"shown", shown}};
 }
@@ -816,7 +872,7 @@ void RestoreTerminals(App& app, const Json& kept) {
         const Shell* beside = group && group == before && !opened.empty() ? Shown() : nullptr;
         before = group;
         const auto kind = std::ranges::find(kinds, each.at("shell").get<std::string>(), &ShellKind::name);
-        Open(app, kind != kinds.end() ? *kind : UsualShell(), each.at("lines").get<std::vector<std::string>>(), beside);
+        Open(app, kind != kinds.end() ? *kind : UsualShell(), each.at("lines").get<std::vector<std::string>>(), beside, PathFrom(each.value("folder", "")).make_preferred());
         Shown()->share = std::clamp(each.value("share", 1.0f), 0.01f, 100.0f);
         if (const std::string name = each.value("name", ""); !name.empty() && name != each.at("shell").get<std::string>()) Shown()->name = name;
         opened.push_back(All().shown);
@@ -826,7 +882,8 @@ void RestoreTerminals(App& app, const Json& kept) {
 }
 
 std::string ShellState() {
-    const Shell* shell = Shown();
+    Shell* shell = Shown();
+    if (shell) FollowFolder(*shell);
     std::string text;
     for (size_t i = 0; shell && i < shell->screen.Count(); ++i) text += shell->screen.TextOf(i) + "\n";
     text.erase(text.find_last_not_of('\n') + 1);
@@ -835,8 +892,8 @@ std::string ShellState() {
     std::string widths; // of those side by side
     for (const Shell& each : All().shells)
         if (shell && each.group == shell->group) widths += (widths.empty() ? "" : ",") + std::to_string(each.screen.Columns());
-    return std::format("\"shellWidths\":[{}],\"shells\":{},\"shellNames\":[{}],\"shellHasKeys\":{},\"shellAtEnd\":{},\"shellColumns\":{},\"shellMissingSigns\":{},\"shellProgram\":{},\"shellProblem\":{},\"shellFound\":[{},{}],\"shellSelected\":{},\"shell\":{}", widths, All().shells.size(), names, TerminalHasKeys(), shell && shell->followsEnd, shell ? shell->screen.Columns() : 0, MissingSigns(),
-                       Quoted(shell ? PathText(shell->kind.program) : ""), Quoted(shell ? shell->problem : ""), All().foundAt, All().foundCount, Quoted(shell ? SelectedText(*shell) : ""), Quoted(text));
+    return std::format("\"shellWidths\":[{}],\"shells\":{},\"shellNames\":[{}],\"shellHasKeys\":{},\"shellAtEnd\":{},\"shellColumns\":{},\"shellMissingSigns\":{},\"shellProgram\":{},\"shellFolder\":{},\"shellNotice\":{},\"shellProblem\":{},\"shellFound\":[{},{}],\"shellSelected\":{},\"shell\":{}", widths, All().shells.size(), names, TerminalHasKeys(), shell && shell->followsEnd, shell ? shell->screen.Columns() : 0, MissingSigns(),
+                       Quoted(shell ? PathText(shell->kind.program) : ""), Quoted(shell ? PathText(shell->folder) : ""), Quoted(shell ? shell->notice : ""), Quoted(shell ? shell->problem : ""), All().foundAt, All().foundCount, Quoted(shell ? SelectedText(*shell) : ""), Quoted(text));
 }
 
 void ReadTerminals(App& app) {

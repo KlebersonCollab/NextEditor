@@ -36,8 +36,14 @@ constexpr size_t kMostOfRepository = 50;
 constexpr size_t kMostReviews = 200;
 /// The person stopped writing in a comment for so long.
 constexpr double kWritesAfter = 0.5;
+/// Until something that could not be written is written again.
+constexpr double kKeepsAfter = 2;
 /// After the id of a review, while its comments are sent.
 constexpr const char* kSends = "-sends";
+/// The same, while it is approved and merged.
+constexpr const char* kMerging = "-merges";
+/// A review that so many windows did not live to end is not begun again by itself.
+constexpr int kMostRestarts = 3;
 constexpr const char* kLookFirst = "Look in the browser before you send again";
 
 int64_t Clock() { return static_cast<int64_t>(std::time(nullptr)); }
@@ -61,6 +67,18 @@ bool HasProblems(const Json& review) { return TextOf(review, "state") == "proble
 
 /// The window that asks does it at once when this number is another one.
 void Want(Json& state) { state["wanted"] = static_cast<int64_t>(NumberOf(state, "wanted")) + 1; }
+
+/// The approval of the editor is for an older commit than the one of now.
+bool IsApprovalOld(const PullReview& review, const PullRequest* now) {
+    return now && !review.merge.approvedCommit.empty() && now->commit != review.merge.approvedCommit && !review.merge.IsActive() && review.merge.state != MergeState::Merged;
+}
+
+/// Goes on from a clean review to the merge, or says why not.
+void BeginMerge(PullMerge& merge, const std::string& unseen) {
+    merge.isWanted = true, merge.note.clear();
+    merge.state = unseen.empty() ? MergeState::Waiting : MergeState::Stopped;
+    merge.why = unseen.empty() ? "" : "The review is not complete, so it was not approved. Look at the rest, and merge it in the browser";
+}
 
 /// If the window in front of the screen is one of the editor.
 bool IsEditorInFront() {
@@ -131,18 +149,20 @@ bool Pulls::FollowFiles() {
     return true;
 }
 
-void Pulls::Change(const std::function<void(Json&)>& change) {
+bool Pulls::Change(const std::function<void(Json&)>& change) {
     if (m_folder.empty()) {
         Json state = m_state;
         change(state);
-        return TakeState(state);
+        TakeState(state);
+        return true;
     }
     const FileTurn turn(m_folder / kStateFile, kLongestTurn);
+    if (!turn.IsMine()) return false; // what another window writes now would be lost, or this
     Json state = Json::parse(ReadFile(m_folder / kStateFile), nullptr, false);
     if (!state.is_object()) state = m_state;
     change(state);
     TakeState(state);
-    WriteWhole(m_folder / kStateFile, JsonText(state));
+    return WriteWhole(m_folder / kStateFile, JsonText(state)).empty();
 }
 
 // ─── What the person does ───────────────────────────────────────────────────
@@ -196,9 +216,9 @@ std::string Pulls::State() const {
     for (const PullRequest& pull : m_pulls) pulls.push_back({{"key", pull.Key()}, {"title", pull.title}, {"new", IsNew(pull)}, {"checks", static_cast<int>(pull.checks)}, {"merge", pull.merge}});
     Json chosen = Json::array();
     for (const ForgeRepository& repository : m_chosen) chosen.push_back(repository.Key());
-    Json reviews = Json::object();
-    for (const auto& [key, review] : m_reviews) reviews[key] = ToJson(review)["state"];
-    return OneLine({{"asks", m_turn != nullptr || (m_folder.empty() && !m_programs.isOff)}, {"asked", m_asked}, {"chosen", chosen}, {"list", pulls}, {"problems", m_problems}, {"told", m_told}, {"said", m_said}, {"asking", m_asking.IsWorking()}, {"rounds", m_rounds}, {"reviews", reviews}});
+    Json reviews = Json::object(), merges = Json::object();
+    for (const auto& [key, review] : m_reviews) reviews[key] = ToJson(review)["state"], merges[key] = NameOf(review.merge.state);
+    return OneLine({{"asks", m_turn != nullptr || (m_folder.empty() && !m_programs.isOff)}, {"asked", m_asked}, {"chosen", chosen}, {"list", pulls}, {"problems", m_problems}, {"told", m_told}, {"said", m_said}, {"asking", m_asking.IsWorking()}, {"rounds", m_rounds}, {"merges", merges}, {"reviews", reviews}});
 }
 
 // ─── The review ─────────────────────────────────────────────────────────────
@@ -213,40 +233,54 @@ const std::string* Pulls::StepOf(const std::string& key) const {
     return work == m_works.end() ? nullptr : &work->second->Step();
 }
 
+const MergeWork* Pulls::MergeOf(const std::string& key) const {
+    const auto work = m_merges.find(key);
+    return work == m_merges.end() ? nullptr : work->second.get();
+}
+
 std::string Pulls::WhyNoReview(const App& app, const std::string& key) const {
     const PullReview* review = ReviewOf(key);
     if (m_folder.empty()) return "This editor remembers nothing, so it has no place for a review";
     if (!app.chat.HasProgram()) return "Claude Code was not found on this computer";
     if (m_works.contains(key) || (review && review->state == ReviewState::Working)) return "Another window of the editor reviews it now";
+    if (review && review->merge.IsActive()) return "It is on its way to the merge";
+    if (m_merges.contains(key)) return "Your approval of an older commit is taken back now";
     if (review && review->isSending) return "Its comments are on their way";
     if (review && review->draft != review->problems && !review->draft.empty()) return "Send or discard your comments first: a new review writes new ones";
     return "";
 }
 
-void Pulls::ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change) {
-    Change([&](Json& state) {
+bool Pulls::ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change) {
+    bool isThere = false;
+    const bool isWritten = Change([&](Json& state) {
         const Json& reviews = PartOf(state, "reviews");
         PullReview review = ReviewFrom(PartOf(reviews, key.c_str()));
         if (!reviews.is_object() || !reviews.contains(key) || review.id != id) return;
+        isThere = true;
         change(review);
         state["reviews"][key] = ToJson(review);
     });
+    return isThere && isWritten;
 }
 
-void Pulls::StartReview(App& app, const PullRequest& pull) {
+void Pulls::StartReview(App& app, const PullRequest& pull, bool isToMerge) {
     const std::string key = pull.Key();
     if (!WhyNoReview(app, key).empty()) return;
     WriteDrafts();
     PullReview review;
-    review.id = NewUuid(), review.commit = pull.commit, review.target = pull.target, review.state = ReviewState::Working, review.when = Clock();
+    review.id = NewUuid(), review.pull = pull, review.commit = pull.commit, review.target = pull.target, review.state = ReviewState::Working, review.when = Clock();
+    review.account = app.chat.shared.accounts.InUse().Id();
+    review.merge.isWanted = isToMerge, review.merge.since = review.when;
     auto place = std::make_shared<ReviewPlace>(m_folder, review.id);
     if (!place->IsMine()) return app.Notify(LogLevel::Error, "Pull Requests", "The folder of the reviews cannot be written: " + PathText(m_folder));
     bool isMine = false;
-    Change([&](Json& state) {
+    const bool isWritten = Change([&](Json& state) {
         Json& reviews = state["reviews"];
         if (!reviews.is_object()) reviews = Json::object();
-        if (const PullReview other = ReviewFrom(PartOf(reviews, key.c_str())); other.state == ReviewState::Working || other.isSending) return; // another window was faster
+        const PullReview other = ReviewFrom(PartOf(reviews, key.c_str()));
+        if (other.state == ReviewState::Working || other.isSending || other.merge.IsActive()) return; // another window was faster
         isMine = true;
+        review.merge.approval = other.merge.approval, review.merge.approvedCommit = other.merge.approvedCommit, review.merge.note = other.merge.note; // it stands there still
         reviews[key] = ToJson(review);
         while (reviews.size() > kMostReviews) {
             auto oldest = reviews.begin();
@@ -255,19 +289,38 @@ void Pulls::StartReview(App& app, const PullRequest& pull) {
             reviews.erase(oldest);
         }
     });
-    if (!isMine) return;
-    const Account& account = app.chat.shared.accounts.InUse();
-    const Settings& settings = GetSettings();
-    ClaudeStart start;
-    start.program = app.chat.shared.program, start.account = account.folder;
-    start.model = settings.Text("agent.model");
-    if (settings.Choice("agent.effort") > 0) start.effort = settings.Text("agent.effort");
-    m_works[key] = std::make_unique<ReviewWork>(m_programs, pull, std::move(review), std::move(place), std::move(start), account.Id());
-    app.Log(LogLevel::Info, "Pull Requests", std::format("Review of {} started with the account {}", key, account.name));
+    if (!isWritten) return app.Notify(LogLevel::Error, "Pull Requests", "The review did not start, because the editor could not write it down. Try again");
+    if (isMine) BeginReview(app, key, review, std::move(place));
 }
 
-void Pulls::StopReview(const std::string& key) {
+void Pulls::BeginReview(App& app, const std::string& key, const PullReview& review, std::shared_ptr<ReviewPlace> place) {
+    const Account* const account = app.chat.shared.accounts.Find(review.account);
+    if (!account) return void(ChangeReview(key, review.id, [](PullReview& written) { written.state = ReviewState::Stopped, written.why = "The account that it used is not in the editor any more. Start it again"; }));
+    if (!account->service.empty()) return void(ChangeReview(key, review.id, [](PullReview& written) { written.state = ReviewState::Stopped, written.why = "A review needs an account of Claude. Choose one in the status bar and start it again"; }));
+    const Settings& settings = GetSettings();
+    ClaudeStart start;
+    start.program = app.chat.shared.program, start.account = account->folder;
+    start.model = settings.Text("agent.model");
+    if (settings.Choice("agent.effort") > 0) start.effort = settings.Text("agent.effort");
+    m_works[key] = std::make_unique<ReviewWork>(m_programs, review.pull, review, std::move(place), std::move(start), account->Id());
+    app.Log(LogLevel::Info, "Pull Requests", std::format("Review of {} started with the account {}", key, account->name));
+}
+
+void Pulls::StartMerge(const PullRequest& pull) {
+    const std::string key = pull.Key();
+    const PullReview* review = ReviewOf(key);
+    if (!review || m_works.contains(key) || m_merges.contains(key)) return;
+    ChangeReview(key, std::string(review->id), [&](PullReview& written) {
+        if (written.state != ReviewState::Clean || !IsCurrent(written, pull) || written.merge.IsActive() || written.merge.state == MergeState::Merged) return;
+        written.pull = pull, written.merge.since = Clock();
+        BeginMerge(written.merge, written.unseen);
+    });
+    m_nextLook = 0; // TakeUpLost begins it
+}
+
+void Pulls::Stop(const std::string& key) {
     if (const auto work = m_works.find(key); work != m_works.end()) work->second->Stop();
+    if (const auto work = m_merges.find(key); work != m_merges.end() && work->second->CanStop()) work->second->Stop();
 }
 
 void Pulls::EditDraft(const std::string& key, std::vector<ReviewProblem> draft) {
@@ -281,48 +334,109 @@ void Pulls::EditDraft(const std::string& key, std::vector<ReviewProblem> draft) 
 void Pulls::WriteDrafts() {
     for (const std::string& key : std::set(m_unwritten)) {
         const auto review = m_reviews.find(key);
-        if (review == m_reviews.end()) continue;
-        const std::vector<ReviewProblem> draft = review->second.draft;
-        ChangeReview(key, std::string(review->second.id), [&](PullReview& written) { written.draft = draft; });
+        const std::vector<ReviewProblem> draft = review == m_reviews.end() ? std::vector<ReviewProblem>() : review->second.draft;
+        if (review == m_reviews.end() || ChangeReview(key, std::string(review->second.id), [&](PullReview& written) { written.draft = draft; })) m_unwritten.erase(key);
     }
-    m_unwritten.clear();
 }
 
 void Pulls::SendDraft(const PullRequest& pull) {
     const std::string key = pull.Key();
     WriteDrafts();
     const PullReview* found = ReviewOf(key);
-    if (!found || found->isSending || found->draft.empty() || IsSending()) return;
+    if (!found || found->isSending || found->draft.empty() || IsSending() || m_unwritten.contains(key)) return; // never the comments of before a change
     const std::string id = found->id;
     auto place = std::make_unique<ReviewPlace>(m_folder, id + kSends); // the folder of the review may still be on its way out
-    PullContent content;
-    std::vector<PullComment> comments;
+    PullReview review;
     // Written before the first one leaves, so that a window that ends in the middle never sends one twice.
-    if (place->IsMine())
-        ChangeReview(key, id, [&](PullReview& review) {
-            if (review.isSending || review.draft.empty()) return;
-            review.isSending = true, review.sendProblem.clear();
-            content.pull = pull, content.pull.commit = review.commit, content.base = review.base, content.start = review.start;
-            for (const ReviewProblem& each : review.draft) {
-                const std::string text = each.isInDiff || !each.line ? each.text : std::format("(line {}) {}", each.line, each.text);
-                comments.push_back({each.file, each.from, each.isInDiff ? each.line : 0, each.before, text});
-            }
-        });
-    if (comments.empty()) return;
-    m_sendingKey = key, m_sendingPlace = std::move(place), m_sendingUntil = 0;
-    m_sending.Start([programs = m_programs, content, comments] { return SendComments(programs, content, comments); });
+    const bool isWritten = place->IsMine() && ChangeReview(key, id, [&](PullReview& written) {
+        if (written.isSending || written.draft.empty()) return;
+        written.isSending = true, written.sendProblem.clear(), written.pull = pull;
+        review = written;
+    });
+    if (isWritten && review.isSending) BeginSending(key, review, std::move(place), false);
 }
 
-void Pulls::EndLostReviews() {
+void Pulls::BeginSending(const std::string& key, const PullReview& review, std::unique_ptr<ReviewPlace> place, bool onlyLooks) {
+    PullContent content;
+    content.pull = review.pull, content.pull.commit = review.commit, content.base = review.base, content.start = review.start;
+    std::vector<PullComment> comments;
+    for (const ReviewProblem& each : review.draft) {
+        const std::string words = each.isInDiff || !each.line ? each.text : std::format("(line {}) {}", each.line, each.text);
+        comments.push_back({each.file, each.from, each.isInDiff ? each.line : 0, each.before, words});
+    }
+    m_sendingKey = key, m_sendingPlace = std::move(place), m_sendingUntil = 0;
+    m_sending.Start([programs = m_programs, content, comments, onlyLooks] { return onlyLooks ? FindComments(programs, content, comments) : SendComments(programs, content, comments); });
+}
+
+void Pulls::TakeUpLost(App& app) {
+    const auto isWaiting = [&](const std::string& key, const PullReview& review) { return (review.merge.IsActive() || IsApprovalOld(review, Find(key))) && !m_merges.contains(key); };
     std::vector<std::pair<std::string, std::string>> lost;
     for (const auto& [key, review] : m_reviews)
-        if ((review.state == ReviewState::Working && !m_works.contains(key)) || (review.isSending && m_sendingKey != key)) lost.emplace_back(key, review.id);
+        if ((review.state == ReviewState::Working && !m_works.contains(key)) || (review.isSending && m_sendingKey != key) || isWaiting(key, review)) lost.emplace_back(key, review.id);
     for (const auto& [key, id] : lost) {
-        if (const FileTurn turn(m_folder / PathFrom((id.empty() ? "none" : id) + (m_reviews[key].isSending ? kSends : "")), 0); !turn.IsMine()) continue; // its window is open
-        ChangeReview(key, id, [](PullReview& review) {
-            if (review.state == ReviewState::Working) review.state = ReviewState::Stopped, review.why = "The window that had it was closed. Start it again";
-            if (review.isSending) review.isSending = false, review.sendProblem = std::format("The window was closed while they were sent, and some may be there already. {}", kLookFirst);
-        });
+        const PullReview* const found = ReviewOf(key);
+        if (!found || found->id != id) continue; // gone since the one before in this list
+        const PullReview before = *found;
+        const bool isReview = before.state == ReviewState::Working;
+        if (isReview ? !app.chat.HasProgram() : before.isSending && IsSending()) continue;
+        auto place = std::make_unique<ReviewPlace>(m_folder, (id.empty() ? "none" : id) + (isReview ? "" : before.isSending ? kSends : kMerging));
+        if (!place->IsMine()) continue; // its window is open
+        FollowFiles();                  // that window can have ended it a moment ago
+        const PullReview* const now = ReviewOf(key);
+        if (!now || now->id != id || now->state != before.state || now->isSending != before.isSending) continue;
+        const PullReview review = *now;
+        if (isReview) {
+            const bool isTooMuch = review.restarts >= kMostRestarts, isLong = Clock() - review.when > kLongestClick || review.pull.commit.empty();
+            const bool isWritten = ChangeReview(key, id, [&](PullReview& written) {
+                ++written.restarts;
+                if (isTooMuch || isLong) written.state = ReviewState::Stopped, written.why = isTooMuch ? "The editor ended each time that it worked on it. Start it again" : "The window that had it was closed. Start it again";
+            });
+            if (isWritten && !isTooMuch && !isLong) BeginReview(app, key, review, std::move(place));
+        } else if (review.isSending) {
+            BeginSending(key, review, std::move(place), true);
+        } else if (isWaiting(key, review)) {
+            m_merges[key] = std::make_unique<MergeWork>(m_programs, review, std::move(place), !review.merge.IsActive());
+        }
+    }
+}
+
+void Pulls::TellEnd(App& app, const PullRequest& pull, const std::string& state) {
+    const std::string key = pull.Key();
+    app.Log(LogLevel::Info, "Pull Requests", std::format("{}: {}", state, key)); // and not why, which can have words of somebody else
+    const Document* front = app.ActiveDocument();
+    const bool isSeen = app.host.IsFocused() && front && front->file == std::string(kPullDocument) + key;
+    if (!isSeen) Say(app, state, {std::format("{}: {}\n{}#{}", state, pull.title, pull.repository.path, pull.number)}, key, true);
+    Refresh(); // a commit that came meanwhile makes it old, and what was merged leaves the list
+}
+
+bool Pulls::IsThere(const std::string& key, const std::string& id) const {
+    const auto review = m_reviews.find(key);
+    return review != m_reviews.end() && review->second.id == id;
+}
+
+bool Pulls::KeepMerge(const std::string& key, const MergeWork& work) {
+    return ChangeReview(key, work.Review(), [&](PullReview& review) {
+        const PullMerge& merge = work.Result();
+        if (work.OnlyTakesBack()) review.merge.approval = merge.approval, review.merge.approvedCommit = merge.approvedCommit, review.merge.note = merge.note; // the review can go on meanwhile
+        else review.merge = merge;
+    });
+}
+
+void Pulls::UpdateMerges(App& app, double now) {
+    std::vector<std::string> done;
+    for (const auto& [key, work] : m_merges) {
+        if (work->Update(now, [&] { return KeepMerge(key, *work); })) done.push_back(key);
+        else if (!work->CanStop()) app.host.Wake();
+    }
+    if (now < m_keepAt) return;
+    for (const std::string& key : done) {
+        if (!KeepMerge(key, *m_merges[key]) && IsThere(key, m_merges[key]->Review())) {
+            m_keepAt = now + kKeepsAfter;
+            return;
+        }
+        const std::unique_ptr<MergeWork> work = std::move(m_merges[key]);
+        m_merges.erase(key);
+        if (!work->OnlyTakesBack()) TellEnd(app, work->Pull(), work->Result().state == MergeState::Merged ? "Merged" : "Not merged");
     }
 }
 
@@ -330,17 +444,27 @@ void Pulls::UpdateReviews(App& app, double now) {
     std::vector<std::string> done;
     for (const auto& [key, work] : m_works)
         if (work->Update(app, now)) done.push_back(key);
+    if (now < m_keepAt) done.clear();
     for (const std::string& key : done) {
-        const std::unique_ptr<ReviewWork> work = std::move(m_works[key]);
-        const PullReview& result = work->Result();
-        ChangeReview(key, result.id, [&](PullReview& review) { review = result; });
+        const PullReview result = m_works[key]->Result();
+        const bool isToMerge = result.state == ReviewState::Clean && result.merge.isWanted;
+        const bool isWritten = ChangeReview(key, result.id, [&](PullReview& review) {
+            const PullMerge merge = review.merge; // an older approval can have been taken back meanwhile
+            const int restarts = review.restarts;
+            review = result, review.merge = merge, review.restarts = restarts;
+            if (isToMerge) BeginMerge(review.merge, review.unseen);
+        });
+        if (!isWritten && IsThere(key, result.id)) {
+            m_keepAt = now + kKeepsAfter;
+            break;
+        }
         m_works.erase(key);
+        if (isToMerge && result.unseen.empty()) { // told when it is merged, or why not
+            m_nextLook = 0;
+            continue;
+        }
         const char* const state = result.state == ReviewState::Clean ? "Reviewed, clean" : result.state == ReviewState::Problems ? "Problems found" : result.state == ReviewState::Stopped ? "Review stopped" : "Review failed";
-        app.Log(LogLevel::Info, "Pull Requests", std::format("{}: {}", state, key)); // and not why, which can have words of somebody else
-        const Document* front = app.ActiveDocument();
-        const bool isSeen = app.host.IsFocused() && front && front->file == std::string(kPullDocument) + key;
-        if (!isSeen) Say(app, state, {std::format("{}: {}\n{}#{}", state, work->Pull().title, work->Pull().repository.path, work->Pull().number)}, key, true);
-        Refresh(); // a commit that came meanwhile makes it old
+        TellEnd(app, result.pull, state);
     }
     if (m_sending.IsWorking() && !m_sendingUntil) m_sendingUntil = now + kLongestAnswer;
     std::optional<SentComments> sent = m_sending.Take();
@@ -356,7 +480,7 @@ void Pulls::UpdateReviews(App& app, double now) {
         m_sendingKey.clear(), m_sendingPlace.reset();
     }
     if (m_sending.IsWorking()) app.host.Wake();
-    if (!m_unwritten.empty() && now > m_writeAt) WriteDrafts();
+    if (!m_unwritten.empty() && now > m_writeAt) WriteDrafts(), m_writeAt = now + kKeepsAfter;
 }
 
 // ─── The servers ────────────────────────────────────────────────────────────
@@ -438,7 +562,7 @@ void Pulls::Update(App& app, double now) {
     if (now >= m_nextLook) {
         m_nextLook = now + kLookEvery;
         FollowFiles();
-        EndLostReviews();
+        TakeUpLost(app);
         if (!m_turn && !m_folder.empty() && !m_chosen.empty())
             if (auto turn = std::make_unique<FileTurn>(m_folder / "asks", 0); turn->IsMine()) m_turn = std::move(turn);
     }
@@ -458,6 +582,7 @@ void Pulls::Update(App& app, double now) {
         m_asking.Start([programs = m_programs, chosen = m_chosen] { return ReadPulls(programs, chosen); });
     }
     UpdateReviews(app, now);
+    UpdateMerges(app, now);
     if (m_told != m_newsNumber) m_told = m_newsNumber, Tell(app, m_news);
     if (m_notice->WasPressed()) {
         if (void* window = ImGui::GetMainViewport()->PlatformHandleRaw) {

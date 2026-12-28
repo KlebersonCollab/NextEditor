@@ -32,11 +32,36 @@ struct ReviewProblem {
 };
 
 enum class ReviewState { None, Working, Clean, Problems, Failed, Stopped };
+enum class MergeState { None, Waiting, Approving, Merging, Queued, Merged, Stopped };
+
+/// A click of the person does nothing after so many seconds.
+inline constexpr int64_t kLongestClick = 24 * 60 * 60;
+
+/// What becomes of a pull request after a clean review, when the person pressed for it.
+struct PullMerge {
+    /// The review began with Review and Merge, so a clean one goes on.
+    bool isWanted = false;
+    MergeState state = MergeState::None;
+    /// Why it waits or stopped.
+    std::string why;
+    /// When the person pressed, in seconds since 1970.
+    int64_t since = 0;
+    /// The approval that the editor gave in the name of the person and that may still stand, and its commit.
+    std::string approval;
+    std::string approvedCommit;
+    /// What became of an approval for an older commit.
+    std::string note;
+
+    /// Something still comes. A window goes on with it.
+    bool IsActive() const { return state == MergeState::Waiting || state == MergeState::Approving || state == MergeState::Merging || state == MergeState::Queued; }
+};
 
 /// What is known about the review of one pull request. It is about one commit, and says nothing about another one.
 struct PullReview {
     /// Names its folder and what holds it while it works.
     std::string id;
+    /// As it was at the click.
+    PullRequest pull;
     std::string commit;
     std::string target;
     /// Of GitLab, where a comment on a line needs them.
@@ -60,7 +85,13 @@ struct PullReview {
     /// The person was told about a new commit after it.
     bool isAnswered = false;
     int64_t when = 0;
+    /// The id of the account that pays.
+    std::string account;
+    /// Times that another window began it anew, because the one before was gone.
+    int restarts = 0;
+    PullMerge merge;
 };
+const char* NameOf(MergeState state);
 Json ToJson(const PullReview& review);
 PullReview ReviewFrom(const Json& json);
 
@@ -89,12 +120,11 @@ public:
     /// `claude` says which program, account and model, and `account` is the id of the one that pays.
     ReviewWork(ForgePrograms programs, PullRequest pull, PullReview review, std::shared_ptr<ReviewPlace> place, ClaudeStart claude, std::string account);
     ~ReviewWork();
-    /// Goes on with it. True once, when it ended and Result() says how. Call once per frame.
+    /// Goes on with it. True when it ended and Result() says how. Call once per frame.
     bool Update(App& app, double now);
     /// The person does not want it any more.
     void Stop();
     const PullReview& Result() const { return m_review; }
-    const PullRequest& Pull() const { return m_pull; }
     /// What it does now, for people.
     const std::string& Step() const { return m_step; }
 
@@ -108,6 +138,8 @@ private:
         /// All the files of the commit are in the folder.
         bool hasFiles = false;
     };
+    /// If a tool that reads stays in the folder of the review.
+    bool StaysInside(const std::string& tool, const Json& input) const;
     static Material Prepare(const ForgePrograms& programs, const PullRequest& pull, const ReviewPlace& place);
     void End(ReviewState state, std::string why = {});
     void Begin(Material material);

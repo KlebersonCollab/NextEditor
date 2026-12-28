@@ -12,6 +12,8 @@ namespace {
 
 constexpr int kTab = 8;
 constexpr size_t kLongestTitle = 256;
+/// Of what comes as a title. A folder can be long.
+constexpr size_t kLongestText = 4096;
 constexpr size_t kMostNumbers = 32;
 constexpr int kLargestNumber = 9999;
 
@@ -188,7 +190,7 @@ void TerminalScreen::Take(char32_t letter) {
     case State::Title:
         if (letter == kBell) m_state = State::Text;
         else if (letter == kEscape) m_state = State::TitleEscape;
-        else if (m_text.size() < kLongestTitle) {
+        else if (m_text.size() < kLongestText) {
             char bytes[5] = {};
             ImTextCharToUtf8(bytes, letter);
             m_text += bytes;
@@ -200,8 +202,10 @@ void TerminalScreen::Take(char32_t letter) {
         return;
     case State::IgnoredEscape: m_state = letter == '\\' ? State::Text : State::Ignored; return;
     }
-    // "0;text" and "2;text" are titles, and the others are not for this terminal.
-    if (m_state == State::Text && (m_text.starts_with("0;") || m_text.starts_with("2;"))) m_title = m_text.substr(2);
+    // "0;text" and "2;text" are titles, "9;9;folder" says where a shell is, and the others are not for this terminal.
+    if (m_state != State::Text) return;
+    if (m_text.starts_with("0;") || m_text.starts_with("2;")) m_title = m_text.substr(2, kLongestTitle);
+    else if (m_text.starts_with("9;9;")) m_folder = m_text.substr(4), std::erase(m_folder, '"');
 }
 
 void TerminalScreen::Control(char32_t letter) {

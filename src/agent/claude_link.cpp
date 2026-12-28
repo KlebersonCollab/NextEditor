@@ -21,6 +21,14 @@ constexpr const char* kRole =
     "Name a file of the project as a Markdown link, such as [main.cpp:12](src/main.cpp#L12), and a click opens it in the editor. "
     "A message can start with a line between brackets that says what is open in the editor.";
 
+/// About 135 tokens. They are in the cache of each request, for a twentieth of the price. Agents have a text of their own and do not get it.
+constexpr const char* kThrift =
+    " Spend few tokens, but never at the cost of the work: read all that correctness, security or a review needs. "
+    "Answer the person with results, decisions and problems; a mere notice gets one line. "
+    "Search for names and line numbers first, then read only the lines that you need. Keep a script that runs twice in a file. "
+    "Brief an agent with the goal, the decisions and the names of the files, not their content, and ask for a report under 200 words, with the rest in a file. "
+    "When an agent hands back with a file of its state, start a new agent that reads that file, instead of sending the old one on.";
+
 /// Variables that belong to the Claude Code that started the editor, or that would choose another account.
 constexpr std::wstring_view kOthers[] = {L"CLAUDE", L"ANTHROPIC"};
 
@@ -29,14 +37,16 @@ bool StartsWith(std::wstring_view text, std::wstring_view start) {
 }
 
 /// Without a folder, Claude Code also looks for its general file beside its folder and not inside, so that one is left out.
-std::wstring VariablesOf(const fs::path& account) {
+std::wstring VariablesOf(const fs::path& account, bool hasHourCache, const std::vector<std::wstring>& more = {}) {
     std::wstring all;
     wchar_t* const own = GetEnvironmentStringsW();
     for (const wchar_t* each = own; *each; each += std::wcslen(each) + 1)
         if (std::ranges::none_of(kOthers, [&](std::wstring_view start) { return StartsWith(each, start); })) all.append(each).push_back(L'\0');
     FreeEnvironmentStringsW(own);
     if (!account.empty()) all.append(L"CLAUDE_CONFIG_DIR=" + fs::path(account).make_preferred().wstring()).push_back(L'\0');
+    if (hasHourCache) all.append(L"CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h").push_back(L'\0');
     all.append(L"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true").push_back(L'\0');
+    for (const std::wstring& each : more) all.append(each).push_back(L'\0');
     return all;
 }
 
@@ -49,8 +59,8 @@ bool PrepareScript(fs::path& program, std::vector<std::string>& arguments) {
 }
 
 /// Starts Claude Code under the ceiling of the agents. A login is not under it, because it opens the browser of the person.
-bool StartHeld(ChildProcess& process, const fs::path& program, const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& account) {
-    return process.Start(program, arguments, folder, VariablesOf(account), [](void* started) { GetAgentCeiling().Hold(started); });
+bool StartHeld(ChildProcess& process, const fs::path& program, const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& account, bool hasHourCache, const std::vector<std::wstring>& more = {}) {
+    return process.Start(program, arguments, folder, VariablesOf(account, hasHourCache, more), [](void* started) { GetAgentCeiling().Hold(started); });
 }
 
 /// Without the mark of the long paths, which Claude Code puts there by itself.
@@ -100,7 +110,7 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
         return arguments;
     }
     const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({PathText(start.server), "--inside"})}, {"env", {{"NEXTEDITOR", std::to_string(OwnId())}}}}}}}};
-    arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", kRole});
+    arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", std::string(kRole) + (start.savesTokens ? kThrift : "")});
     Add(arguments, "--model", start.model);
     Add(arguments, "--effort", start.effort);
     Add(arguments, "--permission-mode", start.mode);
@@ -170,7 +180,7 @@ std::string ClaudeLink::Start(const ClaudeStart& start) {
     m_isReady = false;
     fs::path program = start.program;
     std::vector<std::string> arguments = ArgumentsOf(start, python);
-    if (!PrepareScript(program, arguments) || !StartHeld(m_process, program, arguments, start.folder, start.account)) return "Claude Code could not be started";
+    if (!PrepareScript(program, arguments) || !StartHeld(m_process, program, arguments, start.folder, start.account, start.hasHourCache, start.variables)) return "Claude Code could not be started";
     return "";
 }
 
@@ -230,13 +240,13 @@ bool OpenLogin(ChildProcess& process, const fs::path& program, const fs::path& a
     std::vector<std::string> arguments = {"auth", isLogin ? "login" : "logout"};
     const bool isScript = file.extension() == ".py"; // a check has nobody to read a window
     if (!PrepareScript(file, arguments)) return false;
-    return isScript ? process.Start(file, arguments, {}, VariablesOf(account)) : process.StartInTerminal(file, arguments, VariablesOf(account));
+    return isScript ? process.Start(file, arguments, {}, VariablesOf(account, false)) : process.StartInTerminal(file, arguments, VariablesOf(account, false));
 }
 
 bool AskStatus(ChildProcess& process, const fs::path& program, const fs::path& account) {
     fs::path file = program;
     std::vector<std::string> arguments = {"auth", "status"};
-    return PrepareScript(file, arguments) && StartHeld(process, file, arguments, {}, account);
+    return PrepareScript(file, arguments) && StartHeld(process, file, arguments, {}, account, false);
 }
 
 std::string NewUuid() {

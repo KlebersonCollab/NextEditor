@@ -1,9 +1,11 @@
 #include "app/commands.h"
 #include "app/app.h"
 #include "app/panels.h"
+#include "browser/browser.h"
 #include "code/editor_picture.h"
 #include "code/editor_preview.h"
 #include "platform/host.h"
+#include "services_page/services_page.h"
 #include "settings/settings.h"
 #include "settings/vscode_import.h"
 #include "terminal/terminal.h"
@@ -153,6 +155,7 @@ std::vector<Command> BuildCommands() {
         {"terminal.clear", "Terminal: Clear", icon::kEraser, 0, ClearTerminal, [](const App&) { return HasTerminal(); }, {}},
         {"terminal.kill", "Terminal: Kill Terminal", icon::kTrash2, 0, KillTerminal, [](const App&) { return HasTerminal(); }, {}},
         {"tools.plugins", "Plugins", icon::kPuzzle, kCtrl | kShift | ImGuiKey_X, [](App& app) { app.OpenDocument("Plugins"); }, {}, {}},
+        {"tools.services", "AI Services", icon::kSparkles, 0, [](App& app) { app.OpenDocument(kServicesDocument); }, {}, {}},
         {"mods.new", "Mods: New Mod", icon::kFilePlus, 0, [](App& app) { app.mods.Make(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
         {"mods.folder", "Mods: Open Folder", icon::kFolderOpen, 0, [](App& app) { app.mods.OpenFolder(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
         {"mods.reload", "Mods: Reload All", icon::kRefreshCw, 0, [](App& app) { app.mods.ReloadAll(); }, [](const App& app) { return !app.mods.all.empty(); }, {}},
@@ -164,6 +167,7 @@ std::vector<Command> BuildCommands() {
         {"ssh.unlock", "Unlock SSH Key...", icon::kLockKeyholeOpen, 0, [](App& app) { app.ssh.AskToUnlock(); }, [](const App& app) { return app.ssh.IsOpen(); }, {}},
         {"ssh.lock", "Lock SSH Key", icon::kLockKeyhole, 0, [](App& app) { app.ssh.Lock(app); }, [](const App& app) { return app.ssh.IsUnlocked(); }, {}},
         {"tools.reports", "Show the Reports", icon::kFolderOpen, 0, [](App& app) { app.host.OpenFolder(app.reports); }, {}, {}},
+        {"browser.connect", "Browser: Connect Chrome", icon::kGlobe, 0, browser::Connect, {}, {}},
         {"app.restart", "Restart Editor", icon::kRotateCcw, 0, [](App& app) { app.updates.Restart(app); }, {}, {}},
         {"agent.focus", "Agent: Focus Input", icon::kMessageSquare, kAlt | ImGuiKey_Y, [](App& app) { app.chat.Focus(app); }, {}, {}},
         {"agent.new", "Agent: New Conversation", icon::kPlus, kAlt | kShift | ImGuiKey_Y, [](App& app) { app.chat.New(), app.chat.Focus(app); }, {}, {}},

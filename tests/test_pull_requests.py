@@ -1,14 +1,16 @@
 """The pull requests of GitHub and the merge requests of GitLab: the list, the page of one, the notices, the choice of repositories,
-the review by Claude and the draft of the comments. fake_forge.py stands for gh and glab, and fake_claude.py for Claude Code, so
+the review by Claude, the draft of the comments, the approval and the merge. fake_forge.py stands for gh and glab, and fake_claude.py for Claude Code, so
 no test talks to a server or uses an account. The names in here are invented.
 """
 import json
 import os
 from pathlib import Path
+import subprocess
+import time
 import unittest
 from unittest import mock
 
-from editor import FolderTest, nexteditor, remove, wait_until
+from editor import PROGRAM, FolderTest, command, nexteditor, remove, wait_until
 
 FAKE, CLAUDE = Path(__file__).with_name("fake_forge.py"), Path(__file__).with_name("fake_claude.py")
 HUB, LAB = "github.com/acme/site", "gitlab.example.com/acme/shop/api"
@@ -265,6 +267,20 @@ class RepositoriesTest(ForgeTest):
         state, = self.play_remembering("run side.pulls", "wait 5", "state")
         self.assertEqual((state["pulls"]["asks"], state["pulls"]["asking"]), (False, False))
 
+    def test_program_of_the_current_folder_is_never_taken(self):
+        """A repository that the person only opened can have a gh.exe."""
+        trap, empty = self.place / "trap", self.place / "empty"
+        trap.mkdir(), empty.mkdir()
+        for name in ("gh.exe", "glab.exe"):
+            (trap / name).write_bytes(b"")
+        places = {name: str(empty) for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "LOCALAPPDATA")}  # Windows copies the third one to the first
+        steps = ("wait 20", "run side.pulls", "wait 5", 'click "Choose Repositories"', "see glab was not found on this computer", "names")
+        done = subprocess.run(command(*steps, folder=self.folder, extra=["--settings", str(self.store)]), cwd=trap, env={**os.environ, **places, "PATH": os.environ["SystemRoot"] + "\\System32;;."},
+                              capture_output=True, encoding="utf-8", timeout=90, check=False)
+        self.assertIn("gh was not found on this computer", done.stdout)
+        self.assertNotIn("is off in this window", done.stdout)
+        self.assertNotIn("never saw", done.stdout)
+
 
 class WindowsTest(ForgeTest):
     def test_one_window_asks_for_all_and_the_next_one_takes_over(self):
@@ -289,10 +305,17 @@ def answer(*problems, summary="It adds a menu.", **more):
     return {"result": {"clean": not problems, "summary": summary, "problems": list(problems), **more}}
 
 
+def working(state="working", **more):
+    """A review of the first commit that another window began."""
+    one = pull(7, "Add the menu")
+    return {"id": "6a1f0c52-0000-4000-8000-000000000001", "commit": one["commit"], "target": "main", "state": state, "when": int(time.time()), "account": "",
+            "pull": {"repository": repository(HUB), **{name: one[name] for name in ("number", "title", "author", "branch", "target", "commit")}}, **more}
+
+
 class ReviewTest(ForgeTest):
     """Base with one account that is logged in, which is the one of the project."""
     OPEN = ("run side.pulls", ANSWERED, 'click "side/Add the menu"', 'until "reading":false', "wait 5")
-    REVIEW = (*OPEN, 'click "center/Review"')
+    REVIEW = (*OPEN, 'click "center/Review Only"')
 
     def setUp(self):
         super().setUp()
@@ -360,7 +383,8 @@ class ReviewResultTest(ReviewTest):
         self.assertEqual((review["commit"], review["summary"], review["problems"], review["draft"], review["unseen"]), ("a1" * 20, "It adds a menu.", [], [], ""))
         self.assertIn("It adds a menu.", self.names)
         self.assertTrue(any("Reviewed, clean: commit a1a1a1a1" in name for name in self.names))
-        self.assertFalse(any("merge" in name.lower() and "Review" in name for name in self.names), "the button promises no merge")
+        self.assertIn("Approve and Merge", self.names)
+        self.assertFalse((self.forge / "done.jsonl").exists(), "nobody asked for a merge")
         asked, = self.reviews()
         self.assertEqual(asked["files"], ["src/menu.cpp"])
         self.assertIn("     2 +    open_menu();", asked["asked"])  # with the number that the line has in the new file
@@ -391,6 +415,17 @@ class ReviewResultTest(ReviewTest):
         self.assertIn("Not text, so not reviewed: logo.png.", review["unseen"])
         self.assertIn("Claude saw only the changes", review["unseen"])
         self.assertIn("You have only the changes", self.reviews()[0]["asked"])
+
+    def test_content_that_is_kept_elsewhere_is_told(self):
+        large = "version https://git-lfs.github.com/spec/v1\n-oid sha256:" + "a" * 64 + "\n+oid sha256:" + "b" * 64 + "\n"
+        diff = DIFF + ("diff --git a/libs/menu b/libs/menu\nindex 1111111..2222222 160000\n--- a/libs/menu\n+++ b/libs/menu\n@@ -1 +1 @@\n-Subproject commit " + "1" * 40 + "\n+Subproject commit " + "2" * 40 + "\n"
+                       "diff --git a/big.bin b/big.bin\nindex 1111111..2222222 100644\n--- a/big.bin\n+++ b/big.bin\n@@ -1,3 +1,3 @@\n " + large + " size 12345\n")
+        self.one(diff=diff)
+        review = self.result("clean", start=(*self.OPEN, 'click "center/Review and Merge"'))
+        self.assertEqual(review["unseen"], "Kept elsewhere, in a submodule or by Git LFS, so not reviewed: libs/menu, big.bin. ")
+        self.assertIn("The review is not complete", review["merge"]["why"])
+        self.assertIn('"filesWhoseContentIsElsewhere":["libs/menu","big.bin"]', self.reviews()[0]["asked"])
+        self.assertFalse((self.forge / "done.jsonl").exists())
 
     def test_result_stays_after_a_restart_and_a_new_commit_makes_it_old(self):
         self.one()
@@ -430,7 +465,7 @@ class ReviewFailsTest(ReviewTest):
                  ("large", {"diff": "diff --git a/data.txt b/data.txt\n--- a/data.txt\n+++ b/data.txt\n@@ -0,0 +1,9000 @@\n" + ("+" + "x" * 60 + "\n") * 9000}, "too large for one review"))
         self.worlds(world(*[pull(place + 1, "Case " + name, **{"diff": DIFF, **more}) for place, (name, more, _) in enumerate(cases)]))
         self.choose(HUB)
-        steps = [step for place, (name, _, _) in enumerate(cases) for step in (f'click "side/Case {name}"', 'until "reading":false', "wait 5", 'click "center/Review"', f'until #{place + 1}":"failed"', "wait 5", "state")]
+        steps = [step for place, (name, _, _) in enumerate(cases) for step in (f'click "side/Case {name}"', 'until "reading":false', "wait 5", 'click "center/Review Only"', f'until #{place + 1}":"failed"', "wait 5", "state")]
         states = self.look("run side.pulls", ANSWERED, *steps)
         for (name, _, why), state in zip(cases, states, strict=True):
             with self.subTest(name):
@@ -471,15 +506,22 @@ class ReviewFailsTest(ReviewTest):
         self.result("clean", start=(*self.OPEN, 'click "center/Review Again"', 'until "working"'))
         self.nothing_is_left()
 
-    def test_window_that_closes_leaves_a_review_that_can_start_again(self):
+    def test_review_goes_on_in_the_next_window(self):
         self.one()
         self.account({"pause": 60}, answer())
         self.look(*self.REVIEW, 'until "step":"Claude reads')
         self.assertEqual(self.stored()["state"], "working")
         self.account(answer())
-        self.failed("The window that had it was closed", state="stopped", start=self.OPEN)
-        self.result("clean", start=(*self.OPEN, 'click "center/Review Again"', 'until "working"'))
+        self.assertEqual(self.result("clean", start=self.OPEN)["restarts"], 1)
         self.nothing_is_left()
+
+    def test_review_that_ends_every_window_or_is_from_long_ago_does_not_begin_again(self):
+        for more, why in (({"restarts": 3}, "The editor ended each time"), ({"when": 1000}, "The window that had it was closed")):
+            with self.subTest(why):
+                self.one()
+                self.choose(HUB, reviews={KEY: working(**more)})
+                self.failed(why, state="stopped", start=self.OPEN)
+        self.assertEqual(self.reviews(), [])
 
     def test_commit_that_comes_while_it_reads(self):
         self.one(then={"commit": "b2" * 20}, reads=2)  # the page reads the first time, and the review the second
@@ -543,6 +585,17 @@ class HostileTest(ReviewTest):
                 self.assertIn(why, review["why"])
         self.only_reads()
 
+    def test_path_outside_of_the_folder_fails(self):
+        inside = [{"tool": "Grep", "input": {"pattern": "../../state", "path": "."}}, {"tool": "Glob", "input": {"pattern": "**/*.md"}}, {"read": "sub/../notes.md"}, {"tool": "Read", "input": {"file_path": "notes.md"}}]
+        outside = [{"read": "../state.json"}, {"read": "C:/Windows/win.ini"}, {"tool": "Read", "input": {"file_path": "~/.ssh/id_rsa"}}, {"tool": "Read", "input": {"file_path": "\\\\nowhere.invalid\\share\\x"}},
+                   {"tool": "Grep", "input": {"pattern": "x", "path": "/"}}, {"tool": "Glob", "input": {"pattern": "*/../../../*"}}, {"tool": "Glob", "input": {"pattern": "*", "path": ".."}}]
+        for step, review in zip(outside, self.one_after_the_other(*[[*inside, step, answer()] for step in outside]), strict=True):
+            with self.subTest(step):
+                self.assertEqual(review["why"], "The review tried to look at something outside of its folder")
+        self.account(*inside, answer())
+        self.result("clean", start=(*self.OPEN, 'click "center/Review Again"', 'until "working"'))
+        self.only_reads()
+
     def test_permission_is_refused_and_hidden_letters_are_taken_out(self):
         self.account({"ask": "Bash"}, answer({**FOUND[0], "text": "Look \u202e\u200bhere\x1b[31m\U000e0041."}))
         review = self.result("problems")
@@ -593,28 +646,386 @@ class DraftTest(ReviewTest):
         self.assertEqual((len(review["draft"]), review["isSending"]), (3, False))
         self.assertIn("may be there already", review["sendProblem"])
 
-    def test_window_that_closes_while_it_sends_never_sends_twice(self):
-        self.draft('click "center/Send Comments"', 'until "isSending":true', "wait 200", slow=30)
-        self.assertTrue(self.stored()["isSending"])
+    def closed(self, count, key, **more):
+        """What the next window says about comments when the one that sent them was closed after this many were there."""
+        (self.forge / "sent.jsonl").unlink(missing_ok=True)
+        self.one(key, **more)
+        self.account(answer(*FOUND))
+        remove(self.store / "sessions")
+        editor = self.start("--forge", str(FAKE), "--claude", str(CLAUDE), "--accounts", str(self.home),
+                            *[part for step in (*self.REVIEW, self.until("problems"), "wait 5", 'click "center/Send Comments"', "wait 100000") for part in ("--step", step)])
+        asked = self.forge / "calls.jsonl"
+        wait_until(lambda: len(self.sent()) == count and asked.exists() and asked.read_text(encoding="utf-8").count('"--method"') == count + ("late" in more), 60, "they never left")
+        self.assertTrue(self.stored(KEY if key == HUB else LAB_KEY)["isSending"])
+        editor.close(discard=True)
         state, = self.look(*self.OPEN, 'until "isSending":false', "wait 60", "state")
-        self.assertIn("some may be there already", state["pull"]["review"]["sendProblem"])
-        self.assertEqual(len(self.sent()), 1)
-        self.assertEqual(sum("--method" in call for call in self.calls()), 1)
+        self.assertEqual(len(self.sent()), count, "nothing is sent by itself")
+        return state["pull"]["review"]
+
+    def test_window_that_closes_while_it_sends_never_sends_twice(self):
+        review = self.closed(1, HUB, slow=30)
+        self.assertEqual((review["sent"], review["draft"], review["sendProblem"]), (3, [], ""))
+        for key, late, left in ((HUB, 0, 3), (LAB, 2, 1)):
+            with self.subTest(key):
+                review = self.closed(late, key, late=late)
+                self.assertEqual((review["sent"], len(review["draft"])), (3 - left, left))
+                self.assertIn("These are not there yet, so you can send them", review["sendProblem"])
+
+    def test_server_that_does_not_say_what_is_there(self):
+        self.one()
+        self.choose(HUB, reviews={KEY: working("problems", problems=FOUND, draft=FOUND, isSending=True)})
+        self.worlds(world(hub={"trouble": "offline"}))
+        self.start("--forge", str(FAKE))
+        wait_until(lambda: not self.stored()["isSending"], 40, "it still looks for them")
+        kept = self.stored()
+        self.assertEqual((kept["isSending"], len(kept["draft"])), (False, 3))
+        self.assertIn("may be there already. Look in the browser", kept["sendProblem"])
 
     def test_comment_without_a_text_is_not_sent(self):
         review = self.draft('click "center/Comment 1"', "key ctrl+a", "key delete", "wait 5", 'click "center/Send Comments"', "wait 30", problems=FOUND[:1])
         self.assertEqual((review["sent"], self.sent()), (0, []))
 
 
+class MergeTest(ReviewTest):
+    MERGE = (*ReviewTest.OPEN, 'click "center/Review and Merge"')
+    A, B = "a1" * 20, "b2" * 20
+
+    def setUp(self):
+        super().setUp()
+        self.account(answer())
+
+    def deeds(self):
+        """What the server did, and with which commit."""
+        file = self.forge / "done.jsonl"
+        return [(each["deed"], each["commit"][:2]) for each in map(json.loads, file.read_text(encoding="utf-8").splitlines()) if not each.get("isRefused")] if file.exists() else []
+
+    def merged(self, state, *steps, start=MERGE, key=KEY):
+        """What the page says when it ends in this way."""
+        *_, last, names = self.look(*start, f'until "{key}":"{state}"', "wait 5", *steps, "state", "names")
+        self.names = [name[1] for name in names["names"]]
+        return last["pull"]["review"]["merge"]
+
+    def one(self, key=HUB, **more):
+        (self.forge / "done.jsonl").unlink(missing_ok=True)
+        super().one(key, **more)
+
+
+class MergeResultTest(MergeTest):
+    def test_one_click_reviews_approves_and_merges(self):
+        for key, name, way in ((HUB, KEY, "squash"), (LAB, LAB_KEY, None)):
+            with self.subTest(key):
+                self.one(key, needs=1)
+                merge = self.merged("merged", 'until "list":[]', "wait 5", key=name)
+                self.assertEqual((merge["approvedCommit"], merge["why"], merge["note"]), (self.A, "", ""))
+                self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+                self.assertEqual(json.loads((self.forge / "done.jsonl").read_text(encoding="utf-8").splitlines()[1]).get("way"), way)
+                self.assertTrue(any(name.endswith("Merged") for name in self.names))
+                self.assertNotIn("Approve and Merge", self.names)
+        self.nothing_is_left()
+
+    def test_server_is_asked_right_before_each_of_the_two(self):
+        self.one()
+        self.merged("merged")
+        calls = [" ".join(call) for call in self.calls()]
+        for where in ("pulls/7/reviews", "pulls/7/merge"):
+            place = next(place for place, call in enumerate(calls) if where in call)
+            self.assertIn("viewerLatestReview", calls[place - 1])
+
+    def test_clean_review_of_before_is_enough_for_the_merge(self):
+        self.one()
+        self.result("clean")
+        self.assertEqual(self.deeds(), [])
+        self.merged("merged", start=(*self.OPEN, 'click "center/Approve and Merge"'))
+        self.assertEqual((self.deeds(), len(self.reviews())), ([("approve", "a1"), ("merge", "a1")], 1))
+
+    def test_problems_are_a_draft_and_nothing_else(self):
+        self.one()
+        self.account(answer(*FOUND))
+        review = self.result("problems", start=self.MERGE)
+        self.assertEqual((len(review["draft"]), review["merge"]["state"]), (3, ""))
+        self.assertIn("Not approved and not merged, because the review was not clean.", self.names)
+        self.assertEqual(self.deeds(), [])
+        self.assertFalse((self.forge / "sent.jsonl").exists())
+
+    def test_stops_with_the_reason_and_without_an_approval(self):
+        cases = {"red": ({"checks": "FAILURE"}, "Checks failed"), "conflict": ({"merge": "DIRTY"}, "Has a conflict"), "behind": ({"merge": "BEHIND"}, "Behind the target branch"),
+                 "rules": ({"merge": "BLOCKED"}, "The rules of the branch"), "changes": ({"decision": "CHANGES_REQUESTED"}, "Somebody asked for changes"), "opinion": ({"opinions": ["APPROVED", "CHANGES_REQUESTED"]}, "Somebody asked for changes"), "reader": ({"permission": "READ"}, "may not merge"),
+                 "own": ({"own": True, "needs": 1}, "You wrote it"), "draft": ({"then": {"draft": True}, "reads": 2}, "It is a draft"), "closed": ({"then": {"closed": True}, "reads": 2}, "closed without a merge"),
+                 "ways": ({"ways": ["MERGE", "REBASE"]}, "in which way"), "unseen": ({"files": None, "commit": "c3"}, "The review is not complete")}
+        self.worlds(world(*[pull(place, "Case " + name, **{"diff": DIFF, "files": {"src/menu.cpp": "int main() {}\n"}, **more}) for place, (name, (more, _)) in enumerate(cases.items(), 1)]))
+        self.choose(HUB)
+        steps = [step for place, name in enumerate(cases, 1) for step in (f'click "side/Case {name}"', 'until "reading":false', "wait 5", 'click "center/Review and Merge"', f'until #{place}":"stopped"', "wait 5", "state")]
+        states = self.look("run side.pulls", ANSWERED, *steps)
+        for (name, (_, why)), state in zip(cases.items(), states, strict=True):
+            with self.subTest(name):
+                self.assertIn(why, state["pull"]["review"]["merge"]["why"])
+                self.assertEqual(state["pull"]["review"]["state"], "clean")
+        self.assertEqual(self.deeds(), [])
+
+    def test_gitlab_stops_with_the_reason_and_without_an_approval(self):
+        for more, why in (({"merge": "CONFLICT"}, "Has a conflict"), ({"merge": "DISCUSSIONS_NOT_RESOLVED"}, "Has open discussions"), ({"own": True, "needs": 1}, "may not approve"), ({"permission": "READ"}, "may not merge")):
+            with self.subTest(why):
+                self.one(LAB, **more)
+                self.assertIn(why, self.merged("stopped", key=LAB_KEY)["why"])
+                self.assertEqual(self.deeds(), [])
+
+    def test_own_one_is_merged_without_an_approval_when_none_is_missing(self):
+        self.one(own=True)
+        self.merged("merged")
+        self.assertEqual(self.deeds(), [("merge", "a1")])
+
+    def test_approvals_of_others_are_missing(self):
+        self.one(needs=2)
+        merge = self.merged("stopped", start=(*self.MERGE, 'until "approvedCommit":"a1', *["later 6"] * 9))
+        self.assertIn("Your approval is there, and approvals of others are still missing", merge["why"])
+        self.assertEqual(self.deeds(), [("approve", "a1")])
+        self.merged("stopped", start=(*self.OPEN, 'click "center/Approve and Merge"', 'until "waiting"', *["later 6"] * 9))
+        self.assertEqual(self.deeds(), [("approve", "a1")])  # the one that is there counts
+
+    def test_checks_that_run_are_waited_for(self):
+        one = {"diff": DIFF, "files": {"a.txt": "a"}}
+        self.one()
+        self.worlds(world(pull(7, "Add the menu", checks="PENDING", **one)), world(pull(7, "Add the menu", **one)))
+        waits, names, = self.look(*self.MERGE, 'until "why":"The checks still run"', "wait 5", "state", "names", *again(2), "later 61", f'until "{KEY}":"merged"')
+        self.assertEqual(waits["pull"]["review"]["merge"]["state"], "waiting")
+        self.assertTrue(any("Reviewed, waits for the merge: The checks still run" in name[1] for name in names["names"]))
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+
+    def test_person_stops_it_while_it_waits(self):
+        self.one(checks="PENDING")
+        merge = self.merged("stopped", start=(*self.MERGE, 'until "why":"The checks still run"', "wait 5", 'click "center/Stop"'))
+        self.assertEqual((merge["why"], self.deeds()), ("You stopped it", []))
+
+    def test_merge_queue(self):
+        self.one()
+        one = {"diff": DIFF, "files": {"a.txt": "a"}, "queue": True}
+        self.worlds(world(pull(7, "Add the menu", **one)), world(pull(7, "Add the menu", merged=True, **one)))
+        queued, _ = self.look(*self.MERGE, 'until "queued"', "later 6", 'until "why":"The server merges it', "wait 5", "state", *again(2), "later 61", f'until "{KEY}":"merged"', "state")
+        self.assertEqual(queued["pull"]["review"]["merge"]["state"], "queued")
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("queue", "a1")])
+
+    def test_server_that_refuses_says_why(self):
+        self.one(refused={"merge": "Required status check is expected. (HTTP 405)"})
+        self.assertEqual(self.merged("stopped")["why"], "The server did not merge it: gh: Required status check is expected. (HTTP 405)")
+
+
+class ChecksTest(MergeTest):
+    """No checks is something that the server has to say. Whatever else looks like it stops the merge, or waits."""
+
+    def test_checks_that_never_ran_are_not_taken_for_none(self):
+        """GitHub shows no check at all for a fork whose workflows wait until somebody allows them, and says that it can be merged."""
+        held, actions = ["github-actions", "COMPLETED", "ACTION_REQUIRED", 0], "github-actions"
+        cases = {"held": ({"suites": [held] * 3}, "Its checks did not run. The server wants somebody to allow them first"), "partly": ({"checks": "SUCCESS", "suites": [[actions, "COMPLETED", "SUCCESS", 2], held]}, "Its checks did not run"),
+                 "broken": ({"suites": [[actions, "COMPLETED", "STARTUP_FAILURE", 0]]}, "Checks failed"), "left out": ({"message": "Work [skip ci]"}, "Its checks were skipped"),
+                 "left out beside another": ({"checks": "SUCCESS", "message": "Work [skip ci]", "suites": [[actions, "COMPLETED", "SUCCESS", 1]]}, "Its checks were skipped")}
+        for name, (more, why) in cases.items():
+            for needs in (0, 1):  # an approval is not sent either
+                with self.subTest(name, needs=needs):
+                    self.one(**{"checks": None, "needs": needs, **more})
+                    self.assertIn(why, self.merged("stopped")["why"])
+                    self.assertEqual(self.deeds(), [])
+        self.assertTrue(any("Its checks were skipped" in name for name in self.names))
+        self.one(LAB, checks="SKIPPED")
+        self.assertIn("Its checks were skipped", self.merged("stopped", key=LAB_KEY)["why"])
+        self.assertEqual(self.deeds(), [])
+
+    def test_checks_that_nobody_knows_of_are_waited_for(self):
+        cases = (("part", HUB, {"checks": "FAILURE", "lacks": "Resource not accessible"}, "The server did not answer: Only a part of the answer came: Resource not accessible"),
+                 ("part", LAB, {"checks": "FAILED", "lacks": "Timeout"}, "The server did not answer: Only a part of the answer came: Timeout"),
+                 ("wanted", HUB, {"checks": None, "wants": ["build"], "needs": 1}, "The checks that the target branch wants did not begin yet"),
+                 ("begins", HUB, {"checks": "SUCCESS", "suites": [["github-actions", "QUEUED", None, 0]]}, "The checks still run"))
+        for name, key, more, why in cases:
+            with self.subTest(name, key=key):
+                self.one(key, **more)
+                self.look(*self.MERGE, f'until "why":"{why}')
+                self.assertEqual(self.deeds(), [])
+
+    def test_repository_without_checks_has_none_to_wait_for(self):
+        self.one(checks=None, needs=1, suites=[["some-app", "QUEUED", None, 0]])  # GitHub makes one for each app that could check
+        self.merged("merged")
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+
+
+class NewCommitTest(MergeTest):
+    """Somebody sends more at the worst moments. Only the commit that was reviewed is ever merged, and no approval stays on another one."""
+    NEW = {"commit": MergeTest.B}
+
+    def refused(self, *deeds, key=HUB, **more):
+        self.one(key, **more)
+        merge = self.merged("stopped", key=KEY if key == HUB else LAB_KEY)
+        self.assertIn("A new commit came: b2b2b2b2. The one that was reviewed is a1a1a1a1", merge["why"])
+        self.assertEqual(self.deeds(), list(deeds))
+        self.assertEqual((merge["approval"], merge["approvedCommit"]), ("", ""))
+        return merge
+
+    def test_while_claude_reads(self):
+        one = {"diff": DIFF, "files": {"a.txt": "a"}}
+        self.one()
+        self.account({"pause": 4}, answer())
+        self.worlds(world(pull(7, "Add the menu", **one)), world(pull(7, "Add the menu", commit="b2", **one)))
+        merge = self.merged("stopped", start=(*self.MERGE, 'until "step":"Claude reads', *again(2)))
+        self.assertIn("A new commit came: b2b2b2b2", merge["why"])
+        self.assertEqual(self.deeds(), [])
+
+    def test_right_before_the_approval(self):
+        self.refused(key=LAB, before={"approve": self.NEW})  # GitLab refuses it
+        merge = self.refused(("approve", "a1"), ("take back", ""), before={"approve": self.NEW})  # GitHub takes an approval for an older commit
+        self.assertIn("a1a1a1a1 was taken back", merge["note"])
+
+    def test_between_the_approval_and_the_merge(self):
+        for key in (HUB, LAB):
+            with self.subTest(key):
+                self.assertIn("was taken back", self.refused(("approve", "a1"), ("take back", ""), key=key, after={"approve": self.NEW})["note"])
+
+    def test_right_before_the_merge(self):
+        for key in (HUB, LAB):
+            with self.subTest(key):
+                self.assertIn("was taken back", self.refused(("approve", "a1"), ("take back", ""), key=key, before={"merge": self.NEW})["note"])
+
+    def test_approval_that_cannot_be_taken_back_is_told(self):
+        merge = self.refused(("approve", "a1"), after={"approve": self.NEW}, refused={"take back": "You may not dismiss it"})
+        self.assertIn("may still stand there, because it could not be taken back: gh: You may not dismiss it", merge["note"])
+
+    def test_other_target_branch(self):
+        self.one(after={"approve": {"target": "release"}})
+        self.assertIn("It goes into release now, and the review was for main", self.merged("stopped")["why"])
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("take back", "")])
+
+    def test_commit_after_it_stopped_takes_the_approval_back_and_merges_nothing(self):
+        self.one(needs=2)
+        self.merged("stopped", start=(*self.MERGE, 'until "approvedCommit":"a1', *["later 6"] * 9))
+        self.worlds(world(pull(7, "Add the menu", commit="b2", diff=DIFF, needs=2)))
+        *_, state = self.look(*self.OPEN, 'until "note":"Somebody sent more', "wait 5", "state")
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("take back", "")])
+        self.assertEqual(state["pull"]["review"]["merge"]["state"], "stopped")
+
+
+class GoesOnTest(MergeTest):
+    """The window closes, or the connection breaks, in the middle. The server is asked what it did before anything is done again."""
+
+    def test_connection_that_breaks_after_the_server_did_it(self):
+        for key, name in ((HUB, KEY), (LAB, LAB_KEY)):
+            for deed in ("approve", "merge"):
+                with self.subTest(key, deed=deed):
+                    self.one(key, breaks={deed: "lost"})
+                    self.merged("merged", start=(*self.MERGE, f'until "{"approving" if deed == "approve" else "merging"}"', "wait 60", "later 6"), key=name)
+                    self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+
+    def test_window_that_closes_in_the_middle(self):
+        for key, name in ((HUB, KEY), (LAB, LAB_KEY)):
+            for deed, state in (("approve", "approving"), ("merge", "merging")):
+                with self.subTest(key, deed=deed):
+                    self.one(key, breaks={deed: "slow"})
+                    remove(self.store / "sessions")
+                    editor = self.start("--forge", str(FAKE), "--claude", str(CLAUDE), "--accounts", str(self.home), *[part for step in (*self.MERGE, "wait 100000") for part in ("--step", step)])
+                    wait_until(lambda deed=deed: deed in [each for each, _ in self.deeds()], 40, "the server never got it")
+                    self.assertEqual(self.stored(name)["merge"]["state"], state)
+                    editor.close(discard=True)
+                    self.look("run side.pulls", f'until "{name}":"merged"')
+                    self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+
+    def test_review_and_what_follows_go_on_without_another_click(self):
+        self.one()
+        self.account({"pause": 60}, answer())
+        self.look(*self.MERGE, 'until "step":"Claude reads')
+        self.account(answer())
+        self.look("run side.pulls", f'until "{KEY}":"merged"')
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+
+    def test_waiting_for_checks_goes_on_in_the_next_window(self):
+        self.one(checks="PENDING")
+        self.look(*self.MERGE, 'until "why":"The checks still run"')
+        self.assertEqual(self.deeds(), [])
+        self.worlds(world(pull(7, "Add the menu", diff=DIFF)))
+        self.look("run side.pulls", f'until "{KEY}":"merged"')
+        self.assertEqual((self.deeds(), len(self.reviews())), ([("approve", "a1"), ("merge", "a1")], 1))
+
+    def test_commit_that_came_while_no_window_was_open_is_not_merged(self):
+        self.one(checks="PENDING")
+        self.look(*self.MERGE, 'until "why":"The checks still run"')
+        self.worlds(world(pull(7, "Add the menu", commit="b2", diff=DIFF)))
+        self.look("run side.pulls", f'until "{KEY}":"stopped"')
+        self.assertEqual(self.deeds(), [])
+
+    def test_click_of_the_day_before_does_nothing(self):
+        for checks, state in (("PENDING", "waiting"), ("SUCCESS", "waiting"), ("SUCCESS", "approving"), ("SUCCESS", "merging")):  # they can have ended while no window was open
+            with self.subTest(checks, state=state):
+                self.one(checks=checks)
+                self.choose(HUB, reviews={KEY: working("clean", merge={"isWanted": True, "state": state, "since": int(time.time()) - 25 * 3600})})
+                self.assertIn("Your click was more than 24 hours ago", self.merged("stopped", start=self.OPEN)["why"])
+                self.assertEqual(self.deeds(), [])
+
+    def test_stop_that_could_not_be_written_stops_other_windows_too(self):
+        for name in ("state.json", "state.json.lock"):  # another program reads the file, or another window writes it
+            with self.subTest(name):
+                self.one(checks="PENDING")
+                remove(self.store / "sessions")
+                steps = (*self.MERGE, 'until "why":"The checks still run"', "wait 5", 'until "side":"files"', 'click "center/Stop"', 'until "side":"search"', "wait 100000")
+                editor = self.start("--forge", str(FAKE), "--claude", str(CLAUDE), "--accounts", str(self.home), *[part for step in steps for part in ("--step", step)])
+                wait_until(lambda: self.kept().get("reviews", {}).get(KEY, {}).get("merge", {}).get("why") == "The checks still run", 40, "it never waited")
+                before = self.kept()
+
+                def hold(name=name):
+                    try:
+                        return (self.store / "pulls" / name).open("ab")
+                    except PermissionError:
+                        return None
+
+                with wait_until(hold, 10, "the file was never free"):
+                    editor.command(id="side.files")
+                    time.sleep(3)
+                    self.assertEqual(self.stored()["merge"]["state"], "waiting")  # nothing is written past another window
+                    if name.endswith(".lock"):
+                        (self.store / "pulls/state.json").write_text(json.dumps({**before, "seen": [*before["seen"], "x"]}), encoding="utf-8")
+                self.worlds(world(pull(7, "Add the menu", diff=DIFF)))
+                other = self.start("--forge", str(FAKE))
+                wait_until(lambda: self.stored()["merge"]["state"] in ("stopped", "merged"), 40, "it still waits")
+                self.assertEqual((self.stored()["merge"]["why"], self.deeds()), ("You stopped it", []))
+                self.assertEqual("x" in self.kept()["seen"], name.endswith(".lock"))
+                for each in (editor, other):
+                    each.close(discard=True)
+
+    def test_two_windows_merge_once(self):
+        self.one(checks="PENDING")
+        self.look(*self.MERGE, 'until "why":"The checks still run"')
+        self.worlds(world(pull(7, "Add the menu", diff=DIFF)))
+        self.start("--forge", str(FAKE))
+        self.start("--forge", str(FAKE))
+        wait_until(lambda: self.stored()["merge"]["state"] == "merged", 40, "nobody merged it")
+        self.assertEqual(self.deeds(), [("approve", "a1"), ("merge", "a1")])
+
+
 class AgentTest(ReviewTest):
+    def test_steps_are_never_the_person(self):
+        """They could press the buttons in a window with the logins of the person."""
+        done = subprocess.run([str(PROGRAM), "--step", "wait 1"], capture_output=True, encoding="utf-8", timeout=60, check=False, env={**os.environ, "APPDATA": str(self.place / "not used")})
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--step stands for the person in a check, so it needs --hidden or --settings", done.stdout)
+
+    def test_merge_does_nothing_while_an_agent_moves_the_mouse(self):
+        self.one()
+        self.result("clean")
+        steps = (*self.OPEN, 'until "side":"files"', 'click "center/Approve and Merge"', "wait 5", 'click "center/Review Again"', 'until "side":"changes"', "wait 30", 'click "center/Approve and Merge"', "wait 100000")
+        remove(self.store / "sessions")
+        editor = self.start("--forge", str(FAKE), "--claude", str(CLAUDE), "--accounts", str(self.home), *[part for step in steps for part in ("--step", step)])
+        wait_until(lambda: "src/menu.cpp" in str(editor.window()), 30, "the changes never came")  # the button is there before them, and off
+        for button in ("Approve and Merge", "Review Again"):
+            with self.assertRaisesRegex(nexteditor.EditorError, "Pull requests are for the person"):
+                editor.window_input(steps=[f'click "center/{button}"'])
+        editor.window_input(steps=['click "Explorer"', "move 700 5", "wait 400"])
+        self.assertEqual((self.stored()["merge"]["state"], len(self.reviews())), ("", 1))
+        self.assertFalse((self.forge / "done.jsonl").exists())
+        editor.command(id="side.changes")
+        wait_until(lambda: self.stored()["merge"]["state"] == "merged", 30, "the person could not merge it")
+
     def test_buttons_do_nothing_while_an_agent_moves_the_mouse(self):
         """The steps are the person, who presses the button while the agent has the mouse, and again after it."""
         self.one()
-        steps = (*self.OPEN, 'until "side":"files"', 'click "center/Review"', "wait 5", 'click "center/Review"', 'until "side":"changes"', "wait 30", 'click "center/Review"', "wait 100000")  # the hold of the agent lasts some frames more
+        steps = (*self.OPEN, 'until "side":"files"', 'click "center/Review Only"', "wait 5", 'click "center/Review and Merge"', 'until "side":"changes"', "wait 30", 'click "center/Review Only"', "wait 100000")  # the hold of the agent lasts some frames more
         editor = self.start("--forge", str(FAKE), "--claude", str(CLAUDE), "--accounts", str(self.home), *[part for step in steps for part in ("--step", step)])
         wait_until(lambda: "src/menu.cpp" in str(editor.window()), 30, "the page never came")
         with self.assertRaisesRegex(nexteditor.EditorError, "Pull requests are for the person"):
-            editor.window_input(steps=['click "center/Review"'])
+            editor.window_input(steps=['click "center/Review Only"'])
         editor.window_input(steps=['click "Explorer"', "move 700 5", "wait 400"])
         self.assertNotIn("reviews", self.kept())
         editor.command(id="side.changes")

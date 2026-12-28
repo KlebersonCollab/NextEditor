@@ -4,11 +4,13 @@
 #include "platform/process.h"
 #include "pulls/changes.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <format>
 #include <iomanip>
+#include <ranges>
 #include <sstream>
 #include <windows.h>
 
@@ -31,10 +33,18 @@ constexpr const char* kGitLabFields = "iid title webUrl draft author{username} s
 
 // ─── The programs ───────────────────────────────────────────────────────────
 
-/// Where the installer puts a program, also when the editor was opened by a program that does not know the new PATH.
+/// A program of the variable PATH, or where the installer puts it, also when the editor was opened by a program that does not know the
+/// new PATH. Never one of the current folder, which can be one that the person only opened to read: Windows also takes an empty folder
+/// in PATH, or one without a drive, for a place in it.
 fs::path FindProgram(bool isGitLab) {
+    std::wstring folders(32767, L'\0');
+    folders.resize(GetEnvironmentVariableW(L"PATH", folders.data(), static_cast<DWORD>(folders.size())));
+    std::wstring whole;
+    for (const auto each : std::views::split(folders, L';'))
+        if (const fs::path folder(std::wstring(each.begin(), each.end())); folder.is_absolute()) whole += folder.wstring() + L";";
     wchar_t path[MAX_PATH] = {};
-    if (SearchPathW(nullptr, isGitLab ? L"glab.exe" : L"gh.exe", nullptr, MAX_PATH, path, nullptr)) return path;
+    const DWORD size = whole.empty() ? 0 : SearchPathW(whole.c_str(), isGitLab ? L"glab.exe" : L"gh.exe", nullptr, MAX_PATH, path, nullptr);
+    if (size && size < MAX_PATH) return path;
     std::error_code problem;
     for (const wchar_t* name : {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"})
         if (const wchar_t* folder = _wgetenv(name))
@@ -45,10 +55,10 @@ fs::path FindProgram(bool isGitLab) {
 
 /// Runs gh or glab. Not in the open folder, because both would take the repository of that one.
 ProgramResult Run(const ForgePrograms& programs, bool isGitLab, std::vector<std::string> arguments, const std::string& input = {}, size_t mostOutput = 0) {
-    fs::path program;
-    if (!programs.isOff && programs.script.empty()) program = FindProgram(isGitLab);
-    if (!programs.isOff && !programs.script.empty()) program = FindPython(), arguments.insert(arguments.begin(), {"-X", "utf8", PathText(programs.script), isGitLab ? "glab" : "gh"});
+    fs::path program = programs.script.empty() ? FindProgram(isGitLab) : FindPython();
     if (program.empty()) return {};
+    if (programs.isOff) return {1, "", isGitLab ? "glab is off in this window" : "gh is off in this window", false, false};
+    if (!programs.script.empty()) arguments.insert(arguments.begin(), {"-X", "utf8", PathText(programs.script), isGitLab ? "glab" : "gh"});
     static const std::wstring variables = VariablesWith({L"GH_HOST", L"GH_REPO", L"GH_DEBUG", L"DEBUG", L"GH_FORCE_TTY", L"GITLAB_HOST", L"GL_HOST", L"GITLAB_REPO", L"GITLAB_GROUP", L"GLAB_DEBUG_HTTP"},
                                                         {L"GH_PROMPT_DISABLED=1", L"GH_NO_UPDATE_NOTIFIER=1", L"NO_PROMPT=1", L"GLAB_CHECK_UPDATE=false", L"NO_COLOR=1"});
     return RunProgram(program, arguments, program.parent_path(), input, variables, mostOutput);
@@ -56,6 +66,7 @@ ProgramResult Run(const ForgePrograms& programs, bool isGitLab, std::vector<std:
 
 /// The first line that says something, for people.
 std::string WhyFailed(const ProgramResult& result, bool isGitLab) {
+    if (!result.started && !result.errors.empty()) return result.errors;
     if (!result.started) return isGitLab ? "glab was not found on this computer" : "gh was not found on this computer";
     std::istringstream lines(result.errors.empty() ? result.output : result.errors);
     for (std::string line; std::getline(lines, line);) {
@@ -94,10 +105,34 @@ std::string Encoded(std::string_view path) {
 
 /// A word that is not known yet counts as running, so that nothing is merged because of it.
 PullChecks ChecksOf(const std::string& state) {
-    if (state.empty() || state == "skipped") return PullChecks::None;
+    if (state.empty()) return PullChecks::None;
+    if (state == "skipped") return PullChecks::Skipped; // the author can ask for that in the words of a commit
     if (state == "success") return PullChecks::Green;
     if (state == "failure" || state == "error" || state == "failed" || state == "canceled") return PullChecks::Red;
     return PullChecks::Running;
+}
+
+/// GitHub leaves these out of the state of all checks: a workflow that waits until somebody lets it run, or that could not begin, has no
+/// check, and one that still works may have no more than those that passed.
+PullChecks WithSuites(PullChecks checks, const Json& node) {
+    const Json& commits = PartOf(PartOf(node, "suites"), "nodes");
+    if (!commits.is_array() || commits.empty()) return PullChecks::Unknown;
+    const Json &commit = PartOf(commits.front(), "commit"), &suites = PartOf(PartOf(commit, "checkSuites"), "nodes");
+    if (!suites.is_array()) return PullChecks::Unknown;
+    bool isRunning = false, isRed = false;
+    for (const Json& suite : suites) {
+        const std::string conclusion = Lower(TextOf(suite, "conclusion"));
+        if (conclusion == "action_required") return PullChecks::Held;
+        // Without a check of its own, one that did not end is what GitHub makes for each app, also for those that never check anything.
+        if (Lower(TextOf(suite, "status")) != "completed") isRunning |= TextOf(PartOf(suite, "app"), "slug") == "github-actions" || NumberOf(PartOf(suite, "checkRuns"), "totalCount") > 0;
+        else isRed |= conclusion == "startup_failure" || (checks == PullChecks::None && conclusion != "success" && conclusion != "neutral" && conclusion != "skipped");
+    }
+    if (isRed || checks == PullChecks::Red) return PullChecks::Red;
+    if (isRunning) return PullChecks::Running;
+    // The words of the author keep away only the workflows for a push or a pull request, so others can have passed.
+    const std::string words = Lower(TextOf(commit, "message"));
+    const bool isSkipped = std::ranges::any_of(std::array{"[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]", "skip-checks:"}, [&](const char* each) { return words.contains(each); });
+    return isSkipped ? PullChecks::Skipped : checks;
 }
 
 PullRequest PullOf(const Json& node, const ForgeRepository& repository) {
@@ -246,13 +281,18 @@ std::string AddressOf(const PullRequest& pull) {
     return pull.repository.isGitLab ? std::format("projects/{}/merge_requests/{}", Encoded(pull.repository.path), pull.number) : std::format("repos/{}/pulls/{}", pull.repository.path, pull.number);
 }
 
-/// What the server says about one, null with the reason when it does not.
-Json AskAbout(const ForgePrograms& programs, const PullRequest& pull, const std::string& fields, std::string& problem) {
+constexpr const char* kNotThere = "It does not exist, or this login cannot see it";
+
+/// What the server says about one, null with the reason when it does not. `person` gets the name of the login, in GitLab, and `lacks`
+/// why the server left out a part of the answer, whose fields are null then.
+Json AskAbout(const ForgePrograms& programs, const PullRequest& pull, const std::string& fields, std::string& problem, std::string* person = nullptr, std::string* lacks = nullptr) {
     const std::string field = pull.repository.isGitLab ? std::format("mergeRequest(iid:\"{}\"){{{}}}", pull.number, fields) : std::format("pullRequest(number:{}){{{}}}", pull.number, fields);
-    const Json answer = Ask(programs, pull.repository, {"graphql", "-f", "query=query{r0:" + Within(pull.repository, field) + "}"}, problem);
+    const Json answer = Ask(programs, pull.repository, {"graphql", "-f", std::format("query=query{{{}r0:{}}}", person ? "currentUser{username} " : "", Within(pull.repository, field))}, problem);
     if (!problem.empty()) return {};
+    if (person) *person = TextOf(PartOf(PartOf(answer, "data"), "currentUser"), "username");
+    if (const Json& errors = PartOf(answer, "errors"); lacks && errors.is_array() && !errors.empty()) *lacks = "Only a part of the answer came: " + TextOf(errors.front(), "message");
     const Json& node = PartOf(PartOf(PartOf(answer, "data"), "r0"), pull.repository.isGitLab ? "mergeRequest" : "pullRequest");
-    if (!node.is_object()) problem = "It does not exist, or this login cannot see it";
+    if (!node.is_object()) problem = kNotThere;
     return node;
 }
 
@@ -309,38 +349,182 @@ std::string ReadArchive(const ForgePrograms& programs, const ForgeRepository& re
     return !result.started || result.code ? "" : result.output;
 }
 
+namespace {
+
+/// Changes something of one of them.
+ForgeAnswer Write(const ForgePrograms& programs, const PullRequest& pull, const char* method, const char* where, const Json& what) {
+    const bool isGitLab = pull.repository.isGitLab;
+    std::vector<std::string> arguments = {"api", "--hostname", pull.repository.host, AddressOf(pull) + where, "--method", method, "--input", "-"};
+    if (isGitLab) arguments.insert(arguments.end(), {"-H", "Content-Type: application/json"});
+    const ProgramResult result = Run(programs, isGitLab, std::move(arguments), OneLine(what));
+    ForgeAnswer answer;
+    if (result.started && !result.code) {
+        const Json said = Json::parse(result.output, nullptr, false);
+        answer.isMerged = FlagOf(said, "merged") || TextOf(said, "state") == "merged";
+        return answer;
+    }
+    answer.problem = WhyFailed(result, isGitLab);
+    answer.isUnsure = result.started && !(result.output + result.errors).contains("HTTP 4"); // the server refused it, so it is not there
+    return answer;
+}
+
+/// Changes something of GitHub that only its GraphQL can.
+ForgeAnswer Mutate(const ForgePrograms& programs, const ForgeRepository& server, const std::string& what) {
+    ForgeAnswer answer;
+    const Json said = Ask(programs, server, {"graphql", "-f", "query=mutation{" + what + "}"}, answer.problem);
+    answer.isUnsure = !answer.problem.empty();
+    if (const Json& errors = PartOf(said, "errors"); errors.is_array() && !errors.empty()) answer.problem = "gh: " + TextOf(errors.front(), "message");
+    return answer;
+}
+
+/// The way that the person used there last, or the one of the repository, as GitHub says. Empty when it is not allowed there and
+/// several others are, because then somebody has to choose.
+std::string WayOf(const Json& repository) {
+    std::vector<std::string> allowed;
+    for (const auto& [way, flag] : {std::pair("merge", "mergeCommitAllowed"), std::pair("squash", "squashMergeAllowed"), std::pair("rebase", "rebaseMergeAllowed")})
+        if (FlagOf(repository, flag)) allowed.emplace_back(way);
+    const std::string usual = Lower(TextOf(repository, "viewerDefaultMergeMethod"));
+    return std::ranges::contains(allowed, usual) ? usual : allowed.size() == 1 ? allowed.front() : "";
+}
+
+/// One that has a file and no line says the file in its text.
+std::string Named(const PullComment& comment) { return comment.file.empty() ? comment.text : std::format("`{}`: {}", comment.file, comment.text); }
+
+/// All of them in one review of GitHub.
+Json ReviewOf(const PullRequest& pull, const std::vector<PullComment>& comments) {
+    std::string body;
+    Json lines = Json::array();
+    for (const PullComment& comment : comments)
+        if (comment.line) lines.push_back({{"path", comment.file}, {"line", comment.line}, {"side", "RIGHT"}, {"body", comment.text}});
+        else body += (body.empty() ? "" : "\n\n") + Named(comment);
+    if (body.empty()) body = "Comments on " + pull.commit.substr(0, 8); // the server wants a text
+    return {{"commit_id", pull.commit}, {"event", "COMMENT"}, {"body", body}, {"comments", lines}};
+}
+
+/// The servers may write the ends of the lines in another way.
+bool IsSameText(std::string one, std::string other) {
+    for (std::string* text : {&one, &other}) std::erase_if(*text, [](unsigned char letter) { return std::isspace(letter); });
+    return one == other;
+}
+
+} // namespace
+
+PullStanding ReadStanding(const ForgePrograms& programs, const PullRequest& pull) {
+    const bool isGitLab = pull.repository.isGitLab;
+    const std::string fields = isGitLab ? std::string(kGitLabFields) + " state userPermissions{canMerge canApprove} approvedBy{nodes{username}}"
+                                        : std::string(kGitHubFields) + " id state viewerDidAuthor reviewDecision isMergeQueueEnabled isInMergeQueue viewerLatestReview{id state commit{oid}} "
+                                                                       "latestOpinionatedReviews(first:100,writersOnly:true){nodes{state}} baseRef{refUpdateRule{requiredStatusCheckContexts}} "
+                                                                       "suites:commits(last:1){nodes{commit{message checkSuites(first:100){nodes{status conclusion app{slug} checkRuns{totalCount}}}}}} "
+                                                                       "repository{viewerPermission viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}";
+    PullStanding now;
+    std::string person, lacks;
+    const Json node = AskAbout(programs, pull, fields, now.problem, isGitLab ? &person : nullptr, &lacks);
+    now.isGone = now.problem == kNotThere;
+    if (now.problem.empty()) now.problem = lacks; // a check that failed can be what is not there
+    if (!now.problem.empty()) return now;
+    now.pull = PullOf(node, pull.repository);
+    const std::string state = Lower(TextOf(node, "state"));
+    now.isOpen = state == "open" || state == "opened", now.isMerged = state == "merged";
+    now.isDraft = FlagOf(node, "isDraft") || FlagOf(node, "draft");
+    if (isGitLab) {
+        const Json &may = PartOf(node, "userPermissions"), &by = PartOf(PartOf(node, "approvedBy"), "nodes");
+        now.isByPerson = !person.empty() && now.pull.author == person;
+        now.canApprove = FlagOf(may, "canApprove"), now.canMerge = FlagOf(may, "canMerge");
+        now.needsApproval = now.pull.merge == "not_approved", now.isRefused = now.pull.merge == "requested_changes";
+        if (by.is_array() && !person.empty() && std::ranges::any_of(by, [&](const Json& each) { return TextOf(each, "username") == person; })) now.approval = person, now.approvedCommit = now.pull.commit;
+        return now;
+    }
+    const Json &repository = PartOf(node, "repository"), &review = PartOf(node, "viewerLatestReview");
+    const std::string permission = TextOf(repository, "viewerPermission"), decision = TextOf(node, "reviewDecision");
+    now.id = TextOf(node, "id"), now.way = WayOf(repository);
+    now.pull.checks = WithSuites(now.pull.checks, node);
+    const Json &wanted = PartOf(PartOf(PartOf(node, "baseRef"), "refUpdateRule"), "requiredStatusCheckContexts"), &opinions = PartOf(PartOf(node, "latestOpinionatedReviews"), "nodes");
+    now.wantsChecks = wanted.is_array() && !wanted.empty();
+    now.isByPerson = FlagOf(node, "viewerDidAuthor");
+    now.canMerge = permission == "ADMIN" || permission == "MAINTAIN" || permission == "WRITE";
+    now.canApprove = now.canMerge && !now.isByPerson; // GitHub takes an approval of others too, and it does not count
+    now.needsApproval = now.pull.merge == "blocked" && decision == "REVIEW_REQUIRED", now.isRefused = decision == "CHANGES_REQUESTED";
+    // Without a rule that wants reviews there may be no decision.
+    now.isRefused |= opinions.is_array() && std::ranges::any_of(opinions, [](const Json& each) { return TextOf(each, "state") == "CHANGES_REQUESTED"; });
+    now.hasQueue = FlagOf(node, "isMergeQueueEnabled"), now.isInQueue = FlagOf(node, "isInMergeQueue");
+    if (TextOf(review, "state") == "APPROVED") now.approval = TextOf(review, "id"), now.approvedCommit = TextOf(PartOf(review, "commit"), "oid");
+    return now;
+}
+
+ForgeAnswer ApprovePull(const ForgePrograms& programs, const PullRequest& pull) {
+    if (pull.repository.isGitLab) return Write(programs, pull, "POST", "/approve", {{"sha", pull.commit}});
+    return Write(programs, pull, "POST", "/reviews", {{"commit_id", pull.commit}, {"event", "APPROVE"}});
+}
+
+ForgeAnswer TakeApprovalBack(const ForgePrograms& programs, const PullRequest& pull, const std::string& approval) {
+    if (pull.repository.isGitLab) return Write(programs, pull, "POST", "/unapprove", Json::object());
+    return Mutate(programs, pull.repository, std::format("dismissPullRequestReview(input:{{pullRequestReviewId:{},message:\"It was for a commit that is not the last one any more\"}}){{pullRequestReview{{state}}}}", Json(approval).dump()));
+}
+
+ForgeAnswer MergePull(const ForgePrograms& programs, const PullStanding& standing) {
+    const PullRequest& pull = standing.pull;
+    if (pull.repository.isGitLab) return Write(programs, pull, "PUT", "/merge", {{"sha", pull.commit}});
+    if (standing.hasQueue) return Mutate(programs, pull.repository, std::format("enqueuePullRequest(input:{{pullRequestId:{},expectedHeadOid:{}}}){{mergeQueueEntry{{id}}}}", Json(standing.id).dump(), Json(pull.commit).dump()));
+    return Write(programs, pull, "PUT", "/merge", {{"sha", pull.commit}, {"merge_method", standing.way}});
+}
+
 SentComments SendComments(const ForgePrograms& programs, const PullContent& content, const std::vector<PullComment>& comments) {
     const PullRequest& pull = content.pull;
     const bool isGitLab = pull.repository.isGitLab;
     SentComments sent;
     const auto send = [&](const char* where, const Json& what, size_t count) {
-        std::vector<std::string> arguments = {"api", "--hostname", pull.repository.host, AddressOf(pull) + where, "--method", "POST", "--input", "-"};
-        if (isGitLab) arguments.insert(arguments.end(), {"-H", "Content-Type: application/json"});
-        const ProgramResult result = Run(programs, isGitLab, std::move(arguments), OneLine(what));
-        if (result.started && !result.code) return sent.count += count, true;
-        sent.problem = WhyFailed(result, isGitLab);
-        sent.isUnsure = result.started && !(result.output + result.errors).contains("HTTP 4"); // the server refused it, so it is not there
+        const ForgeAnswer answer = Write(programs, pull, "POST", where, what);
+        if (answer.problem.empty()) return sent.count += count, true;
+        sent.problem = answer.problem, sent.isUnsure = answer.isUnsure;
         return false;
     };
-    const auto named = [](const PullComment& comment) { return comment.file.empty() ? comment.text : std::format("`{}`: {}", comment.file, comment.text); };
     if (!isGitLab) {
-        std::string body;
-        Json lines = Json::array();
-        for (const PullComment& comment : comments)
-            if (comment.line) lines.push_back({{"path", comment.file}, {"line", comment.line}, {"side", "RIGHT"}, {"body", comment.text}});
-            else body += (body.empty() ? "" : "\n\n") + named(comment);
-        if (body.empty()) body = "Comments on " + pull.commit.substr(0, 8); // the server wants a text
-        send("/reviews", {{"commit_id", pull.commit}, {"event", "COMMENT"}, {"body", body}, {"comments", lines}}, comments.size());
+        send("/reviews", ReviewOf(pull, comments), comments.size());
         return sent;
     }
     for (const PullComment& comment : comments) {
-        Json what = {{"body", comment.line ? comment.text : named(comment)}};
+        Json what = {{"body", comment.line ? comment.text : Named(comment)}};
         if (comment.line) {
             Json& place = what["position"] = {{"position_type", "text"}, {"base_sha", content.base}, {"start_sha", content.start}, {"head_sha", pull.commit}, {"old_path", comment.from.empty() ? comment.file : comment.from}, {"new_path", comment.file}, {"new_line", comment.line}};
             if (comment.before) place["old_line"] = comment.before;
         }
         if (!send("/discussions", what, 1)) break;
     }
+    return sent;
+}
+
+SentComments FindComments(const ForgePrograms& programs, const PullContent& content, const std::vector<PullComment>& comments) {
+    const PullRequest& pull = content.pull;
+    SentComments sent;
+    if (!pull.repository.isGitLab) {
+        const Json node = AskAbout(programs, pull, "reviews(last:50){nodes{viewerDidAuthor state body commit{oid} comments(first:100){totalCount nodes{path body}}}}", sent.problem);
+        const Json mine = ReviewOf(pull, comments), &lines = PartOf(mine, "comments");
+        const auto isMine = [&](const Json& review) {
+            const Json &there = PartOf(review, "comments"), &nodes = PartOf(there, "nodes");
+            return FlagOf(review, "viewerDidAuthor") && TextOf(PartOf(review, "commit"), "oid") == pull.commit && IsSameText(TextOf(review, "body"), TextOf(mine, "body")) && nodes.is_array() &&
+                   static_cast<size_t>(NumberOf(there, "totalCount")) == lines.size() &&
+                   std::ranges::all_of(nodes, [&](const Json& one) { return std::ranges::any_of(lines, [&](const Json& other) { return TextOf(one, "path") == TextOf(other, "path") && IsSameText(TextOf(one, "body"), TextOf(other, "body")); }); });
+        };
+        const Json& reviews = PartOf(PartOf(node, "reviews"), "nodes");
+        if (sent.problem.empty() && !reviews.is_array()) sent.problem = "The server did not tell its reviews";
+        if (sent.problem.empty() && std::ranges::any_of(reviews, isMine)) sent.count = comments.size();
+    } else {
+        Json notes = Ask(programs, pull.repository, {AddressOf(pull) + "/notes?sort=desc&per_page=100"}, sent.problem);
+        if (sent.problem.empty() && !notes.is_array()) sent.problem = "The server did not tell its comments";
+        while (sent.problem.empty() && sent.count < comments.size()) { // they were sent one after the other
+            const PullComment& comment = comments[sent.count];
+            const auto found = std::ranges::find_if(notes, [&](const Json& note) {
+                const Json& place = PartOf(note, "position");
+                if (comment.line && (TextOf(place, "head_sha") != pull.commit || TextOf(place, "new_path") != comment.file || static_cast<int>(NumberOf(place, "new_line")) != comment.line)) return false;
+                return IsSameText(TextOf(note, "body"), comment.line ? comment.text : Named(comment));
+            });
+            if (found == notes.end()) break;
+            notes.erase(found);
+            ++sent.count;
+        }
+    }
+    sent.isUnsure = !sent.problem.empty();
+    if (!sent.isUnsure && sent.count < comments.size()) sent.problem = "The window was closed before all of them were sent. These are not there yet, so you can send them.";
     return sent;
 }
 
@@ -357,7 +541,7 @@ Json ToJson(const PullRequest& pull) {
 
 PullRequest PullFrom(const Json& json) {
     return {RepositoryFrom(PartOf(json, "repository")), static_cast<int>(NumberOf(json, "number")), TextOf(json, "title"), TextOf(json, "url"), TextOf(json, "author"), TextOf(json, "branch"),
-            TextOf(json, "target"), TextOf(json, "commit"), TextOf(json, "updated"), static_cast<PullChecks>(std::clamp(static_cast<int>(NumberOf(json, "checks")), 0, 3)), TextOf(json, "merge")};
+            TextOf(json, "target"), TextOf(json, "commit"), TextOf(json, "updated"), static_cast<PullChecks>(std::clamp(static_cast<int>(NumberOf(json, "checks")), 0, static_cast<int>(PullChecks::Unknown))), TextOf(json, "merge")};
 }
 
 } // namespace next

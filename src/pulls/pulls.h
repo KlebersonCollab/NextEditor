@@ -2,6 +2,7 @@
 #include "platform/files.h"
 #include "platform/later.h"
 #include "pulls/forge.h"
+#include "pulls/merge.h"
 #include "pulls/review.h"
 #include <cstdint>
 #include <filesystem>
@@ -57,10 +58,16 @@ public:
     static bool IsCurrent(const PullReview& review, const PullRequest& pull) { return review.commit == pull.commit && review.target == pull.target; }
     /// Why it cannot start, for people. Empty when it can.
     std::string WhyNoReview(const App& app, const std::string& key) const;
-    void StartReview(App& app, const PullRequest& pull);
-    void StopReview(const std::string& key);
+    /// With `isToMerge` a clean one goes on with the approval and the merge. Only after a click for exactly this.
+    void StartReview(App& app, const PullRequest& pull, bool isToMerge);
+    /// Approves and merges the commit whose review was clean. Only after a click for exactly this.
+    void StartMerge(const PullRequest& pull);
+    /// Ends the review of this window, or its merge while it still waits.
+    void Stop(const std::string& key);
     /// What the review of this window does now, null when it has none.
     const std::string* StepOf(const std::string& key) const;
+    /// What this window does to merge it, null when it does nothing.
+    const MergeWork* MergeOf(const std::string& key) const;
     /// The person changed the comments. They are written a moment later.
     void EditDraft(const std::string& key, std::vector<ReviewProblem> draft);
     /// Sends the comments in the name of the person, on the commit that was reviewed. Only after a click for exactly this.
@@ -78,8 +85,9 @@ public:
     std::string State() const;
 
 private:
-    /// Reads the choices, changes them and writes them, while no other window does the same.
-    void Change(const std::function<void(Json&)>& change);
+    /// Reads the choices, changes them and writes them, while no other window does the same. False when they could not be written, and
+    /// nothing changed when another window had the file for too long.
+    bool Change(const std::function<void(Json&)>& change);
     void TakeState(const Json& state);
     void TakeList(const Json& list);
     /// Reads the files again when another window wrote them. Returns true when the list is a newer one.
@@ -88,10 +96,19 @@ private:
     void Tell(App& app, const std::vector<std::string>& keys);
     /// Over the window in front, or by Windows when none of the editor is and `isBySystem`. `key` is the one that a click on it opens.
     void Say(App& app, const std::string& title, const std::vector<std::string>& texts, const std::string& key, bool isBySystem);
-    void ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change);
+    /// False when it is another review by now, or when it could not be written.
+    bool ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change);
     void UpdateReviews(App& app, double now);
-    /// What a window that is gone left in the middle of its work.
-    void EndLostReviews();
+    void UpdateMerges(App& app, double now);
+    /// It is this review still, and not a newer one.
+    bool IsThere(const std::string& key, const std::string& id) const;
+    bool KeepMerge(const std::string& key, const MergeWork& work);
+    void BeginReview(App& app, const std::string& key, const PullReview& review, std::shared_ptr<ReviewPlace> place);
+    /// Sends the draft, or only looks which of it are there already. The review says that they are on their way before this begins.
+    void BeginSending(const std::string& key, const PullReview& review, std::unique_ptr<ReviewPlace> place, bool onlyLooks);
+    /// Goes on with what a window that is gone left in the middle, and takes back approvals for a commit that is not the last one.
+    void TakeUpLost(App& app);
+    void TellEnd(App& app, const PullRequest& pull, const std::string& state);
     void WriteDrafts();
 
     ForgePrograms m_programs;
@@ -107,9 +124,12 @@ private:
     std::string m_noticed;
 
     std::map<std::string, std::unique_ptr<ReviewWork>> m_works;
+    std::map<std::string, std::unique_ptr<MergeWork>> m_merges;
     /// Drafts that the person changed and that are not written yet.
     std::set<std::string> m_unwritten;
     double m_writeAt = 0;
+    /// When a result that could not be written is written again. Until then its work stays, so that no other window goes on with it.
+    double m_keepAt = 0;
     Later<SentComments> m_sending;
     std::string m_sendingKey;
     std::unique_ptr<ReviewPlace> m_sendingPlace;

@@ -1,5 +1,6 @@
 #pragma once
 #include "app/editor.h"
+#include "code/moving_picture.h"
 #include "platform/later.h"
 #include "platform/live_texture.h"
 #include <cstdint>
@@ -40,6 +41,21 @@ public:
     void Zoom(int direction);
 
 private:
+    /// Looks for the picture after this one in its folder, or before it. The tab shows it when it is found.
+    void Step(const App& app, bool goesOn);
+    /// The tab shows this file from now on. The picture of before stays until the new one is read.
+    void Turn(const std::string& path);
+    void Copy(App& app) const;
+    /// Goes on with one that moves, by the time since the frame before.
+    void Play(float seconds);
+    /// The one on the screen of a picture that moves, null for one that does not.
+    std::shared_ptr<const MovingPicture::Moment> Moment() const { return m_shown.moving ? m_shown.moving->Now() : nullptr; }
+    void HandleKeys(App& app);
+    /// The buttons over the picture, while the mouse is in the tab.
+    void DrawStrip(App& app);
+    /// What is not shown of the file, empty for nothing.
+    std::string Note() const;
+
     /// What a look at the file found.
     struct Look {
         /// False when the file is as before, and then there is nothing else here.
@@ -53,7 +69,10 @@ private:
         std::string note;
         std::string problem;
         std::string detail;
+        /// The first picture of one that moves.
         std::unique_ptr<LiveTexture> texture;
+        int moments = 1;
+        std::unique_ptr<MovingPicture> moving;
     };
     static Look LookAt(const std::filesystem::path& file, const std::string& known, const LiveTexture::Card& card);
     void Follow(App& app);
@@ -77,21 +96,34 @@ private:
     Look m_shown;
     /// When the file could not be read for the first time, while the picture of before stays. -1 when it can.
     double m_failedAt = -1;
+    /// The name of the next picture of the folder, or of the one before.
+    Later<std::string> m_finding;
+    /// The picture on the screen is still the one of the file of before.
+    bool m_hasTurned = false;
+
+    bool m_isPaused = false;
+    /// Milliseconds that the picture of now was shown.
+    float m_played = 0;
 
     PicturePlace m_place;
     /// Of the tab, in pixels of the screen.
     ImVec2 m_corner;
     ImVec2 m_room;
     float m_wheel = 0;
+    bool m_isHeld = false;
     bool m_isDragged = false;
     bool m_isUnderMouse = false;
     bool m_hasKeys = false;
     bool m_wantsFocus = false;
     int m_lastActive = -10;
     int m_lastDrawn = -10;
-    /// How many versions of the file were shown, and the longest frame in milliseconds, for the checks.
+    /// For the checks: how many versions of the file were shown, how often one that moves went on, how many pictures were copied
+    /// in this window, and the longest frame in milliseconds, in all and of the processor.
     int m_versions = 0;
+    int m_steps = 0;
+    int m_copies = 0;
     float m_slowest = 0;
+    float m_slowestWork = 0;
 };
 
 /// The name is one of a picture that the editor shows.

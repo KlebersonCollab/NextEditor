@@ -570,7 +570,9 @@ void DrawWorkbench(App& app) {
     app.rulebook.DrawQuestion(app);
     app.chat.DrawTrust(app);
     app.ssh.DrawQuestion(app);
+    app.serviceKey.Draw(app);
     DrawCrashNotice(app);
+    DrawGuardNotice(app);
     app.mods.EndFrame(app);
 }
 

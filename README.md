@@ -91,7 +91,7 @@ editor.panel("High water today", draw)
 - **Claude across windows.** A conversation in one project can ask the one in another window to go on.
 - **One push for all.** Push All, or one request to Claude, sends the project and its submodules in the right order, and says what went and what did not.
 - **SSH keys once.** Type the passphrase, and git push, pull and fetch work for 24 hours in every window, also after a restart. Windows encrypts it for your user.
-- **Nothing lost on restart.** A new build replaces the old one, and tabs, unsaved text, terminals and conversations come back.
+- **Nothing lost on restart.** A new build replaces the old one, and tabs, unsaved text, terminals in their folders and conversations come back.
 - **Feels like home.** Import your settings from VS Code.
 
 ## Install
@@ -185,6 +185,7 @@ The command palette (`Ctrl+Shift+P`) lists every command.
 | `Ctrl+\` | Split the editor to the right |
 | `Ctrl+Shift+V`, `Ctrl+K V` | Preview of Markdown in place, beside the text |
 | `Ctrl` and the wheel, a click, a drag | On a picture (PNG, JPEG, GIF, BMP, ICO, TIFF, WebP, SVG): zoom around the mouse, fit it or show its own size, move it. The keys of the zoom do it too while the mouse is over it |
+| `Left` and `Right`, `Ctrl+C`, `Space` | On a picture: the one before and the next of its folder, copy it, stop or play a GIF or WebP that moves. The same buttons are over it while the mouse is there |
 | `Ctrl+1`, `2`, `3` | Go to an editor group |
 | `Ctrl+Tab`, `Ctrl+Shift+T` | Next tab, reopen a closed one |
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, back |

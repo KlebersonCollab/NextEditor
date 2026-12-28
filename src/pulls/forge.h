@@ -32,7 +32,9 @@ struct ForgeRepository {
     std::string Key() const { return host + "/" + path; }
 };
 
-enum class PullChecks { None, Running, Green, Red };
+/// None is when the server knows of none. Held ones wait until somebody lets them run, such as the workflows of a stranger. Skipped
+/// ones never run, and nobody knows of Unknown ones what they are.
+enum class PullChecks { None, Running, Green, Red, Held, Skipped, Unknown };
 
 /// A pull request, or a merge request of GitLab, as its server told it.
 struct PullRequest {
@@ -103,6 +105,44 @@ struct SentComments {
     bool isUnsure = false;
 };
 
+/// What the server says right before one of them is approved or merged, about it and about the person.
+struct PullStanding {
+    PullRequest pull;
+    /// Why nobody knows. `isGone` is when the server does know, and there is none for this login.
+    std::string problem;
+    bool isGone = false;
+    bool isOpen = false;
+    bool isMerged = false;
+    bool isDraft = false;
+    bool isByPerson = false;
+    bool canApprove = false;
+    bool canMerge = false;
+    /// The rules of the repository want an approval that is not there.
+    bool needsApproval = false;
+    bool isRefused = false;
+    /// The rules of the target branch want checks. GitHub does not show one of them before it began.
+    bool wantsChecks = false;
+    /// The approval of the person that counts now, empty when there is none, and its commit. GitLab does not tell the commit, and
+    /// then it is the last one.
+    std::string approval;
+    std::string approvedCommit;
+    bool hasQueue = false;
+    bool isInQueue = false;
+    /// How GitHub merges it when the person does not choose: "merge", "squash" or "rebase". GitLab decides by itself.
+    std::string way;
+    /// Its name in the questions to GitHub.
+    std::string id;
+};
+
+/// What came of a change on the server.
+struct ForgeAnswer {
+    /// Empty when the server did it.
+    std::string problem;
+    /// Nobody knows if the server did it, because the connection broke.
+    bool isUnsure = false;
+    bool isMerged = false;
+};
+
 // These ask the servers and wait for them, so they are never called on the thread of the window.
 ForgeNews ReadPulls(const ForgePrograms& programs, const std::vector<ForgeRepository>& repositories);
 ForgeRepositories ReadRepositories(const ForgePrograms& programs);
@@ -112,6 +152,15 @@ PullContent ReadPull(const ForgePrograms& programs, const PullRequest& pull);
 std::string ReadArchive(const ForgePrograms& programs, const ForgeRepository& repository, const std::string& commit);
 /// Writes them in the name of the person, on the commit of `content`. GitHub takes all of them at once, and GitLab one by one.
 SentComments SendComments(const ForgePrograms& programs, const PullContent& content, const std::vector<PullComment>& comments);
+/// How many of them, the first ones, are at the server already, for a window that was closed before the answer came. Sends nothing.
+SentComments FindComments(const ForgePrograms& programs, const PullContent& content, const std::vector<PullComment>& comments);
+PullStanding ReadStanding(const ForgePrograms& programs, const PullRequest& pull);
+/// Approves the commit of `pull` in the name of the person, and no other one.
+ForgeAnswer ApprovePull(const ForgePrograms& programs, const PullRequest& pull);
+/// Takes the approval of the person back, which is the one that ReadStanding told.
+ForgeAnswer TakeApprovalBack(const ForgePrograms& programs, const PullRequest& pull, const std::string& approval);
+/// Merges it in the way of the server, or puts it in the merge queue. The server refuses it when the commit is another one by now.
+ForgeAnswer MergePull(const ForgePrograms& programs, const PullStanding& standing);
 
 Json ToJson(const ForgeRepository& repository);
 ForgeRepository RepositoryFrom(const Json& json);

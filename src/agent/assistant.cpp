@@ -2,6 +2,8 @@
 #include "agent/assistant_view.h"
 #include "agent/draw_entries.h"
 #include "agent/mentions.h"
+#include "agent/model_menu.h"
+#include "agent/relay.h"
 #include "app/app.h"
 #include "app/hands.h"
 #include "code/editor_code.h"
@@ -166,6 +168,13 @@ void Assistant::Update(App& app) {
     if (!m_isOpen) return;
     m_dropped.clear();
     shared.accounts.Update(shared.program);
+    shared.others.Update();
+    for (const auto& account : shared.accounts.All()) {
+        if (account->service.empty()) continue;
+        account->state = Account::State::In, account->detail = NameOfOtherModel(account->model);
+        if (account.get() == &shared.accounts.InUse() || std::ranges::any_of(m_tabs, [&](const auto& tab) { return &tab->GoesOnWith() == account.get(); })) shared.others.Want();
+    }
+    if (shared.others.IsStarting()) app.host.Wake();
     // The status bar shows how much of the account in use is used, so that stays fresh once the panel was seen.
     if (Account& used = shared.accounts.InUse(); m_hasAsked && used.state == Account::State::In && !used.IsBusy() && Now() - std::max(used.limitsRead, used.limitsAsked) >= kUsageEvery)
         shared.accounts.AskUsage(used);
@@ -474,7 +483,8 @@ void Assistant::Rename(const std::string& session, const std::string& title) {
 
 std::string Assistant::Seen(App& app) const {
     const Document* document = WorkedOn(app);
-    return document && GetSettings().On("agent.attach") ? kSeenStart + document->Name() + "]" : "";
+    // Its name has no quote inside, so only the end of the line has "].
+    return document && GetSettings().On("agent.attach") ? kSeenStart + ("\"" + WithoutFrames(NameFromOutside(document->Name(), kLongestPlace))) + "\"]" : "";
 }
 
 std::optional<Attachment> Assistant::Selection(App& app) const {
@@ -513,12 +523,34 @@ void Assistant::Trust(const fs::path& folder) {
 // ─── Accounts ───────────────────────────────────────────────────────────────
 
 void Assistant::UseAccount(App& app, const Account& account, bool now, const std::string& why) {
+    // What was said with Claude goes to another company only in the conversation where the person asked for it, and the other way too.
+    const bool isOneOnly = !account.service.empty() || !shared.accounts.InUse().service.empty(), isByItself = !why.empty() && account.service.empty();
+    std::vector<Conversation*> follow;
+    for (const auto& tab : m_tabs) {
+        const bool stays = !tab->IsNew() && (isByItself ? tab->HasOtherModel() : tab.get() != &Active() && (isOneOnly || tab->HasOtherModel()));
+        if (stays) tab->KeepAccount();
+        else follow.push_back(tab.get());
+    }
     shared.accounts.Use(account);
-    if (why.empty()) m_chosen = account.Id();
+    // A project of which nothing is known never begins with a service that is paid for each answer.
+    if (why.empty() && account.service.empty()) m_chosen = account.Id();
     shared.hasChanged = true;
     shared.accountNews = why.empty() ? "The account is " + account.name + " now" : why;
     app.Log(LogLevel::Info, "Agent", why.empty() ? "The person chose the account " + account.name : why);
-    for (const auto& tab : m_tabs) tab->FollowAccount(app, now);
+    for (Conversation* tab : follow) tab->FollowAccount(app, now);
+}
+
+void Assistant::UseOtherModel(App& app, const std::string& model) {
+    Account* account = shared.accounts.OfService(kOpenRouterAccount, "OpenRouter");
+    if (!account) return app.Notify(LogLevel::Error, "Agent", "There is no place for the conversations with OpenRouter");
+    account->model = model, account->state = Account::State::In, account->detail = NameOfOtherModel(model);
+    Active().UseModelOfOthers(model);
+    UseAccount(app, *account, false, "OpenRouter answers now, with " + NameOfOtherModel(model));
+}
+
+const Account& Assistant::Shown() const {
+    const Conversation& tab = *m_tabs[m_active];
+    return tab.HasOtherModel() || !shared.accounts.InUse().service.empty() ? tab.GoesOnWith() : shared.accounts.InUse();
 }
 
 // ─── Other windows ──────────────────────────────────────────────────────────
@@ -610,7 +642,7 @@ Json Assistant::Tokens() const {
             const bool isAgent = !tool.empty(), isWorking = isAgent ? running != lines.Agents().end() : tab->IsWorking();
             const std::string name = !isAgent ? "main" : entry ? AgentNameOf(entry->tool) : isWorking ? running->name : "Agent";
             const TokenUse& use = count.Total();
-            Json each = {{"name", name}, {"in", use.input}, {"out", use.output}, {"cache", use.cache}, {"working", isWorking}, {"conversation", tab->Title()}, {"session", tab->Session()}};
+            Json each = {{"name", name}, {"in", use.input}, {"out", use.output}, {"cache", use.cache}, {"context", count.Context()}, {"working", isWorking}, {"conversation", tab->Title()}, {"session", tab->Session()}};
             if (isAgent && isWorking) each["seconds"] = std::max<int64_t>(0, Now() - running->started), each["doing"] = running->doing;
             all.push_back(std::move(each));
         }
@@ -647,6 +679,7 @@ std::string Assistant::State() const {
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
     text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");
+    text += ",\"agentOther\":" + Quoted(tab.HasOtherModel() ? OtherModelText(tab) : "") + ",\"agentOtherKey\":" + (shared.others.HasKey() ? "true" : "false");
     text += ",\"agentAccounts\":" + list(shared.accounts.All(), [&](const auto& account) { return Quoted(account->name + " " + kAccounts[static_cast<int>(account->state)] + (account->FullUntil(Now()) ? " full" : "") + (account->isOn ? "" : " off") + (account->isLoggingIn ? " waiting" : "")); });
     text += ",\"agentLimits\":" + std::to_string(std::ranges::count_if(shared.accounts.All(), [](const auto& account) { return account->limitsRead != 0; }));
     text += ",\"agentHistory\":" + list(m_history, [](const Past& past) { return past.isArchived ? std::string() : Quoted(past.conversation.title); });

@@ -14,6 +14,8 @@ struct ChangedFile {
     std::vector<DiffLine> lines;
     /// It is not text, so nobody sees here what changed.
     bool isBinary = false;
+    /// What changed is not here: a commit of a submodule, or a file that Git LFS keeps elsewhere.
+    bool isPointer = false;
     /// The diff ends before the lines that it said would come.
     bool isCut = false;
 };

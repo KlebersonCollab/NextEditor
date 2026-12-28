@@ -38,6 +38,10 @@ struct ClaudeStart {
     /// The person allowed the mode that never asks.
     bool canBypass = false;
     bool suggests = false;
+    /// It is told how to spend few tokens.
+    bool savesTokens = false;
+    /// The cache of its agents lasts 1 hour and not 5 minutes, and costs more to write.
+    bool hasHourCache = false;
     /// Conversation of this process, a new one.
     std::string session;
     /// File of a conversation that it goes on with. Its history is copied to `session` and the file stays as it is.
@@ -49,6 +53,8 @@ struct ClaudeStart {
     std::string schema;
     /// What a review is told about its work.
     std::string role;
+    /// More variables, as NAME=value: those of a model of another company, which win over the login of the account.
+    std::vector<std::wstring> variables;
     /// Last message of the history that counts, empty for all of it.
     std::string until;
 };
@@ -70,6 +76,8 @@ public:
     /// Ends it in the middle of what it does. The conversation stays in its file.
     void End();
     unsigned long ExitCode() const { return m_process.ExitCode(); }
+    /// Its process.
+    unsigned long Id() const { return m_process.Id(); }
     /// What it said outside of JSON, for when it ends with a problem.
     const std::string& LastWords() const { return m_lastWords; }
 

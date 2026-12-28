@@ -19,11 +19,10 @@ namespace next {
 namespace {
 
 constexpr std::size_t kSize = 2 << 20, kLongestLine = 1000, kLongestCommand = 300;
-constexpr std::size_t kMostPrograms = 4096;
 constexpr int kShownBusy = 4, kShownLarge = 2;
-constexpr double kLate = 2, kSlowDisk = 1; // seconds
-constexpr double kNearly = 0.9;             // of the time between two tries, because the lines do not come at the same moment
-constexpr DWORD kLongestClose = 2000, kLongestProbe = 20000, kLookEvery = 10; // milliseconds
+constexpr double kLate = 2, kSlowDisk = 1, kLongestProbe = 20; // seconds
+constexpr double kNearly = 0.9;                                // of the time between two tries, because the lines do not come at the same moment
+constexpr DWORD kLongestClose = 2000;                          // milliseconds
 constexpr ULONG_PTR kOfJob = 1, kOfWindow = 2;
 constexpr const wchar_t *kAgent = L"claude.exe", *kConsole = L"conhost.exe"; // Windows starts the second one beside each program of a console
 
@@ -36,13 +35,6 @@ double Now() {
 
 double SecondsOf(const FILETIME& time) { return static_cast<double>((static_cast<ULONGLONG>(time.dwHighDateTime) << 32) | time.dwLowDateTime) / 1e7; }
 double Asleep() { return static_cast<double>(GetTickCount64()) / 1e3 - Now(); }
-
-std::set<unsigned long> ProgramsOf(HANDLE job) {
-    std::vector<unsigned char> memory(sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + kMostPrograms * sizeof(ULONG_PTR));
-    auto& list = *reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(memory.data());
-    if (!job || !QueryInformationJobObject(job, JobObjectBasicProcessIdList, &list, static_cast<DWORD>(memory.size()), nullptr)) return {};
-    return {list.ProcessIdList, list.ProcessIdList + list.NumberOfProcessIdsInList};
-}
 
 /// What the agent asked for. Claude Code puts it in the middle of a long line that prepares its shell.
 std::string WordsOf(const std::string& line) {
@@ -188,8 +180,8 @@ public:
         const double passed = all - std::exchange(m_all, all), restedNow = rested - std::exchange(m_rested, rested);
         const auto percent = [&](double worked) { return passed > 0 ? worked / passed * 100 : 0; };
 
-        std::set<unsigned long> held = ProgramsOf(agents);
-        if (held.empty()) held = ProgramsOf(own); // Windows refused the job of all the windows
+        std::set<unsigned long> held = ProgramsIn(agents);
+        if (held.empty()) held = ProgramsIn(own); // Windows refused the job of all the windows
         std::vector<Program> programs = ReadPrograms();
         std::map<unsigned long, double> before = std::exchange(m_worked, {});
         double ofAgents = 0, memoryOfAgents = 0;
@@ -251,14 +243,9 @@ bool TakeTry(const std::filesystem::path& folder, double seconds) {
 /// it. It runs outside of the fence of the agents, so a slow answer is not made by their limits.
 std::string TryProgram(const char* name, const std::filesystem::path& program, const std::vector<std::string>& arguments) {
     if (program.empty()) return std::format("{} is not here", name);
-    ChildProcess child;
-    const double start = Now();
-    if (!child.StartWithChildren(program, arguments)) return std::format("{} did not start", name);
-    while (child.IsRunning()) {
-        if ((Now() - start) * 1000 > kLongestProbe) return std::format("{} DID NOT ANSWER in {} s", name, kLongestProbe / 1000);
-        Sleep(kLookEvery);
-    }
-    return std::format("{} answers in {:.2f} s", name, Now() - start);
+    const double seconds = SecondsToRun(program, arguments, kLongestProbe);
+    if (seconds < 0) return std::format("{} did not start", name);
+    return seconds >= kLongestProbe ? std::format("{} DID NOT ANSWER in {:g} s", name, kLongestProbe) : std::format("{} answers in {:.2f} s", name, seconds);
 }
 
 } // namespace

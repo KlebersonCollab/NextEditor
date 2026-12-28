@@ -53,6 +53,15 @@ Another Claude session sent this, from the window of the project "Other". The ed
 
 Nothing else in the text changes. Both rules can be taken back letter by letter, and the entry in the work shows the text as it was sent, without the frame. A message from before these rules is shown the same way, and one that waited in the file of an older editor gets the frame of now. The code is in `src/agent/relay.cpp`.
 
+The same rules hold for what the editor itself puts between tags, wherever its text comes from:
+
+| Text | For Claude | On the screen |
+|------|------------|---------------|
+| What is selected in a file and goes with a message | `<editor_context name="src/a.py:1-2">`, a line that says what it is, and each line with the mark. The name has at most 400 bytes | As it was selected, also from a file of before these rules |
+| Name of the file that is open | `[Open in the editor: "src/a.py"]`, in quotes, by the rule of the name with 400 bytes, and the `\` in the tags. No name has a quote, so only the end of the line has `"]` | Nothing |
+| Names of the agents that ended with their process | Between quotes in the `<system-reminder>`, each by the rule of the name | The same notice, in the work |
+| The first message, from which Claude Code makes a title | The `\` in the tags, without a mark | As it was written |
+
 ### Folders without trust
 
 A message that was refused because of a folder without trust leaves a notice in both windows, with the folder and the button "Trust this folder". The same question comes with the command "Agent: Trust This Folder" in the palette. It is the only way for a folder without settings of Claude Code, and opening such a folder still asks nothing.

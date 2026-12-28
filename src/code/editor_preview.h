@@ -125,7 +125,9 @@ private:
     };
     std::map<std::string, PictureFile> m_pictures;
     /// The longest frame in milliseconds, for the checks.
+    /// Milliseconds of the longest frame, and of the processor in the frame that took the most of it.
     float m_slowest = 0;
+    float m_slowestWork = 0;
     /// The last link that was pressed, for the checks.
     std::string m_pressed;
 };

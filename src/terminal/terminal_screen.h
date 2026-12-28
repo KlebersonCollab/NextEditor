@@ -71,6 +71,8 @@ public:
     bool ShowsCursor() const { return m_showsCursor; }
     /// The program gave itself a title.
     const std::string& Title() const { return m_title; }
+    /// The folder where the program says that it is, as text. Empty when it never said it.
+    const std::string& Folder() const { return m_folder; }
     /// The arrows have to be sent in their second form.
     bool HasApplicationKeys() const { return m_hasApplicationKeys; }
     /// A paste has to be marked, so that the program does not run its lines.
@@ -155,6 +157,7 @@ private:
     State m_state = State::Text;
     std::string m_text;
     std::string m_title;
+    std::string m_folder;
     std::string m_answers;
     std::vector<int> m_numbers;
     char m_mark = 0;

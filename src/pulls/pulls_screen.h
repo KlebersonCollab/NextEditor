@@ -24,7 +24,7 @@ public:
     std::string State() const override;
 
 private:
-    void DrawHead(const PullRequest& pull);
+    void DrawHead(const PullRequest& pull, bool isOpen);
     /// What Claude found in the commit, and the buttons for it. `isOpen` is while the server has it in the list.
     void DrawReview(App& app, const PullRequest& pull, bool isOpen);
     /// The comments, which only the person changes and sends.

@@ -1,4 +1,5 @@
 #include "platform/host.h"
+#include "platform/clipboard.h"
 #include "platform/ico.h"
 #include "platform/screen_beat.h"
 #include "ui/theme.h"
@@ -375,6 +376,7 @@ bool Host::Open(const Options& options, const std::filesystem::path& icon) {
         static std::string copied;
         ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { copied = text; };
         ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) { return copied.c_str(); };
+        KeepClipboardApart();
     }
     ImGui_ImplWin32_Init(state.window);
     ImGui_ImplDX11_Init(state.device, state.context);

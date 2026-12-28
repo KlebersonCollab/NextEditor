@@ -1,5 +1,7 @@
 #include "code/editor_picture.h"
 #include "app/app.h"
+#include "platform/files.h"
+#include "platform/programs.h"
 #include "platform/read_picture.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
@@ -11,6 +13,8 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <imgui_internal.h>
+#include <set>
 
 namespace next {
 namespace {
@@ -42,13 +46,54 @@ std::string SizeText(uintmax_t bytes) {
 
 std::string ZoomText(float zoom) { return std::format("{:.{}f}%", zoom * 100, zoom < 0.1f ? 1 : 0); }
 
+/// The folder of a path, with the "/" at its end, and empty for the open folder.
+std::string FolderOf(const std::string& path) { return path.substr(0, path.rfind('/') + 1); }
+
+/// The picture after this one in its folder, or before it, in the order of the explorer and round again. A file that is gone
+/// still has its place.
+std::string Beside(const fs::path& folder, const std::string& own, bool goesOn) {
+    const auto placeOf = [](const std::string& name) {
+        std::string lower = name;
+        std::ranges::transform(lower, lower.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+        return std::pair(lower, name);
+    };
+    std::set<std::pair<std::string, std::string>> names{placeOf(own)};
+    std::error_code problem;
+    for (fs::directory_iterator item(folder, fs::directory_options::skip_permission_denied, problem), end; !problem && item != end; item.increment(problem)) {
+        std::error_code unknown;
+        if (const std::string name = PathText(item->path().filename()); IsPicture(name) && item->is_regular_file(unknown)) names.insert(placeOf(name));
+    }
+    const auto at = names.find(placeOf(own));
+    if (goesOn) return std::next(at) == names.end() ? names.begin()->second : std::next(at)->second;
+    return at == names.begin() ? names.rbegin()->second : std::prev(at)->second;
+}
+
 } // namespace
 
 PictureEditor::PictureEditor(std::string path) : m_path(std::move(path)) {}
 
-void PictureEditor::BeginFrame(App&, float) {
-    if (ImGui::GetFrameCount() > m_lastActive + 1) m_wantsFocus = true; // the document has just come to the front
+void PictureEditor::BeginFrame(App& app, float) {
+    if (ImGui::GetFrameCount() > m_lastActive + 1) m_wantsFocus = true, m_finding.Drop(); // the document has just come to the front
     m_lastActive = ImGui::GetFrameCount();
+    const std::optional<std::string> name = m_finding.Take();
+    if (!name) return;
+    if (const std::string path = FolderOf(m_path) + *name; path != m_path && app.ShowInstead(*this, path)) Turn(path);
+}
+
+void PictureEditor::Step(const App& app, bool goesOn) {
+    if (m_finding.IsWorking()) return;
+    m_finding.Start([folder = app.Resolve(FolderOf(m_path)), own = m_path.substr(FolderOf(m_path).size()), goesOn] { return Beside(folder, own, goesOn); });
+}
+
+void PictureEditor::Turn(const std::string& path) {
+    m_path = path;
+    m_looking.Drop(), m_nextLook = 0, m_shown.version.clear(), m_failedAt = -1;
+    m_hasTurned = m_wantsFocus = true; // the name of the tab is another one, and so is its window
+}
+
+void PictureEditor::Copy(App& app) const {
+    const std::shared_ptr<const MovingPicture::Moment> moment = m_hasTurned ? nullptr : Moment();
+    if (m_shown.texture) app.copiedPicture.Start(app, app.Resolve(m_path), moment ? moment->index : 0);
 }
 
 void PictureEditor::Restore(PicturePlace place) {
@@ -75,9 +120,8 @@ PictureEditor::Look PictureEditor::LookAt(const fs::path& file, const std::strin
         look.detail = std::format("The file has {}. Up to {} are read", SizeText(look.bytes), SizeText(kLargestFile));
         return look;
     }
-    PictureRead read;
+    std::vector<unsigned char> bytes(look.bytes);
     {
-        std::vector<unsigned char> bytes(look.bytes);
         std::ifstream stream(file, std::ios::binary);
         stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         if (!stream.is_open()) {
@@ -85,15 +129,18 @@ PictureEditor::Look PictureEditor::LookAt(const fs::path& file, const std::strin
             return look;
         }
         bytes.resize(static_cast<size_t>(stream.gcount()));
-        stream.close(); // so that who writes it does not wait for the picture
-        read = ReadPicture(bytes);
-    }
+    } // closed here, so that who writes it does not wait for the picture
+    PictureRead read = ReadPicture(bytes);
     look.width = read.width, look.height = read.height;
     look.isTransparent = read.isTransparent, look.isDrawing = read.isDrawing;
     look.note = std::move(read.note), look.problem = std::move(read.problem), look.detail = std::move(read.detail);
     if (!look.problem.empty()) return look;
     look.texture = LiveTexture::Still(card, read.pixels.rgba.data(), static_cast<uint32_t>(read.pixels.width), static_cast<uint32_t>(read.pixels.height));
     if (!look.texture) look.problem = "This picture cannot be shown", look.detail = "The graphics card has no room for it";
+    look.moments = read.moments;
+    if (!look.texture || read.moments < 2) return look;
+    if (MovingPicture::CanPlay(read.width, read.height)) look.moving = std::make_unique<MovingPicture>(std::move(bytes), card);
+    else look.note = "Shown still: it is too large to play";
     return look;
 }
 
@@ -109,11 +156,22 @@ void PictureEditor::Take(Look look) {
     if (!look.isNew) return void(m_failedAt = -1);
     if (look.problem.empty()) {
         m_failedAt = -1, ++m_versions;
-    } else if (m_shown.texture) {
+    } else if (m_shown.texture && !m_hasTurned) {
         if (m_failedAt < 0) m_failedAt = ImGui::GetTime();
         if (ImGui::GetTime() - m_failedAt < kPatience) return; // the next look tries again
     }
-    m_shown = std::move(look);
+    if (std::exchange(m_hasTurned, false)) m_place = {}, m_isPaused = false;
+    m_shown = std::move(look), m_played = 0;
+}
+
+void PictureEditor::Play(float seconds) {
+    constexpr float kLongestFrame = 250; // after a pause of the computer it does not run to catch up
+    if (!m_shown.moving || m_isPaused) return;
+    m_played += std::min(seconds * 1000, kLongestFrame);
+    for (std::shared_ptr<const MovingPicture::Moment> now = Moment(); now && m_played >= static_cast<float>(now->milliseconds); now = Moment()) {
+        if (!m_shown.moving->Advance()) return void(m_played = static_cast<float>(now->milliseconds)); // the next one is not made yet
+        m_played -= static_cast<float>(now->milliseconds), ++m_steps;
+    }
 }
 
 // ─── The place ──────────────────────────────────────────────────────────────
@@ -168,8 +226,7 @@ bool PictureEditor::TakesZoom() const { return m_isUnderMouse && m_hasKeys && m_
 
 void PictureEditor::HandleMouse() {
     const ImGuiIO& io = ImGui::GetIO();
-    m_isUnderMouse = ImGui::IsItemHovered();
-    m_hasKeys = ImGui::IsWindowFocused();
+    m_isUnderMouse = ImGui::IsItemHovered(), m_isHeld = ImGui::IsItemActive();
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     if (ImGui::IsItemActivated()) m_isDragged = false;
     if (ImGui::IsItemActive() && (m_isDragged || ImGui::IsMouseDragging(ImGuiMouseButton_Left))) {
@@ -194,14 +251,53 @@ void PictureEditor::HandleMouse() {
     }
 }
 
+void PictureEditor::HandleKeys(App& app) {
+    m_hasKeys = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+    if (!m_hasKeys || ImGui::GetIO().WantTextInput) return;
+    if (ImGui::IsKeyChordPressed(ImGuiKey_RightArrow, ImGuiInputFlags_Repeat)) Step(app, true);
+    if (ImGui::IsKeyChordPressed(ImGuiKey_LeftArrow, ImGuiInputFlags_Repeat)) Step(app, false);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C)) Copy(app);
+    if (m_shown.moving && ImGui::IsKeyChordPressed(ImGuiKey_Space)) m_isPaused = !m_isPaused;
+}
+
 // ─── Drawing ────────────────────────────────────────────────────────────────
 
+void PictureEditor::DrawStrip(App& app) {
+    const int buttons = 2 + (m_shown.texture ? 1 : 0) + (m_shown.moving ? 1 : 0);
+    const float edge = Px(4), gap = Px(2), side = Px(metric::kAction), height = side + 2 * edge, width = static_cast<float>(buttons) * (side + gap) - gap + 2 * edge;
+    if (m_isHeld || m_room.x < width || m_room.y < 3 * height || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
+    ImGui::SetCursorScreenPos({std::round(m_corner.x + (m_room.x - width) / 2), std::round(m_corner.y + m_room.y - height - Px(12))});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(edge, edge));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, 0));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32_BLACK_TRANS);
+    // A window of its own, so that a press beside its buttons is not one on the picture.
+    ImGui::BeginChild("##strip", {width, height}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    Plate(ImGui::GetWindowPos(), ImGui::GetWindowSize());
+    if (IconButton("before", icon::kArrowLeft, "Previous picture  (Left)")) Step(app, false);
+    if (m_shown.moving) {
+        ImGui::SameLine();
+        if (IconButton("play", m_isPaused ? icon::kPlay : icon::kPause, m_isPaused ? "Play  (Space)" : "Pause  (Space)")) m_isPaused = !m_isPaused;
+    }
+    if (m_shown.texture) {
+        ImGui::SameLine();
+        const bool isDone = app.copiedPicture.IsDone(app.Resolve(m_path));
+        if (IconButton("copy", isDone ? icon::kCheck : icon::kCopy, isDone ? "Copied" : "Copy the picture  (Ctrl+C)", isDone)) Copy(app);
+    }
+    ImGui::SameLine();
+    if (IconButton("next", icon::kArrowRight, "Next picture  (Right)")) Step(app, true);
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+}
+
 void PictureEditor::DrawPicture() const {
+    const std::shared_ptr<const MovingPicture::Moment> moment = Moment();
+    const LiveTexture& texture = moment && moment->texture->View() ? *moment->texture : *m_shown.texture;
     const PicturePlace place = Settled();
     const float zoom = Shown(), width = static_cast<float>(m_shown.width) * zoom, height = static_cast<float>(m_shown.height) * zoom;
     const ImVec2 from(std::round(m_corner.x + m_room.x / 2 - place.x * width), std::round(m_corner.y + m_room.y / 2 - place.y * height)), to(from.x + width, from.y + height);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    if (m_shown.isTransparent) {
+    if (moment ? moment->isTransparent : m_shown.isTransparent) {
         const ImVec2 first(std::max(from.x, m_corner.x), std::max(from.y, m_corner.y)), last(std::min(to.x, m_corner.x + m_room.x), std::min(to.y, m_corner.y + m_room.y));
         const float square = Px(kSquare);
         draw->AddRectFilled(first, last, kDarkSquare);
@@ -211,43 +307,63 @@ void PictureEditor::DrawPicture() const {
     }
     const bool isSharp = zoom >= kSharp && !m_shown.isDrawing;
     if (isSharp) draw->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
-    draw->AddImage(reinterpret_cast<ImTextureID>(m_shown.texture->View()), from, to);
+    draw->AddImage(reinterpret_cast<ImTextureID>(texture.View()), from, to);
     if (isSharp) draw->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear, nullptr);
 }
 
 void PictureEditor::Draw(App& app) {
     const auto start = std::chrono::steady_clock::now();
+    const float work = WorkOfThread();
+    const bool wasSeen = m_lastDrawn == ImGui::GetFrameCount() - 1;
     m_lastDrawn = ImGui::GetFrameCount();
+    m_copies = app.copiedPicture.Count();
     Follow(app);
+    if (wasSeen) Play(ImGui::GetIO().DeltaTime);
     if (std::exchange(m_wantsFocus, false)) ImGui::SetNextWindowFocus();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kBackground);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild("##picture", {0, 0}, 0, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     m_corner = ImGui::GetCursorScreenPos(), m_room = ImGui::GetContentRegionAvail();
+    HandleKeys(app);
     if (m_shown.texture && m_shown.texture->View() && m_room.x >= 1 && m_room.y >= 1) {
         ImGui::InvisibleButton("##view", m_room);
         NameItem("Picture");
         HandleMouse();
         DrawPicture();
     } else if (!m_shown.problem.empty()) {
+        m_isHeld = false;
         EmptyState(icon::kImage, m_shown.problem.c_str(), m_shown.detail.c_str());
     }
+    DrawStrip(app);
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
+    m_slowestWork = std::max(m_slowestWork, WorkOfThread() - work);
     m_slowest = std::max(m_slowest, std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+std::string PictureEditor::Note() const {
+    if (!m_shown.moving) return m_shown.note;
+    if (m_shown.moving->HasStopped()) return "It does not play to its end: there is not enough free memory";
+    if (const int round = m_shown.moving->Round(); round && round < m_shown.moments) return std::format("Damaged: only {} of its {} pictures can be shown", round, m_shown.moments);
+    return m_shown.note;
 }
 
 std::string PictureEditor::Status() const {
     if (!m_shown.texture) return m_shown.bytes ? SizeText(m_shown.bytes) : "";
-    return std::format("{}{}{} x {}    {}    {}", m_shown.note, m_shown.note.empty() ? "" : "    ", m_shown.width, m_shown.height, SizeText(m_shown.bytes), ZoomText(Shown()));
+    const std::shared_ptr<const MovingPicture::Moment> moment = Moment();
+    const std::string note = Note(), moments = m_shown.moments < 2 ? "" : m_isPaused && moment ? std::format("Picture {} of {}    ", moment->index + 1, m_shown.moments) : std::format("{} pictures    ", m_shown.moments);
+    return std::format("{}{}{}{} x {}    {}    {}", note, note.empty() ? "" : "    ", moments, m_shown.width, m_shown.height, SizeText(m_shown.bytes), ZoomText(Shown()));
 }
 
 std::string PictureEditor::State() const {
     const PicturePlace place = Settled();
-    return std::format("\"picture\":{},\"pictureSize\":[{},{}],\"textureSize\":[{},{}],\"zoom\":{:.4f},\"fits\":{},\"place\":[{:.4f},{:.4f}],\"transparent\":{},\"pictureStatus\":{},\"pictureProblem\":{},\"pictureDetail\":{},\"versions\":{},\"slowest\":{:.1f}", Quoted(m_path),
+    const std::shared_ptr<const MovingPicture::Moment> moment = Moment();
+    return std::format("\"picture\":{},\"pictureSize\":[{},{}],\"textureSize\":[{},{}],\"zoom\":{:.4f},\"fits\":{},\"place\":[{:.4f},{:.4f}],\"transparent\":{},\"pictureStatus\":{},\"pictureProblem\":{},\"pictureDetail\":{},\"versions\":{},\"slowest\":{:.1f},\"slowestWork\":{:.1f}", Quoted(m_path),
                        m_shown.width, m_shown.height, m_shown.texture ? m_shown.texture->Width() : 0, m_shown.texture ? m_shown.texture->Height() : 0, Shown(), m_place.zoom <= 0, place.x, place.y, m_shown.isTransparent, Quoted(Status()), Quoted(m_shown.problem),
-                       Quoted(m_shown.detail), m_versions, m_slowest);
+                       Quoted(m_shown.detail), m_versions, m_slowest, m_slowestWork) +
+           std::format(",\"moment\":{},\"moments\":{},\"held\":{},\"round\":{},\"steps\":{},\"paused\":{},\"copies\":{}", moment ? moment->index : -1, m_shown.moments, m_shown.moving ? m_shown.moving->Held() : 0, m_shown.moving ? m_shown.moving->Round() : 0,
+                       m_steps, m_isPaused, m_copies);
 }
 
 bool IsSvg(const std::string& path) { return EndingOf(path) == ".svg"; }

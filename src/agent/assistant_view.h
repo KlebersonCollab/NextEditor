@@ -1,5 +1,6 @@
 #pragma once
 #include "agent/accounts_page.h"
+#include "agent/spending_page.h"
 #include "agent/composer.h"
 #include "agent/draw_entries.h"
 #include "agent/history_list.h"
@@ -35,7 +36,7 @@ public:
     std::string State() const;
 
 private:
-    enum class Page { Chat, Accounts, Servers, Context, Rewind, Agent };
+    enum class Page { Chat, Accounts, Servers, Context, Rewind, Agent, Spending };
     /// What the screen remembers of each conversation.
     struct Place {
         TextPage page;
@@ -115,6 +116,7 @@ private:
     Composer m_composer;
     QuestionBox m_question;
     AccountsPage m_accounts;
+    SpendingPage m_spending;
     HistoryList m_history;
     PictureShelf m_pictures;
     Page m_page = Page::Chat;
@@ -126,6 +128,8 @@ private:
     bool m_hasColumn = false;
     /// Share of the column that the agents have over the steps, which the person moves with the line between them.
     float m_agentsShare = 0.5f;
+    /// The name of a model of OpenRouter that the person types.
+    std::string m_otherModel;
     /// The use of the tool that started the agent whose conversation is open.
     std::string m_agent;
     /// What is in it, for the checks of the editor.

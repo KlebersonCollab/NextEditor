@@ -4,6 +4,7 @@
 #include "platform/host.h"
 #include "platform/png.h"
 #include "remote/operations.h"
+#include "services_page/services_page.h"
 #include "ui/item_names.h"
 #include <algorithm>
 #include <cstdlib>
@@ -37,6 +38,7 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
         if (isIn("/##panel_") && IsInFront(app, BottomTab::Terminal)) return "Commands for the terminal go through your own tool for them, where the person can see and allow them";
         if (isIn("/##documentSettings_")) return "Settings are changed with the operation set_settings, or by the person";
         if (isIn("/##document" + std::string(kPullDocument)) || isIn("/##document" + std::string(kRepositoriesDocument) + "_")) return "Pull requests are for the person: a click there can spend their account or write in their name";
+        if (isIn("/##document" + std::string(kServicesDocument) + "_")) return "AI Services are for the person: their keys, their order and what they may cost. The tool services tells how they are";
         if (isIn("/##documentPlugins_")) return "Plugins are for the operation plugin, and only the person allows one to run";
     }
     return "";
@@ -52,6 +54,7 @@ ImGuiWindow* WindowAt(ImVec2 place) {
 void RefuseWhileAsking(App& app) {
     if (app.leaving) throw std::runtime_error("The editor asks the person what to do with the unsaved work. Wait for the answer");
     if (app.ssh.IsAsking()) throw std::runtime_error("The editor asks the person for an SSH passphrase, which only the person types");
+    if (app.serviceKey.IsOpen()) throw std::runtime_error("The person types the key of a service, which nobody else sees");
     if (std::ranges::any_of(app.chat.Tabs(), [](const auto& tab) { return !tab->Questions().empty(); })) throw std::runtime_error("The person has a question of the agent to answer first");
 }
 
@@ -105,6 +108,7 @@ void Begin(App& app, Work& work) {
 
 /// One frame of the work. True at its end.
 bool Advance(App& app, Work& work) {
+    if (app.serviceKey.IsOpen()) RefuseWhileAsking(app); // also in the middle of a step, whose keys would go to the box
     if (work.hands.WillPress())
         if (const std::string problem = WhyNot(app, WindowAt(work.hands.Next())); !problem.empty()) Fail(work, problem);
     if (work.hands.Advance()) return work.wait = kSettled, false;
@@ -146,6 +150,7 @@ std::optional<Json> UseWindow(App& app, RemoteCall& call) {
 
 std::optional<Json> Screenshot(App& app, RemoteCall& call) {
     constexpr int kUsualWidth = 1280, kWidest = 3840;
+    if (app.serviceKey.IsOpen()) RefuseWhileAsking(app);
     if (app.host.IsMinimized()) throw std::runtime_error("The window of the editor is minimized");
     if (!call.frames) {
         const int widest = std::clamp(call.Get("width", kUsualWidth), 64, kWidest);

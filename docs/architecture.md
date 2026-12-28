@@ -10,7 +10,7 @@ This is the target design. What already works is in the [README](../README.md#pr
 | `ui/` | Theme, widgets, workbench, command palette | platform, Dear ImGui |
 | `settings/` | Settings files (default, user, folder) and their page | platform |
 | `code/` | Text buffer, text view, highlighting, preview of Markdown, pictures in their tab | ui, settings |
-| `terminal/` | Terminal emulator over ConPTY, the shells of this computer side by side, wrapping of long lines at each width, signs from the fonts of Windows, search and links in the text | platform, ui, settings |
+| `terminal/` | Terminal emulator over ConPTY, the shells of this computer side by side, each one back in its folder after a restart, wrapping of long lines at each width, signs from the fonts of Windows, search and links in the text | platform, ui, settings |
 | `git/` | State of the repository, stage, commit, diff, push with the submodules ([spec](specs/push-all.md)), passphrases of SSH keys ([spec](specs/ssh-keys.md)) | platform |
 | `pulls/` | Pull requests of GitHub and merge requests of GitLab, through `gh` and `glab`: reader, list, page, notices, the review by Claude and the draft of its comments ([spec](specs/pull-requests.md)) | platform, ui, agent |
 | `agent/` | Link to each AI, accounts, conversations, timeline | platform, ui, settings |
@@ -29,9 +29,12 @@ nextupdate.exe ── swaps the build and starts ──► nexteditor.exe
                                                    ├── language servers
                                                    └── git
 Python / MCP client ── control channel ──────────► nexteditor.exe
+MCP client ── pipe ──► nextbrowser.exe ◄── Chrome, which starts it and has extension/
 ```
 
-Planned, and not built yet ([0007](decisions/0007-one-host-for-the-user.md), [spec](specs/nexthost.md)):
+The agents use the Chrome of the person through [an extension](specs/browser.md), which holds the limits.
+
+Built in part, and off to begin with: the host with the windows, the events and the [AI services](specs/ai-services.md). The rest is planned ([0007](decisions/0007-one-host-for-the-user.md), [spec](specs/nexthost.md)):
 
 ```
 nexthost.exe, one for the user ◄── every nexteditor.exe
@@ -40,6 +43,7 @@ nexthost.exe, one for the user ◄── every nexteditor.exe
   ├── nexteditor.exe --bar
   └── nextvoice.exe
 nexthost.exe --keep, one for each AI program or shell ◄── the window that shows it
+nexthost.exe --models, one for each window with a model of OpenRouter ◄── Claude Code of that window
 ```
 
 Whatever can hang or crash runs outside the editor. If one of those programs dies, its tab says so and the editor goes on. The mods are the exception ([0006](decisions/0006-mods-inside-the-editor.md)): they run inside, and one that does not come back in time is interrupted.

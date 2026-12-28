@@ -5,20 +5,29 @@ Build first (zig build), then: python -m unittest test_pictures.py
 import base64
 import ctypes
 from ctypes import wintypes
+import json
 import os
+import shutil
 import struct
+import subprocess
 import threading
 import time
 import unittest
 import zlib
 
-from editor import FolderTest, wait_until
+from editor import ROOT, FolderTest, wait_until
+from test_agent import ENDS, SEND, AgentTest
+from test_rulebook import zig
 
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 WEBP = base64.b64decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+# A red, a green and a blue square beside each other in 40 x 20, one after the other for 100, 300 and 50 milliseconds. The file has only the squares.
+MOVES = base64.b64decode("UklGRswAAABXRUJQVlA4WAoAAAASAAAAJwAAEwAAQU5JTQYAAAAAAAAAAABBTk1GMAAAAAAAAAIAAAgAAAgAAGQAAANWUDhMGAAAAC8IAAIQDxDzH/MfDCEBwf/RogsR/Q/IEUFOTUYwAAAABQAAAgAACAAACAAALAEAAVZQOEwYAAAA"
+                         "LwgAAhAPMP8R8x8MIQHB/9GiCxH9D8gRQU5NRjAAAAAKAAACAAAIAAAIAAAyAAAAVlA4TBgAAAAvCAACEA8QMf/zHwwhAcH/0aILEf0PyBE=")
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="20" height="20" fill="#c33"/></svg>'
 READY = 'until "versions":1'
-SLOWEST = 250  # milliseconds for one frame, also on a busy computer
+SLOWEST = 250  # milliseconds of the processor for one frame. A busy computer changes them little
+LONGEST = 3000  # milliseconds until a frame is over, with what other programs take. More is a wait that no processor time shows
 
 
 def png(width, height, color=(200, 60, 60), bits=8):
@@ -62,6 +71,26 @@ def ico(*sides):
     return head + b"".join(pictures)
 
 
+def gif(width, height, *frames, colors=((0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255))):
+    """Each frame is left, top, width, height, color, time in hundredths, what happens to it after, and the color that is seen
+    through, or None. The color is its number, or what gives the number for x and y."""
+    data = b"GIF89a" + struct.pack("<HHBBB", width, height, 0x91, 0, 0) + b"".join(bytes(color) for color in colors) + b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0"
+    for left, top, wide, high, color, delay, after, clear in frames:
+        data += b"\x21\xf9\x04" + struct.pack("<BHB", after << 2 | (clear is not None), delay, clear or 0) + b"\0" + b"\x2c" + struct.pack("<HHHHB", left, top, wide, high, 0) + b"\x02"
+        codes = []
+        for at in range(wide * high):  # code 4 forgets the words before they need more than three bits, and 5 is the end
+            codes += [4] * (at % 2 == 0) + [color(at % wide, at // wide) if callable(color) else color]
+        bits = "".join(format(code, "03b")[::-1] for code in [*codes, 5])
+        packed = bytes(int(bits[at:at + 8][::-1], 2) for at in range(0, len(bits), 8))
+        data += b"".join(bytes([len(packed[at:at + 255])]) + packed[at:at + 255] for at in range(0, len(packed), 255)) + b"\0"
+    return data + b"\x3b"
+
+
+def blink(*times, size=(30, 20), after=1):
+    """A red picture and then a green one, and so on, each one for its time in hundredths of a second."""
+    return gif(*size, *((0, 0, *size, 1 + i % 2, time, after, None) for i, time in enumerate(times)))
+
+
 class PictureTest(FolderTest):
     def put(self, name, content):
         file = self.folder / name
@@ -74,10 +103,14 @@ class PictureTest(FolderTest):
         self.put(name, content)
         return self.play(f"open {name}", READY, "wait 3", *steps, "wait 3", "state")[-1]
 
+    def assert_fast(self, state):
+        self.assertLess(state["slowestWork"], SLOWEST)
+        self.assertLess(state["slowest"], LONGEST)
+
     def refusal(self, name, content):
         self.put(name, content)
         state = self.play(f"open {name}", 'until "pictureProblem":"This', "state")[0]
-        self.assertLess(state["slowest"], SLOWEST)
+        self.assert_fast(state)
         self.assertEqual((state["versions"], state["textureSize"]), (0, [0, 0]))
         return state["pictureProblem"], state["pictureDetail"]
 
@@ -174,6 +207,247 @@ class ZoomTest(PictureTest):
         self.assertEqual((after["document"], after["zoom"]), ("one.png", 1))
         for now, then in zip(after["place"], before["place"], strict=True):
             self.assertAlmostEqual(now, then, delta=0.002)
+
+
+NEXT, BEFORE, PAUSE, PLAY, COPY = (f'click "{name}"' for name in ("Next picture", "Previous picture", "Pause", "Play", "Copy the picture"))
+
+
+class FolderOrderTest(PictureTest):
+    """The arrows, from one picture of a folder to the next."""
+
+    def walk(self, *steps, first="art/b.png"):
+        """The names in the tab at the start and after each step."""
+        turned = [each for i, step in enumerate(steps) for each in (step, f'until "versions":{i + 2}', "state")]
+        states = self.play(f"open {first}", READY, "wait 3", "state", *turned)
+        self.assertTrue(all(len(state["documents"]) == 1 for state in states))
+        return [state["document"] for state in states]
+
+    def put_folder(self):
+        """In the order of the explorer: b, C, d and e. The others are no pictures, or in another folder."""
+        for name in ("art/C.png", "art/e.png", "art/b.png", "art/a.txt", "art/deep/bb.png"):
+            self.put(name, png(30, 20) if name.endswith("png") else "a")
+        self.put("art/d.svg", SVG)
+        (self.folder / "art/cc.png").mkdir()
+
+    def test_keys_go_on_and_back_and_round_the_end(self):
+        self.put_folder()
+        self.assertEqual(self.walk(*["key rightarrow"] * 4), ["art/b.png", "art/C.png", "preview:art/d.svg", "art/e.png", "art/b.png"])
+        self.assertEqual(self.walk(*["key leftarrow"] * 2, "key rightarrow"), ["art/b.png", "art/e.png", "preview:art/d.svg", "art/e.png"])
+
+    def test_buttons_do_the_same_while_the_mouse_is_there(self):
+        self.put_folder()
+        states = self.play("open art/b.png", READY, 'move "Picture"', "wait 5", NEXT, 'until "versions":2', "state", NEXT, 'until "versions":3', "state", BEFORE, 'until "versions":4', "state", "key rightarrow", 'until "versions":5', "state")
+        self.assertEqual([state["document"] for state in states], ["art/C.png", "preview:art/d.svg", "art/C.png", "preview:art/d.svg"])
+        self.assertTrue(all(state["fits"] for state in states))  # a press on a button is none on the picture
+        over, beside = self.play("open art/b.png", READY, 'move "Picture"', "wait 5", "names", "move 100 990", "wait 5", "names")
+        self.assertEqual([[name[1] for name in state["names"] if name[1] == "Next picture"] for state in (over, beside)], [["Next picture"], []])
+
+    def test_zoom_starts_again_with_each_one(self):
+        self.put("a.png", png(4000, 3000))
+        self.put("b.png", png(4000, 3000))
+        state = self.play("open a.png", READY, 'click "Picture"', "wait 3", "key rightarrow", 'until "versions":2', "state")[0]
+        self.assertEqual((state["document"], state["fits"]), ("b.png", True))
+
+    def test_one_that_has_a_tab_comes_to_the_front(self):
+        for name in ("a.png", "b.png", "c.png"):
+            self.put(name, png(30, 20))
+        there, on = self.play("open b.png", READY, "open a.png", READY, "key rightarrow", 'until "document":"b.png"', "wait 5", "state", "key rightarrow", 'until "document":"c.png"', "state")
+        self.assertEqual(sorted(there["documents"]), ["a.png", "b.png"])
+        self.assertEqual(sorted(on["documents"]), ["a.png", "c.png"])
+
+    def test_past_a_broken_one_and_from_one_that_is_gone(self):
+        self.put("a.png", png(30, 20))
+        self.put("b.png", b"no picture")
+        self.put("c.png", png(40, 20))
+        broken, good = self.play("open a.png", READY, "key rightarrow", 'until "pictureProblem":"This file is not', "state", "key rightarrow", 'until "versions":2', "state")
+        self.assertEqual((broken["document"], good["document"], good["pictureSize"]), ("b.png", "c.png", [40, 20]))
+        gone = threading.Timer(4, (self.folder / "a.png").unlink)
+        gone.start()
+        self.addCleanup(gone.join)
+        state = self.play("open a.png", READY, 'until "pictureProblem":"This file is not there', "key leftarrow", 'until "versions":2', "state")[0]
+        self.assertEqual(state["document"], "c.png")
+
+    def test_the_only_one_stays(self):
+        self.put("a.png", png(30, 20))
+        state = self.play("open a.png", READY, "key rightarrow", "wait 20", "state")[0]
+        self.assertEqual((state["document"], state["versions"]), ("a.png", 1))
+
+    def test_arrows_with_other_keys_are_something_else(self):
+        self.put("a.png", png(30, 20))
+        self.put("b.png", png(30, 20))
+        state = self.play("open a.png", READY, "key ctrl+rightarrow", "wait 10", "key shift+rightarrow", "wait 20", "state")[0]
+        self.assertEqual(state["document"], "a.png")
+
+
+class CopyTest(PictureTest):
+    def test_key_and_button_copy(self):
+        self.put("one.png", png(30, 20))
+        states = self.play("open one.png", READY, "wait 3", "key ctrl+c", 'until "copies":1', "state", 'move "Picture"', "see Copy the picture", COPY, 'until "copies":2', "see Copied", "state", seconds=120)
+        self.assertEqual([state["copies"] for state in states], [1, 2])
+        self.assertTrue(states[1]["fits"])
+
+    def test_a_large_one_does_not_hold_the_window(self):
+        state = self.show(png(6000, 4000), "key ctrl+c", 'until "copies":1')
+        print(f"copy of 24 million pixels: {state['slowestWork']} ms of the processor, {state['slowest']} ms in all")
+        self.assert_fast(state)
+
+
+class PasteTest(AgentTest, PictureTest):
+    """Copied in its tab and pasted in a message."""
+
+    def paste(self, content, *steps):
+        self.put("one.png", content)
+        self.scripts(t="say seen")
+        done = self.play("open one.png", READY, "wait 3", "key ctrl+c", 'until "copies":1', "run agent.focus", "wait 5", *steps, extra=self.options())[-1]
+        self.assertEqual(done["agentLast"], "seen")
+        parts = self.parts(done["agentSession"])
+        return [struct.unpack(">II", base64.b64decode(part["source"]["data"])[16:24]) for part in parts if part["type"] == "image"]
+
+    def test_a_message_takes_a_copy(self):
+        self.assertEqual(self.paste(png(30, 20), "type do t", "wait 5", "key ctrl+v", "see Pasted picture", SEND, ENDS, "state"), [(30, 20)])
+
+    def test_a_message_sent_at_once_waits_for_its_picture(self):
+        self.assertEqual(self.paste(png(6000, 4000), "type do t", "wait 5", "key ctrl+v", SEND, 'until "agentLast":"seen"', ENDS, "state"), [(1568, 1045)])
+
+
+class MovingTest(PictureTest):
+    def test_it_goes_round_and_space_stops_it(self):
+        self.put("a.gif", blink(5, 5, 5))
+        going, stopped, still, on = self.play("open a.gif", READY, 'until "steps">=7', "state", "key space", "wait 3", "state", "wait 400", "state", "key space", "wait 400", "state")
+        self.assertEqual((going["moments"], going["round"], going["held"], going["paused"]), (3, 3, 3, False))
+        self.assertIn("3 pictures", going["pictureStatus"])
+        self.assertTrue(stopped["paused"])
+        self.assertIn(f"Picture {stopped['moment'] + 1} of 3", stopped["pictureStatus"])
+        self.assertEqual((still["steps"], still["moment"]), (stopped["steps"], stopped["moment"]))
+        self.assertGreater(on["steps"], still["steps"])
+
+    def test_buttons_stop_and_play(self):
+        self.put("a.gif", blink(5, 5))
+        stopped, going = self.play("open a.gif", READY, 'move "Picture"', "wait 5", PAUSE, "wait 3", "state", PLAY, "wait 3", "state")
+        self.assertEqual((stopped["paused"], going["paused"], going["fits"]), (True, False, True))
+
+    def test_webp_moves_too(self):
+        self.put("a.webp", MOVES)
+        state = self.play("open a.webp", READY, 'until "steps">=4', "state")[0]
+        self.assertEqual((state["pictureSize"], state["moments"], state["round"]), ([40, 20], 3, 3))
+
+    def test_nothing_goes_on_behind_another_tab(self):
+        self.put("a.gif", blink(2, 2, 2))
+        self.put("b.txt", "b")
+        start, seen, back = (state["steps"] for state in self.play("open a.gif", 'until "round":3', "state", "wait 1000", "state", "open b.txt", "wait 1000", "open a.gif", "wait 3", "state"))
+        self.assertGreater(seen - start, 10)
+        self.assertLess(back - seen, (seen - start) / 2)
+
+    def test_a_long_one_holds_only_a_few_of_its_pictures(self):
+        """Together they would take 1.3 GB. Each one changes a small part of a large picture, so the file is small."""
+        parts = [(0, 0, 8, 8, 1, 2, 1, None), *((i % 200 * 8, 100, 8, 8, 1 + i % 3, 2, 1, None) for i in range(1, 200))]
+        self.put("long.gif", gif(1600, 1000, *parts))
+        state = self.play("open long.gif", READY, 'until "steps">=12', "state")[0]
+        self.assertEqual((state["moments"], state["pictureProblem"]), (200, ""))
+        self.assertLessEqual(state["held"], 8)
+        self.assert_fast(state)
+
+    def test_one_that_is_too_large_to_play_is_shown_still(self):
+        self.put("large.gif", gif(6000, 5000, (0, 0, 8, 8, 1, 2, 1, None), (9, 9, 8, 8, 2, 2, 1, None)))
+        state = self.play("open large.gif", READY, "wait 20", "state")[0]
+        self.assertEqual((state["pictureSize"], state["moments"], state["steps"], state["held"]), ([6000, 5000], 2, 0, 0))
+        self.assertIn("Shown still", state["pictureStatus"])
+
+    def test_the_file_changes_while_it_plays(self):
+        file = self.put("a.gif", blink(2, 2, 2))
+        writer = threading.Timer(4, lambda: file.write_bytes(blink(2, 2, 2, 2, 2, size=(50, 40))))
+        writer.start()
+        self.addCleanup(writer.join)
+        state = self.play("open a.gif", 'until "versions":2', 'until "round":5', "state")[0]
+        self.assertEqual((state["pictureSize"], state["moments"]), ([50, 40], 5))
+
+    def test_it_plays_again_after_the_card_was_reset(self):
+        self.put("a.gif", blink(2, 2, 2))
+        state = self.play("open a.gif", 'until "steps">=3', "lose-card", 'until "versions":2', 'until "round":3', "state")[0]
+        self.assertEqual(state["pictureProblem"], "")
+
+
+PROBE = ROOT / f"zig-out/tests/pictures-{os.getpid()}"  # each class runs in a process of its own
+LETTERS = {"ff0000ff": "R", "00ff00ff": "G", "0000ffff": "B", "c80000ff": "R", "00000000": "."}
+
+
+class PixelTest(unittest.TestCase):
+    """What the pictures are made of, read by a program of its own that has no window."""
+
+    @classmethod
+    def setUpClass(cls):
+        PROBE.mkdir(parents=True, exist_ok=True)
+        cls.addClassCleanup(shutil.rmtree, PROBE)
+        subprocess.run([zig(), "c++", "-target", "x86_64-windows-gnu", "-std=c++23", "-O1", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-Isrc", "-isystem", "thirdparty/nlohmann",
+                        "tests/picture_probe.cpp", "src/platform/read_picture.cpp", "src/platform/clipboard.cpp", "-ld2d1", "-lole32", "-luser32", "-lshell32", "-o", PROBE / "probe.exe"], cwd=ROOT, check=True)
+
+    def ask(self, what, content, *arguments):
+        file = PROBE / "picture"
+        file.write_bytes(content)
+        done = subprocess.run([PROBE / "probe.exe", what, file, *map(str, arguments)], capture_output=True, encoding="utf-8", check=True, timeout=60)
+        return json.loads(done.stdout)
+
+    def rows(self, rows):
+        return ["".join(LETTERS.get(row[at:at + 8], "?") for at in range(0, len(row), 8)) for row in rows]
+
+    def play(self, content, steps):
+        """Which picture, its time, and the letters of its rows."""
+        shown = self.ask("play", content, steps)
+        return shown["count"], [(at, time, self.rows(rows)) for at, time, rows in shown["shown"]]
+
+    def test_parts_of_a_gif_are_put_together(self):
+        content = gif(6, 2, (0, 0, 6, 2, 1, 10, 1, None), (1, 0, 2, 1, lambda x, _: 2 if x else 0, 30, 3, 0), (3, 0, 2, 1, 3, 5, 2, None), (5, 1, 1, 1, 2, 0, 1, None))
+        first, second, third, fourth = (0, 100, ["RRRRRR", "RRRRRR"]), (1, 300, ["RRGRRR", "RRRRRR"]), (2, 50, ["RRRBBR", "RRRRRR"]), (3, 100, ["RRR..R", "RRRRRG"])
+        self.assertEqual(self.play(content, 6), (4, [first, second, third, fourth, first, second]))
+
+    def test_gif_starts_clear_where_its_first_picture_is_not(self):
+        count, shown = self.play(gif(4, 2, (1, 1, 2, 1, 1, 10, 2, None), (0, 0, 1, 1, 3, 10, 1, None)), 2)
+        self.assertEqual((count, [rows for _, _, rows in shown]), (2, [["....", ".RR."], ["B...", "...."]]))
+
+    def test_part_over_the_edge_is_cut(self):
+        shown = self.play(gif(3, 2, (0, 0, 3, 2, 1, 10, 1, None), (2, 1, 5, 5, 2, 10, 3, None), (9, 9, 5, 5, 3, 10, 2, None), (0, 0, 1, 1, 3, 10, 1, None)), 4)[1]
+        self.assertEqual([rows for _, _, rows in shown], [["RRR", "RRR"], ["RRR", "RRG"], ["RRR", "RRR"], ["BRR", "RRR"]])
+
+    def test_what_a_damaged_gif_still_has_goes_round(self):
+        whole = gif(2, 1, (0, 0, 2, 1, 1, 10, 1, None), (0, 0, 2, 1, 2, 10, 1, None), (0, 0, 1, 1, 3, 10, 1, None))
+        at = whole.rindex(b"\x2c")
+        lies = whole[:at + 5] + b"\xff\xff\xff\xff" + whole[at + 9:]  # it says that it has 65535 x 65535 pixels
+        count, shown = self.play(lies, 5)
+        self.assertEqual((count, [at for at, _, _ in shown]), (2, [0, 1, 0, 1, 0]))
+        for end in range(13, len(whole)):
+            with self.subTest(end=end):
+                self.ask("play", whole[:end], 4)
+                self.ask("read", whole[:end], 2)
+
+    def test_screen_of_a_gif_that_no_computer_has_room_for(self):
+        self.assertEqual(self.ask("read", gif(65535, 65535, (0, 0, 1, 1, 1, 10, 1, None), (0, 0, 1, 1, 2, 10, 1, None)), 0)["problem"], "This picture is too large to show")
+
+    def test_webp_is_whole_at_each_step(self):
+        count, shown = self.play(MOVES, 4)
+        self.assertEqual((count, [time for _, time, _ in shown]), (3, [100, 300, 50, 100]))
+        self.assertEqual([rows[6] for _, _, rows in shown], ["R" * 9 + "." * 31, "." * 10 + "G" * 9 + "." * 21, "." * 20 + "B" * 9 + "." * 11, "R" * 9 + "." * 31])
+
+    def test_one_of_them_is_read_for_a_copy(self):
+        content = gif(3, 1, *((i, 0, 1, 1, i + 1, 10, 1, None) for i in range(3)))
+        self.assertEqual([self.rows(self.ask("read", content, i)["rows"]) for i in (0, 1, 2, 9)], [["R.."], ["RG."], ["RGB"], ["RGB"]])
+
+    def test_copy_comes_back_the_same(self):
+        content = gif(3, 2, (0, 0, 3, 2, lambda x, y: (x + y) % 4, 10, 1, None))
+        rows = self.ask("read", content, 0)["rows"]
+        copied = self.ask("copy", content)
+        for way in ("png", "bmp"):
+            with self.subTest(way):
+                self.assertEqual({name: copied[way][name] for name in ("given", "bitmap", "dib", "problem", "rows")}, {"given": True, "bitmap": True, "dib": True, "problem": "", "rows": rows})
+        self.assertEqual((copied["held"], copied["again"]), (True, True))
+
+    def test_copy_arrives_after_a_program_that_hung(self):
+        """Windows waits until the one that copied before heard that its copy is gone, so the editor copies outside of its window."""
+        copied = self.ask("hung", png(3, 2), 500)
+        self.assertEqual((copied["owned"], copied["given"], copied["copied"]["rows"]), (True, True, ["c83c3cff" * 3] * 2), copied)
+
+    def test_copy_keeps_what_is_seen_through(self):
+        copied = self.ask("copy", png(2, 1, (10, 20, 30, 128)))
+        self.assertEqual(copied["png"]["rows"], ["0a141e80" * 2])
 
 
 class DiskTest(PictureTest):

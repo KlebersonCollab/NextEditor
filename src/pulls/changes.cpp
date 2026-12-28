@@ -58,6 +58,7 @@ std::vector<ChangedFile> FilesOf(std::string_view diff, std::string* numbered) {
             number(!isRemoved);
             std::string text(line.substr(std::min<size_t>(1, line.size())));
             if (text.ends_with('\r')) text.pop_back();
+            files.back().isPointer |= text.size() == 75 && text.starts_with("oid sha256:"); // the file of Git LFS that stands for the real one
             files.back().lines.push_back({isAdded ? DiffLine::Kind::Added : isRemoved ? DiffLine::Kind::Removed : DiffLine::Kind::Same, isAdded ? 0 : before, isRemoved ? 0 : after, std::move(text)});
             if (!isAdded) ++before, --leftBefore;
             if (!isRemoved) ++after, --leftAfter;
@@ -78,6 +79,8 @@ std::vector<ChangedFile> FilesOf(std::string_view diff, std::string* numbered) {
             if (const std::string path = PathIn(line.substr(4)); !path.empty()) files.back().path = path;
         } else if (line.starts_with("Binary files ") || line.starts_with("GIT binary patch")) {
             files.back().isBinary = true;
+        } else if (line.ends_with(" 160000")) { // the mode of a submodule
+            files.back().isPointer = true;
         } else if (line.starts_with("@@ ")) {
             ReadRange(line, '-', before, leftBefore), ReadRange(line, '+', after, leftAfter);
             if (!files.back().lines.empty()) files.back().lines.push_back({DiffLine::Kind::Gap, 0, 0, ""});

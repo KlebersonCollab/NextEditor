@@ -1,6 +1,7 @@
 #include "app/app.h"
 #include "agent/editor_agent.h"
 #include "app/session.h"
+#include "browser/browser.h"
 #include "code/editor_code.h"
 #include "code/editor_picture.h"
 #include "code/editor_preview.h"
@@ -10,6 +11,7 @@
 #include "platform/process.h"
 #include "plugins/editor_plugins.h"
 #include "pulls/pulls_screen.h"
+#include "services_page/services_page.h"
 #include "rulebook/editor_learning.h"
 #include "settings/editor_settings.h"
 #include "terminal/terminal.h"
@@ -47,6 +49,7 @@ std::shared_ptr<Editor> Make(App& app) {
 /// The pages of the editor itself, by the name in their tab.
 std::optional<Document> OwnDocument(const App& app, std::string_view name) {
     if (name == "Settings") return Document{"Settings", icon::kSettings, "Page", "", Make<SettingsEditor>, nullptr, {}};
+    if (name == kServicesDocument) return Document{std::string(name), icon::kSparkles, "Page", "", [](App&) -> std::shared_ptr<Editor> { return std::make_shared<ServicesPage>(); }, nullptr, {}};
     if (name == "Plugins") return Document{"Plugins", icon::kPuzzle, "Page", "", Make<PluginsEditor>, nullptr, {}};
     if (name == kRepositoriesDocument) return Document{std::string(name), icon::kGitPullRequest, "Page", "", [](App&) -> std::shared_ptr<Editor> { return std::make_shared<RepositoriesPage>(); }, nullptr, {}};
     if (name.starts_with(kPullDocument))
@@ -81,6 +84,7 @@ App::App(Host& hostRef, fs::path root, fs::path opened) : host(hostRef), folder(
     ssh.Open(*this); // before the first program starts, so that each one has its address
     if (HasFolder()) Log(LogLevel::Info, "Editor", "Folder " + PathText(folder) + " opened"), git.Open(folder);
     remote.Open(*this);
+    browser::Refresh(*this);
     plugins.OpenProject(*this); // they find the editor through the channel
     mods.Open(*this);
 }
@@ -168,6 +172,7 @@ void App::BeginFrame(float seconds) {
             if (!fs::is_directory(file, problem)) OpenText(Relative(file));
             else if (dropped.size() == 1) OpenFolder(file);
         }
+    copiedPicture.Update(*this);
     for (Toast& toast : toasts) toast.seconds -= seconds;
     std::erase_if(toasts, [](const Toast& toast) { return toast.seconds <= 0; });
 }
@@ -262,6 +267,18 @@ void App::MoveDocument(size_t index, const std::string& path) {
     other.group = preview->group;
     if (GroupNode* node = FindGroup(groups, other.group); node && node->active == before) node->active = other.Name();
     *preview = std::move(other);
+}
+
+bool App::ShowInstead(const Editor& editor, const std::string& picture) {
+    const std::string name = IsSvg(picture) ? std::string(kPreviewDocument) + picture : picture;
+    const auto tab = std::ranges::find_if(documents, [&](const Document& document) { return document.editor.get() == &editor; });
+    if (HasTab(name)) return OpenDocument(name), false;
+    std::optional<Document> next = IsSvg(picture) ? OwnDocument(*this, name) : CodeDocument(picture);
+    if (tab == documents.end() || !next) return false;
+    next->group = tab->group, next->editor = tab->editor;
+    if (GroupNode* node = FindGroup(groups, tab->group); node && node->active == tab->Name()) node->active = name;
+    *tab = std::move(*next); // in its place, because the window can be at its drawing
+    return selectDocumentTab = true;
 }
 
 Editor* App::ActiveEditor() { return HasDocument() ? EditorOf(activeDocument) : nullptr; }
