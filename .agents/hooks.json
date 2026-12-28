@@ -12,5 +12,40 @@
         ]
       }
     ]
+  },
+  "rulebook-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python ./hooks/rulebook_session_hook.py",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python ./hooks/rulebook_session_hook.py",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/rulebook_session_hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python ./hooks/rulebook_session_hook.py",
+        "timeout": 10
+      }
+    ]
   }
 }

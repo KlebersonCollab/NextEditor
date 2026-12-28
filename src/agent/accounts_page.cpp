@@ -133,6 +133,10 @@ void AccountsPage::DrawAntigravity(App& app, Assistant& assistant) {
         for (const AgyUsageLimit& limit : m_agyLimits) {
             if (limit.disabled) continue;
             DrawLimit({limit.group + " - " + limit.window, limit.used, limit.returns}, width);
+            if (limit.used >= 1.0) {
+                const std::string text = limit.returns ? "Limit reached; resets at " + ClockText(limit.returns) + "." : "Limit reached.";
+                Wrapped(text, color::kGold, metric::kTinyText);
+            }
         }
         if (m_agyUsageRead) Wrapped(Now() - m_agyUsageRead < 60 ? "Read now" : "Read " + AgoText(m_agyUsageRead) + " ago", color::kFaint, metric::kTinyText);
     }

@@ -60,7 +60,14 @@ Json ContentOf(const Draft& draft) {
 }
 
 /// "You've hit your session limit, resets 3:45pm". Too many requests at once is another thing, and passes by itself.
-bool IsLimitText(const std::string& text) { return text.contains("limit") && (text.contains("You've hit your") || text.contains("You've reached your") || text.contains("usage limit reached")); }
+bool IsLimitText(const std::string& text) {
+    if (text.contains("limit") && (text.contains("You've hit your") || text.contains("You've reached your") || text.contains("usage limit reached") || text.contains("rate limit"))) return true;
+    return text.contains("RESOURCE_EXHAUSTED") || text.contains("resource_exhausted") || text.contains("quota exceeded") || text.contains("Quota exceeded");
+}
+
+bool IsAgyLoginText(const std::string& text) {
+    return text.contains("UNAUTHENTICATED") || text.contains("unauthenticated") || text.contains("not logged in") || text.contains("Not logged in") || text.contains("agy login");
+}
 
 std::string ResultText(const Json& result) {
     if (std::string text = TextOf(result, "result"); !text.empty()) return text;
@@ -668,6 +675,27 @@ void Conversation::Take(App& app, const Json& message) {
         m_status = TextOf(message, "status");
         if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty()) m_mode = mode;
     }
+    if (type == "system" && subtype == "pre_tool_use") {
+        SaveForTool(app, PartOf(message, "input"));
+        return;
+    }
+    if (type == "system" && subtype == "context_usage") {
+        if (const Json& usage = PartOf(message, "usage"); usage.is_object()) {
+            const double input = NumberOf(usage, "inputTokens", NumberOf(usage, "input_tokens", NumberOf(usage, "used")));
+            const double output = NumberOf(usage, "outputTokens", NumberOf(usage, "output_tokens"));
+            const double cached = NumberOf(usage, "cachedInputTokens", NumberOf(usage, "cacheReadTokens", NumberOf(usage, "cache_read_input_tokens")));
+            const double thought = NumberOf(usage, "thoughtTokens", NumberOf(usage, "reasoningTokens"));
+            const double total = NumberOf(usage, "totalTokens", NumberOf(usage, "used", input + output));
+            const double maxTokens = NumberOf(usage, "maxTokens", NumberOf(usage, "size", NumberOf(usage, "contextWindow", m_context.most)));
+            std::vector<std::pair<std::string, double>> parts;
+            if (input > 0) parts.emplace_back("Input", input);
+            if (cached > 0) parts.emplace_back("Cache", cached);
+            if (output > 0) parts.emplace_back("Output", output);
+            if (thought > 0) parts.emplace_back("Thinking", thought);
+            if (total > 0 || maxTokens > 0) m_context = {total, maxTokens, std::move(parts)};
+        }
+        return;
+    }
     if (type == "system" && subtype == "commands") {
         m_shared.agyCommands.clear();
         for (const Json& each : PartOf(message, "commands"))
@@ -708,12 +736,21 @@ void Conversation::TakeResult(const Json& result) {
     const auto endsWith = [&](Kind kind, std::string_view text = {}) { return !m_timeline.Entries().empty() && m_timeline.Entries().back().kind == kind && (text.empty() || m_timeline.Entries().back().text == text); };
     m_isBlocked = failed && !wasInterrupted && (m_isLimited || IsLimitText(text));
     if (m_provider == AgentProvider::Antigravity) {
+        if (failed && !wasInterrupted && IsAgyLoginText(text)) m_shared.agyNeedsLogin = true;
+        else if (!failed) m_shared.agyNeedsLogin = false;
         if (const Json& usage = PartOf(result, "usage"); usage.is_object()) {
             const double input = NumberOf(usage, "inputTokens", NumberOf(usage, "input_tokens"));
             const double output = NumberOf(usage, "outputTokens", NumberOf(usage, "output_tokens"));
+            const double cached = NumberOf(usage, "cachedInputTokens", NumberOf(usage, "cacheReadTokens", NumberOf(usage, "cache_read_input_tokens")));
+            const double thought = NumberOf(usage, "thoughtTokens", NumberOf(usage, "reasoningTokens"));
             const double total = NumberOf(usage, "totalTokens", input + output);
             const double maxTokens = NumberOf(usage, "maxTokens", NumberOf(usage, "contextWindow", m_context.most));
-            if (total > 0 || maxTokens > 0) m_context = {total, maxTokens, {}};
+            std::vector<std::pair<std::string, double>> parts;
+            if (input > 0) parts.emplace_back("Input", input);
+            if (cached > 0) parts.emplace_back("Cache", cached);
+            if (output > 0) parts.emplace_back("Output", output);
+            if (thought > 0) parts.emplace_back("Thinking", thought);
+            if (total > 0 || maxTokens > 0) m_context = {total, maxTokens, std::move(parts)};
         }
     }
     if (m_provider == AgentProvider::Claude) {
@@ -759,6 +796,7 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     question.request = request;
     question.id = TextOf(asked, "tool_use_id"), question.tool = TextOf(asked, "tool_name");
     question.input = PartOf(asked, "input"), question.rules = PartOf(asked, "permission_suggestions"), question.reason = TextOf(asked, "decision_reason");
+    if (m_provider == AgentProvider::Antigravity) SaveForTool(app, question.input);
     m_timeline.ToolOf(question.id, question.tool, question.input).tool.state = ToolUse::State::Asking;
     m_questions.push_back(question);
     if (!IsOwnTool(question.tool)) return;
@@ -895,7 +933,12 @@ void Conversation::ReconnectServer(const std::string& name) {
     m_process.Ask({{"subtype", "mcp_reconnect"}, {"serverName", name}});
 }
 void Conversation::StopTask(const std::string& task) {
-    if (m_provider == AgentProvider::Antigravity) return Interrupt();
+    if (m_provider == AgentProvider::Antigravity) {
+        for (RunningAgent& agent : m_timeline.Agents())
+            if (agent.task == task) agent.isStopping = true;
+        m_timeline.Add(Kind::Notice, "Antigravity ACP does not support stopping a single subagent; use Esc to stop the turn");
+        return;
+    }
     for (RunningAgent& agent : m_timeline.Agents())
         if (agent.task == task) agent.isStopping = true;
     m_process.Ask({{"subtype", "stop_task"}, {"task_id", task}}, [this, task](const Json&, const std::string& problem) {

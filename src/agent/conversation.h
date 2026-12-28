@@ -52,6 +52,8 @@ struct AgentShared {
     std::set<std::string> written;
     /// Something that the file of the editor keeps has changed.
     bool hasChanged = false;
+    /// Antigravity reported that authentication is required.
+    bool agyNeedsLogin = false;
 };
 
 /// A message that is being written, or was not sent yet.

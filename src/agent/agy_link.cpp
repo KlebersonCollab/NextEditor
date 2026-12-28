@@ -136,9 +136,22 @@ std::string AgyLink::Start(const AgyStart& start, SessionCallback onSession, Mod
     m_pendingMode = start.mode;
 
     std::vector<std::string> arguments = {"acp", "--stdio"};
+    if (!start.account.empty()) {
+        arguments.emplace_back("--gemini-dir");
+        arguments.push_back(PathText(start.account));
+        arguments.emplace_back("--app-data-dir");
+        arguments.push_back(PathText(start.account / "antigravity-cli"));
+    }
     if (start.canBypass && start.mode == "bypassPermissions") arguments.emplace_back("--dangerously-skip-permissions");
 
-    if (!m_process.Start(start.program, arguments, start.folder, {}, [](void* started) { GetAgentCeiling().Hold(started); }))
+    fs::path executable = start.program;
+    if (start.program.extension() == ".py") {
+        executable = FindPython();
+        if (executable.empty()) return "Python was not found to run the test agent";
+        arguments.insert(arguments.begin(), PathText(start.program));
+    }
+
+    if (!m_process.Start(executable, arguments, start.folder, {}, [](void* started) { GetAgentCeiling().Hold(started); }))
         return "Antigravity CLI (agy.exe) could not be started";
 
     const AgyStart copy = start;
@@ -503,6 +516,7 @@ void AgyLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
         const Json input = PartOf(update, "rawInput").is_object() ? PartOf(update, "rawInput")
                            : PartOf(update, "args").is_object()   ? PartOf(update, "args")
                                                                   : Json::object();
+        out.push_back({{"type", "system"}, {"subtype", "pre_tool_use"}, {"tool_name", name}, {"input", input}});
         out.push_back({
             {"type", "assistant"},
             {"message", {{"content", Json::array({{{"type", "tool_use"}, {"id", id}, {"name", name}, {"input", input}}})}}},
@@ -537,6 +551,18 @@ void AgyLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
             commands.push_back({{"name", name}, {"description", TextOf(each, "description")}, {"argumentHint", std::move(hint)}});
         }
         out.push_back({{"type", "system"}, {"subtype", "commands"}, {"commands", std::move(commands)}});
+        return;
+    }
+
+    if (kind == "session_info_update") {
+        const std::string title = TextOf(update, "title");
+        if (!title.empty()) out.push_back({{"type", "system"}, {"subtype", "session_title_changed"}, {"title", title}});
+        return;
+    }
+
+    if (kind == "usage_update") {
+        const Json& usage = PartOf(update, "usage").is_object() ? PartOf(update, "usage") : update;
+        out.push_back({{"type", "system"}, {"subtype", "context_usage"}, {"usage", usage}});
         return;
     }
 }

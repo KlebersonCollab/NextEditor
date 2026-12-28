@@ -16,6 +16,8 @@ enum class AgentProvider { Claude, Antigravity };
 struct AgyStart {
     /// Path to agy.exe.
     std::filesystem::path program;
+    /// Optional isolated account folder for --gemini-dir / --app-data-dir.
+    std::filesystem::path account;
     /// Workspace folder.
     std::filesystem::path folder;
     /// The MCP server of the editor (python/nexteditor_mcp.py).

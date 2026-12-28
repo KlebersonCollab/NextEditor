@@ -155,5 +155,47 @@ class AgyParserTest(unittest.TestCase):
         self.assertGreater(len(ask("conversations", text=convos)), 0)
 
 
+class AgySessionE2ETest(unittest.TestCase):
+    def test_fake_acp_full_turn_and_controls(self):
+        fake = str(ROOT / "tests/fake_agy.py")
+        data = ask("session", fake)
+        self.assertTrue(data["gotResult"])
+        self.assertTrue(data["gotModeUpdate"])
+        self.assertEqual(data["sessionId"], "fake-session-001")
+        self.assertEqual(len(data["models"]), 2)
+        self.assertEqual(len(data["modes"]), 3)
+
+        events = data["events"]
+        subtypes = {(e.get("type"), e.get("subtype")) for e in events}
+        self.assertIn(("system", "commands"), subtypes)
+        self.assertIn(("system", "session_title_changed"), subtypes)
+        self.assertIn(("system", "pre_tool_use"), subtypes)
+        self.assertIn(("system", "context_usage"), subtypes)
+        self.assertIn(("system", "status"), subtypes)
+        self.assertIn(("control_request", None), subtypes)
+        self.assertIn(("result", None), subtypes)
+
+        title_evt = next(e for e in events if e.get("type") == "system" and e.get("subtype") == "session_title_changed")
+        self.assertEqual(title_evt["title"], "Fake ACP Chat")
+
+        pre_tool = next(e for e in events if e.get("type") == "system" and e.get("subtype") == "pre_tool_use")
+        self.assertEqual(pre_tool["tool_name"], "Edit")
+        self.assertEqual(pre_tool["input"].get("file_path"), "main.cpp")
+
+        usage_evt = next(e for e in events if e.get("type") == "system" and e.get("subtype") == "context_usage")
+        self.assertEqual(usage_evt["usage"]["thoughtTokens"], 15)
+        self.assertEqual(usage_evt["usage"]["cachedInputTokens"], 30)
+
+        tool_results = [
+            item
+            for e in events
+            if e.get("type") == "user"
+            for item in (e.get("message", {}).get("content") or [])
+            if item.get("type") == "tool_result"
+        ]
+        self.assertEqual(len(tool_results), 1)
+        self.assertEqual(tool_results[0]["content"], "ok:allow_once_id")
+
+
 if __name__ == "__main__":
     unittest.main()

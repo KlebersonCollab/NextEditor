@@ -22,11 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]
@@ -37,11 +33,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]
@@ -52,11 +44,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]
@@ -67,11 +55,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]
@@ -83,11 +67,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]
@@ -98,11 +78,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]
@@ -113,11 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "C:\\nvm4w\\nodejs\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
-              "session"
-            ],
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rulebook-hook.mjs\" session",
             "timeout": 10
           }
         ]

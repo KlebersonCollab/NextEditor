@@ -416,6 +416,23 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
 
 void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
     Conversation& tab = assistant.Active();
+    if (tab.Provider() == AgentProvider::Antigravity) {
+        const Card card("##limit", ImGui::GetContentRegionAvail().x, color::kGold);
+        Wrapped("Antigravity reached its quota or rate limit.", color::kText);
+        if (!assistant.shared.program.empty()) {
+            Wrapped("Switch to Claude Code with a handoff of this conversation, or wait for your quota to reset.", color::kMuted, metric::kSmallText);
+            ImGui::Dummy({0, Px(2)});
+            if (TextButton(icon::kRepeat, "Switch to Claude Code", true)) tab.SetProvider(AgentProvider::Claude), tab.Continue(app), assistant.wantsFocus = true;
+            ImGui::SameLine();
+        } else {
+            Wrapped("Your message is kept here, and goes when you try again.", color::kMuted, metric::kSmallText);
+            ImGui::Dummy({0, Px(2)});
+        }
+        if (TextButton(icon::kRefreshCw, "Try again")) tab.Continue(app);
+        ImGui::SameLine();
+        if (TextButton(icon::kUsers, "Accounts")) OpenPage(app, assistant, Page::Accounts);
+        return;
+    }
     Accounts& accounts = assistant.shared.accounts;
     const Account& used = tab.GoesOnWith();
     if (const double now = ImGui::GetTime(); now >= m_askOthersAt) { // to offer only those that have room
@@ -453,6 +470,23 @@ void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
 }
 
 void AssistantView::DrawLoginCard(Assistant& assistant) {
+    Conversation& tab = assistant.Active();
+    if (tab.Provider() == AgentProvider::Antigravity) {
+        const Card card("##login", ImGui::GetContentRegionAvail().x, color::kGold);
+        Wrapped("Antigravity CLI is not logged in.", color::kText);
+        Wrapped("Log in with your Antigravity account in the terminal window that opens, or switch to Claude Code.", color::kMuted, metric::kSmallText);
+        if (TextButton(icon::kLogIn, "Log in", true)) {
+            static ChildProcess loginProcess;
+            if (AgyLink::OpenLogin(loginProcess, assistant.shared.agyProgram, true)) assistant.shared.agyNeedsLogin = false;
+        }
+        if (!assistant.shared.program.empty()) {
+            ImGui::SameLine();
+            if (TextButton(icon::kRepeat, "Switch to Claude Code")) tab.SetProvider(AgentProvider::Claude), assistant.wantsFocus = true;
+        }
+        ImGui::SameLine();
+        if (TextButton(icon::kUsers, "Accounts")) m_page = Page::Accounts, m_accounts.Open(assistant);
+        return;
+    }
     Accounts& accounts = assistant.shared.accounts;
     Account& used = assistant.Active().GoesOnWith();
     const Card card("##login", ImGui::GetContentRegionAvail().x, color::kGold);
@@ -625,8 +659,9 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
             else if (!removeId.empty()) tab.RemoveQueued(removeId);
         }
         if (assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
-        else if (isClaude && tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
+        else if (tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
         else if (isClaude && !assistant.shared.program.empty() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
+        else if (!isClaude && !assistant.shared.agyProgram.empty() && assistant.shared.agyNeedsLogin) DrawLoginCard(assistant);
         else if (tab.CanContinue()) DrawAgainCard(app, tab);
         Do(app, assistant, m_composer.Draw(app, assistant, m_pictures, width));
     }
