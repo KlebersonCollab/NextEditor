@@ -44,11 +44,11 @@ std::wstring OnlyThisUser() {
     return rule;
 }
 
-HANDLE CreatePipeOf(const std::wstring& name, const std::wstring& rule, bool isFirst) {
+HANDLE CreatePipeOf(const std::wstring& name, const std::wstring& rule, bool isFirst, DWORD flags = 0) {
     SECURITY_ATTRIBUTES security{sizeof security, nullptr, FALSE};
     if (rule.empty() || !ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.c_str(), SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) return INVALID_HANDLE_VALUE;
     // Bytes, and calls that wait, are what a pipe has when nothing is said.
-    const HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | (isFirst ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0), PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, kPipeSize, kPipeSize, 0, &security);
+    const HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | flags | (isFirst ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0), PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, kPipeSize, kPipeSize, 0, &security);
     LocalFree(security.lpSecurityDescriptor);
     return pipe;
 }
@@ -232,6 +232,11 @@ std::vector<std::shared_ptr<RemoteRequest>> RemoteChannel::Take() {
 int RemoteChannel::Clients() const { return m_state ? m_state->clients.load() : 0; }
 void RemoteChannel::SetPatience(double seconds) {
     if (m_state) m_state->patience = seconds;
+}
+
+void* PlaceInPipe(const std::string& name, bool isFirst, unsigned long flags) {
+    const HANDLE pipe = CreatePipeOf(PathOf(name), OnlyThisUser(), isFirst, flags);
+    return pipe == INVALID_HANDLE_VALUE ? nullptr : pipe;
 }
 
 // ─── Asking another program ─────────────────────────────────────────────────

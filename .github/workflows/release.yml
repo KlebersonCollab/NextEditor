@@ -63,7 +63,20 @@ jobs:
             $done = Start-Process msiexec -ArgumentList $what, $msi, '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru
             if ($done.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "msiexec $what ended with $($done.ExitCode)" }
           }
-          function Get-Entry { @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore | Where-Object DisplayName -eq 'NextEditor') }
+          # Windows shows what is in any of the three.
+          function Get-Entry {
+            foreach ($place in 'HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node') {
+              foreach ($key in Get-ChildItem "$place\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore) {
+                if ($key.GetValue('DisplayName') -eq 'NextEditor') { [pscustomobject]@{ Key = $key.Name; DisplayVersion = $key.GetValue('DisplayVersion') } }
+              }
+            }
+          }
+          function Show-Installation {
+            Get-Content "$env:RUNNER_TEMP\msi.log" | Select-String 'ALLUSERS|MSIINSTALLPERUSER|ProductCode|ARPSYSTEMCOMPONENT|RegisterProduct|PublishProduct|Installation success|Note:|Error' | Select-Object -First 60
+            $installer = New-Object -ComObject WindowsInstaller.Installer
+            foreach ($product in $installer.Products) { if ($installer.ProductInfo($product, 'ProductName') -eq 'NextEditor') { "$product, assigned $($installer.ProductInfo($product, 'AssignmentType')), version $($installer.ProductInfo($product, 'VersionString'))" } }
+            Get-ChildItem $folder -Recurse -ErrorAction Ignore | Select-Object -First 20 -ExpandProperty FullName
+          }
           function Get-Shortcut { @(Get-ChildItem $menu -Recurse -Filter 'NextEditor*.lnk') }
           function Assert-Shortcut([string] $when) {
             $found = Get-Shortcut
@@ -74,7 +87,9 @@ jobs:
 
           New-Item -ItemType File -Force $kept | Out-Null
           Invoke-Msi '/i'
-          $entry = Get-Entry
+          $entry = @(Get-Entry)
+          if ($entry.Count -ne 1) { Show-Installation }
+          "The entry of the installed apps: $($entry.Key)"
           if ($entry.Count -ne 1 -or $entry[0].DisplayVersion -ne $env:VERSION) { throw "The installed apps have $($entry.Count) entries, with the version $($entry.DisplayVersion)" }
           $files = Get-ChildItem $release -Recurse -File
           foreach ($file in $files) {
@@ -96,7 +111,7 @@ jobs:
           New-Item -ItemType File -Force "$folder\app\previous\left.txt" | Out-Null
           Invoke-Msi '/x'
           if (Test-Path $folder) { Get-ChildItem $folder -Recurse | Select-Object -First 20; throw 'The folder is still there' }
-          if ((Get-Shortcut).Count -or (Get-Entry).Count) { throw 'The shortcut or the entry of the installed apps is still there' }
+          if ((Get-Shortcut).Count -or @(Get-Entry).Count) { throw 'The shortcut or the entry of the installed apps is still there' }
           if (-not (Test-Path $kept)) { throw 'What the editor remembers was removed' }
           "$($files.Count) files were installed, the editor opened, and nothing stayed"
 
