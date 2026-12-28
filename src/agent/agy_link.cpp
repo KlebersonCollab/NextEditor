@@ -13,6 +13,17 @@ namespace {
 
 namespace fs = std::filesystem;
 
+bool StartAgySubcommand(ChildProcess& process, const fs::path& program, std::vector<std::string> arguments, const fs::path& folder = {}) {
+    if (program.empty()) return false;
+    fs::path executable = program;
+    if (program.extension() == ".py") {
+        executable = FindPython();
+        if (executable.empty()) return false;
+        arguments.insert(arguments.begin(), PathText(program));
+    }
+    return process.Start(executable, arguments, folder, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+}
+
 /// Builds the ACP mcpServers entry for NextEditor's embedded MCP server.
 Json BuildMcpServers(const fs::path& server, const fs::path& python) {
     if (server.empty() || python.empty()) return Json::array();
@@ -350,8 +361,7 @@ std::vector<AgyModelInfo> AgyLink::ParseModels(const std::string& text) {
 }
 
 bool AgyLink::AskModels(ChildProcess& process, const fs::path& program) {
-    if (program.empty()) return false;
-    return process.Start(program, {"models"}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    return StartAgySubcommand(process, program, {"models"});
 }
 
 std::vector<AgyMcpServer> AgyLink::ParseServers(const std::string& text) {
@@ -378,13 +388,12 @@ std::vector<AgyMcpServer> AgyLink::ParseServers(const std::string& text) {
 }
 
 bool AgyLink::AskServers(ChildProcess& process, const fs::path& program) {
-    if (program.empty()) return false;
-    return process.Start(program, {"mcp", "list"}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    return StartAgySubcommand(process, program, {"mcp", "list"});
 }
 
 bool AgyLink::SetServerEnabled(ChildProcess& process, const fs::path& program, const std::string& name, bool isOn) {
-    if (program.empty() || name.empty()) return false;
-    return process.Start(program, {"mcp", isOn ? "enable" : "disable", name}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    if (name.empty()) return false;
+    return StartAgySubcommand(process, program, {"mcp", isOn ? "enable" : "disable", name});
 }
 
 int64_t ParseLocalDateTime(const std::string& date, const std::string& time) {
@@ -431,13 +440,12 @@ std::vector<AgyConversationInfo> AgyLink::ParseConversations(const std::string& 
 }
 
 bool AgyLink::AskConversations(ChildProcess& process, const fs::path& program, int limit) {
-    if (program.empty()) return false;
-    return process.Start(program, {"conversations", "list", "--limit", std::to_string(limit)}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    return StartAgySubcommand(process, program, {"conversations", "list", "--limit", std::to_string(limit)});
 }
 
 bool AgyLink::AskAside(ChildProcess& process, const fs::path& program, const fs::path& folder, const std::string& question) {
-    if (program.empty() || question.empty()) return false;
-    return process.Start(program, {"-p", "--output-format", "text", "/btw " + question}, folder, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    if (question.empty()) return false;
+    return StartAgySubcommand(process, program, {"-p", "--output-format", "text", "/btw " + question}, folder);
 }
 
 bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isLogin) {
@@ -446,8 +454,7 @@ bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isL
 }
 
 bool AgyLink::AskUsage(ChildProcess& process, const fs::path& program) {
-    if (program.empty()) return false;
-    return process.Start(program, {"usage"}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    return StartAgySubcommand(process, program, {"usage"});
 }
 
 void AgyLink::AnswerPermission(const std::string& requestId, bool allow, bool always) {

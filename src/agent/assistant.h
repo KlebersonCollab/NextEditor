@@ -21,8 +21,12 @@ struct Document;
 struct AssistantPlaces {
     /// Claude Code, or what stands for it. Empty looks for the one of this computer.
     std::filesystem::path program;
+    /// Antigravity CLI, or what stands for it. Empty looks for the one of this computer.
+    std::filesystem::path agyProgram;
     /// There is none, whatever this computer has.
     bool hasNone = false;
+    bool hasNoClaude = false;
+    bool hasNoAgy = false;
     /// Folder with the accounts. Empty is none.
     std::filesystem::path home;
     /// It is the real one of the person.

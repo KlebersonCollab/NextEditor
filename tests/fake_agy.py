@@ -49,6 +49,29 @@ def prompt_text(params: dict) -> str:
 
 def main() -> int:
     cli_args = sys.argv[1:]
+    if cli_args and cli_args[0] == "models":
+        sys.stdout.write("fake-model-a\tFake Model A\nfake-model-b\tFake Model B\n")
+        return 0
+    if cli_args and cli_args[0] == "usage":
+        sys.stdout.write(
+            "Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-31T00:00:00Z\n"
+            "Gemini Models\tFive Hour Limit Remaining\t95%\t2026-12-28T12:00:00Z\n"
+        )
+        return 0
+    if cli_args[:2] == ["mcp", "list"]:
+        sys.stdout.write("NAME       TYPE   STATUS   COMMAND/URL\nrulebook   stdio  enabled  rulebook-mcp\n")
+        return 0
+    if cli_args[:2] == ["conversations", "list"]:
+        sys.stdout.write(
+            "Saved conversations: 1 (total 1.0 MB)\n\n"
+            "ID                                    SIZE    MODIFIED          STATUS  TITLE\n"
+            "00000000-0000-0000-0000-000000000001  1.0 MB  2026-12-28 04:00  idle    Fake History Chat\n"
+        )
+        return 0
+    if "-p" in cli_args:
+        sys.stdout.write("Fake side answer.\n")
+        return 0
+
     session_id = "fake-session-001"
     current_mode = "default"
     current_model = "fake-model-a"

@@ -60,6 +60,7 @@ For checks
   --hidden                             do not show the window, and remember nothing without --settings
   --step "<step>"                      play a step, as in src/app/driver.h; can be repeated
   --claude <program>                   what the agent uses in the place of Claude Code; "off" for none
+  --agy <program>                      what the agent uses in the place of Antigravity CLI; "off" for none
   --accounts <folder>                  stands for the folder of the person, with the accounts of the agents
   --apart                              with --hidden: do what a window of the person does when it opens. It leaves the program
                                        that started it, and brings back the windows that were cut off
@@ -91,6 +92,7 @@ struct Arguments {
     std::string github;
     /// Program that stands for Claude Code in the checks, or "off".
     std::string claude;
+    std::string agy;
     /// Stands for the folder of the person in the checks. A check without it has no accounts.
     fs::path accounts;
     /// Set when an editor that broke started this program to write its report.
@@ -150,6 +152,7 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
     else if (name == L"--github") arguments.github = PlainText(value);
     else if (name == L"--host") arguments.host = Words(PlainText(value));
     else if (name == L"--claude") arguments.claude = PlainText(value);
+    else if (name == L"--agy") arguments.agy = PlainText(value);
     else if (name == L"--accounts") arguments.accounts = value;
     else if (name == L"--crash-report") arguments.crashReport = PlainText(value);
     else if (name == L"--log") arguments.log = value;
@@ -286,8 +289,11 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     const wchar_t* home = _wgetenv(L"USERPROFILE");
     places.isOwnHome = !arguments.window.hidden && arguments.accounts.empty();
     places.home = places.isOwnHome && home ? fs::path(home) : arguments.accounts;
-    places.hasNone = arguments.claude == "off" || (arguments.window.hidden && arguments.claude.empty());
-    if (!places.hasNone) places.program = next::PathFrom(arguments.claude);
+    places.hasNoClaude = arguments.claude == "off" || (arguments.window.hidden && arguments.claude.empty());
+    places.hasNoAgy = arguments.agy == "off" || (arguments.window.hidden && arguments.agy.empty());
+    places.hasNone = places.hasNoClaude && places.hasNoAgy;
+    if (!places.hasNoClaude) places.program = next::PathFrom(arguments.claude);
+    if (!places.hasNoAgy) places.agyProgram = next::PathFrom(arguments.agy);
     places.store = store;
     places.goesOn = wasCutOff || !arguments.afterCrash.empty() || !arguments.ready.empty();
     return places;
