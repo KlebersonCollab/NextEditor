@@ -354,8 +354,50 @@ class SourceControlTest(FolderTest):
         self.assertEqual(((self.folder / "src/kept.txt").read_text(encoding="utf-8"), (self.folder / "new.txt").exists()), ("kept\n", False))
 
     def test_file_opens_by_its_path_also_from_a_folder_inside(self):
-        states = play("run side.changes", "see side/Changes (2)", 'click "side/kept.txt"', "wait 5", "state", 'click "side/new.txt"', "wait 5", "state", folder=self.folder / "src")
-        self.assertEqual([state["document"] for state in states], ["kept.txt", (self.folder / "new.txt").as_posix()])
+        states = play("run side.changes", "see side/Changes (2)", 'click "side/kept.txt"', "wait 10", "state", 'click "side/new.txt"', "wait 10", "state", folder=self.folder / "src")
+        self.assertEqual([state["document"] for state in states], ["diff:kept.txt", "diff:" + (self.folder / "new.txt").as_posix()])
+
+    def test_clicking_change_opens_diff_and_toggles_inline_and_opens_file(self):
+        sbs, inline, opened = self.play(
+            *self.SHOW,
+            'click "side/kept.txt"',
+            'until "diffAdded":1',
+            "state",
+            'click "Inline"',
+            "wait 5",
+            "state",
+            'click "Open File"',
+            "wait 5",
+            "state",
+        )
+        self.assertEqual((sbs["diffPath"], sbs["diffSideBySide"], sbs["diffAdded"], sbs["diffRemoved"]), ("src/kept.txt", True, 1, 1))
+        self.assertEqual((inline["diffSideBySide"], inline["diffAdded"], inline["diffRemoved"]), (False, 1, 1))
+        self.assertEqual(opened["document"], "src/kept.txt")
+
+    def test_branch_create_switch_and_history_show_commits(self):
+        created = self.play(
+            *self.SHOW,
+            'click "side/trunk"',
+            "wait 5",
+            'click "##new-branch"',
+            "type feat-x",
+            'click "Create"',
+            'until "branch":"feat-x"',
+            "wait 5",
+            "names",
+            "state",
+        )
+        self.assertEqual(created[1]["branch"], "feat-x")
+        self.assertTrue(any("First" in label for label in names(created[0], "side")))
+        switched = self.play(
+            *self.SHOW,
+            'click "side/feat-x"',
+            "see trunk",
+            'click "trunk"',
+            'until "branch":"trunk"',
+            "state",
+        )[-1]
+        self.assertEqual(switched["branch"], "trunk")
 
     def test_empty_box_of_the_message_has_a_hint(self):
         self.place.joinpath("pictures").mkdir()

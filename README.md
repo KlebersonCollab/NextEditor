@@ -154,7 +154,7 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | **Text editor** | A basic version works. Monaco-class features are planned |
 | **Terminal** (ConPTY, WSL): several with names, search, links to files, programs with a mouse | Works |
 | **Explorer and search in files** | A basic version works |
-| **Git** | Changes, stage and commit work. Diff view and history are planned |
+| **Git** | Changes, stage, commit, side-by-side & inline diff, gutter marks, branches and history work |
 | **Pull requests** | The list, the page and the notices work, for GitHub and GitLab. Review by Claude, approval and merge are planned |
 | **Claude, accounts, work of its agents** | Works |
 | **SSH key vault, settings import from VS Code** | Works |

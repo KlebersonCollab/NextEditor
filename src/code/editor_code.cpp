@@ -1,4 +1,5 @@
 #include "code/editor_code.h"
+#include "agent/diff.h"
 #include "app/app.h"
 #include "code/script_run.h"
 #include "settings/settings.h"
@@ -115,6 +116,7 @@ void CodeEditor::BeginFrame(App& app, float seconds) {
     m_quietSeconds += seconds;
     if (m_checkedRevision != m_buffer.Revision() && (m_checkedRevision < 0 || (GetSettings().On("code.check") && m_quietSeconds > GetSettings().Number("code.check-delay") / 1000))) Check();
     ReadPythonCheck();
+    RefreshDiffMarks(app);
     m_problems = m_checked;
     for (const Plugin& plugin : app.plugins.all)
         if (plugin.errorPath == m_path && plugin.state == PluginState::Failed && plugin.errorLine > 0 && m_checked.empty()) m_problems.push_back({plugin.errorLine, plugin.error, "Plugin"});
@@ -209,13 +211,71 @@ void CodeEditor::DrawGoToLine(ImVec2 top) {
     ImGui::EndPopup();
 }
 
+void CodeEditor::RefreshDiffMarks(App& app) {
+    if (!CanSave()) return;
+    if (!app.git.IsRepository()) {
+        m_headText.reset();
+        m_diffMarks = {};
+        return;
+    }
+    const std::string& branch = app.git.State().branch;
+    if (m_diffBranch != branch && !m_headReading.IsWorking()) {
+        m_diffBranch = branch;
+        const std::string rel = app.git.RelativePath(app.Resolve(m_path));
+        if (!rel.empty()) {
+            const std::filesystem::path root = app.git.State().root;
+            m_headReading.Start([root, spec = "HEAD:" + rel] { return Git::ShowFile(root, spec); });
+        }
+    }
+    if (std::optional<std::optional<std::string>> read = m_headReading.Take()) {
+        m_headText = std::move(*read);
+        m_diffRevision = -1;
+    }
+    if (!m_headText || m_diffRevision == m_buffer.Revision()) return;
+    m_diffRevision = m_buffer.Revision();
+    m_diffMarks = {};
+    m_diffMarks.lines.assign(m_buffer.Lines().size(), LineChange::None);
+
+    const std::vector<DiffLine> diff = DiffOf(*m_headText, m_buffer.Text());
+    size_t i = 0;
+    int lastAfterLine = 0; // 1-based line number of the last non-Removed line seen
+    while (i < diff.size()) {
+        if (diff[i].kind == DiffLine::Kind::Same) {
+            lastAfterLine = diff[i].after;
+            ++i;
+            continue;
+        }
+        std::vector<int> addedLines;
+        int removedCount = 0;
+        while (i < diff.size() && diff[i].kind != DiffLine::Kind::Same) {
+            if (diff[i].kind == DiffLine::Kind::Removed) ++removedCount;
+            else if (diff[i].kind == DiffLine::Kind::Added) addedLines.push_back(diff[i].after);
+            ++i;
+        }
+        const int modifiedCount = std::min(removedCount, static_cast<int>(addedLines.size()));
+        for (int k = 0; k < modifiedCount; ++k) {
+            const int idx = addedLines[static_cast<size_t>(k)] - 1;
+            if (idx >= 0 && static_cast<size_t>(idx) < m_diffMarks.lines.size()) m_diffMarks.lines[static_cast<size_t>(idx)] = LineChange::Modified;
+        }
+        for (size_t k = static_cast<size_t>(modifiedCount); k < addedLines.size(); ++k) {
+            const int idx = addedLines[k] - 1;
+            if (idx >= 0 && static_cast<size_t>(idx) < m_diffMarks.lines.size()) m_diffMarks.lines[static_cast<size_t>(idx)] = LineChange::Added;
+        }
+        if (removedCount > static_cast<int>(addedLines.size())) {
+            const int afterIdx = addedLines.empty() ? (lastAfterLine - 1) : (addedLines.back() - 1);
+            m_diffMarks.deletedAfter.push_back(afterIdx);
+        }
+        if (!addedLines.empty()) lastAfterLine = addedLines.back();
+    }
+}
+
 void CodeEditor::Draw(App& app) {
     if (!CanSave()) return EmptyState(icon::kFileText, m_refusal.c_str(), m_refusalDetail.c_str());
     ImGui::PushID(m_path.c_str());
     TakeShortcuts(app);
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     DrawGoToLine({corner.x + ImGui::GetContentRegionAvail().x * 0.5f, corner.y + Px(metric::kGap)});
-    if (m_view.Draw(m_problems, IsPython(m_language) ? "Run Python File  (Ctrl+Enter)" : nullptr)) Run(app);
+    if (m_view.Draw(m_problems, IsPython(m_language) ? "Run Python File  (Ctrl+Enter)" : nullptr, m_headText ? &m_diffMarks : nullptr)) Run(app);
     ImGui::PopID();
 }
 

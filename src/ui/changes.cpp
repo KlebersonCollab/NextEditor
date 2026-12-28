@@ -1,6 +1,7 @@
 #include "app/app.h"
 #include "app/commands.h"
 #include "app/panels.h"
+#include "git/editor_diff.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "ui/file_icons.h"
@@ -20,6 +21,14 @@ struct ChangesState {
     std::vector<GitChange> discarding;
     /// A commit was asked for, and the message stays until it is known that it worked.
     bool isCommitting = false;
+    std::string newBranch;
+    Later<std::vector<std::string>> loadingBranches;
+    std::vector<std::string> branches;
+    Later<std::vector<GitCommit>> loadingHistory;
+    std::vector<GitCommit> history;
+    std::filesystem::path historyRoot;
+    std::string historyBranch;
+    size_t historyChanges = 0;
 };
 
 const char* NameOf(char status) {
@@ -68,7 +77,7 @@ void DrawRow(App& app, ChangesState& state, const GitChange& change) {
     const bool isHovered = ImGui::IsMouseHoveringRect(from, {from.x + width, from.y + height}) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem); // a button that is held down stays
     Tooltip(std::format("{}{} - {}", change.from.empty() ? "" : change.from + " -> ", change.path, NameOf(change.status)).c_str());
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f, end = from.x + width - (isHovered ? 2 * action + Px(24) : Px(24));
+    const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f, end = from.x + width - (isHovered ? 3 * action + Px(24) : Px(24));
     const FileIcon image = IconOf(name);
     draw->PushClipRect(from, {end, from.y + height}, true);
     draw->AddText({from.x + Px(metric::kMargin), y}, image.tint, image.image);
@@ -82,8 +91,10 @@ void DrawRow(App& app, ChangesState& state, const GitChange& change) {
     if (isHovered) {
         const ImVec2 after = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos({end, from.y + (height - action) * 0.5f});
-        if (!change.isStaged && IconButton("discard", icon::kUndo2, "Discard Changes")) state.discarding = {change}, isHandled = true;
+        if (change.status != 'D' && IconButton("open", icon::kFileCode, "Open File")) app.OpenText(DocumentPath(app, change)), isHandled = true;
         ImGui::SetCursorScreenPos({end + action, from.y + (height - action) * 0.5f});
+        if (!change.isStaged && IconButton("discard", icon::kUndo2, "Discard Changes")) state.discarding = {change}, isHandled = true;
+        ImGui::SetCursorScreenPos({end + 2 * action, from.y + (height - action) * 0.5f});
         if (IconButton("stage", change.isStaged ? icon::kMinus : icon::kPlus, change.isStaged ? "Unstage Changes" : "Stage Changes")) {
             if (change.isStaged) app.git.Unstage({change.path});
             else app.git.Stage({change.path});
@@ -92,7 +103,10 @@ void DrawRow(App& app, ChangesState& state, const GitChange& change) {
         ImGui::SetCursorScreenPos(after);
         ImGui::Dummy({0, 0});
     }
-    if (isPressed && !isHandled && change.status != 'D') app.OpenText(DocumentPath(app, change));
+    if (isPressed && !isHandled) {
+        const std::string docPath = DocumentPath(app, change);
+        app.OpenDocument(std::string(kDiffDocument) + (change.isStaged ? std::string(kDiffStagedPrefix) : "") + docPath);
+    }
     ImGui::PopID();
 }
 
@@ -237,6 +251,77 @@ void DrawDiscard(App& app, ChangesState& state) {
     if (isOver) state.discarding.clear();
 }
 
+void DrawBranchBar(App& app, ChangesState& state) {
+    if (std::optional<std::vector<std::string>> loaded = state.loadingBranches.Take()) state.branches = std::move(*loaded);
+    if (state.loadingBranches.IsWorking() || state.loadingHistory.IsWorking()) app.host.Wake();
+    const std::string& branch = app.git.State().branch;
+    const std::string label = branch.empty() ? "Branch" : branch;
+    if (TextButton(icon::kGitBranch, label.c_str())) {
+        state.newBranch.clear();
+        if (!state.loadingBranches.IsWorking()) {
+            const std::filesystem::path root = app.git.State().root;
+            state.loadingBranches.Start([root] { return Git::Branches(root); });
+        }
+        ImGui::OpenPopup("##branches");
+    }
+    Tooltip("Switch or create branch");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(app.git.IsWorking() || !app.git.State().hasUpstream);
+    if (TextButton(icon::kArrowDown, "Pull")) app.git.Pull();
+    ImGui::EndDisabled();
+    Tooltip("Pull changes from upstream");
+
+    if (!BeginMenuPopup("##branches")) return;
+    ImGui::SetNextItemWidth(Px(170));
+    const bool create = ImGui::InputTextWithHint("##new-branch", "New branch name", &state.newBranch, ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if ((TextButton(icon::kPlus, "Create") || create) && !state.newBranch.empty()) {
+        app.git.CreateBranch(state.newBranch);
+        state.newBranch.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    if (!state.branches.empty()) ImGui::Separator();
+    for (const std::string& name : state.branches) {
+        const bool picked = MenuEntry(name.c_str(), name == branch ? icon::kCheck : icon::kGitBranch);
+        NameItem(name);
+        if (picked) {
+            if (name != branch) app.git.SwitchBranch(name);
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndPopup();
+}
+
+void DrawHistory(App& app, ChangesState& state, size_t changesCount) {
+    if (std::optional<std::vector<GitCommit>> loaded = state.loadingHistory.Take()) state.history = std::move(*loaded);
+    const std::filesystem::path& root = app.git.State().root;
+    const std::string& branch = app.git.State().branch;
+    if ((state.historyRoot != root || state.historyBranch != branch || state.historyChanges != changesCount) && !state.loadingHistory.IsWorking()) {
+        state.historyRoot = root;
+        state.historyBranch = branch;
+        state.historyChanges = changesCount;
+        state.loadingHistory.Start([root] { return Git::History(root, "", 25); });
+    }
+    if (!Section("History###history")) return;
+    if (state.history.empty()) return Muted("No commits yet.");
+    for (const GitCommit& commit : state.history) {
+        ImGui::PushID(commit.hash.c_str());
+        const float height = Px(metric::kRow), width = ImGui::GetContentRegionAvail().x;
+        const ImVec2 from = ImGui::GetCursorScreenPos();
+        ImGui::Dummy({width, height});
+        NameItem(commit.hash + " " + commit.subject);
+        Tooltip(std::format("{} - {} ({}, {})", commit.hash, commit.subject, commit.author, commit.when).c_str());
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f;
+        draw->AddText({from.x + Px(metric::kMargin), y}, color::kFaint, commit.hash.c_str());
+        const float hashW = ImGui::CalcTextSize(commit.hash.c_str()).x + Px(metric::kMargin * 2);
+        draw->PushClipRect({from.x + hashW, from.y}, {from.x + width - Px(metric::kMargin), from.y + height}, true);
+        draw->AddText({from.x + hashW, y}, color::kText, commit.subject.c_str());
+        draw->PopClipRect();
+        ImGui::PopID();
+    }
+}
+
 } // namespace
 
 void DrawChanges(App& app) {
@@ -247,6 +332,7 @@ void DrawChanges(App& app) {
         state.isCommitting = false;
         if (app.git.Problem().empty()) state.message.clear();
     }
+    DrawBranchBar(app, state);
     const bool hasStaged = std::ranges::contains(changes, true, &GitChange::isStaged);
     DrawMessage(state.message, app.git.State().branch);
     ImGui::BeginDisabled(state.message.find_first_not_of(" \r\n\t") == std::string::npos || !hasStaged || app.git.IsWorking());
@@ -264,6 +350,7 @@ void DrawChanges(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     DrawGroup(app, state, "Staged Changes", changes, true);
     DrawGroup(app, state, "Changes", changes, false);
+    DrawHistory(app, state, changes.size());
     ImGui::PopStyleVar();
     if (changes.empty()) EmptyState(icon::kCheck, "Nothing to commit", "Files that you change show up here");
     ImGui::EndChild();
