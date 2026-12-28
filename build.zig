@@ -10,6 +10,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode") orelse .ReleaseFast;
     if (target.result.os.tag != .windows) @panic("the editor runs only on Windows for now");
+    const resource: std.Build.Module.RcSourceFile = .{ .file = b.path("assets/nexteditor.rc"), .flags = b.dupeStrings(&.{ "/DVERSION=" ++ version, "/DVERSION_NUMBERS=" ++ version_numbers }) };
 
     const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
     for ([_][]const u8{ "imgui", "imgui/backends", "imgui/misc/cpp", "stb", "nlohmann" }) |path|
@@ -24,7 +25,7 @@ pub fn build(b: *std.Build) void {
     module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, bridge, "nexthost/", "nextvoice/" }), .flags = &flags });
     for ([_][]const u8{ "d3d11", "d2d1", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version" }) |library|
         module.linkSystemLibrary(library, .{});
-    module.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
+    module.addWin32ResourceFile(resource);
 
     // The manifest makes Windows give its messages in UTF-8. In the language of the person they have accents, which break JSON.
     const exe = b.addExecutable(.{ .name = "nexteditor", .root_module = module, .win32_manifest = b.path("src/platform/utf8.manifest") });
@@ -39,7 +40,7 @@ pub fn build(b: *std.Build) void {
     update.addIncludePath(b.path("src"));
     update.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ updater, "platform/files.cpp", "platform/process.cpp" }, .flags = &flags });
     for ([_][]const u8{ "user32", "shell32", "ole32", "advapi32" }) |library| update.linkSystemLibrary(library, .{});
-    update.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
+    update.addWin32ResourceFile(resource);
     const update_exe = b.addExecutable(.{ .name = "nextupdate", .root_module = update, .win32_manifest = b.path("src/platform/utf8.manifest") });
     update_exe.subsystem = .Windows;
     b.installArtifact(update_exe);
@@ -49,7 +50,7 @@ pub fn build(b: *std.Build) void {
     askpass.addIncludePath(b.path("src"));
     askpass.addCSourceFiles(.{ .root = b.path("src"), .files = &.{asker}, .flags = &flags });
     askpass.linkSystemLibrary("shell32", .{});
-    askpass.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
+    askpass.addWin32ResourceFile(resource);
     const askpass_exe = b.addExecutable(.{ .name = "nextaskpass", .root_module = askpass, .win32_manifest = b.path("src/platform/utf8.manifest") });
     askpass_exe.subsystem = .Console;
     b.installArtifact(askpass_exe);
@@ -60,7 +61,7 @@ pub fn build(b: *std.Build) void {
     browser.addSystemIncludePath(b.path("thirdparty/nlohmann"));
     browser.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ bridge, "platform/files.cpp", "platform/process.cpp", "remote/channel.cpp" }, .flags = &flags });
     for ([_][]const u8{ "user32", "shell32", "ole32", "advapi32", "bcrypt" }) |library| browser.linkSystemLibrary(library, .{});
-    browser.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
+    browser.addWin32ResourceFile(resource);
     const browser_exe = b.addExecutable(.{ .name = "nextbrowser", .root_module = browser, .win32_manifest = b.path("src/platform/utf8.manifest") });
     browser_exe.subsystem = .Windows;
     b.installArtifact(browser_exe);
@@ -73,7 +74,7 @@ pub fn build(b: *std.Build) void {
     host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "platform/", &draws), .flags = &flags });
     host.addCSourceFiles(.{ .root = b.path("src"), .files = &shared_with_host, .flags = &flags });
     for ([_][]const u8{ "user32", "shell32", "ole32", "psapi", "winhttp", "ws2_32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi" }) |library| host.linkSystemLibrary(library, .{});
-    host.addWin32ResourceFile(.{ .file = b.path("assets/nexteditor.rc") });
+    host.addWin32ResourceFile(resource);
     const host_exe = b.addExecutable(.{ .name = "nexthost", .root_module = host, .win32_manifest = b.path("src/platform/utf8.manifest") });
     host_exe.subsystem = .Windows;
     b.installArtifact(host_exe);
@@ -83,10 +84,14 @@ pub fn build(b: *std.Build) void {
     if (optimize == .Debug) release.dependOn(&b.addFail("a release is not a Debug build").step);
     if (target.query.isNativeCpu()) release.dependOn(&b.addFail("made for the processor of this computer only: add -Dtarget=x86_64-windows-gnu").step);
     const emptied = b.addRemoveDirTree(.{ .cwd_relative = b.getInstallPath(.prefix, "release") });
+    // What names the places in a crash report is large, and only who reads the report needs it.
+    const release_symbols: std.Build.InstallDir = .{ .custom = "release-symbols" };
+    const symbols_emptied = b.addRemoveDirTree(.{ .cwd_relative = b.getInstallPath(release_symbols, "") });
+    emptied.step.dependOn(&symbols_emptied.step);
     const release_app: std.Build.InstallDir = .{ .custom = "release/app/current" };
     for (b.getInstallStep().dependencies.items) |step| {
         const copy = if (step.cast(std.Build.Step.InstallArtifact)) |program|
-            &b.addInstallArtifact(program.artifact, .{ .dest_dir = .{ .override = release_app }, .pdb_dir = .{ .override = release_app } }).step
+            &b.addInstallArtifact(program.artifact, .{ .dest_dir = .{ .override = release_app }, .pdb_dir = .{ .override = release_symbols } }).step
         else if (step.cast(std.Build.Step.InstallDir)) |folder| copy: {
             var options = folder.options;
             options.install_dir = release_app;
@@ -117,6 +122,15 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Build and open the editor").dependOn(&run.step);
 }
 
+/// The version of the programs, the installer and the zips.
+const version = @import("build.zig.zon").version;
+const version_numbers = numbers: {
+    var text = version[0..].*;
+    for (&text) |*letter| if (letter.* == '.') {
+        letter.* = ',';
+    };
+    break :numbers text;
+};
 /// The program nextupdate.exe, which is not a part of the editor.
 const updater = "update/update_main.cpp";
 /// The program nextaskpass.exe, which answers ssh for the editor.

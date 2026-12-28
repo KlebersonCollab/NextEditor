@@ -96,7 +96,8 @@ editor.panel("High water today", draw)
 
 ## Install
 
-There is no release yet: for now you build it from the source. A ready zip and an installer (MSI) are planned.
+No release is published yet, so for now you build it from the source, as below.
+Once there is one: open its `.msi` from the [releases](https://github.com/andrehrferreira/nexteditor/releases). It installs for you only, without an administrator. It is not signed, so Windows can show "Windows protected your PC": choose **More info**, then **Run anyway**.
 
 You need:
 
