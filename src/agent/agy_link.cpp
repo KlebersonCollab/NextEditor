@@ -131,6 +131,7 @@ std::string AgyLink::Start(const AgyStart& start, SessionCallback onSession, Mod
     m_liveIndex = 0;
     m_isReady = false;
     m_turnActive = false;
+    m_activePromptId = -1;
     m_wasCancelled = false;
     m_pendingModel = start.model;
     m_pendingMode = start.mode;
@@ -234,6 +235,7 @@ void AgyLink::End() {
     m_liveKind.clear();
     m_isReady = false;
     m_turnActive = false;
+    m_activePromptId = -1;
     m_wasCancelled = false;
 }
 
@@ -248,7 +250,10 @@ void AgyLink::SendNotification(const std::string& method, Json params) {
 }
 
 void AgyLink::FlushWaiting() {
-    for (Json& content : std::exchange(m_waitingPrompts, {})) SendPrompt(content);
+    if (!m_isReady || m_turnActive || m_waitingPrompts.empty()) return;
+    Json next = std::move(m_waitingPrompts.front());
+    m_waitingPrompts.erase(m_waitingPrompts.begin());
+    SendPrompt(next);
 }
 
 void AgyLink::SendPrompt(const Json& content) {
@@ -258,6 +263,7 @@ void AgyLink::SendPrompt(const Json& content) {
     }
     m_turnActive = true;
     m_wasCancelled = false;
+    m_activePromptId = m_nextRpcId;
     SendRpc("session/prompt",
             {
                 {"sessionId", m_sessionId},
@@ -622,10 +628,11 @@ void AgyLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
                 return;
             }
         }
-        // Unregistered id response: completion of session/prompt.
-        if (m_turnActive) {
+        // Response to the active session/prompt request.
+        if (m_turnActive && idVal.is_number_integer() && idVal.get<int>() == m_activePromptId) {
             CloseLiveBlock(out);
             m_turnActive = false;
+            m_activePromptId = -1;
             if (message.contains("error")) {
                 out.push_back({{"type", "result"}, {"is_error", true}, {"result", TextOf(PartOf(message, "error"), "message")}});
             } else {
@@ -636,6 +643,7 @@ void AgyLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
                 else if (const Json& turnUsage = PartOf(PartOf(PartOf(res, "_meta"), "antigravity"), "turnUsage"); turnUsage.is_object()) evt["usage"] = turnUsage;
                 out.push_back(std::move(evt));
             }
+            FlushWaiting();
         }
         return;
     }

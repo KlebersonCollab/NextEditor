@@ -1,8 +1,20 @@
-"""Minimal fake Antigravity ACP stdio server for NextEditor E2E tests.
+"""Fake Antigravity ACP stdio server for NextEditor E2E tests.
 
 Speaks the subset of ACP JSON-RPC 2.0 used by src/agent/agy_link.cpp.
 Supports:
-  fake_agy.py acp --stdio
+  fake_agy.py acp --stdio [--gemini-dir <dir>] [--app-data-dir <dir>] [--dangerously-skip-permissions]
+
+Prompt text keywords select deterministic test scenarios:
+  - "cancel_me"      : waits for session/cancel instead of completing immediately
+  - "error_limit"    : returns JSON-RPC error RESOURCE_EXHAUSTED: quota exceeded
+  - "error_login"    : returns JSON-RPC error UNAUTHENTICATED: not logged in
+  - "meta_usage"     : returns usage inside _meta.antigravity.turnUsage only
+  - "second_turn"    : completes immediately with "Second reply"
+  - (default)        : streams thought, text, tool_call, permission request,
+                       tool_call_update, usage_update, text, and result
+
+Session load keywords:
+  - sessionId == "missing-session" : returns JSON-RPC error so AgyLink falls back to session/new
 """
 
 from __future__ import annotations
@@ -26,7 +38,17 @@ def notify(session_id: str, update: dict) -> None:
     )
 
 
+def prompt_text(params: dict) -> str:
+    blocks = params.get("prompt") or []
+    parts = []
+    for block in blocks:
+        if isinstance(block, dict) and block.get("type") == "text":
+            parts.append(str(block.get("text") or ""))
+    return " ".join(parts)
+
+
 def main() -> int:
+    cli_args = sys.argv[1:]
     session_id = "fake-session-001"
     current_mode = "default"
     current_model = "fake-model-a"
@@ -62,9 +84,54 @@ def main() -> int:
             )
             continue
 
-        if method in ("session/new", "session/load"):
-            if method == "session/load" and params.get("sessionId"):
-                session_id = params["sessionId"]
+        if method == "session/load":
+            requested = params.get("sessionId") or ""
+            if requested == "missing-session":
+                emit(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": {"code": -32004, "message": "Session not found"},
+                    }
+                )
+                continue
+            session_id = requested or session_id
+            emit(
+                {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "sessionId": session_id,
+                        "models": {
+                            "currentModelId": current_model,
+                            "availableModels": [
+                                {"modelId": "fake-model-a", "name": "Fake Model A"},
+                                {"modelId": "fake-model-b", "name": "Fake Model B"},
+                            ],
+                        },
+                        "modes": {
+                            "currentModeId": current_mode,
+                            "availableModes": [
+                                {"id": "default", "name": "Default", "description": "Ask first"},
+                                {"id": "accept-edits", "name": "Accept edits", "description": "Auto edit"},
+                                {"id": "plan", "name": "Plan", "description": "Plan only"},
+                            ],
+                        },
+                    },
+                }
+            )
+            notify(
+                session_id,
+                {
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": [
+                        {"name": "review", "description": "Review changes", "input": {"hint": "[file]"}},
+                    ],
+                },
+            )
+            continue
+
+        if method == "session/new":
             emit(
                 {
                     "jsonrpc": "2.0",
@@ -129,6 +196,84 @@ def main() -> int:
 
         if method == "session/prompt":
             pending_prompt_id = rpc_id
+            text = prompt_text(params)
+
+            if "error_limit" in text:
+                emit(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": {"code": -32001, "message": "RESOURCE_EXHAUSTED: quota exceeded"},
+                    }
+                )
+                pending_prompt_id = None
+                continue
+
+            if "error_login" in text:
+                emit(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": {"code": -32002, "message": "UNAUTHENTICATED: not logged in"},
+                    }
+                )
+                pending_prompt_id = None
+                continue
+
+            if "cancel_me" in text:
+                notify(
+                    session_id,
+                    {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Working on long task..."},
+                    },
+                )
+                continue
+
+            if "meta_usage" in text:
+                emit(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "stopReason": "end_turn",
+                            "_meta": {
+                                "antigravity": {
+                                    "cliArgs": cli_args,
+                                    "turnUsage": {
+                                        "inputTokens": 200,
+                                        "outputTokens": 50,
+                                        "totalTokens": 250,
+                                    },
+                                }
+                            },
+                        },
+                    }
+                )
+                pending_prompt_id = None
+                continue
+
+            if "second_turn" in text:
+                notify(
+                    session_id,
+                    {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Second reply"},
+                    },
+                )
+                emit(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "stopReason": "end_turn",
+                            "_meta": {"antigravity": {"cliArgs": cli_args, "receivedMethods": received_methods}},
+                        },
+                    }
+                )
+                pending_prompt_id = None
+                continue
+
             notify(session_id, {"sessionUpdate": "session_info_update", "title": "Fake ACP Chat"})
             notify(
                 session_id,
@@ -224,7 +369,7 @@ def main() -> int:
                                 "totalTokens": 165,
                                 "maxTokens": 100000,
                             },
-                            "_meta": {"antigravity": {"receivedMethods": received_methods}},
+                            "_meta": {"antigravity": {"cliArgs": cli_args, "receivedMethods": received_methods}},
                         },
                     }
                 )

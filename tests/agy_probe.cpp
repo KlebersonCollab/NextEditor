@@ -47,12 +47,26 @@ int main(int count, char** given) {
         for (const AgyConversationInfo& each : AgyLink::ParseConversations(text))
             answer.push_back({{"id", each.id}, {"modified", each.modified}, {"title", each.title}});
     } else if (what == "session") {
+        // Optional scenario config passed as JSON on stdin.
+        const Json cfg = text.empty() ? Json::object() : Json::parse(text, nullptr, false);
+        const Json opts = cfg.is_object() ? cfg : Json::object();
+        const std::string prompt = opts.value("prompt", std::string("hello"));
+        const std::string secondPrompt = opts.value("secondPrompt", std::string(""));
+        const bool allowPerm = opts.value("allow", true);
+        const bool alwaysPerm = opts.value("always", false);
+        const bool doCancel = opts.value("cancel", false);
+
         AgyLink link;
         AgyStart start;
         start.program = arg;
         start.folder = std::filesystem::current_path();
-        start.model = "fake-model-a";
-        start.mode = "default";
+        start.model = opts.value("model", std::string("fake-model-a"));
+        start.mode = opts.value("mode", std::string("default"));
+        start.canBypass = opts.value("canBypass", false);
+        start.session = opts.value("session", std::string(""));
+        start.goesOn = opts.value("goesOn", false);
+        if (const std::string account = opts.value("account", std::string("")); !account.empty()) start.account = account;
+
         std::string sessionId;
         Json models = Json::array();
         Json modes = Json::array();
@@ -67,36 +81,48 @@ int main(int count, char** given) {
             std::cerr << err << "\n";
             return 1;
         }
-        link.SendPrompt(Json::array({{{"type", "text"}, {"text", "hello"}}}));
+
+        link.SendPrompt(Json::array({{{"type", "text"}, {"text", prompt}}}));
+        if (!secondPrompt.empty()) link.SendPrompt(Json::array({{{"type", "text"}, {"text", secondPrompt}}}));
+
+        const int expectedResults = secondPrompt.empty() ? 1 : 2;
+        int resultCount = 0;
+        bool sentCancel = false;
         Json events = Json::array();
-        bool gotResult = false;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!gotResult && std::chrono::steady_clock::now() < deadline) {
+        while (resultCount < expectedResults && std::chrono::steady_clock::now() < deadline) {
             for (const Json& evt : link.Read()) {
                 events.push_back(evt);
-                if (TextOf(evt, "type") == "control_request") {
-                    link.AnswerPermission(TextOf(evt, "request_id"), true, false);
-                } else if (TextOf(evt, "type") == "result") {
-                    gotResult = true;
+                const std::string type = TextOf(evt, "type");
+                if (type == "control_request") {
+                    link.AnswerPermission(TextOf(evt, "request_id"), allowPerm, alwaysPerm);
+                } else if (doCancel && !sentCancel && type == "stream_event") {
+                    sentCancel = true;
+                    link.Interrupt();
+                } else if (type == "result") {
+                    ++resultCount;
                 }
             }
-            if (!gotResult) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (resultCount < expectedResults) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        link.SetModel("fake-model-b");
-        link.SetMode("acceptEdits");
-        link.SetEffort("high");
-        const auto modeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+
         bool gotModeUpdate = false;
-        while (!gotModeUpdate && std::chrono::steady_clock::now() < modeDeadline) {
-            for (const Json& evt : link.Read()) {
-                events.push_back(evt);
-                if (TextOf(evt, "type") == "system" && TextOf(evt, "subtype") == "status" && TextOf(evt, "permissionMode") == "acceptEdits")
-                    gotModeUpdate = true;
+        if (opts.value("testControls", true)) {
+            link.SetModel("fake-model-b");
+            link.SetMode("acceptEdits");
+            link.SetEffort("high");
+            const auto modeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!gotModeUpdate && std::chrono::steady_clock::now() < modeDeadline) {
+                for (const Json& evt : link.Read()) {
+                    events.push_back(evt);
+                    if (TextOf(evt, "type") == "system" && TextOf(evt, "subtype") == "status" && TextOf(evt, "permissionMode") == "acceptEdits")
+                        gotModeUpdate = true;
+                }
+                if (!gotModeUpdate) std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
-            if (!gotModeUpdate) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         link.End();
-        answer = {{"sessionId", sessionId}, {"models", models}, {"modes", modes}, {"events", events}, {"gotResult", gotResult}, {"gotModeUpdate", gotModeUpdate}};
+        answer = {{"sessionId", sessionId}, {"models", models}, {"modes", modes}, {"events", events}, {"gotResult", resultCount >= expectedResults}, {"resultCount", resultCount}, {"gotModeUpdate", gotModeUpdate}};
     } else {
         std::cerr << "unknown probe command: " << what << "\n";
         return 1;

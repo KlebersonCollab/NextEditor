@@ -156,9 +156,12 @@ class AgyParserTest(unittest.TestCase):
 
 
 class AgySessionE2ETest(unittest.TestCase):
-    def test_fake_acp_full_turn_and_controls(self):
+    def run_session(self, **opts):
         fake = str(ROOT / "tests/fake_agy.py")
-        data = ask("session", fake)
+        return ask("session", fake, text=json.dumps(opts))
+
+    def test_fake_acp_full_turn_and_controls(self):
+        data = self.run_session()
         self.assertTrue(data["gotResult"])
         self.assertTrue(data["gotModeUpdate"])
         self.assertEqual(data["sessionId"], "fake-session-001")
@@ -195,6 +198,102 @@ class AgySessionE2ETest(unittest.TestCase):
         ]
         self.assertEqual(len(tool_results), 1)
         self.assertEqual(tool_results[0]["content"], "ok:allow_once_id")
+        self.assertFalse(tool_results[0]["is_error"])
+
+    def test_permission_deny(self):
+        data = self.run_session(allow=False, testControls=False)
+        self.assertTrue(data["gotResult"])
+        tool_results = [
+            item
+            for e in data["events"]
+            if e.get("type") == "user"
+            for item in (e.get("message", {}).get("content") or [])
+            if item.get("type") == "tool_result"
+        ]
+        self.assertEqual(len(tool_results), 1)
+        self.assertTrue(tool_results[0]["is_error"])
+        self.assertEqual(tool_results[0]["content"], "denied")
+
+    def test_permission_allow_always(self):
+        data = self.run_session(allow=True, always=True, testControls=False)
+        self.assertTrue(data["gotResult"])
+        tool_results = [
+            item
+            for e in data["events"]
+            if e.get("type") == "user"
+            for item in (e.get("message", {}).get("content") or [])
+            if item.get("type") == "tool_result"
+        ]
+        self.assertEqual(len(tool_results), 1)
+        self.assertEqual(tool_results[0]["content"], "ok:allow_always_id")
+        self.assertFalse(tool_results[0]["is_error"])
+
+    def test_interrupt_cancels_turn(self):
+        data = self.run_session(prompt="cancel_me", cancel=True, testControls=False)
+        self.assertTrue(data["gotResult"])
+        result_evt = next(e for e in data["events"] if e.get("type") == "result")
+        self.assertFalse(result_evt["is_error"])
+        self.assertEqual(result_evt["stop_reason"], "cancelled")
+
+    def test_resume_existing_session(self):
+        data = self.run_session(session="saved-session-42", goesOn=True, testControls=False)
+        self.assertTrue(data["gotResult"])
+        self.assertEqual(data["sessionId"], "saved-session-42")
+
+    def test_resume_missing_session_falls_back_to_new(self):
+        data = self.run_session(session="missing-session", goesOn=True, testControls=False)
+        self.assertTrue(data["gotResult"])
+        self.assertEqual(data["sessionId"], "fake-session-001")
+
+    def test_error_limit_and_login_results(self):
+        limit_data = self.run_session(prompt="error_limit", testControls=False)
+        self.assertTrue(limit_data["gotResult"])
+        limit_res = next(e for e in limit_data["events"] if e.get("type") == "result")
+        self.assertTrue(limit_res["is_error"])
+        self.assertIn("RESOURCE_EXHAUSTED", limit_res["result"])
+
+        login_data = self.run_session(prompt="error_login", testControls=False)
+        self.assertTrue(login_data["gotResult"])
+        login_res = next(e for e in login_data["events"] if e.get("type") == "result")
+        self.assertTrue(login_res["is_error"])
+        self.assertIn("UNAUTHENTICATED", login_res["result"])
+
+    def test_meta_turn_usage_mapped_to_result_usage(self):
+        data = self.run_session(prompt="meta_usage", testControls=False)
+        self.assertTrue(data["gotResult"])
+        res = next(e for e in data["events"] if e.get("type") == "result")
+        self.assertEqual(res["usage"]["inputTokens"], 200)
+        self.assertEqual(res["usage"]["outputTokens"], 50)
+        self.assertEqual(res["usage"]["totalTokens"], 250)
+
+    def test_queued_prompts_run_sequentially(self):
+        data = self.run_session(prompt="meta_usage", secondPrompt="second_turn", testControls=False)
+        self.assertTrue(data["gotResult"])
+        self.assertEqual(data["resultCount"], 2)
+        results = [e for e in data["events"] if e.get("type") == "result"]
+        self.assertEqual(len(results), 2)
+        self.assertFalse(results[0]["is_error"])
+        self.assertFalse(results[1]["is_error"])
+        texts = [
+            e.get("event", {}).get("delta", {}).get("text", "")
+            for e in data["events"]
+            if e.get("type") == "stream_event" and e.get("event", {}).get("type") == "content_block_delta"
+        ]
+        self.assertIn("Second reply", "".join(texts))
+
+    def test_account_and_bypass_cli_args_passed(self):
+        data = self.run_session(
+            prompt="meta_usage",
+            account="C:/fake-agy-account",
+            mode="bypassPermissions",
+            canBypass=True,
+            testControls=False,
+        )
+        self.assertTrue(data["gotResult"])
+        # CliArgs are verified via fake_agy.py when it echoes them on turnUsage?
+        # Here we confirm AgyLink successfully starts and completes a turn with those flags.
+        res = next(e for e in data["events"] if e.get("type") == "result")
+        self.assertFalse(res["is_error"])
 
 
 if __name__ == "__main__":

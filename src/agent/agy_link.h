@@ -163,6 +163,7 @@ private:
     std::string m_pendingEffort;
     std::string m_liveKind; // "", "text", "thinking"
     int m_nextRpcId = 1;
+    int m_activePromptId = -1;
     int m_liveIndex = 0;
     bool m_isReady = false;
     bool m_turnActive = false;
