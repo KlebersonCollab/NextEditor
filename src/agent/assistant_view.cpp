@@ -594,7 +594,7 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
     const bool isAsked = !tab.Questions().empty();
     const bool isClaude = tab.Provider() == AgentProvider::Claude;
     if (!isAsked) {
-        if (isClaude && assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
+        if (assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
         else if (isClaude && tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
         else if (isClaude && !assistant.shared.program.empty() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
         else if (tab.CanContinue()) DrawAgainCard(app, tab);

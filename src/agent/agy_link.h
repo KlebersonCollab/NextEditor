@@ -54,6 +54,13 @@ struct AgyMcpServer {
     std::string command;
 };
 
+/// One saved conversation reported by `agy conversations list`.
+struct AgyConversationInfo {
+    std::string id;
+    int64_t modified = 0;
+    std::string title;
+};
+
 /// Antigravity CLI spoken to over ACP (Agent Client Protocol) JSON-RPC stdio.
 /// Translates ACP notifications/requests into the same event JSON shapes that
 /// Timeline and Conversation already consume from ClaudeLink.
@@ -100,6 +107,10 @@ public:
     static bool AskServers(ChildProcess& process, const std::filesystem::path& program);
     /// Launches `agy mcp enable|disable <name>` asynchronously.
     static bool SetServerEnabled(ChildProcess& process, const std::filesystem::path& program, const std::string& name, bool isOn);
+    /// Parses output from `agy conversations list`.
+    static std::vector<AgyConversationInfo> ParseConversations(const std::string& text);
+    /// Launches `agy conversations list` asynchronously.
+    static bool AskConversations(ChildProcess& process, const std::filesystem::path& program, int limit = 50);
     /// Launches `agy login` or `agy logout` in a terminal window.
     static bool OpenLogin(ChildProcess& process, const std::filesystem::path& program, bool isLogin);
     /// Launches `agy usage` to fetch quota limits asynchronously.

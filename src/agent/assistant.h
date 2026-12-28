@@ -228,6 +228,9 @@ private:
     ChildProcess m_agyModels;
     std::string m_agyModelsBuffer;
     bool m_isAskingAgyModels = false;
+    ChildProcess m_agyHistory;
+    std::string m_agyHistoryBuffer;
+    bool m_isAskingAgyHistory = false;
     bool m_isOpen = false;
 };
 

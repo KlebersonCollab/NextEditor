@@ -107,6 +107,39 @@ std::string WhyAgyEnded(const AgyLink& agy) {
     return std::format("Antigravity ended with code {}", agy.ExitCode());
 }
 
+std::string BuildHandoff(const Timeline& timeline, AgentProvider from) {
+    constexpr size_t kMaxHandoff = 16 * 1024;
+    std::vector<std::string> lines;
+    for (const ChatEntry& entry : timeline.Entries()) {
+        if (entry.kind == Kind::Person && !entry.text.empty()) {
+            lines.push_back("User: " + entry.text);
+        } else if (entry.kind == Kind::Relayed && !entry.text.empty()) {
+            lines.push_back("Relayed: " + entry.text);
+        } else if (entry.kind == Kind::Text && !entry.text.empty()) {
+            lines.push_back("Assistant: " + entry.text);
+        } else if (entry.kind == Kind::Tool && !entry.tool.name.empty()) {
+            const char* state = entry.tool.state == ToolUse::State::Done      ? "done"
+                                : entry.tool.state == ToolUse::State::Failed  ? "failed"
+                                : entry.tool.state == ToolUse::State::Refused ? "refused"
+                                                                              : "in_progress";
+            lines.push_back(std::format("Tool: {} ({})", entry.tool.name, state));
+        }
+    }
+    if (lines.empty()) return "";
+
+    // Keep the most recent entries that fit within kMaxHandoff.
+    std::string body;
+    size_t kept = 0;
+    for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+        if (body.size() + it->size() + 1 > kMaxHandoff && kept > 0) break;
+        body = *it + (body.empty() ? "" : "\n") + body;
+        ++kept;
+    }
+    const char* fromName = from == AgentProvider::Antigravity ? "Antigravity" : "Claude Code";
+    const std::string truncated = kept < lines.size() ? "(earlier messages omitted)\n" : "";
+    return std::format("[Conversation handoff from {} — continue from this prior context:]\n{}{}", fromName, truncated, body);
+}
+
 } // namespace
 
 const std::vector<AgentMode>& AgentModes() {
@@ -189,6 +222,14 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
 }
 
 void Conversation::Open(const PastConversation& past) {
+    if (past.account == "antigravity") {
+        m_provider = AgentProvider::Antigravity;
+        m_session = past.session;
+        m_account.clear();
+        m_file.clear();
+        m_title = past.title;
+        return;
+    }
     m_session = past.session, m_account = past.account, m_file = past.file, m_title = past.title;
     m_reading.Start([file = m_file] { return ReadTranscript(file, kLargestRead); });
 }
@@ -415,6 +456,7 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
     for (Queued& message : messages) {
         message.isHeld = false;
         if (isThere && !m_lostAgents.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(LostText(std::exchange(m_lostAgents, {}))));
+        if (isThere && !m_handoff.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(std::exchange(m_handoff, {})));
         if (isThere) {
             if (m_provider == AgentProvider::Antigravity) m_agy.SendPrompt(message.content);
             else m_process.Send({{"type", "user"}, {"uuid", message.id}, {"message", {{"role", "user"}, {"content", message.content}}}});
@@ -676,12 +718,23 @@ void Conversation::Refuse(size_t index, const std::string& message) {
 
 void Conversation::SetProvider(AgentProvider provider) {
     if (m_provider == provider) return;
-    if (!m_isWorking) CloseProcess();
+    const AgentProvider previous = m_provider;
+    const bool hadWork = m_isWorking;
+    CloseProcess();
+    if (hadWork) EndTurn();
+    if (!m_timeline.Entries().empty()) {
+        m_handoff = BuildHandoff(m_timeline, previous);
+        if (!m_handoff.empty()) {
+            const char* targetName = provider == AgentProvider::Antigravity ? "Antigravity" : "Claude Code";
+            m_timeline.Add(Kind::Notice, std::format("Switched to {} — prior context will be sent with your next message", targetName));
+        }
+    }
     m_provider = provider;
     m_model.clear();
     m_modelInUse.clear();
     m_session.clear();
     m_file.clear();
+    m_cut.reset();
     Changed();
 }
 

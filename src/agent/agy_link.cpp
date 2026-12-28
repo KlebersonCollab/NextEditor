@@ -360,6 +360,54 @@ bool AgyLink::SetServerEnabled(ChildProcess& process, const fs::path& program, c
     return process.Start(program, {"mcp", isOn ? "enable" : "disable", name}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
 }
 
+int64_t ParseLocalDateTime(const std::string& date, const std::string& time) {
+    if (date.size() < 10 || time.size() < 5) return 0;
+    std::tm tm{};
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0;
+    if (sscanf_s(date.c_str(), "%4d-%2d-%2d", &year, &month, &day) != 3) return 0;
+    if (sscanf_s(time.c_str(), "%2d:%2d", &hour, &minute) != 2) return 0;
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month - 1;
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min = minute;
+    tm.tm_isdst = -1;
+    const __time64_t epoch = _mktime64(&tm);
+    return epoch > 0 ? static_cast<int64_t>(epoch) : 0;
+}
+
+std::vector<AgyConversationInfo> AgyLink::ParseConversations(const std::string& text) {
+    std::vector<AgyConversationInfo> list;
+    std::istringstream stream(text);
+    std::string line;
+    bool pastHeader = false;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        std::istringstream row(line);
+        std::string id, sizeVal, sizeUnit, date, time, status;
+        if (!(row >> id)) continue;
+        if (!pastHeader && id == "ID") {
+            pastHeader = true;
+            continue;
+        }
+        if (!pastHeader) continue;
+        if (!(row >> sizeVal >> sizeUnit >> date >> time >> status)) continue;
+        if (id.size() < 8) continue;
+        std::string title;
+        std::getline(row, title);
+        if (const size_t first = title.find_first_not_of(" \t"); first != std::string::npos) title = title.substr(first);
+        else title.clear();
+        list.push_back({std::move(id), ParseLocalDateTime(date, time), std::move(title)});
+    }
+    return list;
+}
+
+bool AgyLink::AskConversations(ChildProcess& process, const fs::path& program, int limit) {
+    if (program.empty()) return false;
+    return process.Start(program, {"conversations", "list", "--limit", std::to_string(limit)}, {}, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+}
+
 bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isLogin) {
     if (program.empty()) return false;
     return process.StartInTerminal(program, {isLogin ? "login" : "logout"}, {});

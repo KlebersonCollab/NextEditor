@@ -30,8 +30,9 @@ constexpr size_t kMostClosed = 10;
 constexpr int kMostInARow = 6;
 /// Seconds between two readings of the limits of the account in use, which the status bar shows.
 constexpr int64_t kUsageEvery = 300;
-/// Files of a folder with which Claude Code runs programs by itself.
+/// Files of a folder with which Claude Code or Antigravity runs programs by itself.
 constexpr const char* kTrusted[] = {".claude/settings.json", ".claude/settings.local.json", ".mcp.json"};
+constexpr const char* kAgyTrusted[] = {".agents/hooks.json", ".agents/plugins"};
 
 std::string KeyOf(const fs::path& folder) {
     std::string key = PathText(folder.lexically_normal());
@@ -194,7 +195,36 @@ void Assistant::Update(App& app) {
     for (const auto& tab : m_tabs) tab->Update(app);
     m_change.Update(app, *this);
     FollowNews(app);
+    if (m_isAskingAgyHistory) {
+        const bool isAlive = m_agyHistory.IsRunning();
+        for (const std::string& line : m_agyHistory.ReadLines()) m_agyHistoryBuffer += line + "\n";
+        if (!isAlive && !m_agyHistory.IsRunning()) {
+            m_isAskingAgyHistory = false;
+            for (const AgyConversationInfo& each : AgyLink::ParseConversations(m_agyHistoryBuffer)) {
+                const bool exists = std::ranges::any_of(m_history, [&](const Past& p) { return p.conversation.session == each.id; });
+                if (exists) continue;
+                PastConversation past;
+                past.session = each.id;
+                past.account = "antigravity";
+                past.title = each.title.empty() ? each.id : each.title;
+                past.time = each.modified;
+                const auto note = m_notes.find(past.session);
+                bool archived = false;
+                if (note != m_notes.end()) {
+                    archived = note->second.isArchived;
+                    if (!note->second.name.empty()) past.title = note->second.name;
+                }
+                m_history.push_back({std::move(past), archived});
+            }
+            std::ranges::sort(m_history, [](const Past& a, const Past& b) { return a.conversation.time > b.conversation.time; });
+        } else {
+            app.host.Wake();
+        }
+    }
     if (std::optional<std::vector<Past>> found = m_looking.Take()) {
+        std::vector<Past> agyEntries;
+        for (Past& existing : m_history)
+            if (existing.conversation.account == "antigravity") agyEntries.push_back(std::move(existing));
         m_history = std::move(*found);
         std::erase_if(m_history, [&](const Past& past) { return m_notes.contains(past.conversation.session) && m_notes[past.conversation.session].isReplaced; });
         for (Past& past : m_history) {
@@ -203,6 +233,8 @@ void Assistant::Update(App& app) {
             past.isArchived = note->second.isArchived;
             if (!note->second.name.empty()) past.conversation.title = note->second.name;
         }
+        for (Past& agy : agyEntries) m_history.push_back(std::move(agy));
+        std::ranges::sort(m_history, [](const Past& a, const Past& b) { return a.conversation.time > b.conversation.time; });
     }
     const double now = ImGui::GetTime();
     if (now < m_nextSave) return;
@@ -468,6 +500,10 @@ AccountFolders Assistant::AllFolders() const {
 
 void Assistant::LookAtHistory() {
     if (m_looking.IsWorking()) return;
+    if (!shared.agyProgram.empty() && !m_isAskingAgyHistory) {
+        m_agyHistoryBuffer.clear();
+        m_isAskingAgyHistory = AgyLink::AskConversations(m_agyHistory, shared.agyProgram);
+    }
     m_looking.Start([accounts = AllFolders(), folder = m_folder] {
         std::vector<Past> all;
         for (PastConversation& each : ListConversations(accounts, folder)) all.push_back({std::move(each), false});
@@ -518,9 +554,11 @@ void Assistant::Send(App& app) {
 }
 
 bool Assistant::MustAskTrust(const Conversation& conversation) const {
-    // In the folder of the person those are their own settings, which Claude Code uses everywhere.
+    // In the folder of the person those are their own settings, which the agent uses everywhere.
     if (m_trusted.contains(KeyOf(conversation.Folder())) || KeyOf(conversation.Folder()) == KeyOf(m_places.home)) return false;
     std::error_code problem;
+    if (conversation.Provider() == AgentProvider::Antigravity)
+        return std::ranges::any_of(kAgyTrusted, [&](const char* file) { return fs::exists(conversation.Folder() / file, problem); });
     return std::ranges::any_of(kTrusted, [&](const char* file) { return fs::exists(conversation.Folder() / file, problem); });
 }
 

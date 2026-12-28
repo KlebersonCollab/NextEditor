@@ -284,6 +284,8 @@ private:
     std::vector<Queued> m_queue;
     /// Agents that ended with their process in the middle of the work. The next message tells it to Claude.
     std::vector<std::string> m_lostAgents;
+    /// Compact context from the previous provider to prepend on the next message after switching providers.
+    std::string m_handoff;
     /// The editor ended in the middle of its work, so it goes on when its messages are read.
     bool m_goesOnAfterStart = false;
     bool m_wasCutOff = false;
