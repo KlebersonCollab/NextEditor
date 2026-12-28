@@ -614,6 +614,41 @@ void Conversation::Leave(App& app) {
 
 void Conversation::SendHeld(App& app) { Send(app, std::exchange(m_queue, {})); }
 
+void Conversation::RemoveQueued(const std::string& id) {
+    const auto found = std::ranges::find(m_queue, id, &Queued::id);
+    if (found == m_queue.end()) return;
+    if (!found->isHeld && m_provider == AgentProvider::Claude && m_process.IsRunning())
+        m_process.Ask({{"subtype", "cancel_async_message"}, {"message_uuid", id}});
+    m_queue.erase(found);
+    m_timeline.Remove(id);
+    Changed();
+}
+
+void Conversation::EditQueued(const std::string& id) {
+    const auto found = std::ranges::find(m_queue, id, &Queued::id);
+    if (found == m_queue.end()) return;
+    Draft restored = found->draft;
+    RemoveQueued(id);
+    GiveBack(std::move(restored));
+}
+
+void Conversation::SendQueuedNow(App& app, const std::string& id) {
+    const auto found = std::ranges::find(m_queue, id, &Queued::id);
+    if (found == m_queue.end()) return;
+    Queued chosen = std::move(*found);
+    chosen.isHeld = true;
+    m_queue.erase(found);
+    for (Queued& other : m_queue) {
+        if (!other.isHeld && m_provider == AgentProvider::Claude && m_process.IsRunning())
+            m_process.Ask({{"subtype", "cancel_async_message"}, {"message_uuid", other.id}});
+        other.isHeld = true;
+    }
+    m_queue.insert(m_queue.begin(), std::move(chosen));
+    if (m_isWorking) Interrupt();
+    else SendHeld(app);
+    Changed();
+}
+
 // ─── What Claude Code says ──────────────────────────────────────────────────
 
 void Conversation::Take(App& app, const Json& message) {

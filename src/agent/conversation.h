@@ -202,6 +202,12 @@ public:
         std::string from = {};
     };
     const std::vector<Queued>& Queue() const { return m_queue; }
+    /// Removes a queued message from the queue and timeline (cancelling async delivery on Claude when needed).
+    void RemoveQueued(const std::string& id);
+    /// Removes a queued message and restores its draft to the composer for editing.
+    void EditQueued(const std::string& id);
+    /// Moves a queued message to the front, stops the current turn, and sends it next.
+    void SendQueuedNow(App& app, const std::string& id);
     const ContextUse& Context() const { return m_context; }
     const std::string& Suggestion() const { return m_suggestion; }
     /// What it does besides writing, such as "compacting".

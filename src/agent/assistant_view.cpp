@@ -594,6 +594,36 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
     const bool isAsked = !tab.Questions().empty();
     const bool isClaude = tab.Provider() == AgentProvider::Claude;
     if (!isAsked) {
+        if (!tab.Queue().empty()) {
+            const auto& queue = tab.Queue();
+            const Card card("##queue", width);
+            PushText(GetFonts().bold, metric::kTinyText);
+            Tinted(std::format("{} in queue", queue.size()).c_str(), color::kMuted);
+            ImGui::PopFont();
+            std::string removeId, editId, sendNowId;
+            for (size_t i = 0; i < queue.size(); ++i) {
+                const auto& queued = queue[i];
+                ImGui::PushID(queued.id.c_str());
+                std::string preview = queued.draft.text;
+                std::ranges::replace(preview, '\n', ' ');
+                std::ranges::replace(preview, '\r', ' ');
+                if (preview.empty()) preview = "(attachment)";
+                const float controls = Px(78);
+                ImGui::AlignTextToFramePadding();
+                ClippedText(std::format("#{}  {}", i + 1, preview).c_str(), std::max(Px(40), ImGui::GetContentRegionAvail().x - controls), color::kText);
+                ImGui::SameLine();
+                AlignRight(controls);
+                if (IconButton("edit", icon::kPencil, "Edit queued message")) editId = queued.id;
+                ImGui::SameLine(0, Px(2));
+                if (IconButton("now", icon::kArrowUp, "Stop current turn and send this now")) sendNowId = queued.id;
+                ImGui::SameLine(0, Px(2));
+                if (IconButton("drop", icon::kX, "Remove from queue")) removeId = queued.id;
+                ImGui::PopID();
+            }
+            if (!editId.empty()) tab.EditQueued(editId), assistant.wantsFocus = true;
+            else if (!sendNowId.empty()) tab.SendQueuedNow(app, sendNowId);
+            else if (!removeId.empty()) tab.RemoveQueued(removeId);
+        }
         if (assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
         else if (isClaude && tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
         else if (isClaude && !assistant.shared.program.empty() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);

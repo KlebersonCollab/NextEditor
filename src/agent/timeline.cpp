@@ -476,6 +476,11 @@ void Timeline::CutFrom(size_t index) {
     m_live.clear(), m_todos.clear();
 }
 
+void Timeline::Remove(const std::string& id) {
+    if (id.empty()) return;
+    std::erase_if(m_entries, [&](const ChatEntry& entry) { return (entry.kind == Kind::Person || entry.kind == Kind::Relayed) && entry.id == id; });
+}
+
 void Timeline::Clear() {
     m_entries.clear(), m_todos.clear(), m_live.clear(), m_agents.clear(), m_begun.clear(), m_calledAgain.clear();
     m_last.clear();
