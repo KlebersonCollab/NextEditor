@@ -448,6 +448,12 @@ bool AgyLink::AskAside(ChildProcess& process, const fs::path& program, const fs:
     return StartAgySubcommand(process, program, {"-p", "--output-format", "text", "/btw " + question}, folder);
 }
 
+bool AgyLink::AskTitle(ChildProcess& process, const fs::path& program, const fs::path& folder, const std::string& prompt) {
+    if (prompt.empty()) return false;
+    const std::string request = "Reply with ONLY a concise 3-6 word title (no quotes, no punctuation at the end) for this user request:\n" + prompt.substr(0, 600);
+    return StartAgySubcommand(process, program, {"-p", "--output-format", "text", "--disable-slash-commands", "--no-server", request}, folder);
+}
+
 bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isLogin) {
     if (program.empty()) return false;
     return process.StartInTerminal(program, {isLogin ? "login" : "logout"}, {});

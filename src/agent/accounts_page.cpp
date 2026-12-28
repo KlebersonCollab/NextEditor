@@ -99,20 +99,20 @@ void AccountsPage::Open(Assistant& assistant) {
     }
 }
 
-void AccountsPage::UpdateAntigravity() {
+void AccountsPage::UpdateAntigravity(Assistant& assistant) {
     if (!m_agyAskingUsage) return;
     const bool isAlive = m_agyUsage.IsRunning();
     for (const std::string& line : m_agyUsage.ReadLines()) m_agyUsageBuffer += line + "\n";
     if (!isAlive && !m_agyUsage.IsRunning()) {
         m_agyAskingUsage = false;
         const auto parsed = AgyLink::ParseUsage(m_agyUsageBuffer);
-        if (!parsed.empty()) m_agyLimits = parsed, m_agyUsageRead = Now();
+        if (!parsed.empty()) assistant.shared.agyLimits = parsed, assistant.shared.agyUsageRead = Now();
     }
 }
 
 void AccountsPage::DrawAntigravity(App& app, Assistant& assistant) {
     if (assistant.shared.agyProgram.empty()) return;
-    UpdateAntigravity();
+    UpdateAntigravity(assistant);
     if (m_agyAskingUsage) app.host.Wake();
     ImGui::SeparatorText("Antigravity");
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(10)));
@@ -125,12 +125,14 @@ void AccountsPage::DrawAntigravity(App& app, Assistant& assistant) {
     Tinted("Antigravity CLI", color::kText);
     ImGui::PopFont();
     const float width = ImGui::GetContentRegionAvail().x;
+    const auto& limits = assistant.shared.agyLimits;
+    const int64_t usageRead = assistant.shared.agyUsageRead;
     if (m_agyAskingUsage) {
         Wrapped("Reading quota usage...", color::kFaint, metric::kTinyText);
-    } else if (m_agyLimits.empty()) {
+    } else if (limits.empty()) {
         Wrapped("No quota information yet.", color::kFaint, metric::kTinyText);
     } else {
-        for (const AgyUsageLimit& limit : m_agyLimits) {
+        for (const AgyUsageLimit& limit : limits) {
             if (limit.disabled) continue;
             DrawLimit({limit.group + " - " + limit.window, limit.used, limit.returns}, width);
             if (limit.used >= 1.0) {
@@ -138,7 +140,7 @@ void AccountsPage::DrawAntigravity(App& app, Assistant& assistant) {
                 Wrapped(text, color::kGold, metric::kTinyText);
             }
         }
-        if (m_agyUsageRead) Wrapped(Now() - m_agyUsageRead < 60 ? "Read now" : "Read " + AgoText(m_agyUsageRead) + " ago", color::kFaint, metric::kTinyText);
+        if (usageRead) Wrapped(Now() - usageRead < 60 ? "Read now" : "Read " + AgoText(usageRead) + " ago", color::kFaint, metric::kTinyText);
     }
     ImGui::Dummy({0, Px(2)});
     if (TextButton(icon::kRefreshCw, "Refresh")) {

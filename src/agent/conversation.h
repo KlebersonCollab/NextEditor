@@ -48,6 +48,8 @@ struct AgentShared {
     std::vector<ModelChoice> models;
     std::vector<ModelChoice> agyModels;
     std::vector<AgyModeInfo> agyModes;
+    std::vector<AgyUsageLimit> agyLimits;
+    int64_t agyUsageRead = 0;
     /// The conversations that this editor wrote to. Another program can be in the middle of any of the rest.
     std::set<std::string> written;
     /// Something that the file of the editor keeps has changed.
@@ -331,6 +333,9 @@ private:
     ChildProcess m_agyAside;
     std::string m_agyAsideBuffer;
     bool m_isAskingAgyAside = false;
+    ChildProcess m_agyTitle;
+    std::string m_agyTitleBuffer;
+    bool m_isAskingAgyTitle = false;
     bool m_needsAgyLoad = false;
 };
 

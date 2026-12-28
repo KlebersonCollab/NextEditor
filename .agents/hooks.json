@@ -1,4 +1,18 @@
 {
+  "protect-no-os-schedules": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/protect_no_os_schedules.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
   "protect-task-scaffolding": {
     "PreToolUse": [
       {

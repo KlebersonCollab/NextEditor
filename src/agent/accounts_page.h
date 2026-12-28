@@ -23,7 +23,7 @@ private:
     void DrawOffers(App& app, Assistant& assistant);
     void DrawNew(App& app, Assistant& assistant);
     void DrawAntigravity(App& app, Assistant& assistant);
-    void UpdateAntigravity();
+    void UpdateAntigravity(Assistant& assistant);
 
     /// Account whose name is being written, or whose login is about to end.
     std::string m_renamed;
@@ -38,9 +38,7 @@ private:
     ChildProcess m_agyUsage;
     ChildProcess m_agyLogin;
     std::string m_agyUsageBuffer;
-    std::vector<AgyUsageLimit> m_agyLimits;
     bool m_agyAskingUsage = false;
-    int64_t m_agyUsageRead = 0;
 };
 
 /// How much of a limit is used, as a line that fills, with when it starts again.

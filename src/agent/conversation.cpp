@@ -465,7 +465,22 @@ void Conversation::Update(App& app) {
             else m_timeline.Add(Kind::Problem, "No response received for side question");
         }
     }
-    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning() || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside) app.host.Wake();
+    if (m_isAskingAgyTitle) {
+        const bool isAlive = m_agyTitle.IsRunning();
+        for (const std::string& line : m_agyTitle.ReadLines()) m_agyTitleBuffer += (m_agyTitleBuffer.empty() ? "" : " ") + line;
+        if (!isAlive && !m_agyTitle.IsRunning()) {
+            m_isAskingAgyTitle = false;
+            std::string generated = std::exchange(m_agyTitleBuffer, {});
+            if (const size_t first = generated.find_first_not_of(" \t\r\n\"'"); first != std::string::npos) {
+                const size_t last = generated.find_last_not_of(" \t\r\n\"'.");
+                generated = generated.substr(first, last - first + 1);
+            } else {
+                generated.clear();
+            }
+            if (!generated.empty() && !m_isNamed) m_title = generated, Changed();
+        }
+    }
+    if (m_isWorking || IsReading() || m_process.IsRunning() || m_agy.IsRunning() || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle) app.host.Wake();
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -525,8 +540,15 @@ bool Conversation::Relay(App& app, const std::string& from, const std::string& t
 }
 
 void Conversation::AskTitle(const std::string& text) {
-    m_title = ShortTitle(text); // until Claude Code gives a better one
-    if (m_provider == AgentProvider::Antigravity) return Changed();
+    m_title = ShortTitle(text); // until the provider gives a better one
+    if (m_provider == AgentProvider::Antigravity) {
+        Changed();
+        if (!m_shared.agyProgram.empty() && !m_isAskingAgyTitle) {
+            m_agyTitleBuffer.clear();
+            m_isAskingAgyTitle = AgyLink::AskTitle(m_agyTitle, m_shared.agyProgram, m_folder, text);
+        }
+        return;
+    }
     m_process.Ask({{"subtype", "generate_session_title"}, {"description", text}, {"persist", true}}, [this](const Json& answer, const std::string&) {
         if (const std::string title = TextOf(answer, "title"); !title.empty() && !m_isNamed) m_title = title, Changed();
     });
@@ -673,7 +695,8 @@ void Conversation::Take(App& app, const Json& message) {
     if (type == "system" && subtype == "session_title_changed" && !m_isNamed) m_title = TextOf(message, "title"), Changed();
     if (type == "system" && subtype == "status") {
         m_status = TextOf(message, "status");
-        if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty()) m_mode = mode;
+        if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty() && !(m_provider == AgentProvider::Antigravity && m_mode == "bypassPermissions"))
+            m_mode = mode;
     }
     if (type == "system" && subtype == "pre_tool_use") {
         SaveForTool(app, PartOf(message, "input"));
@@ -799,6 +822,10 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     if (m_provider == AgentProvider::Antigravity) SaveForTool(app, question.input);
     m_timeline.ToolOf(question.id, question.tool, question.input).tool.state = ToolUse::State::Asking;
     m_questions.push_back(question);
+    if (m_mode == "bypassPermissions" && GetSettings().On("agent.bypass")) {
+        Allow(m_questions.size() - 1, nullptr, nullptr);
+        return;
+    }
     if (!IsOwnTool(question.tool)) return;
     // The operations of the editor are known here, and those that only look are never worth a question.
     const AgentEffect effect = EffectOf(question.tool, question.input);
@@ -862,7 +889,7 @@ void Conversation::SetMode(const std::string& mode) {
     Changed();
     if (m_provider == AgentProvider::Antigravity) {
         if (!m_agy.IsRunning()) return;
-        if (mode == "bypassPermissions" && !m_canBypass && !m_isWorking) return CloseProcess();
+        if (mode == "bypassPermissions" && !m_isWorking) return CloseProcess();
         m_agy.SetMode(mode);
         return;
     }
@@ -1001,6 +1028,8 @@ Draft Conversation::RewindTo(size_t index) {
     m_open.clear();
     m_isBlocked = false;
     m_timeline.CutFrom(index);
+    if (m_provider == AgentProvider::Antigravity && !m_timeline.Entries().empty())
+        m_handoff = BuildHandoff(m_timeline, AgentProvider::Antigravity);
     m_context = {};
     return {entry.text, entry.attachments, ""};
 }
@@ -1015,12 +1044,16 @@ std::unique_ptr<Conversation> Conversation::ForkAt(size_t index) const {
     fork->m_timeline.EndTurn();
     if (index >= m_timeline.Entries().size()) {
         fork->m_cut = m_timeline.Last();
+        if (m_provider == AgentProvider::Antigravity && !fork->m_timeline.Entries().empty())
+            fork->m_handoff = BuildHandoff(fork->m_timeline, AgentProvider::Antigravity);
         return fork;
     }
     const ChatEntry& entry = m_timeline.Entries()[index];
     fork->m_cut = entry.before;
     fork->draft = {entry.text, entry.attachments, ""};
     fork->m_timeline.CutFrom(index);
+    if (m_provider == AgentProvider::Antigravity && !fork->m_timeline.Entries().empty())
+        fork->m_handoff = BuildHandoff(fork->m_timeline, AgentProvider::Antigravity);
     return fork;
 }
 

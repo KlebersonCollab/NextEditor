@@ -122,6 +122,8 @@ public:
     static bool AskConversations(ChildProcess& process, const std::filesystem::path& program, int limit = 50);
     /// Launches a read-only side question (`agy -p --output-format text /btw <question>`) asynchronously.
     static bool AskAside(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& folder, const std::string& question);
+    /// Launches `agy -p --output-format text --disable-slash-commands --no-server` to generate a short conversation title.
+    static bool AskTitle(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& folder, const std::string& prompt);
     /// Launches `agy login` or `agy logout` in a terminal window.
     static bool OpenLogin(ChildProcess& process, const std::filesystem::path& program, bool isLogin);
     /// Launches `agy usage` to fetch quota limits asynchronously.

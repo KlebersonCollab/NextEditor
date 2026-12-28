@@ -238,9 +238,15 @@ void AssistantView::DrawAccountRow(App& app, Assistant& assistant) {
     PushText(nullptr, metric::kSmallText);
     const float y = from.y + ImFloor((height - ImGui::GetFontSize()) / 2);
     const bool isOut = isAgy ? assistant.shared.agyNeedsLogin : account.state == Account::State::Out;
-    const bool isFull = isAgy ? false : account.FullUntil(Now()) > 0;
+    double agyMaxUsed = -1;
+    if (isAgy) {
+        for (const AgyUsageLimit& limit : assistant.shared.agyLimits)
+            if (!limit.disabled && limit.used > agyMaxUsed) agyMaxUsed = limit.used;
+    }
+    const bool isFull = isAgy ? agyMaxUsed >= 1.0 : account.FullUntil(Now()) > 0;
     const AccountLimit* fullest = isAgy ? nullptr : account.Fullest(Now());
-    const std::string right = isAgy ? (isOut ? "Not logged in" : "")
+    const std::string agyRight = isOut ? "Not logged in" : isFull ? "Limit reached" : agyMaxUsed >= 0 ? std::format("{}% used", static_cast<int>(std::round(agyMaxUsed * 100))) : "";
+    const std::string right = isAgy ? agyRight
                                     : (isOut ? "Not logged in" : isFull ? "Limit reached, " + ClockText(account.FullUntil(Now())) : RoomText(account));
     const float rightWidth = right.empty() ? 0 : ImGui::CalcTextSize(right.c_str()).x;
     const float end = from.x + width - side - rightWidth - (right.empty() ? 0 : Px(metric::kMargin));
@@ -250,7 +256,8 @@ void AssistantView::DrawAccountRow(App& app, Assistant& assistant) {
     ImGui::RenderTextEllipsis(draw, {from.x + side, y}, {end, from.y + height}, end, name.c_str(), nullptr, nullptr);
     ImGui::PopStyleColor();
     if (!right.empty()) {
-        const ImU32 tint = isOut || isFull ? color::kGold : fullest && fullest->used >= 0.8 ? color::kGold : color::kFaint;
+        const double maxUsed = isAgy ? agyMaxUsed : (fullest ? fullest->used : 0.0);
+        const ImU32 tint = isOut || isFull || maxUsed >= 0.8 ? color::kGold : color::kFaint;
         draw->AddText({from.x + width - side - rightWidth, y}, tint, right.c_str());
     }
     ImGui::PopFont();
