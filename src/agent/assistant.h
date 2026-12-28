@@ -3,6 +3,7 @@
 #include "agent/conversation.h"
 #include "platform/later.h"
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -54,6 +55,10 @@ public:
     void Update(App& app);
     /// Draws the conversation of a tab of the workbench, by the name of the tab, with the panel of its own.
     void Draw(App& app, std::string_view tab);
+    /// What this conversation has beside the tabs of its group: the room for it, and then the buttons and the account.
+    float FitTop(std::string_view tab, float width, float tabs);
+    void DrawTop(App& app, std::string_view tab, float width);
+    void AskName(std::string_view tab);
     /// Members of a JSON object for the checks.
     std::string State() const;
     /// What each conversation used, and each of its agents, for who watches over them.
@@ -177,6 +182,8 @@ public:
     bool showsEnd = false;
 
 private:
+    /// Does this with the panel of a conversation, which is the active one meanwhile.
+    void WithPanel(Conversation& conversation, const std::function<void(AssistantView&)>& work);
     /// What the editor remembers of a conversation, besides the file of Claude Code.
     struct Note {
         std::string name;

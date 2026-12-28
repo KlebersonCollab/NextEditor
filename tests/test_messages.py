@@ -114,6 +114,11 @@ class ListTest(MessageTest):
         self.assertEqual(here.windows()["this"]["folder"], self.folder.as_posix())
         self.assertNotIn("@", json.dumps(window))
 
+    def test_command_in_the_background_is_told_instead_of_idle(self):
+        (self.other / "t").write_text('background {"description": "Long check", "seconds": 90}|say begun', encoding="utf-8")
+        here, _ = self.window(self.folder), self.window(self.other, *OPEN, *say("do t"))
+        wait_until(lambda: self.state(here) == "1 running in the background")
+
     def test_conversation_that_was_working_is_interrupted(self):
         self.say_there("say begun|pause 30", 'until "agentLast":"begun"', "wait 60")
         here, there = self.window(self.folder), self.window(self.other)

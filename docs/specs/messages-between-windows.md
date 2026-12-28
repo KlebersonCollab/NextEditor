@@ -22,6 +22,7 @@ ed.send_message(folder="G:/Projects/Other", text="Continue from where you left o
 | State | Means |
 |-------|-------|
 | `idle` | Nothing is being done. Its Claude may be off |
+| `1 running in the background` | Its answer ended, and a command that it started still works. A message is read at once, as with `idle` |
 | `working` | In the middle of an answer. A message is read as soon as Claude can |
 | `interrupted` | The editor closed in the middle of the work, or the last request ended with a problem |
 | `waits for the person` | A question or a permission is open. No message goes in |

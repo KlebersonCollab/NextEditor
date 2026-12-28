@@ -57,7 +57,7 @@ Press `Alt+Y` and write what you want, such as:
 
 > The chart shows high water one hour late in summer. Find out why and fix it.
 
-Claude reads the code and asks before it changes a file. When it starts agents, the column beside the chat shows each one with its own face, what it is doing and its tokens in and out. You can stop one with a click.
+Claude reads the code and asks before it changes a file. When it starts agents, the column beside the chat shows each one with its own face, what it is doing and its tokens in and out. You can stop one with a click. A command that runs in the background has a row there too, with its time and its output, until it ends.
 
 The editor can also be changed while it runs. Save this as `%APPDATA%\NextEditor\mods\tide_table.py` and the panel appears, without a restart:
 

@@ -215,7 +215,8 @@ void Assistant::FollowNews(App& app) {
         const bool asks = isAsking && !watched.wasAsking, ends = watched.wasWorking && !isWorking;
         if ((asks || ends) && GetSettings().On("agent.call")) app.host.CallPerson();
         if (!isSeen && asks) app.Notify(LogLevel::Warning, "Agent", name + " needs an answer from you");
-        if (!isSeen && ends) app.Notify(tab.CanContinue() ? LogLevel::Warning : LogLevel::Info, "Agent", name + (tab.CanContinue() ? " stopped with a problem" : " is done"));
+        const std::string behind = BackgroundText(tab.Lines().Background().Working()), done = behind.empty() ? " is done" : " is done, with " + behind;
+        if (!isSeen && ends) app.Notify(tab.CanContinue() ? LogLevel::Warning : LogLevel::Info, "Agent", name + (tab.CanContinue() ? " stopped with a problem" : done));
         if (isSeen) tab.hasNews = false;
         watched = {isWorking, isAsking};
     }
@@ -227,6 +228,25 @@ void Assistant::Draw(App& app, std::string_view name) {
     // Nothing starts for a person who never opens the panel.
     if (!std::exchange(m_hasAsked, true)) shared.accounts.AskStatus(shared.accounts.InUse());
     m_drawn[shown] = ImGui::GetFrameCount();
+    WithPanel(*shown, [&](AssistantView& view) { view.Draw(app, *this); });
+}
+
+float Assistant::FitTop(std::string_view name, float width, float tabs) {
+    float room = 0;
+    if (Conversation* shown = Find(name)) WithPanel(*shown, [&](AssistantView& view) { room = view.FitTop(*this, width, tabs); });
+    return room;
+}
+
+void Assistant::DrawTop(App& app, std::string_view name, float width) {
+    if (Conversation* shown = Find(name)) WithPanel(*shown, [&](AssistantView& view) { view.DrawTop(app, *this, width); });
+}
+
+void Assistant::AskName(std::string_view name) {
+    if (Conversation* shown = Find(name)) WithPanel(*shown, [](AssistantView& view) { view.AskName(); });
+}
+
+void Assistant::WithPanel(Conversation& conversation, const std::function<void(AssistantView&)>& work) {
+    const Conversation* shown = &conversation;
     std::unique_ptr<AssistantView>& made = m_views[shown];
     if (!made) made = std::make_unique<AssistantView>();
     AssistantView& view = *made; // a conversation that closes while it is drawn leaves its panel in m_dropped until the next frame
@@ -236,7 +256,7 @@ void Assistant::Draw(App& app, std::string_view name) {
     const bool isFocused = shown == focused, focus = std::exchange(wantsFocus, wantsFocus && isFocused), end = std::exchange(showsEnd, showsEnd && isFocused);
     m_active = IndexOf(*shown);
     const bool wasRevealing = m_reveals;
-    view.Draw(app, *this);
+    work(view);
     // A panel that opened another conversation, or that asked for its own, made that one the active one.
     if (isFocused || &Active() != shown || (m_reveals && !wasRevealing)) return;
     wantsFocus = wantsFocus || focus, showsEnd = showsEnd || end;
@@ -598,7 +618,8 @@ void Assistant::AskTrust() {
 Json Assistant::Describe() const {
     Json list = Json::array();
     for (const auto& tab : m_tabs) {
-        const char* state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsBlocked() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : "idle";
+        const std::string behind = BackgroundText(tab->Lines().Background().Working());
+        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsBlocked() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", shared.accounts.InUse().name}, {"state", state}};
         if (tab.get() == &Active()) each["active"] = true;
         list.push_back(std::move(each));
@@ -675,6 +696,7 @@ std::string Assistant::State() const {
         return faces;
     }() + "}";
     text += ",\"agentRunning\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) { return Quoted(agent.name + ": " + agent.doing); });
+    text += ",\"agentBackground\":" + list(tab.Lines().Background().Shown(), [](const BackgroundTask* task) { return Quoted(task->about + ": " + StateText(*task)); });
     text += ",\"agentTokens\":" + Tokens().dump(-1, ' ', false, Json::error_handler_t::replace);
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
