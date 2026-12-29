@@ -81,13 +81,16 @@ std::vector<Fragment> FragmentsOf(std::span<const TextPiece> pieces, bool wraps)
 void CutLongOnes(std::vector<Fragment>& fragments, float width) {
     for (size_t i = 0; i < fragments.size(); ++i) {
         Fragment& long_ = fragments[i];
-        if (long_.Width() <= width) continue;
+        // What stands after the spaces at the start of a line is cut beside them, not in a line of its own under an empty one.
+        const float indent = i && !long_.isNewLine && fragments[i - 1].begin == fragments[i - 1].end ? fragments[i - 1].space : 0;
+        const float room = indent < width / 2 ? width - indent : width;
+        if (long_.Width() <= room) continue;
         const char* cut = NextLetter(long_.begin, long_.end);
         float used = long_.padLeft + WidthOf(*long_.piece, long_.begin, cut);
         for (const char* next = cut; next < long_.end; cut = next) {
             next = NextLetter(cut, long_.end);
             used += WidthOf(*long_.piece, cut, next); // only the new letter, because a long text has many lines to cut
-            if (used > width) break;
+            if (used > room) break;
         }
         if (cut >= long_.end) continue;
         Fragment rest = long_;

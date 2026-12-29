@@ -1379,5 +1379,64 @@ class CompactionTest(AgentTest):
         self.assertEqual(self.panel(HISTORY, 'until "agentHistory":["')[-1]["agentHistory"], ["say More."])
 
 
+MESSAGE = "\n".join(["Olá, equipe! 👋", "", "A versão nova está pronta 🚀 — é só baixar:", "  https://example.com/a/very/long/address/that/has/no/space/in/it/and/goes/on/after/the/edge/of/the/box", *(f"{number}. Linha com acentos: ação, coração, três" for number in range(5, 25)), "Fim da mensagem"])
+MAY_SEND = "ask AskUserQuestion " + json.dumps({"questions": [{"question": "May I send this text?", "header": "Message", "multiSelect": False, "options": [
+    {"label": "Send", "description": "As it is, to the group of the team", "preview": MESSAGE},
+    {"label": "Send the short one", "description": "Only the first line", "preview": "Olá, equipe!"},
+    {"label": "Do not send", "description": "Nothing leaves this computer"}]}]})
+
+
+class QuestionPreviewTest(AgentTest):
+    """The text that comes with an option of a question: a message to send, a drawing of a screen, code."""
+    def ask(self, *steps, size="1600x1000", script=MAY_SEND):
+        return self.talk(script, ASKS, "wait 5", "state", *steps, extra=("--size", size))
+
+    def middle(self, state):
+        left, top, width, height = state["agentPreview"]["box"]
+        return f"{left + width / 2:.0f} {top + height / 2:.0f}"
+
+    def test_preview_follows_the_keys(self):
+        first, second, none, other, done = self.ask("key downarrow", "wait 5", "state", "key downarrow", "wait 5", "state", "key downarrow", "wait 5", "state", "key uparrow", "key uparrow", "wait 5", "key enter", ENDS)
+        self.assertEqual((first["agentPreview"]["of"], first["agentPreview"]["text"]), ("Send", MESSAGE))
+        self.assertEqual((second["agentPreview"]["of"], second["agentPreview"]["text"]), ("Send the short one", "Olá, equipe!"))
+        self.assertEqual([each["agentPreview"]["of"] for each in (none, other)], ["Send", "Send"])
+        self.assertEqual(first["agentPreview"]["box"], second["agentPreview"]["box"])  # nothing moves under the mouse
+        self.assertEqual(json.loads(done["agentLast"].removeprefix("It answered: ")), {"May I send this text?": "Send the short one"})
+        self.assertIsNone(done["agentPreview"])
+
+    def test_all_of_a_long_preview_can_be_read_and_copied(self):
+        for size in ("1600x1000", "760x900"):
+            with self.subTest(size=size):
+                state = self.ask(size=size)[0]
+                self.assertGreater(state["agentPreview"]["scroll"][1], 0)
+                left, top, width, height = state["agentPreview"]["box"]
+                read, copied = self.ask(f"move {self.middle(state)}", *["wheel -20", "wait 5"] * 4, "state", f"drag {left + width / 2:.0f} {top + height - 15:.0f} {left + 9:.0f} {top + height - 15:.0f}", "wait 3", "key ctrl+c", "wait 5", size=size)[1:]
+                self.assertEqual(*read["agentPreview"]["scroll"])
+                self.assertEqual(copied["agentPreview"]["copied"], "Fim da mensagem")
+                self.assertEqual(copied["agentWaiting"], 1)
+
+    def test_preview_is_beside_the_options_or_under_them(self):
+        for size, is_beside in (("1600x1000", True), ("760x900", False)):
+            with self.subTest(size=size):
+                state, names, _ = self.ask("names", size=size)
+                options = {name: (x, y) for _, name, x, y in names["names"]}
+                left, top, width, height = state["agentPreview"]["box"]
+                (x, first), (_, last) = options["Send"], options["Do not send"]
+                self.assertEqual((left > x, top > last), (is_beside, not is_beside))
+                edge = state["window"]
+                self.assertTrue(first < top + height < edge[3] - edge[1] and left + width < edge[2] - edge[0])
+
+    def test_mouse_that_rests_on_an_option_shows_its_preview(self):
+        comes = 'until "agentPreview":{"of":"Send the short one"'
+        shown, rests, passes, writes, reads, done = self.ask(
+            "move 5 5", "wait 3", 'move "Send the short one"', comes, "state", 'move "Send"', 'move "Do not send"', "move 5 5", "wait 20", "state",
+            "key downarrow", "key downarrow", "wait 3", "type No,", "wait 3", "state", 'move "Send the short one"', comes, "state", "type thanks", "wait 3", "key enter", ENDS)
+        self.assertEqual([each["agentPreview"]["of"] for each in (shown, rests, passes, writes, reads)], ["Send", "Send the short one", "Send the short one", "Send", "Send the short one"])
+        self.assertEqual(json.loads(done["agentLast"].removeprefix("It answered: ")), {"May I send this text?": "No,thanks"})  # the mouse did not take the keys away
+
+    def test_question_without_preview_has_none(self):
+        self.assertIsNone(self.ask(script=TWO_QUESTIONS)[0]["agentPreview"])
+
+
 if __name__ == "__main__":
     unittest.main()
