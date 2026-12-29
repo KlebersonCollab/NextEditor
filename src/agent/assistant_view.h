@@ -101,7 +101,6 @@ private:
     void DrawLoginCard(Assistant& assistant);
     void DrawTrustCard(Assistant& assistant);
     void DrawAgainCard(App& app, Conversation& tab);
-    void DrawLongCard(Assistant& assistant);
     void DrawTodos(const Conversation& tab, Place& place, float width);
     /// The agents and the commands that work now: what each one does, for how long, and a button to stop it.
     /// `rows` is the height of the list, 0 for a few rows.

@@ -84,6 +84,8 @@ public:
     const std::vector<std::unique_ptr<Account>>& All() const { return m_all; }
     Account& InUse() { return *m_all[m_inUse]; }
     const Account& InUse() const { return *m_all[m_inUse]; }
+    /// The login of Claude in use, or the last one that was before a service. Null when the list has none.
+    const Account* OfClaude() const;
     Account* Find(const std::string& id) const;
     /// Changes each time that the person uses another one.
     void Use(const Account& account);
@@ -136,6 +138,8 @@ private:
     std::filesystem::path m_program;
     std::vector<std::unique_ptr<Account>> m_all;
     size_t m_inUse = 0;
+    /// The login of Claude that was in use before the one of now.
+    std::string m_lastOfClaude;
     int m_refusals = 0;
 };
 

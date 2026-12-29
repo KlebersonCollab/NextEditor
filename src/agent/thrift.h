@@ -27,10 +27,6 @@ private:
 int64_t HandOverAt();
 /// The window that Claude Code counts with when it sums a conversation up, in tokens. 0 leaves it to Claude Code.
 int64_t CompactAt();
-/// The context from which the person is told that a conversation is long, in tokens. 0 is never.
-int64_t WarnAt();
-/// The context from which it is worth to begin afresh after a pause or when the work is done, in tokens. 0 is never.
-int64_t FreshAt();
 
 /// Where the table of models writes what it chose for each agent, without a word of the task. Empty when the settings have no folder.
 std::filesystem::path ModelCounts();

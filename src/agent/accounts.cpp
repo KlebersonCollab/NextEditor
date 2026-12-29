@@ -162,7 +162,16 @@ Account* Accounts::Find(const std::string& id) const {
 
 void Accounts::Use(const Account& account) {
     const auto found = std::ranges::find_if(m_all, [&](const auto& each) { return each.get() == &account; });
-    if (found != m_all.end()) m_inUse = static_cast<size_t>(found - m_all.begin());
+    if (found == m_all.end()) return;
+    if (InUse().service.empty()) m_lastOfClaude = InUse().Id();
+    m_inUse = static_cast<size_t>(found - m_all.begin());
+}
+
+const Account* Accounts::OfClaude() const {
+    if (InUse().service.empty()) return &InUse();
+    if (const Account* last = Find(m_lastOfClaude); last && last->service.empty()) return last;
+    const auto first = std::ranges::find_if(m_all, [](const auto& each) { return each->service.empty(); });
+    return first == m_all.end() ? nullptr : first->get();
 }
 
 fs::path Accounts::FolderOf(const Account& account) const {

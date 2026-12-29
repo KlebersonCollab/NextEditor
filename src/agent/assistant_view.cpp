@@ -623,22 +623,6 @@ void AssistantView::DrawAgainCard(App& app, Conversation& tab) {
     if (TextButton(icon::kRefreshCw, "Try again", true)) tab.Continue(app);
 }
 
-void AssistantView::DrawLongCard(Assistant& assistant) {
-    Conversation& tab = assistant.Active();
-    const Card card("##long", ImGui::GetContentRegionAvail().x);
-    Wrapped(tab.WhyAfresh() + " A new one costs less, and gets a note of where this one is.", color::kMuted, metric::kSmallText);
-    if (TextButton(icon::kPlus, "Begin afresh", true)) {
-        tab.LetGrow();
-        Draft typed = std::exchange(tab.draft, {}); // before the new one, which may move the others
-        typed.text = tab.AfreshText() + (typed.text.empty() ? "" : "\n\n" + typed.text);
-        assistant.New().draft = std::move(typed), assistant.wantsFocus = true;
-        return;
-    }
-    Tooltip("A new conversation, with a note and what is in the box of the message. Nothing goes before you send it, and this one stays in its tab");
-    ImGui::SameLine();
-    if (TextButton(icon::kX, "Not now")) tab.LetGrow(), assistant.wantsFocus = true;
-}
-
 void AssistantView::DrawTodos(const Conversation& tab, Place& place, float width) {
     const std::vector<TodoStep>& todos = tab.Lines().Todos();
     const auto done = std::ranges::count(todos, TodoStep::State::Done, &TodoStep::state);
@@ -803,7 +787,6 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
         else if (isClaude && !assistant.shared.program.empty() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
         else if (tab.ProviderId() == "antigravity" && !assistant.shared.agyProgram.empty() && assistant.shared.agyNeedsLogin) DrawLoginCard(assistant);
         else if (tab.CanContinue()) DrawAgainCard(app, tab);
-        else if (!tab.WhyAfresh().empty()) DrawLongCard(assistant);
         Do(app, assistant, m_composer.Draw(app, assistant, m_pictures, width));
     }
     m_question.Draw(app, tab, width, m_hasKeys);
@@ -1244,7 +1227,7 @@ void AssistantView::Draw(App& app, Assistant& assistant) {
 
 std::string AssistantView::State() const {
     constexpr const char* kPages[] = {"chat", "accounts", "servers", "context", "rewind", "agent", "spending", "task"};
-    const std::string lines = m_page == Page::Agent ? ",\"agentPageLines\":[" + m_agentLines + "]" : m_page == Page::Spending ? ",\"agentSpending\":" + m_spending.State() : m_page == Page::Servers ? ",\"agentServers\":" + m_servers.State() : m_page == Page::Task ? ",\"agentTaskText\":" + Quoted(m_taskText) : "";
+    const std::string lines = m_page == Page::Accounts ? ",\"agentLogins\":" + m_accounts.State() : m_page == Page::Agent ? ",\"agentPageLines\":[" + m_agentLines + "]" : m_page == Page::Spending ? ",\"agentSpending\":" + m_spending.State() : m_page == Page::Servers ? ",\"agentServers\":" + m_servers.State() : m_page == Page::Task ? ",\"agentTaskText\":" + Quoted(m_taskText) : "";
     const char* work = m_hasColumn ? "column" : m_readsWork ? "page" : "hidden";
     std::string frames;
     for (const WorkFrame& each : m_workFrames) frames += std::format("{}[{},{},{},{}]", frames.empty() ? "" : ",", each.frame, each.below, each.first, each.top);

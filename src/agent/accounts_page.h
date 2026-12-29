@@ -1,6 +1,7 @@
 #pragma once
 #include "agent/accounts.h"
 #include "agent/agy_link.h"
+#include "agent/provider_login.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -16,6 +17,8 @@ public:
     /// Asks what is not known yet about them. Called when the page opens.
     void Open(Assistant& assistant);
     void Draw(App& app, Assistant& assistant);
+    /// What the cards of the other providers say of their logins, for the checks.
+    std::string State() const { return m_loginState; }
 
 private:
     void DrawOne(App& app, Assistant& assistant, size_t index);
@@ -39,6 +42,11 @@ private:
 
     ChildProcess m_agyUsage;
     ChildProcess m_providerLogin;
+    /// By the id of the provider and of the account.
+    std::map<std::string, ProviderLogin, std::less<>> m_logins;
+    std::string m_loginState = "{}";
+    /// The last frame in which the page was there.
+    int m_seen = -2;
     std::map<std::string, std::string, std::less<>> m_providerNew;
     std::map<std::string, std::string, std::less<>> m_providerProblem;
     std::string m_agyUsageBuffer;

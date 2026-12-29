@@ -1,5 +1,4 @@
 #include "agent/conversation.h"
-#include "agent/afresh.h"
 #include "agent/agent_words.h"
 #include "agent/codex_link.h"
 #include "agent/mentions.h"
@@ -31,8 +30,6 @@ constexpr uintmax_t kLargestRead = 24 * 1024 * 1024;
 constexpr auto kOthersWork = std::chrono::minutes(2);
 /// After this long without stopping, the person is told that only the end of its process stops it.
 constexpr double kStopsWithin = 6;
-/// In seconds. The longest that a provider keeps what it read.
-constexpr int64_t kLongestCache = 3600;
 /// Names in the file of the editor, in the order of Attachment::Kind.
 constexpr std::string_view kAttachments[] = {"file", "picture", "text"};
 /// Name of what Claude Code asks the editor before each tool that reads or changes a file.
@@ -216,8 +213,6 @@ Json Conversation::Saved() const {
     if (m_cut) saved["cut"] = *m_cut;
     if (!m_otherModel.empty()) saved["otherModel"] = m_otherModel;
     if (m_cost > 0) saved["cost"] = m_cost;
-    if (m_letGrow > 0) saved["letGrow"] = m_letGrow;
-    if (m_letRest > 0) saved["letRest"] = m_letRest;
     // What was sent and not read yet is lost with the process, so it is kept as something still to be sent.
     std::string text;
     Json attachments = Json::array();
@@ -286,7 +281,6 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     for (const Json& each : PartOf(saved, "earlier"))
         if (each.is_string()) m_earlier.push_back(each.get<std::string>());
     m_otherModel = TextOf(saved, "otherModel"), m_cost = NumberOf(saved, "cost");
-    m_letGrow = static_cast<int64_t>(NumberOf(saved, "letGrow")), m_letRest = static_cast<int64_t>(NumberOf(saved, "letRest"));
     draft.text = TextOf(saved, "draft");
     for (const Json& each : PartOf(saved, "attachments")) {
         const auto kind = std::ranges::find(kAttachments, TextOf(each, "kind"));
@@ -471,7 +465,6 @@ void Conversation::TakePast(const ReadConversation& read) {
     if (!m_isNamed) m_title = read.hasName || m_title.empty() || !read.isCut ? read.title : ShortTitle(m_title);
     if (!read.problem.empty()) m_timeline.Add(Kind::Problem, read.problem);
     if (m_wasAlone) m_timeline.Add(Kind::Notice, "Claude Code was without a window for too long, so it ended. It stopped here and goes on with your next message");
-    ReadJournal();
 }
 
 void Conversation::Rename(const std::string& title) {
@@ -491,51 +484,9 @@ std::string Conversation::Prompt() const {
     return first == m_timeline.Entries().end() ? m_title : first->text;
 }
 
-bool Conversation::IsLong() const {
-    const int64_t most = WarnAt();
-    return most > 0 && Size() >= most && HasGrown();
-}
-
-bool Conversation::HasGrown() const {
-    const int64_t size = Size();
-    return m_letGrow <= 0 || size < m_letGrow || size >= m_letGrow + m_letGrow / 3; // smaller than then: it was summed up since
-}
-
-bool Conversation::HasRested() const {
-    const int64_t last = LastWordAt(m_timeline);
-    return last > 0 && last != m_letRest && Now() - last > kLongestCache;
-}
-
-std::string Conversation::WhyAfresh() const {
-    if (m_isWorking || m_timeline.HasAgentAtWork()) return "";
-    const int64_t from = FreshAt(), size = Size();
-    const bool isWorth = from > 0 && size >= from, hasRested = isWorth && HasRested();
-    const std::vector<TodoStep>& steps = m_timeline.Todos();
-    const bool isDone = isWorth && HasGrown() && (m_isJournalDone || (!steps.empty() && std::ranges::all_of(steps, [](const TodoStep& step) { return step.state == TodoStep::State::Done; })));
-    if (!IsLong() && !hasRested && !isDone) return "";
-    std::string why = "This conversation has " + ShortCount(size) + " tokens, and each step reads all of them.";
-    if (hasRested) why += " It stood still for more than an hour, so the next message pays for all of them as new.";
-    if (isDone) why += " What was asked here is done.";
-    return why;
-}
-
-void Conversation::LetGrow() {
-    if (HasRested()) m_letRest = LastWordAt(m_timeline);
-    m_letGrow = Size();
-    Changed();
-}
-
-std::string Conversation::AfreshText() const { return next::AfreshText(m_timeline, m_folder, JournalOf(m_folder, Sessions()).file, m_file); }
-
-std::vector<std::string> Conversation::Sessions() const {
-    std::vector<std::string> sessions = {m_session};
-    sessions.insert(sessions.end(), m_earlier.rbegin(), m_earlier.rend()); // with another account it has another name
-    return sessions;
-}
-
-void Conversation::ReadJournal() {
-    const int64_t from = FreshAt();
-    m_isJournalDone = from > 0 && Size() >= from && JournalOf(m_folder, Sessions()).isDone;
+bool Conversation::IsProcessOfOthers() const {
+    const Account* account = m_shared.accounts.Find(m_processAccount);
+    return account && !account->service.empty();
 }
 
 bool Conversation::IsModelStarting() const { return HasOtherModel() && m_shared.others.IsStarting(); }
@@ -673,7 +624,7 @@ void Conversation::AskAbilities() {
     const Json afterCommand = Json::array({{{"matcher", "Bash|PowerShell"}, {"hookCallbackIds", Json::array({kAfterCommand})}, {"timeout", kLongestHook}}});
     const Json hooks = {{"PreToolUse", Json::array({{{"matcher", "Read|Edit|MultiEdit|Write"}, {"hookCallbackIds", Json::array({kBeforeFile})}}, {{"matcher", "Bash|PowerShell"}, {"hookCallbackIds", Json::array({kBeforeCommand})}, {"timeout", kLongestHook}}})}, {"PostToolUse", afterCommand}, {"PostToolUseFailure", afterCommand}};
     m_link->AskControl({{"subtype", "initialize"}, {"hooks", hooks}}, [this](const Json& answer, const std::string&) {
-        if (!PartOf(answer, "models").empty()) {
+        if (!PartOf(answer, "models").empty() && !IsProcessOfOthers()) { // there each name of Claude is a model of the other company
             m_shared.models.clear();
             for (const Json& each : PartOf(answer, "models")) m_shared.models.push_back(ModelFrom(each));
         }
@@ -935,7 +886,6 @@ void Conversation::EndTurn() {
     m_status.clear();
     m_isWorking = m_isStuck = false;
     m_stopBy = 0;
-    ReadJournal();
 }
 
 void Conversation::Repeat(App& app, const std::string& notice) {
@@ -1403,7 +1353,7 @@ std::vector<ProviderModeInfo> AgentShared::ModesOf(const std::string& providerId
 
 void Conversation::SetModel(const std::string& model) {
     m_model = model;
-    if (m_link && m_link->IsRunning()) m_link->SetModel(model);
+    if (m_link && m_link->IsRunning() && !IsProcessOfOthers()) m_link->SetModel(model);
     Changed();
 }
 

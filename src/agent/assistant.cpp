@@ -117,6 +117,8 @@ void Assistant::AskAgyModels() {
 /// The account of a project. A file of before had one for all of them, and there the open conversations tell which it was.
 void Assistant::UseAccountOf(const Json& project, const Json& store) {
     std::vector<Json> known = {PartOf(project, "account")};
+    for (const Json& id : {PartOf(store, "account"), PartOf(project, "claude")}) // the one to go back to from a service
+        if (const Account* account = id.is_string() ? shared.accounts.Find(id.get<std::string>()) : nullptr) shared.accounts.Use(*account);
     const Json& open = PartOf(project, "open");
     const auto add = [&](const Json& saved) {
         if (!TextOf(saved, "session").empty() || !TextOf(saved, "from").empty()) known.push_back(PartOf(saved, "account")); // a new one has none
@@ -178,6 +180,7 @@ bool Assistant::Save(bool isLast) {
         open.push_back(std::move(saved));
     }
     Json kept = {{"account", shared.accounts.InUse().Id()}, {"active", active}, {"open", std::move(open)}}, accounts = shared.accounts.Saved();
+    if (const Account* claude = shared.accounts.OfClaude(); claude && claude != &shared.accounts.InUse()) kept["claude"] = claude->Id();
     if (!shared.hasChanged && kept == m_kept && accounts == m_accounts) return true;
     const fs::path file = m_places.store / kStoreFile;
     // Another window of the editor writes the same file, so only what changed here goes over what is there, and nobody writes
@@ -302,7 +305,10 @@ void Assistant::Update(App& app) {
     // Antigravity lists only those of its default account, and opens each with the account in use.
     if (shared.AgyOfTheDefaultAccount().empty()) std::erase_if(m_history, [](const Past& past) { return past.conversation.account == "antigravity"; });
     const double now = ImGui::GetTime();
-    if (now < m_nextSave) return;
+    // An answer of the person is saved at once. A window that fell before that would ask the same again in the next one.
+    size_t asked = 0;
+    for (const auto& tab : m_tabs) asked += tab->Questions().size();
+    if (const bool isAnswered = asked < std::exchange(m_asked, asked); now < m_nextSave && !isAnswered) return;
     m_nextSave = now + kSaveEvery;
     // The copy of the extension for VS Code goes away when the extension changes version.
     if (std::error_code problem; m_places.program.empty() && !shared.program.empty() && !fs::is_regular_file(shared.program, problem)) FindProgram();
@@ -698,6 +704,12 @@ void Assistant::UseOtherModel(App& app, const std::string& model) {
     UseAccount(app, *account, false, "OpenRouter answers now, with " + NameOfOtherModel(model));
 }
 
+void Assistant::UseModel(App& app, const std::string& model) {
+    Active().SetModel(model); // first, because the other account can begin at once
+    if (!Active().HasOtherModel()) return;
+    if (const Account* account = shared.accounts.OfClaude()) UseAccount(app, *account, false);
+}
+
 const Account& Assistant::Shown() const {
     const Conversation& tab = *m_tabs[m_active];
     return tab.HasOtherModel() || !shared.accounts.InUse().service.empty() ? tab.GoesOnWith() : shared.accounts.InUse();
@@ -867,8 +879,7 @@ std::string Assistant::State() const {
     text += ",\"agentRunning\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) { return Quoted(agent.name + ": " + agent.doing); });
     text += ",\"agentBackground\":" + list(tab.Lines().Background().Shown(), [](const BackgroundTask* task) { return Quoted(task->about + ": " + StateText(*task)); });
     text += ",\"agentTokens\":" + Tokens().dump(-1, ' ', false, Json::error_handler_t::replace);
-    text += std::format(",\"agentSize\":{},\"agentIsLong\":{}", tab.Size(), tab.IsLong());
-    text += ",\"agentAfresh\":" + Quoted(tab.WhyAfresh());
+    text += std::format(",\"agentSize\":{}", tab.Size());
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
     text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");

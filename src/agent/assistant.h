@@ -178,6 +178,8 @@ public:
     /// The active conversation goes on with a model of OpenRouter, and new ones of this project begin with it. The other open ones stay
     /// with what they have.
     void UseOtherModel(App& app, const std::string& model);
+    /// The active conversation goes on with this model of its provider. From one of OpenRouter it goes back to the account of Claude of before.
+    void UseModel(App& app, const std::string& model);
     /// The account that the active conversation shows: its own one when a model of OpenRouter has to do with it, or the one of the project.
     const Account& Shown() const;
     /// Shows the panel with the page of the accounts and their limits.
@@ -301,6 +303,8 @@ private:
     std::map<const Conversation*, Watched> m_watched;
     std::map<std::string, int> m_inARow;
     double m_nextSave = 0;
+    /// Questions that waited for the person in the frame before.
+    size_t m_asked = 0;
     AccountChange m_change;
     ChildProcess m_agyModels;
     std::string m_agyModelsBuffer;

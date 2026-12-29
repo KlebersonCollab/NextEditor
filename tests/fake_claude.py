@@ -469,8 +469,8 @@ class Claude:
         self.effort = request["settings"]["effortLevel"]
 
     def on_get_context_usage(self, _):
-        used = min(200000, 20000 + 30000 * len(self.transcript.records))
-        return {"totalTokens": used, "maxTokens": 200000, "categories": [{"name": "System prompt", "tokens": 20000}, {"name": "Messages", "tokens": used - 20000}]}
+        used, most = (self.context, 1000000) if self.context else (min(200000, 20000 + 30000 * len(self.transcript.records)), 200000)
+        return {"totalTokens": used, "maxTokens": most, "categories": [{"name": "System prompt", "tokens": 20000}, {"name": "Messages", "tokens": used - 20000}]}
 
     def on_get_usage(self, _):
         who = account()
@@ -613,15 +613,18 @@ class Claude:
         return content if isinstance(content, str) else next((part["text"] for part in content if part["type"] == "text"), "")
 
     def compact(self):
-        """The file says what the summary is, and the stream only that it is not of the person, as Claude Code 2.1.358 does."""
+        """The file says what the summary is, and the stream only that it is not of the person, as Claude Code 2.1.358 does. The turn goes on after it."""
+        before = self.context or 369000
+        send({"type": "system", "subtype": "status", "status": "compacting", "session_id": self.transcript.session})
         told = {"session_id": self.transcript.session, "cwd": os.getcwd(), "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": ""}
         hooks = [hook for each in json.loads(option("--settings") or "{}").get("hooks", {}).get("PreCompact", []) for hook in each["hooks"]]
         self.kept = "".join(subprocess.run([hook["command"], *hook["args"]], input=json.dumps(told), capture_output=True, encoding="utf-8", timeout=hook["timeout"], check=True).stdout for hook in hooks).strip()
         self.context = 0
         id = str(uuid.uuid4())
         self.transcript.add({"type": "system", "subtype": "compact_boundary", "uuid": id, "parentUuid": None, "logicalParentUuid": self.transcript.records[-1]["uuid"], "sessionId": self.transcript.session,
-                             "isSidechain": False, "content": "Conversation compacted", "compactMetadata": {"trigger": "auto", "preTokens": 369000}})
-        send({"type": "system", "subtype": "compact_boundary", "uuid": id, "session_id": self.transcript.session, "compact_metadata": {"trigger": "auto", "pre_tokens": 369000}})
+                             "isSidechain": False, "content": "Conversation compacted", "compactMetadata": {"trigger": "auto", "preTokens": before}})
+        send({"type": "system", "subtype": "status", "status": None, "compact_result": "success", "session_id": self.transcript.session})
+        send({"type": "system", "subtype": "compact_boundary", "uuid": id, "session_id": self.transcript.session, "compact_metadata": {"trigger": "auto", "pre_tokens": before}})
         id = self.transcript.say("user", SUMMARY, isCompactSummary=True, isVisibleInTranscriptOnly=True)
         send({"type": "user", "uuid": id, "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": SUMMARY}, "isReplay": False, "isSynthetic": True})
 

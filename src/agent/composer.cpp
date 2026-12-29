@@ -4,7 +4,6 @@
 #include "agent/model_menu.h"
 #include "agent/spending.h"
 #include "agent/text_page.h"
-#include "agent/thrift.h"
 #include "app/app.h"
 #include "platform/clipboard.h"
 #include "platform/files.h"
@@ -26,6 +25,8 @@ namespace {
 // Measures of the extension: a list of at most 300, a footer of 26 with 5 around it, a send button with a corner of 5.
 constexpr float kListHeight = 300;
 constexpr float kLongestField = 200;
+/// Width of the menu of the model, with the field for another name and the bar that scrolls it.
+constexpr float kModelMenu = 270;
 constexpr float kFooterPadding = 5;
 constexpr size_t kMostMentions = 50;
 /// Seconds for a picture of the clipboard to arrive.
@@ -133,10 +134,14 @@ bool FooterButton(const char* id, const std::string& text, const char* tooltip, 
     return pressed;
 }
 
-/// The menu that comes next goes over the button that opened it.
-void PutMenuOverLast(bool isRight) {
-    const ImVec2 from = ImGui::GetItemRectMin(), to = ImGui::GetItemRectMax();
-    ImGui::SetNextWindowPos({isRight ? to.x : from.x, from.y - Px(metric::kGap)}, ImGuiCond_Always, {isRight ? 1.0f : 0.0f, 1});
+/// The menu that comes next goes over the button that opened it. One of this `width` stays in the window.
+void PutMenuOverLast(bool isRight, float width = 0) {
+    const ImGuiViewport& window = *ImGui::GetWindowViewport();
+    ImVec2 from = ImGui::GetItemRectMin(), to = ImGui::GetItemRectMax();
+    from.x = std::min(from.x, window.WorkPos.x + window.WorkSize.x - width);
+    const float bottom = from.y - Px(metric::kGap);
+    ImGui::SetNextWindowPos({isRight ? to.x : from.x, bottom}, ImGuiCond_Always, {isRight ? 1.0f : 0.0f, 1});
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {FLT_MAX, bottom - window.WorkPos.y}); // it scrolls when there is no more room above
 }
 
 float FooterWidth(const std::string& text) {
@@ -460,19 +465,23 @@ void Composer::DrawModelMenu(App& app, Assistant& assistant) {
         for (const ProviderSpec* spec : installed)
             if (MenuEntry(spec->name.c_str(), tab.ProviderId() == spec->id ? icon::kCheck : "")) tab.SetProvider(spec->id), m_wantsFocus = true;
     }
-    if (tab.HasOtherModel()) {
-        DrawOtherModels(app, assistant, m_otherModel);
-        return ImGui::EndPopup();
-    }
+    const bool isOther = tab.HasOtherModel();
+    const Account* claude = assistant.shared.accounts.OfClaude(); // the one that a model of Claude goes back to
+    const bool canGoBack = !isOther || (claude && claude->state != Account::State::Out);
     const std::vector<ModelChoice> models = ModelsOf(assistant);
     ImGui::SeparatorText("Model");
     for (const ModelChoice& model : models) {
-        const bool isChosen = model.value == tab.Model() || (tab.Model().empty() && model.value == "default");
-        if (MenuEntry(model.name.c_str(), isChosen ? icon::kCheck : "")) tab.SetModel(model.value == "default" ? "" : model.value), m_wantsFocus = true;
+        const bool isChosen = !isOther && (model.value == tab.Model() || (tab.Model().empty() && model.value == "default"));
+        if (MenuEntry(model.name.c_str(), isChosen ? icon::kCheck : "", nullptr, false, canGoBack)) assistant.UseModel(app, model.value == "default" ? "" : model.value), m_wantsFocus = true;
         if (!model.detail.empty()) Tooltip(model.detail.c_str());
     }
+    if (tab.ProviderId() == "claude") {
+        ModelService& others = assistant.shared.others;
+        others.Want(); // to know if there is a key
+        if (isOther || others.HasKey()) DrawOtherModels(app, assistant, m_otherModel);
+    }
     const auto found = std::ranges::find_if(models, [&](const ModelChoice& model) { return model.value == tab.Model() || (tab.Model().empty() && (model.value == "default" || model.value.empty())); });
-    if (found != models.end() && !found->efforts.empty()) {
+    if (!isOther && found != models.end() && !found->efforts.empty()) {
         ImGui::SeparatorText("How much it thinks");
         if (MenuEntry("As the model does by itself", tab.Effort().empty() ? icon::kCheck : "")) tab.SetEffort(""), m_wantsFocus = true;
         for (const std::string& effort : found->efforts) {
@@ -548,7 +557,7 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     std::string model = tab.HasOtherModel() ? NameOfOtherModel(tab.ModelOfOthers()) : NameOfModel(assistant, tab.Model());
     if (!tab.HasOtherModel() && !tab.Effort().empty()) model += "  " + tab.Effort();
     if (FooterButton("model", model, "The model, and how much it thinks") || std::exchange(m_opensModel, false)) ImGui::OpenPopup("##model");
-    PutMenuOverLast(false);
+    PutMenuOverLast(false, Px(kModelMenu));
     DrawModelMenu(app, assistant);
 
     const std::string modeTitle = TitleOfMode(assistant, tab.Mode());
@@ -584,8 +593,7 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     }
     if (!size.empty()) {
         ImGui::SameLine();
-        const int64_t warnAt = WarnAt();
-        if (FooterButton("size", size, SizeTip(tab).c_str(), warnAt > 0 && tab.Size() >= warnAt ? color::kGold : color::kFaint)) asked = {ChatCommand::Context, ""};
+        if (FooterButton("size", size, SizeTip(tab).c_str(), color::kFaint)) asked = {ChatCommand::Context, ""};
     }
     if (ring > 0) DrawContext(assistant, asked);
     ImGui::SameLine();

@@ -265,6 +265,8 @@ public:
     /// A model of another company answers it.
     bool HasOtherModel() const { return m_providerId == "claude" && !GoesOnWith().service.empty(); }
     bool IsModelStarting() const;
+    /// The process of now has a model of another company, also while the conversation leaves it.
+    bool IsProcessOfOthers() const;
     /// Which one, as its service names it.
     std::string ModelOfOthers() const { return m_otherModel.empty() ? GoesOnWith().model : m_otherModel; }
     /// The next answer comes from this one, and the answer of now ends first.
@@ -309,14 +311,6 @@ public:
     const ContextUse& Context() const { return m_context; }
     /// Tokens that each step reads, also while it works. 0 is not known yet.
     int64_t Size() const { return m_timeline.ContextOf(""); }
-    /// It passed `agent.warn-at`, and the person did not let it grow from here.
-    bool IsLong() const;
-    /// Why a new conversation is cheaper now, in whole sentences. Empty when it is not, and while something works here.
-    std::string WhyAfresh() const;
-    /// The person goes on with it. It is offered again when it grew by a third, and after the next long pause.
-    void LetGrow();
-    /// The first message of a new conversation that goes on from this one, for the person to read and send.
-    std::string AfreshText() const;
     const std::string& Suggestion() const { return m_suggestion; }
     /// What it does besides writing, such as "compacting".
     const std::string& Status() const { return m_status; }
@@ -372,13 +366,6 @@ private:
     /// Ends the process, with its file as the conversation of now.
     void CloseProcess();
     /// Shows messages that go out now.
-    bool HasGrown() const;
-    /// Longer than any cache of it, and the person was not asked yet.
-    bool HasRested() const;
-    /// Its names in the files, the last one first.
-    std::vector<std::string> Sessions() const;
-    /// At the end of a turn, because it is a file.
-    void ReadJournal();
     void Show(const Queued& message);
     /// Sends what came from other windows as one message, when it waited long enough and nothing is in the way. False when it stays.
     bool SendRelayed(App& app);
@@ -488,12 +475,6 @@ private:
     std::string m_suggestion;
     ContextUse m_context;
     Thrift m_thrift;
-    /// Its size when the person let it grow, and 0 before.
-    int64_t m_letGrow = 0;
-    /// When the last word was before the pause that the person knows about, and 0 before.
-    int64_t m_letRest = 0;
-    /// Its journal had nothing open when it was read last.
-    bool m_isJournalDone = false;
     std::vector<ServerState> m_servers;
     ChildProcess m_agyServers;
     ChildProcess m_agyServerOp;

@@ -38,6 +38,8 @@ struct ProviderSpec {
     /// Arguments passed to the CLI to open an interactive login in a terminal.
     std::vector<std::string> loginArgs;
     std::vector<std::string> logoutArgs;
+    /// Arguments that make the CLI say if it is logged in, in the words of Codex: "Logged in using ..." or "Not logged in". Empty when it has no such command.
+    std::vector<std::string> statusArgs;
     bool isCustom = false;
 };
 

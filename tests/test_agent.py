@@ -1407,12 +1407,24 @@ class TopTest(AgentTest):
 class CompactionTest(AgentTest):
     """Of a conversation that was compacted people see the notice, and never the summary that Claude Code wrote for itself."""
     LINES = ["person: do t", "text: Before.", "notice: The conversation was compacted. It had 369k tokens", "text: After."]
+    WORK = 'tool Bash {"command": "make", "description": "Builds"}'
 
     def test_summary_is_not_shown_live_nor_when_the_conversation_opens_again(self):
         live = self.talk("say Before.|compact|say After.", ENDS)[-1]
         again = self.panel('until "agentLast":"After."')[-1]
         self.assertEqual(live["agentLines"], self.LINES)
         self.assertEqual(again["agentLines"], self.LINES)
+
+    def test_work_goes_on_by_itself_after_a_summary_in_the_middle_of_it(self):
+        """In one turn, with no message, card or question of the person between, and what the person types meanwhile stays in the box."""
+        script = "context 498000|" + self.WORK + "|say Half.|compact|pause 2|" + self.WORK + "|say All is done."
+        middle, names, done = self.talk(script, 'until "notice: The conversation was compacted. It had 498k tokens"', "type my next idea", "wait 5", "state", "names", ENDS, "wait 5")
+        self.assertEqual((middle["agentAnswering"], middle["agentWaiting"], middle["agentDraft"]), (True, 0, "my next idea"))
+        self.assertFalse({"Begin afresh", "Not now"} & {each[1] for each in names["names"]})
+        self.assertEqual(done["agentLines"], ["person: do t", "text: Half.", "notice: The conversation was compacted. It had 498k tokens", "text: All is done."])
+        self.assertEqual((done["agentAnswering"], done["agentWaiting"], done["agentQueue"], done["agentDraft"]), (False, 0, 0, "my next idea"))
+        self.assertEqual((done["agentTabs"], done["agentSession"], done["agentSteps"]), (1, middle["agentSession"], ["Bash done", "Bash done"]))
+        self.assertEqual((self.processes(), len(self.transcripts())), (1, 1))
 
     def test_summary_of_an_agent_is_not_in_its_conversation(self):
         opened = self.talk(agent("farm", seconds=60, compacts=True) + "|say begun", 'until "agentRunning":["farm: Running the tests"]', ENDS, 'click "farm"', "wait 10")[-1]

@@ -27,10 +27,6 @@ int64_t CompactAt() {
     return window > 0 ? std::max(window, kLeastWindow) : 0;
 }
 
-int64_t WarnAt() { return ThousandsOf("agent.warn-at"); }
-
-int64_t FreshAt() { return ThousandsOf("agent.fresh-at"); }
-
 std::filesystem::path ModelCounts() {
     const std::filesystem::path& settings = GetSettings().Path(SettingLayer::Editor);
     return settings.empty() ? settings : settings.parent_path() / "model-table.jsonl";

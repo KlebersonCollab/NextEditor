@@ -91,7 +91,8 @@ class KeptChatTest(KeptTest):
         self.assertEqual((asked["agentWaiting"], done["agentLast"], self.people(done), self.processes()), (1, "went on", ["person: do t"], 1))
 
     def test_a_question_that_was_answered_is_not_asked_again(self):
-        self.fall('ask Bash {"command": "npm test", "seconds": 5}|say went on', ASKS, 'click "Yes"', 'until "agentHears":false', is_saved=lambda saved: saved["keeper"]["answered"])
+        # The file has the answer to the hook of the tool long before, so only the frames after the click give time to save that of the person.
+        self.fall('ask Bash {"command": "npm test", "seconds": 5}|say went on', ASKS, "wait 90", 'click "Yes"', 'until "agentHears":false', "wait 5", is_saved=lambda saved: saved["keeper"]["answered"])
         back, done = self.panel('until "agentAnswering":true', "state", ENDS, extra=self.kept)
         self.assertEqual((back["agentWaiting"], done["agentWaiting"], done["agentLast"], self.processes()), (0, 0, "went on", 1))
 

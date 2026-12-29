@@ -288,7 +288,10 @@ void AccountsPage::DrawNew(App&, Assistant& assistant) {
     if (!m_problem.empty()) Wrapped(m_problem, color::kRed);
 }
 
-void AccountsPage::DrawOtherProviders(App&, Assistant& assistant) {
+void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
+    // Also when it comes back after another tab was in its place, where the person can have logged in.
+    const bool isOpening = ImGui::GetFrameCount() > std::exchange(m_seen, ImGui::GetFrameCount()) + 1;
+    Json logins = Json::object();
     for (const ProviderSpec& spec : assistant.shared.providers) {
         if (spec.id == "claude" || spec.program.empty()) continue;
         ImGui::PushID(spec.id.c_str());
@@ -314,16 +317,36 @@ void AccountsPage::DrawOtherProviders(App&, Assistant& assistant) {
             }
             if (!acc.folder.empty()) Wrapped(PathText(acc.folder), color::kFaint, metric::kTinyText);
             else Wrapped("Default CLI folder", color::kFaint, metric::kTinyText);
+            const std::string key = spec.id + "/" + acc.id;
+            ProviderLogin& login = m_logins[key];
+            login.Update(spec, acc.folder, isOpening);
+            if (login.IsAsking() || login.IsWaiting()) app.host.Wake();
+            const bool isTold = !spec.statusArgs.empty();
+            if (isTold) {
+                const bool isWrong = login.Now() == ProviderLogin::State::Out || login.Now() == ProviderLogin::State::Failed;
+                Wrapped(login.Text(spec), login.IsWaiting() ? color::kBlue : isWrong ? color::kGold : color::kMuted);
+                logins[key] = login.Text(spec);
+            }
             if (!isUsed && TextButton(icon::kCheck, "Use")) {
                 store.Use(spec.id, acc.id);
                 assistant.shared.hasChanged = true;
             }
             if (!isUsed) ImGui::SameLine();
-            if (TextButton(icon::kLogIn, "Log in")) OpenProviderLogin(m_providerLogin, spec, acc.folder, true);
+            if (isTold && login.IsWaiting()) {
+                if (TextButton(icon::kRefreshCw, "Open again")) login.Open(spec, acc.folder);
+                Tooltip("Ends the login that waits and opens it once more");
+            } else if (isTold && (login.Now() == ProviderLogin::State::In || login.Now() == ProviderLogin::State::Unknown)) {
+                if (IconButton("more", icon::kEllipsis, ("More about " + acc.name + " of " + spec.name).c_str())) ImGui::OpenPopup("##more");
+                if (BeginMenuPopup("##more")) {
+                    if (MenuEntry("Log in again or with another account...", icon::kLogIn)) login.Open(spec, acc.folder);
+                    ImGui::EndPopup();
+                }
+            } else if (TextButton(icon::kLogIn, "Log in")) login.Open(spec, acc.folder);
             if (!acc.id.empty()) {
                 ImGui::SameLine();
                 if (TextButton(icon::kTrash2, "Remove")) {
                     store.Forget(spec.id, acc.id);
+                    m_logins.erase(key);
                     assistant.shared.hasChanged = true;
                 }
             }
@@ -340,7 +363,7 @@ void AccountsPage::DrawOtherProviders(App&, Assistant& assistant) {
             std::string problem = store.AddNew(spec.id, draftName);
             m_providerProblem[spec.id] = problem;
             if (problem.empty()) {
-                OpenProviderLogin(m_providerLogin, spec, store.ActiveFolder(spec.id), true);
+                m_logins[spec.id + "/" + store.Active(spec.id).id].Open(spec, store.ActiveFolder(spec.id));
                 draftName.clear();
                 assistant.shared.hasChanged = true;
             }
@@ -349,6 +372,7 @@ void AccountsPage::DrawOtherProviders(App&, Assistant& assistant) {
         if (const std::string& prob = m_providerProblem[spec.id]; !prob.empty()) Wrapped(prob, color::kRed);
         ImGui::PopID();
     }
+    m_loginState = logins.dump();
 }
 
 void AccountsPage::Draw(App& app, Assistant& assistant) {
