@@ -1,8 +1,10 @@
 #pragma once
 #include "platform/json_text.h"
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace next {
 
@@ -29,5 +31,10 @@ int64_t CompactAt();
 int64_t WarnAt();
 /// The context from which it is worth to begin afresh after a pause or when the work is done, in tokens. 0 is never.
 int64_t FreshAt();
+
+/// Where the table of models writes what it chose for each agent, without a word of the task. Empty when the settings have no folder.
+std::filesystem::path ModelCounts();
+/// What python/nexteditor_model.py is given: count or on, that file, and the lines of the table. Empty when the table is off.
+std::vector<std::string> ModelTable();
 
 } // namespace next

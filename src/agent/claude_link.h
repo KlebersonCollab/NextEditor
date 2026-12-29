@@ -49,6 +49,8 @@ struct ClaudeStart {
     int64_t compactAt = 0;
     /// Letters of the output of a command that the model gets. A longer one goes to a file. 0 leaves it to Claude Code.
     int longestOutput = 0;
+    /// For the hook that looks at the model of each new agent, see ModelTable. Empty is no hook.
+    std::vector<std::string> modelTable;
     /// Folder of the notes that Claude Code keeps about the project. Empty leaves them in the folder of the account.
     std::filesystem::path notes;
     /// Conversation of this process, a new one.

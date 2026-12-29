@@ -127,7 +127,23 @@ public:
         }
     }
 
+    /// What the requests from `since` on, which count here, would cost with this model and not with their own.
+    double Difference(const std::string& model, const std::string& since) const {
+        double all = 0;
+        for (const Request& request : m_requests)
+            if (request.context > 0 && !request.isKnown && request.time >= since) all += CostOf(request, OfModel(model, request.context)) - CostOf(request, OfModel(request.model, request.context));
+        return all;
+    }
+
+    bool HasSince(const std::string& since) const {
+        return std::ranges::any_of(m_requests, [&](const Request& request) { return request.context > 0 && !request.isKnown && request.time >= since; });
+    }
+
 private:
+    static double CostOf(const Request& request, const Model& model) {
+        return (request.input + request.written * kWritten + request.writtenHour * kWrittenHour + request.read * model.read + request.output * kOutput) * model.input;
+    }
+
     static void TakeUse(Request& request, const Json& usage) {
         const Json& steps = PartOf(usage, "iterations");
         const Json one = Json::array({usage});
@@ -157,7 +173,7 @@ private:
         const Model model = OfModel(request.model, request.context);
         const double written = (request.written * kWritten + request.writtenHour * kWrittenHour) * model.input, wrote = request.written + request.writtenHour;
         const double read = request.read * model.read * model.input, output = request.output * kOutput * model.input;
-        const double cost = request.input * model.input + written + read + output;
+        const double cost = CostOf(request, model);
         ++days.requests;
         days.cost += cost, days.written += written, days.read += read, days.output += output;
         auto own = std::ranges::find(days.models, request.model, &SpendingModel::name);
@@ -256,6 +272,42 @@ std::vector<FileReader> ReadFiles(const std::vector<Found>& files, const std::st
     return readers;
 }
 
+/// What the table of models chose, by the id of the call that started the agent.
+std::unordered_map<std::string, Json> ChoicesOf(const fs::path& counts, const std::string& since) {
+    std::unordered_map<std::string, Json> choices;
+    std::ifstream file(counts);
+    for (std::string line; std::getline(file, line);)
+        if (Json choice = Json::parse(line, nullptr, false); choice.is_object() && TextOf(choice, "time") >= since) choices.insert_or_assign(TextOf(choice, "call"), choice);
+    return choices;
+}
+
+/// The newest model of a family, such as "Haiku 5.5" for "haiku".
+std::string NewestOf(const std::string& family) {
+    const auto found = std::ranges::find_if(kPrices, [&](const Listed& each) { return !family.empty() && SmallLetters(std::string(each.name)).starts_with(family); });
+    return found == std::end(kPrices) ? "" : std::string(found->name);
+}
+
+/// Adds an agent to what the table chose. Claude Code keeps the id of its call in a small file beside its messages.
+void AddChoice(const std::unordered_map<std::string, Json>& choices, const Found& agent, const FileReader& reader, const std::string& since, const std::vector<SpendingWeeks*>& places) {
+    if (!reader.HasSince(since)) return;
+    std::ifstream file(fs::path(agent.path).replace_extension(".meta.json"));
+    const auto found = choices.find(TextOf(Json::parse(file, nullptr, false), "toolUseId"));
+    if (found == choices.end()) return;
+    const Json& choice = found->second;
+    const std::string kind = TextOf(choice, "kind"), model = NewestOf(TextOf(choice, "to")), from = NewestOf(TextOf(choice, "from"));
+    const bool isChanged = FlagOf(choice, "changed");
+    for (SpendingWeeks* weeks : places) {
+        ++weeks->now.looked;
+        if (model.empty() || from.empty()) continue;
+        std::vector<TableLine>& table = weeks->now.table;
+        auto line = std::ranges::find_if(table, [&](const TableLine& each) { return each.kind == kind && each.model == model; });
+        if (line == table.end()) line = table.insert(line, {.kind = kind, .model = model});
+        ++line->agents, line->changed += isChanged;
+        if (isChanged) line->saved += reader.Difference(from, since);
+        else line->saves -= reader.Difference(model, since);
+    }
+}
+
 } // namespace
 
 price::Model price::OfModel(std::string_view name, double context) {
@@ -280,17 +332,19 @@ std::string NameOfModelId(std::string_view id) {
     return version.empty() ? family : family + " " + version;
 }
 
-Spending ReadSpending(const std::vector<fs::path>& accounts, const fs::path& project, int64_t now, SpendingProgress& progress) {
+Spending ReadSpending(const std::vector<fs::path>& accounts, const fs::path& project, const fs::path& counts, int64_t now, SpendingProgress& progress) {
     Spending spending;
     const std::string since = StampOf(now - 2 * kWeek), middle = StampOf(now - kWeek);
     const std::vector<Found> files = FilesSince(accounts, project, now - 2 * kWeek);
     for (const Found& each : files) progress.all += each.size;
     std::unordered_set<std::string> known;
     std::vector<FileReader> readers = ReadFiles(files, since, progress);
+    const std::unordered_map<std::string, Json> choices = ChoicesOf(counts, since);
     for (size_t i = 0; i < files.size(); ++i) {
         std::vector<SpendingWeeks*> places = {&spending.all};
         if (files[i].isOfProject) places.push_back(&spending.project);
         readers[i].AddTo(places, files[i].isAgent, middle, known);
+        if (files[i].isAgent && !choices.empty()) AddChoice(choices, files[i], readers[i], middle, places);
         ++spending.files;
     }
     for (SpendingDays* days : {&spending.all.now, &spending.all.before, &spending.project.now, &spending.project.before}) std::ranges::sort(days->models, std::greater(), &SpendingModel::cost);

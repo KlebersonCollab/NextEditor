@@ -42,6 +42,16 @@ struct SpendingModel {
     bool isKnown = false;
 };
 
+/// What the table of models chose for one kind of work of agents, by the counts of python/nexteditor_model.py.
+struct TableLine {
+    std::string kind, model;
+    int agents = 0;
+    /// Of these, those that began with the model of the table, and not only would have.
+    int changed = 0;
+    /// What the same tokens cost less with the smaller model, as in SpendingDays: saved by the changed ones, and by the others if they were.
+    double saved = 0, saves = 0;
+};
+
 /// What some days cost, in tokens of new input of Opus 5.6 by the price list: cache written 1.25, or 2 for one hour, cache read 0.05,
 /// output 5, and each model by its own price. It is for comparing, and is not a bill.
 struct SpendingDays {
@@ -65,6 +75,9 @@ struct SpendingDays {
     int requests = 0;
     /// The largest cost first.
     std::vector<SpendingModel> models;
+    /// Agents that the table of models looked at, and the lines of it that chose a smaller model. Only of the last 7 days.
+    int looked = 0;
+    std::vector<TableLine> table;
 
     double Share(double part) const { return cost > 0 ? part / cost : 0; }
 };
@@ -88,7 +101,8 @@ struct SpendingProgress {
 };
 
 /// Reads the files of Claude Code in these folders of accounts. Only sizes and names of tools are taken, no text. They can have many
-/// GB, so it is for another thread, and each file is read from where the two weeks begin. `project` is the folder that is open, `now` in seconds.
-Spending ReadSpending(const std::vector<std::filesystem::path>& accounts, const std::filesystem::path& project, int64_t now, SpendingProgress& progress);
+/// GB, so it is for another thread, and each file is read from where the two weeks begin. `project` is the folder that is open, `counts`
+/// the file of the table of models, `now` in seconds.
+Spending ReadSpending(const std::vector<std::filesystem::path>& accounts, const std::filesystem::path& project, const std::filesystem::path& counts, int64_t now, SpendingProgress& progress);
 
 } // namespace next

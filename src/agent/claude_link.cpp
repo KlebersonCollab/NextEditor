@@ -110,9 +110,15 @@ Json SettingsOf(const ClaudeStart& start, const fs::path& python) {
     if (start.compactAt > 0) settings["autoCompactWindow"] = start.compactAt;
     if (start.longestOutput > 0) settings["bashOutputMaxChars"] = start.longestOutput;
     if (!start.notes.empty()) settings["autoMemoryDirectory"] = PlainPath(start.notes);
+    const auto runs = [&](const char* script, const std::vector<std::string>& more, int timeout) {
+        Json arguments = Json::array({"-B", "-X", "utf8", PathText(start.server.parent_path() / script)});
+        for (const std::string& each : more) arguments.push_back(each);
+        return Json::array({{{"type", "command"}, {"command", PathText(python)}, {"args", arguments}, {"timeout", timeout}}});
+    };
     // What it prints goes into the order for the summary. An answer to a hook of the protocol does not.
-    const Json keeper = {{"type", "command"}, {"command", PathText(python)}, {"args", Json::array({"-B", "-X", "utf8", PathText(start.server.parent_path() / "nexteditor_keep.py")})}, {"timeout", 10}};
-    settings["hooks"]["PreCompact"] = Json::array({{{"hooks", Json::array({keeper})}}});
+    settings["hooks"]["PreCompact"] = Json::array({{{"hooks", runs("nexteditor_keep.py", {}, 10)}}});
+    // When it is too slow or fails, the agent starts as it was asked.
+    if (!start.modelTable.empty()) settings["hooks"]["PreToolUse"] = Json::array({{{"matcher", "Agent"}, {"hooks", runs("nexteditor_model.py", start.modelTable, 3)}}});
     return settings;
 }
 

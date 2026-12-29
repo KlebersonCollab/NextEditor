@@ -1,6 +1,6 @@
 # The model for each task, and shorter conversations
 
-Built: the levers for agents that wait (Lever 0), the text for the model, and the page Spending. The rest is not. The table and the measures are in the [host](nexthost.md), as a part of the [services](ai-services.md).
+Built: the levers for agents that wait (Lever 0), the text for the model, the page Spending, and the table of models for agents, which only counts for now. The rest is not. The table and the measures are in the [host](nexthost.md), as a part of the [services](ai-services.md).
 
 ## Goal
 
@@ -142,6 +142,21 @@ Not tried: the hook together with hooks of the person, a fork (it always inherit
 
 Three positions of `agent.model-table`: **off**, **only count** (says what it would have chosen, changes nothing) and **on**. It begins with "only count" for a week.
 
+#### What is built
+
+`python/nexteditor_model.py`, a hook `PreToolUse` on `Agent` of the kind command, in the `--settings` of the editor. The position and the table count from the next start of Claude Code. An account of another company gets no hook.
+
+- **The lines**: searches (Haiku), documentation, tests and mechanical changes (Sonnet). Each has a setting, `agent.model-search`, `-docs`, `-tests` and `-mechanical`, with "As it is" to leave it out.
+- **It only goes down.** The line "the rest" keeps the model, and so does the one for architecture, where the table above names Fable: that would cost more. Going up is not built.
+- **The words** are those of the description, in English and Portuguese. Each part of it has to be known, so "Fix the login and add tests" stays. A word such as review, security, crash or design keeps the model, and so does an order that tells a search to change something.
+- **It stays** when the call names a model, when the definition of the type fixes one, for a type that is not found (those of plugins), for a fork, and with `CLAUDE_CODE_SUBAGENT_MODEL`.
+- **The model of now** is read from the answer that has the call. Claude Code writes it about 50 ms after the hook begins, so the hook looks for it for at most 0.5 s. Without a known model it stays.
+- **What is counted** is in `model-table.jsonl` beside the settings of the person: time, id of the call, kind, the two models, and whether it was changed. The page Spending joins it with the files of the agents by that id, and says what the same tokens cost with the other model. A smaller model can need more of them.
+
+It costs no token in "only count", and about 0.1 s for each start of an agent: 40 ms of its own and the wait for the answer. "On" adds the check of auto mode from the table above. If the hook fails or takes 3 s, the agent starts as it was asked.
+
+Tried with Claude Code 2.1.358 in two short runs, in auto mode and in the mode that asks, position "on": a search and an `Explore` began with Haiku, a call that named Sonnet and a task in doubt stayed. By its words, 23 of 162 agents without a model on the computer of the author would have been given a smaller one.
+
 ### When the result is poor
 
 The work goes up one step when the program sees it, and not when a model is unhappy with itself:
@@ -154,7 +169,7 @@ It begins again with the stronger model, with the brief, the changes made and th
 
 ## What is measured
 
-The host writes one line for each agent and each turn in `services/work.jsonl`: day, project, kind, model, effort, the four counts of tokens, requests, largest context, seconds, and how it ended: accepted, came back, went up, dropped. No text of the task.
+Not built, except the counts of the table above. The host writes one line for each agent and each turn in `services/work.jsonl`: day, project, kind, model, effort, the four counts of tokens, requests, largest context, seconds, and how it ended: accepted, came back, went up, dropped. No text of the task.
 
 | Number | Why |
 |--------|-----|
@@ -169,7 +184,7 @@ A line of the table stays on the cheaper model when, after 20 pieces of work, an
 
 - The week before and the week after are not the same work. The comparison is by kind, and it is an indication.
 - "Accepted" is guessed: the work was not sent back and the checks passed. The person can correct it.
-- Instructions of a project that name a model for each work, such as those of the rulebook, are read as the start of the table, so that two rules do not fight.
+- Instructions of a project that name a model for each work, such as those of the rulebook, win, because the conversation then names the model in the call, and the table leaves such a call as it is.
 
 ## Done when
 

@@ -1,10 +1,12 @@
 #include "agent/thrift.h"
 #include "agent/claude_link.h"
+#include "platform/files.h"
 #include "settings/settings.h"
 #include <algorithm>
 #include <cstdlib>
 #include <format>
 #include <string_view>
+#include <utility>
 
 namespace next {
 namespace {
@@ -28,6 +30,22 @@ int64_t CompactAt() {
 int64_t WarnAt() { return ThousandsOf("agent.warn-at"); }
 
 int64_t FreshAt() { return ThousandsOf("agent.fresh-at"); }
+
+std::filesystem::path ModelCounts() {
+    const std::filesystem::path& settings = GetSettings().Path(SettingLayer::Editor);
+    return settings.empty() ? settings : settings.parent_path() / "model-table.jsonl";
+}
+
+std::vector<std::string> ModelTable() {
+    constexpr const char* kPositions[] = {"", "count", "on"};
+    const int position = GetSettings().Choice("agent.model-table");
+    const std::filesystem::path counts = ModelCounts();
+    if (position <= 0 || counts.empty()) return {};
+    std::vector<std::string> table = {kPositions[position], PathText(counts)};
+    constexpr std::pair<const char*, const char*> kLines[] = {{"search", "agent.model-search"}, {"docs", "agent.model-docs"}, {"tests", "agent.model-tests"}, {"mechanical", "agent.model-mechanical"}};
+    for (const auto& [kind, setting] : kLines) table.push_back(std::format("{}={}", kind, GetSettings().Text(setting)));
+    return table;
+}
 
 Json Thrift::BeforeCommand(const std::string& agent, const Json& input) const {
     const double minutes = GetSettings().Number("agent.longest-wait"), limit = minutes * kMinute;

@@ -1,5 +1,6 @@
 #include "agent/spending_page.h"
 #include "agent/assistant.h"
+#include "agent/thrift.h"
 #include "agent/tokens.h"
 #include "app/app.h"
 #include "platform/host.h"
@@ -51,7 +52,13 @@ void Title(const char* name) {
 Json JsonOf(const SpendingDays& days) {
     Json models = Json::array();
     for (const SpendingModel& each : days.models) models.push_back({{"name", each.name}, {"cost", each.cost}, {"share", days.Share(each.cost)}, {"agents", each.agents}, {"input", each.input}, {"read", each.read}, {"output", each.output}, {"isKnown", each.isKnown}});
-    return {{"models", models}, {"cost", days.cost}, {"written", days.written}, {"read", days.read}, {"output", days.output}, {"agents", days.agents}, {"again", days.again}, {"lost", days.lost}, {"bySize", days.bySize}, {"outputs", days.outputs}, {"hourCache", days.hourCache}, {"requests", days.requests}};
+    Json table = Json::array();
+    for (const TableLine& each : days.table) table.push_back({{"kind", each.kind}, {"model", each.model}, {"agents", each.agents}, {"changed", each.changed}, {"saved", each.saved}, {"saves", each.saves}});
+    return {{"models", models}, {"looked", days.looked}, {"table", table}, {"cost", days.cost}, {"written", days.written}, {"read", days.read}, {"output", days.output}, {"agents", days.agents}, {"again", days.again}, {"lost", days.lost}, {"bySize", days.bySize}, {"outputs", days.outputs}, {"hourCache", days.hourCache}, {"requests", days.requests}};
+}
+
+const char* KindName(const std::string& kind) {
+    return kind == "search" ? "Searches" : kind == "docs" ? "Documentation" : kind == "tests" ? "Tests" : "Mechanical changes";
 }
 
 } // namespace
@@ -65,7 +72,7 @@ void SpendingPage::Read(Assistant& assistant) {
     for (const auto& account : assistant.shared.accounts.All())
         if (const std::filesystem::path folder = assistant.shared.accounts.FolderOf(*account); !folder.empty() && std::ranges::find(folders, folder) == folders.end()) folders.push_back(folder);
     m_progress = std::make_shared<SpendingProgress>();
-    m_reading.Start([folders, project = assistant.Folder(), progress = m_progress] { return ReadSpending(folders, project, Now(), *progress); });
+    m_reading.Start([folders, project = assistant.Folder(), counts = ModelCounts(), progress = m_progress] { return ReadSpending(folders, project, counts, Now(), *progress); });
 }
 
 void SpendingPage::DrawModels(const SpendingDays& days) {
@@ -139,6 +146,23 @@ void SpendingPage::DrawTable(const SpendingWeeks& weeks) {
     ImGui::EndTable();
 }
 
+void SpendingPage::DrawChoices(const SpendingDays& days) {
+    const bool isOff = GetSettings().Choice("agent.model-table") == 0;
+    if (isOff && days.table.empty()) return;
+    ImGui::Spacing();
+    Tinted("Smaller models for simple work of agents", color::kText);
+    Tooltip("Searches, documentation, tests and mechanical changes, known by the words of the task. What is hard or in doubt keeps its model.\nThe same tokens by the price of the other model: a smaller one can need more of them");
+    if (days.looked == 0) return Wrapped("Nothing was counted yet. It begins with the next start of Claude Code.", color::kFaint);
+    int agents = 0, changed = 0;
+    double saved = 0, saves = 0;
+    for (const TableLine& each : days.table) agents += each.agents, changed += each.changed, saved += each.saved, saves += each.saves;
+    // What was saved is no part of the use, so it is told beside what the use would have been.
+    if (changed > 0) Wrapped(std::format("{} of {} agents began with a smaller model. Everything would have cost about {:.1f}% more without it.", changed, days.looked, days.Share(saved) * 100), color::kText);
+    if (agents > changed || changed == 0) Wrapped(std::format("{} of {} agents would have begun with a smaller model. Everything would have cost about {:.1f}% less.", agents - changed, days.looked, days.Share(saves) * 100), color::kText);
+    for (const TableLine& each : days.table) Wrapped(std::format("{}: {} with {}, {:.1f}%", KindName(each.kind), each.agents, each.model, days.Share(each.saved + each.saves) * 100), color::kMuted);
+    Wrapped(isOff ? "It is off now. Settings > Agent turns it on." : GetSettings().Choice("agent.model-table") == 1 ? "It only counts now, and changes nothing. Settings > Agent turns it on." : "It is on. Settings > Agent has the table.", color::kFaint);
+}
+
 void SpendingPage::DrawOffer(const SpendingWeeks& weeks) {
     const double saves = -weeks.now.Share(weeks.now.hourCache);
     const bool isOn = GetSettings().On("agent.hour-cache");
@@ -170,6 +194,7 @@ void SpendingPage::Draw(App& app, Assistant& assistant) {
         const SpendingWeeks& weeks = m_showsAll ? m_spending->all : m_spending->project;
         DrawModels(weeks.now);
         DrawTable(weeks);
+        DrawChoices(weeks.now);
         DrawOffer(weeks);
         ImGui::Spacing();
         Wrapped("From the files that Claude Code keeps on this computer. Only sizes are read, no text, and nothing is sent.", color::kFaint);

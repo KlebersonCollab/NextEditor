@@ -454,7 +454,7 @@ bool Conversation::Start(App& app) {
             start.variables = others.Join(m_line, start.model);
             if (start.variables.empty()) return m_timeline.Add(Kind::Problem, "Windows gave no safe token, so nothing was sent"), false;
         } else {
-            start.notes = NotesFor(app, account);
+            start.notes = NotesFor(app, account), start.modelTable = ModelTable();
         }
         const bool isElsewhere = !m_cut && !m_file.empty() && !m_shared.written.contains(m_session) && IsFresh(m_file);
         start.goesOn = !m_cut && !m_file.empty() && m_account == account.Id() && !isElsewhere;
