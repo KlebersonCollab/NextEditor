@@ -174,8 +174,9 @@ Json Services::Standings() const {
         Json& list = all[words.id] = Json::array();
         for (const std::string& id : m_choices.Order(m_services, words.kind)) {
             const Service& service = *Find(m_services, id);
-            Json each = {{"service", id}, {"name", service.name}, {"state", NameOf(m_choices.Of(service, words.kind, m_keys.Has(id), now))}};
-            if (const std::optional<Mark> mark = m_choices.MarkOf(id, now)) each["since"] = mark->since, each["until"] = mark->until;
+            const Standing standing = m_choices.Of(service, words.kind, m_keys.Has(id), now);
+            Json each = {{"service", id}, {"name", service.name}, {"state", NameOf(standing)}};
+            if (const std::optional<Mark> mark = m_choices.MarkOf(id, now); mark && standing != Standing::Ready) each["since"] = mark->since, each["until"] = mark->until;
             if (service.AsksFirst()) each["asksFirst"] = true;
             list.push_back(std::move(each));
         }
@@ -306,7 +307,12 @@ std::vector<HostOperation> Services::OfPage() {
         {"services.set", "Turns a service on or off, or gives it another model for a kind of work.", R"({"service": {"type": "string"}, "isOn": {"type": "boolean"}, "models": {"type": "object"}})", {"service"}, RemoteEffect::Changes, kPersonRoles,
          [this, done](HostBase& host, HostCall& call) {
              const Service& service = Named(call);
-             for (const auto& [kind, model] : call.Get<Json>("models", Json::object()).items()) m_choices.SetModel(service.id, KindNamed(kind), model.get<std::string>());
+             for (const auto& [id, given] : call.Get<Json>("models", Json::object()).items()) {
+                 const Kind kind = KindNamed(id);
+                 const std::string model = given.get<std::string>();
+                 if (const std::string why = service.whyNotModel && !model.empty() ? service.whyNotModel(kind, model) : ""; !why.empty()) throw std::runtime_error(why);
+                 m_choices.SetModel(service.id, kind, model);
+             }
              if (call.Has("isOn")) m_choices.Turn(service.id, call.Get<bool>("isOn", true));
              return done(host);
          }, true},

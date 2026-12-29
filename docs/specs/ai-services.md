@@ -1,6 +1,6 @@
 # AI services: one place for the keys, the credit and the order
 
-Built in part: the page, the keys, their import from .env files, the order, the change when a credit ends, the jobs, the question before something is paid, the tools `generate_image`, `generate_3d`, `generate_speech` and `generate_sound` with OpenAI, Meshy, Tripo, ElevenLabs and the local router, and `ask_model` and `judge` with OpenRouter, Kimi and Jev. The services with a key were only tried with stand-ins on the same computer, never with a real one. The checklist of the task `phase4_ai-services` has what is missing, and the parts below that are not built say so. It is a part of the [host](nexthost.md), which has the messages and says who writes which files. Choosing the model for a task is in [model-by-task](model-by-task.md).
+Built in part: the page, the keys, their import from .env files, the order, the change when a credit ends, the jobs, the question before something is paid, the tools `generate_image`, `generate_3d`, `generate_speech` and `generate_sound` with OpenAI, Meshy, Tripo, ElevenLabs and the local router, `ask_model` with the local router, OpenRouter and Kimi, and `judge` with Jev. The services with a key were only tried with stand-ins on the same computer, never with a real one. The checklist of the task `phase4_ai-services` has what is missing, and the parts below that are not built say so. It is a part of the [host](nexthost.md), which has the messages and says who writes which files. Choosing the model for a task is in [model-by-task](model-by-task.md).
 
 ## Goal
 
@@ -14,7 +14,7 @@ A session in any project asks for an image, a 3D model, a voice, a sound or the 
 | `model-3d` | `generate_3d` | Meshy, then Rodin through Higgsfield, then Tripo, then Hitem3D |
 | `speech` | `generate_speech` | ElevenLabs |
 | `sound` | `generate_sound` | ElevenLabs |
-| `chat` | `ask_model` | The local router (not built for this), then OpenRouter, then Kimi |
+| `chat` | `ask_model` | The local router, only with its key, then OpenRouter, then Kimi |
 | `judge` | `judge` | Jev |
 
 The person changes the order by dragging, and turns each line on or off, for the whole computer. A project can have its own order in its settings, with names of services and never with keys.
@@ -94,6 +94,7 @@ Every adapter turns the answer of its service into one of these. The host does t
 | `badKey` | The key is wrong or was taken back | Tells the person, goes to the next one |
 | `broken` | No answer, or one that nobody knows | One more try when nothing was made there, and then the next one. If it may have been made: the error, without another try, so that nothing is paid twice |
 
+- **The plan of one model:** the router has several plans behind one key, so the end of one in `ask_model` leaves no mark. The next service answers, the note names the model and the time, and the next question tries the router again. Its images have their own mark, which does not stop a question, and an answer to a question does not take it away. A key that is refused counts for both.
 - A mark goes away at `until`, when the balance says otherwise, or when the person says "try again". Without a time the host looks at the balance once an hour, and at one that has no balance with the next request.
 - **By itself the host changes only from one service to another.** Changing between accounts of one service is a switch for each service, off to begin with, and not offered where the terms forbid it. Those of [Higgsfield, 1.5](https://higgsfield.ai/terms) forbid getting around the limits with more accounts.
 - A change to a service that costs something asks first, as below.
@@ -106,7 +107,7 @@ Before a request that costs something goes out, a notice in the corner of every 
 |---|---|
 | Money for each request, `isPaidByUse`: OpenAI, OpenRouter, Kimi, Jev | Always |
 | Credit that was bought before, `takesCredit`: Meshy, Tripo, ElevenLabs | Always. With `kCreditAsksFirst = false` in `src/nexthost/services/service.h`, only above the limit of an hour. The author has not confirmed this choice yet |
-| Neither: the local router | Above the limit of an hour |
+| Neither: the local router | Images: above the limit of an hour. A question to a model: never, because it goes by a plan that is paid already |
 
 The limits of an hour are for each project: 20 pictures, 5 models, 30 recordings, 30 sounds (`mostInHour` in `catalogue.cpp`). Nobody can change them in the editor yet.
 
@@ -153,6 +154,26 @@ An experiment: Claude Code itself works, with its files, its terminal, its agent
 
 A second choice is the address of MiniMax itself, which speaks the same protocol. By guides of other people it is `https://api.minimax.io/anthropic`; its own documentation was not checked. It would need one more service with its key, and has only models of MiniMax.
 
+### Grok and Kimi of the local router
+
+The [router](#a-local-router-that-is-already-in-use) of the person, 9router on this computer, has their plans of Grok and Kimi. Two things of the editor use it, both with its key of the page AI Services:
+
+- **A conversation**, as one with OpenRouter above and by the same program, with the same token and the same refusals. The menu of the model offers what the router has.
+- **`ask_model`**, by the host, where it is the first of the order. The usual model is `kimi/kimi-for-coding`; the page has a list of what the router has beside the field of the model.
+
+| | |
+|---|---|
+| Where it goes | Only to `http://127.0.0.1:20128/`: a conversation to `v1/messages`, a question to `v1/chat/completions`. The router sends it on to xAI or Kimi by the login that it has |
+| What goes out | Of a conversation all that Claude Code sends. Of a question the words of the session and the files that it names, with the [rules above](#a-question-to-another-model-and-small-decisions) |
+| Its key | Has to be typed. Without one nothing of a conversation or a question goes to the router; `ask_model` goes to the next service. Only images need none |
+| Which models | Only names that begin with `xai/` or `kimi/`. The router can have accounts of Claude and of others too, and those are never used through it. The page, the host and the address each refuse another name |
+| The list | Asked from `v1/models`, without a key, when the menu or the page shows it, at most once a minute |
+| Limits | A limit of a conversation is told in it, and nothing moves to another model by itself. One of a question is of that request alone, [as above](#when-a-credit-ends) |
+| The router is off | A question goes to the next service after about a second for each try. A conversation says so |
+| Cost | None is shown, because the plan is paid already, and nobody is asked first. A plan has limits all the same, and a question takes from them |
+
+**Not confirmed:** if the plans of xAI and Kimi allow a router, which the person has to look up in their terms; and that the real router answers as its source says, because only stand-ins were asked.
+
 ### Import from .env files
 
 1. The person presses **Bring keys from .env files** in the page and chooses a folder. The host reads the files there, and no model takes part.
@@ -195,7 +216,7 @@ A script that has the real key can print it, and then a model reads it. So the h
 
 ### A local router that is already in use
 
-The author has a router (9router) with logins of several plans, and scripts that point to `http://localhost:20128/v1`. **It stays.** To the host it is one more service, `router`, for `chat` and `image`, with its own local key. Reasons: it works today, so it gives the first image and the first answer of another model without waiting for ten adapters; and doing the same inside the host would mean keeping the logins of those plans, which 0003 says no to. A script moves to the address of the host when somebody touches it, and the router goes when nothing uses it any more. Whether each plan allows a router was not verified.
+The author has a router (9router) with logins of several plans, and scripts that point to `http://localhost:20128/v1`. **It stays.** To the host it is one more service, `router`, for `chat` and `image`, with its own local key. Reasons: it works today, so it gives the first image and the first answer of another model without waiting for ten adapters; and doing the same inside the host would mean keeping the logins of those plans, which 0003 says no to. A script moves to the address of the host when somebody touches it, and the router goes when nothing uses it any more. Whether each plan allows a router was not verified. What uses it for text is in [Grok and Kimi of the local router](#grok-and-kimi-of-the-local-router).
 
 ## An adapter
 
@@ -232,7 +253,7 @@ struct Service {
 | [xAI](https://docs.grok.com/developers/rest-api-reference/inference/images.md) | key | not documented | not confirmed | optional | known in part |
 | Gemini, Rodin direct | key | not confirmed | not confirmed | | after the others |
 | [Jev](https://docs.typesafe.ai/api/system-one.md), [errors](https://docs.typesafe.ai/api/errors.md) | key | not documented | not documented; 402 is taken for it | no | built, never tried with the real one |
-| Router | local key, not required | its page | as the service behind it | no | built, from its public source; never tried with the real one |
+| Router | local key, not required for images and required for `chat` | its page | as the service behind it | no | built, from its public source; never tried with the real one |
 
 A line that says "not confirmed" is tried by hand with the person before its adapter is written.
 

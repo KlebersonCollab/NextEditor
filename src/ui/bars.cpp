@@ -279,8 +279,9 @@ void DrawAccountStatus(App& app) {
         if (!account->detail.empty()) Tooltip(account->detail.c_str());
         ImGui::PopID();
     }
-    static std::string typed;
+    static std::string typed, typedOfRouter;
     DrawOtherModels(app, assistant, typed);
+    DrawRouterModels(app, assistant, typedOfRouter);
     ImGui::Separator();
     const bool showsAll = MenuEntry("Accounts and limits...", icon::kUsers);
     ImGui::EndPopup();

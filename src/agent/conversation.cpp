@@ -516,7 +516,7 @@ bool Conversation::IsProcessOfOthers() const {
     return account && !account->service.empty();
 }
 
-bool Conversation::IsModelStarting() const { return HasOtherModel() && m_shared.others.IsStarting(); }
+bool Conversation::IsModelStarting() const { return HasOtherModel() && m_shared.others.IsStarting(GoesOnWith().service); }
 
 double Conversation::WorkingSeconds() const { return m_isWorking || IsAwaited() ? ImGui::GetTime() - m_workingSince : 0; }
 
@@ -571,11 +571,17 @@ bool Conversation::Start(App& app) {
         start.compactAt = CompactAt(), start.longestOutput = static_cast<int>(settings.Number("agent.longest-output") * 1000);
         if (!account.service.empty()) {
             ModelService& others = m_shared.others;
-            others.Want();
-            const std::string why = !others.Problem().empty() ? others.Problem() : !others.IsReady() ? "The way to OpenRouter is not ready yet. Send it again in a moment" : !others.HasKey() ? "There is no key of OpenRouter yet. Type it in the page AI Services" : "";
+            // A router that did not answer a moment ago may be back, so only its key is looked at. Without it the address says so.
+            const bool isRouter = account.service == kRouterAccount;
+            isRouter ? others.LookAtRouter() : others.Want();
+            const std::string why = !others.Problem().empty() ? others.Problem() : !others.IsReady() || others.IsStarting(account.service) ? "The way to the model is not ready yet. Send it again in a moment"
+                                    : others.HasKey(account.service) ? ""
+                                    : isRouter ? "Your router has no key here yet. Type it in the page AI Services, at Local router" : "There is no key of OpenRouter yet. Type it in the page AI Services";
             if (!why.empty()) return m_timeline.Add(Kind::Problem, why), false;
-            start.model = m_otherModel = ModelOfOthers(), start.effort.clear(), start.hasHourCache = false;
-            start.variables = others.Join(m_line, start.model);
+            m_otherModel = ModelOfOthers(), start.model = others.SpelledName(m_otherModel), start.effort.clear(), start.hasHourCache = false;
+            // Claude Code does not know how much such a model takes, and it would go on writing until the model refuses.
+            start.compactAt = CompactAt(others.SizeOf(m_otherModel));
+            start.variables = others.Join(m_line, account.service, m_otherModel);
             if (start.variables.empty()) return m_timeline.Add(Kind::Problem, "Windows gave no safe token, so nothing was sent"), false;
         } else {
             start.notes = NotesFor(app, account), start.modelTable = ModelTable();
@@ -597,7 +603,7 @@ bool Conversation::Start(App& app) {
         // Not to a fork or a copy: the first goes on by itself, and two would write to the same files.
         if (!start.from.empty() && !m_session.empty() && !isElsewhere) BringAgents(m_file, m_nextFile);
         if (isElsewhere) m_session.clear(), m_timeline.Add(Kind::Notice, isWithAnother ? "Another window has this conversation, so it goes on here as a copy" : "Another program wrote to this conversation a moment ago, so it goes on here as a copy");
-        m_processAccount = account.Id(), m_modelOfProcess = account.service.empty() ? "" : start.model;
+        m_processAccount = account.Id(), m_modelOfProcess = account.service.empty() ? "" : m_otherModel;
         AskAbilities();
         app.Log(LogLevel::Info, "Agent", "Claude Code started with the account " + account.name);
         return true;
@@ -1190,7 +1196,8 @@ void Conversation::AskMeters() {
     if (m_providerId != "claude" || !m_link || m_comesBack) return;
     m_link->AskControl({{"subtype", "get_context_usage"}, {"detail", "summary"}}, [this](const Json& answer, const std::string& problem) {
         if (!problem.empty()) return;
-        m_context = {NumberOf(answer, "totalTokens"), NumberOf(answer, "maxTokens"), {}};
+        const int64_t size = m_shared.others.SizeOf(m_modelOfProcess); // Claude Code knows only two sizes
+        m_context = {NumberOf(answer, "totalTokens"), size ? static_cast<double>(size) : NumberOf(answer, "maxTokens"), {}};
         for (const Json& part : PartOf(answer, "categories"))
             if (const double tokens = NumberOf(part, "tokens"); tokens > 0) m_context.parts.emplace_back(TextOf(part, "name"), tokens);
     });

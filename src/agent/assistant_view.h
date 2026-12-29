@@ -142,6 +142,8 @@ private:
     float m_agentsShare = 0.5f;
     /// The name of a model of OpenRouter that the person types.
     std::string m_otherModel;
+    /// And of one of the router.
+    std::string m_routerModel;
     /// The use of the tool that started the agent whose conversation is open.
     std::string m_agent;
     /// What is in it, for the checks of the editor.

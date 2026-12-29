@@ -136,6 +136,8 @@ void ServicesPage::DrawOpenRouter(App& app) {
     ImGui::BeginDisabled(isStarting || !others.Problem().empty());
     if (TextButton(icon::kKey, isStarting ? "One moment..." : others.HasKey() ? "Change the key of OpenRouter" : "Type the key of OpenRouter", !isStarting && !others.HasKey())) app.serviceKey.Ask(kOpenRouterAccount, "OpenRouter");
     ImGui::EndDisabled();
+    others.LookAtRouter();
+    if (others.IsRouterThere()) Wrapped(others.HasKey(kRouterAccount) ? "Grok and Kimi of your router are in the same list, by your plans there" : "Your router has Grok and Kimi for the same list, when its key is typed below, at Local router", color::kMuted);
     ImGui::Spacing();
 }
 
@@ -218,7 +220,7 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
             place(button, button);
             if (IconButton("forget", icon::kTrash2, "Forget the key")) Tell(app, "services.key", {{"service", id}});
         }
-        const char* text = hasKey ? "Change the key" : more["isKeyOptional"] ? "Add a key" : "Type the key";
+        const char* text = hasKey ? "Change the key" : state != "no key" && more["isKeyOptional"] ? "Add a key" : "Type the key";
         if (pressed(icon::kKey, text, state == "no key" || state == "key refused")) app.serviceKey.Ask(id, name);
         if (isMarked && pressed(icon::kRotateCcw, "Try again", false)) Tell(app, "services.retry", {{"service", id}});
     }
@@ -242,6 +244,14 @@ void ServicesPage::DrawModel(App& app, const std::string& kind, const std::strin
     if (ImGui::IsItemActive()) m_edited = place, m_model = text;
     if ((isEntered || ImGui::IsItemDeactivatedAfterEdit()) && text != model) Tell(app, "services.set", {{"service", service}, {"models", {{kind, text}}}});
     if (ImGui::IsItemDeactivated()) m_edited.clear();
+    if (service != kRouterAccount || kind != "chat") return;
+    const std::vector<RouterModel>& models = app.chat.shared.others.RouterModels();
+    ImGui::SameLine();
+    if (IconButton("models", icon::kChevronDown, models.empty() ? "Your router does not say now which models it has" : "The models of Grok and Kimi that your router has", false, !models.empty())) ImGui::OpenPopup("##models");
+    if (!ImGui::BeginPopup("##models")) return;
+    for (const RouterModel& each : models)
+        if (MenuEntry(each.id.c_str(), each.id == model ? icon::kCheck : icon::kSparkles) && each.id != model) Tell(app, "services.set", {{"service", service}, {"models", {{kind, each.id}}}});
+    ImGui::EndPopup();
 }
 
 void ServicesPage::DrawJobs() {

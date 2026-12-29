@@ -176,12 +176,12 @@ public:
     /// Changes the account of this project, for all its conversations. What is being answered ends first, unless it has to be `now`. `why` is
     /// for a change that the person did not make at this moment, and is what the conversations say about it.
     void UseAccount(App& app, const Account& account, bool now, const std::string& why = {});
-    /// The active conversation goes on with a model of OpenRouter, and new ones of this project begin with it. The other open ones stay
+    /// The active conversation goes on with a model of a service, OpenRouter or the router of the person, and new ones of this project begin with it. The other open ones stay
     /// with what they have.
-    void UseOtherModel(App& app, const std::string& model);
-    /// The active conversation goes on with this model of its provider. From one of OpenRouter it goes back to the account of Claude of before.
+    void UseOtherModel(App& app, const std::string& service, const std::string& model);
+    /// The active conversation goes on with this model of its provider. From one of another company it goes back to the account of Claude of before.
     void UseModel(App& app, const std::string& model);
-    /// The account that the active conversation shows: its own one when a model of OpenRouter has to do with it, or the one of the project.
+    /// The account that the active conversation shows: its own one when a model of another company has to do with it, or the one of the project.
     const Account& Shown() const;
     /// Shows the panel with the page of the accounts and their limits.
     void ShowAccounts(App& app);

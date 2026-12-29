@@ -6,7 +6,7 @@ Build first (zig build), then: python scripts/test.py model_menu
 """
 from editor import wait_until
 from test_agent import ENDS, AgentTest, say
-from test_other_models import FakeOpenRouter, done, text, write_key
+from test_other_models import FakeOpenRouter, FakeRouter, done, text, write_key
 from test_services import new_key
 
 MENU = 'click "The model, and how much it thinks"', "wait 20"
@@ -48,6 +48,53 @@ class ModelMenuTest(AgentTest):
         self.assertIn("Opus", self.names[0])
         self.assertIn(EFFORT, self.names[0])
         self.assertEqual([name for name in self.names[0] if "MiniMax" in name or "OpenRouter" in name], [])
+
+    def with_router(self):
+        self.router, self.router_key = FakeRouter(self), new_key()
+        return ("--host", f"--openrouter {self.service.address} --router {self.router.address}")
+
+    def assert_no_entry(self, *names):
+        self.assertIn("Opus", self.names[0])
+        self.assertEqual([name for name in names if any(name in each for each in self.names[0])], [])
+
+    def test_the_router_has_a_group_of_its_own_and_the_way_back_is_the_same(self):
+        extra = self.with_router()
+        write_key(self.store, self.key, router=self.router_key)
+        grok, claude = self.panel(*MENU, *HAS_KEY, 'until "agentRouter":"there"', "wait 5", "names", 'click "Grok 4.7"', "wait 5", *say("model Hi"), ENDS, "state",
+                                  *MENU, 'click "Opus"', "wait 5", *say("options"), ENDS, extra=extra)
+        names = self.names[0]
+        self.assertLess(names.index("Opus"), names.index(OTHER))
+        self.assertLess(names.index(OTHER), names.index("Grok 4.7"))
+        self.assertEqual([names.count(name) for name in ("Grok 4.7", "Grok Code Fast 1", "Kimi K3.1 Pro", "Kimi For Coding", "Grok 4.6")], [1, 1, 2, 1, 0], "Kimi K3.1 Pro is at OpenRouter too")
+        self.assertEqual((grok["agentLast"], grok["agentOther"]), ("Hello there", "Your router \u00b7 Grok 4.7"))
+        self.assertEqual((claude["agentOther"], claude["agentModel"]), ("", "opus"))
+        self.assertRegex(claude["agentLast"], "^model opus, .* account .claude$")
+        self.assertEqual(([asked["headers"]["authorization"] for asked in self.router.asked], self.service.asked), ([f"Bearer {self.router_key}"], []))
+
+    def test_another_model_of_the_router_can_be_typed_and_none_of_claude(self):
+        extra = self.with_router()
+        write_key(self.store, self.key, router=self.router_key)
+        field = 'click "##router-model"', "wait 5"
+        said = self.panel(*MENU, 'until "agentRouter":"there"', "wait 5", *field, "type cc/claude-opus-5-6", "wait 5", "key enter", "wait 5", "state", *field, "key ctrl+a", "type xai/grok-4.6", "wait 5", "key enter", "wait 5", extra=extra)
+        self.assertEqual([each["agentOther"] for each in said], ["", "Your router \u00b7 Grok 4.6"])
+
+    def test_without_a_key_of_the_router_one_line_says_so(self):
+        self.panel(*MENU, 'until "agentRouter":"no key"', "wait 5", "names", extra=self.with_router())
+        self.assertIn("Type its key in the page AI Services", self.names[0])
+        self.assert_no_entry("Grok 4.7", "Kimi For Coding", "##router-model")
+
+    def test_without_a_router_nothing_is_added(self):
+        extra = self.with_router()
+        write_key(self.store, self.key, router=self.router_key)
+        self.router.stop()
+        self.panel(*MENU, 'until "agentRouter":"gone"', "wait 5", "names", extra=extra)
+        self.assert_no_entry("Grok 4.7", "Type its key in the page AI Services", "##router-model")
+
+    def test_a_check_without_a_stand_in_never_asks_the_router_of_the_person(self):
+        write_key(self.store, self.key, router=new_key())
+        said = self.panel(*MENU, *HAS_KEY, 'until "agentRouter":"off"', "wait 400", "names", "key escape", "run tools.services", "wait 200")[-1]
+        self.assertEqual(said["agentRouter"], "off")
+        self.assert_no_entry("Grok 4.7", "Type its key in the page AI Services", "##router-model")
 
     def test_it_goes_back_to_the_account_of_before_also_after_a_restart(self):
         self.two_accounts()

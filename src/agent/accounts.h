@@ -27,7 +27,7 @@ struct Account {
     /// Folder for CLAUDE_CONFIG_DIR. Empty is the one that Claude Code uses by itself.
     std::filesystem::path folder;
     std::string name;
-    /// Empty for a login of Claude, or kOpenRouterAccount. Such an account has no login and no limits, and nothing changes to it or away
+    /// Empty for a login of Claude, or kOpenRouterAccount or kRouterAccount. Such an account has no login and no limits, and nothing changes to it or away
     /// from it by itself.
     std::string service;
     /// The model of a service that a new conversation begins with.

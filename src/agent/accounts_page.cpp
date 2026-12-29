@@ -236,7 +236,7 @@ void AccountsPage::DrawOne(App& app, Assistant& assistant, size_t index) {
     const bool isOut = account.state == Account::State::Out || account.state == Account::State::Failed;
     Wrapped(AccountStateText(account), account.isLoggingIn ? color::kBlue : isOut ? color::kGold : color::kMuted);
     if (account.isLoggingIn || account.isLoggingOut) app.host.Wake();
-    if (!account.service.empty()) Wrapped("Paid from the credit there. The model is chosen in the account of a conversation", color::kFaint, metric::kTinyText);
+    if (!account.service.empty()) Wrapped(account.service == kRouterAccount ? "It goes by your plans in the router. The model is chosen in the account of a conversation" : "Paid from the credit there. The model is chosen in the account of a conversation", color::kFaint, metric::kTinyText);
     if (account.state == Account::State::In && account.service.empty()) {
         ImGui::Dummy({0, Px(2)});
         for (const AccountLimit& limit : account.limits) DrawLimit(limit, ImGui::GetContentRegionAvail().x);

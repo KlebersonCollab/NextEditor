@@ -211,7 +211,8 @@ WebReply Send(const WebRequest& request, const WebKeys& keys, Read read) {
 
     const WebHandle session(WinHttpOpen(L"NextEditor/1.0", IsOwn(*parts) ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) return {.problem = Named(GetLastError())};
-    WinHttpSetTimeouts(session.get(), kConnect, kConnect, kSend, static_cast<int>(request.seconds * 1000));
+    const int connects = request.connects > 0 ? static_cast<int>(request.connects * 1000) : kConnect;
+    WinHttpSetTimeouts(session.get(), connects, connects, kSend, static_cast<int>(request.seconds * 1000));
     const WebHandle connection(WinHttpConnect(session.get(), parts->host.c_str(), parts->port, 0));
     const std::wstring method(request.method.begin(), request.method.end());
     const WebHandle web(connection ? WinHttpOpenRequest(connection.get(), method.c_str(), parts->path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, parts->isSafe ? WINHTTP_FLAG_SECURE : 0) : nullptr);

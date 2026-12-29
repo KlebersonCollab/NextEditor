@@ -286,7 +286,7 @@ void Assistant::Update(App& app) {
         account->state = Account::State::In, account->detail = NameOfOtherModel(account->model);
         if (account.get() == &shared.accounts.InUse() || std::ranges::any_of(m_tabs, [&](const auto& tab) { return &tab->GoesOnWith() == account.get(); })) shared.others.Want();
     }
-    if (shared.others.IsStarting()) app.host.Wake();
+    if (shared.others.IsStarting(kRouterAccount)) app.host.Wake(); // or the other one, which is ready before it
     if (m_isAskingAgyModels) {
         const bool isAlive = m_agyModels.IsRunning();
         for (const std::string& line : m_agyModels.ReadLines()) m_agyModelsBuffer += line + "\n";
@@ -747,12 +747,13 @@ void Assistant::UseAccount(App& app, const Account& account, bool now, const std
     for (Conversation* tab : follow) tab->FollowAccount(app, now);
 }
 
-void Assistant::UseOtherModel(App& app, const std::string& model) {
-    Account* account = shared.accounts.OfService(kOpenRouterAccount, "OpenRouter");
-    if (!account) return app.Notify(LogLevel::Error, "Agent", "There is no place for the conversations with OpenRouter");
+void Assistant::UseOtherModel(App& app, const std::string& service, const std::string& model) {
+    const std::string name = NameOfOtherService(service);
+    Account* account = shared.accounts.OfService(service, name);
+    if (!account) return app.Notify(LogLevel::Error, "Agent", "There is no place for the conversations with " + NameOfOtherModel(model));
     account->model = model, account->state = Account::State::In, account->detail = NameOfOtherModel(model);
     Active().UseModelOfOthers(model);
-    UseAccount(app, *account, false, "OpenRouter answers now, with " + NameOfOtherModel(model));
+    UseAccount(app, *account, false, name + " answers now, with " + NameOfOtherModel(model));
 }
 
 void Assistant::UseModel(App& app, const std::string& model) {
@@ -936,7 +937,7 @@ std::string Assistant::State() const {
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
     text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");
-    text += ",\"agentOther\":" + Quoted(tab.HasOtherModel() ? OtherModelText(tab) : "") + ",\"agentOtherKey\":" + (shared.others.HasKey() ? "true" : "false");
+    text += ",\"agentOther\":" + Quoted(tab.HasOtherModel() ? OtherModelText(tab) : "") + ",\"agentOtherKey\":" + (shared.others.HasKey() ? "true" : "false") + ",\"agentRouter\":" + Quoted(shared.others.RouterText());
     text += ",\"agentAccounts\":" + list(shared.accounts.All(), [&](const auto& account) { return Quoted(account->name + " " + kAccounts[static_cast<int>(account->state)] + (account->FullUntil(Now()) ? " full" : "") + (account->isOn ? "" : " off") + (account->isLoggingIn ? " waiting" : "")); });
     text += ",\"agentLimits\":" + std::to_string(std::ranges::count_if(shared.accounts.All(), [](const auto& account) { return account->limitsRead != 0; }));
     text += ",\"agentHistory\":" + list(m_history, [](const Past& past) { return past.isArchived ? std::string() : Quoted(past.conversation.title); });

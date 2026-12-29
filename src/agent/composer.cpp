@@ -478,7 +478,8 @@ void Composer::DrawModelMenu(App& app, Assistant& assistant) {
     if (tab.ProviderId() == "claude") {
         ModelService& others = assistant.shared.others;
         others.Want(); // to know if there is a key
-        if (isOther || others.HasKey()) DrawOtherModels(app, assistant, m_otherModel);
+        if (others.HasKey() || (isOther && tab.GoesOnWith().service == kOpenRouterAccount)) DrawOtherModels(app, assistant, m_otherModel);
+        DrawRouterModels(app, assistant, m_routerModel);
     }
     const auto found = std::ranges::find_if(models, [&](const ModelChoice& model) { return model.value == tab.Model() || (tab.Model().empty() && (model.value == "default" || model.value.empty())); });
     if (!isOther && found != models.end() && !found->efforts.empty()) {

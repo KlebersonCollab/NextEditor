@@ -1,5 +1,6 @@
 #include "nexthost/models/address.h"
 #include "nexthost/models/answers.h"
+#include "nexthost/models/router_list.h"
 #include "nexthost/services/keys.h"
 #include "platform/json_text.h"
 #include "platform/web_send.h"
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <mutex>
@@ -29,6 +31,12 @@ constexpr std::chrono::seconds kWaitsForToken{5}; // that a request waits for th
 constexpr double kSilence = 600;   // seconds that a model may think without a word
 constexpr DWORD kLooksAtKey = 1000;
 constexpr DWORD kFirstLook = 500; // milliseconds that the start waits for who is writing the keys
+constexpr double kRouterConnects = 1, kRouterAnswers = 5; // seconds of a look at the router
+constexpr ULONGLONG kLooksAtRouter = 60000;               // milliseconds between two of them
+constexpr size_t kLargestList = 8u << 20;
+/// Claude Code asks again up to ten times when it does not get this. A router that is off or a plan that ended stays so.
+constexpr const char* kNoRetry = "x-should-retry: false\r\n";
+constexpr long kLongestWait = 60; // seconds that a router may ask to wait, and Claude Code asks again by itself
 /// Of a request, only these go on. Those with a login do not.
 constexpr std::string_view kPassed[] = {"content-type", "accept", "anthropic-version", "anthropic-beta"};
 /// Of the body, these would let another model or a service with its own price answer. Claude Code sends none of them.
@@ -49,6 +57,7 @@ struct Request {
 
 struct Line {
     std::string id, model;
+    const services::Service* service = nullptr;
 };
 
 std::string OneLine(const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); }
@@ -133,26 +142,35 @@ void End(SOCKET socket) {
     closesocket(socket);
 }
 
-void Answer(SOCKET socket, int status, const std::string& body) {
-    SendAll(socket, std::format("HTTP/1.1 {} Answer\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", status, body.size(), body));
+void Answer(SOCKET socket, int status, const std::string& body, const char* more = "") {
+    SendAll(socket, std::format("HTTP/1.1 {} Answer\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{}connection: close\r\n\r\n{}", status, body.size(), more, body));
 }
 
 /// A no in the words of the protocol of Anthropic, so that Claude Code understands it.
-void Refuse(SOCKET socket, int status, const char* type, const std::string& message) { Answer(socket, status, OneLine({{"type", "error"}, {"error", {{"type", type}, {"message", message}}}})); }
+void Refuse(SOCKET socket, int status, const char* type, const std::string& message, const char* more = "") { Answer(socket, status, OneLine({{"type", "error"}, {"error", {{"type", type}, {"message", message}}}}), more); }
+
+/// If an answer says to wait, and not for long.
+bool IsShortWait(const WebReply& head) {
+    const auto after = head.headers.find("retry-after");
+    const long seconds = after == head.headers.end() ? 0 : std::strtol(after->second.c_str(), nullptr, 10);
+    return seconds > 0 && seconds <= kLongestWait;
+}
 
 class Address {
 public:
-    explicit Address(AddressOptions options) : m_options(std::move(options)), m_service{.id = "openrouter", .name = "OpenRouter", .kinds = {}, .addresses = {m_options.service}} { m_keys.Open(m_options.keys); }
+    explicit Address(AddressOptions options) : m_options(std::move(options)), m_openRouter{.id = "openrouter", .name = "OpenRouter", .kinds = {}, .addresses = {m_options.service}},
+                                              m_router{.id = "router", .name = "Local router", .kinds = {}, .addresses = {m_options.router}} { m_keys.Open(m_options.keys); }
 
     int Run() {
         WSADATA data;
         if (WSAStartup(MAKEWORD(2, 2), &data) || !Listen()) return EXIT_FAILURE;
-        LookAtKey(kFirstLook);
-        Say({{"is", "ready"}, {"port", m_port}, {"hasKey", HasKey()}});
+        LookAtKeys(kFirstLook);
+        Say({{"is", "ready"}, {"port", m_port}, {"hasKey", HasKey(m_openRouter)}, {"hasRouterKey", HasKey(m_router)}, {"looks", !m_options.router.empty()}});
+        LookAtRouter();
         std::thread([this] { Accept(); }).detach();
         std::thread([this] {
             for (;; Sleep(kLooksAtKey))
-                if (LookAtKey()) Say({{"is", "key"}, {"hasKey", HasKey()}, {"problem", ""}});
+                for (const services::Service* service : LookAtKeys()) SayKey(*service, "");
         }).detach();
         ReadOrders();
         // The threads still use this, so nothing is taken apart: the process ends.
@@ -183,27 +201,53 @@ private:
 
     // ─── The key ────────────────────────────────────────────────────────────
 
-    bool HasKey() {
+    const services::Service& ServiceOf(const Json& order) const { return order.value("service", "") == m_router.id ? m_router : m_openRouter; }
+
+    bool HasKey(const services::Service& service) {
         const std::scoped_lock lock(m_guard);
-        return m_keys.Has(m_service.id);
+        return m_keys.Has(service.id);
     }
 
-    /// Reads the file again when somebody wrote it. Returns true when that changed if there is a key.
-    bool LookAtKey(DWORD wait = 0) {
+    void SayKey(const services::Service& service, const std::string& problem) { Say({{"is", "key"}, {"service", service.id}, {"hasKey", HasKey(service)}, {"problem", problem}}); }
+
+    /// Reads the file again when somebody wrote it. Returns the services that have a key now and had none, or the other way.
+    std::vector<const services::Service*> LookAtKeys(DWORD wait = 0) {
         const std::scoped_lock lock(m_guard);
-        const bool had = m_keys.Has(m_service.id);
+        std::vector<const services::Service*> changed = {&m_openRouter, &m_router};
+        const bool had[] = {m_keys.Has(m_openRouter.id), m_keys.Has(m_router.id)};
         m_keys.Look(wait);
-        return m_keys.Has(m_service.id) != had;
+        std::erase_if(changed, [&](const auto* service) { return m_keys.Has(service->id) == had[service == &m_router]; });
+        return changed;
     }
 
     void TakeKey(const Json& order) {
         std::string problem;
+        const services::Service& service = ServiceOf(order);
         try {
             const std::scoped_lock lock(m_guard);
-            if (order.contains("sealed")) m_keys.Set(m_service.id, order["sealed"].get<std::string>());
-            else m_keys.Forget(m_service.id);
+            if (order.contains("sealed")) m_keys.Set(service.id, order["sealed"].get<std::string>());
+            else m_keys.Forget(service.id);
         } catch (const std::exception& wrong) { problem = wrong.what(); }
-        Say({{"is", "key"}, {"hasKey", HasKey()}, {"problem", problem}});
+        SayKey(service, problem);
+    }
+
+    // ─── The router ─────────────────────────────────────────────────────────
+
+    /// Asks what the router has, in a thread of its own. Only the thread of the orders calls this. The list needs no key.
+    void LookAtRouter() {
+        const ULONGLONG now = GetTickCount64();
+        if (m_options.router.empty() || (m_lookedAt && now - m_lookedAt < kLooksAtRouter)) return;
+        m_lookedAt = now;
+        std::thread([this] {
+            Json models = Json::array();
+            bool isThere = false;
+            try {
+                const WebReply list = SendWeb({.address = m_options.router + "v1/models", .seconds = kRouterAnswers, .connects = kRouterConnects}, {}, kLargestList);
+                isThere = list.status == 200;
+                if (isThere) models = RouterModels(Json::parse(list.body, nullptr, false));
+            } catch (const std::exception&) { isThere = false; }
+            Say({{"is", "router"}, {"isThere", isThere}, {"models", models}});
+        }).detach();
     }
 
     // ─── The window ─────────────────────────────────────────────────────────
@@ -221,9 +265,10 @@ private:
         if (!order.is_object()) return;
         const std::string what = order.value("do", ""), id = order.value("id", "");
         if (what == "key") return TakeKey(order);
+        if (what == "look") return LookAtRouter();
         const std::scoped_lock lock(m_guard);
         std::erase_if(m_lines, [&](const auto& line) { return line.second.id == id; });
-        if (const std::string token = order.value("token", ""); what == "open" && !token.empty()) m_lines[token] = {id, order.value("model", "")}, m_opened.notify_all();
+        if (const std::string token = order.value("token", ""); what == "open" && !token.empty()) m_lines[token] = {id, order.value("model", ""), &ServiceOf(order)}, m_opened.notify_all();
     }
 
     // ─── The requests ───────────────────────────────────────────────────────
@@ -281,6 +326,8 @@ private:
         Json body = Json::parse(request->body, nullptr, false);
         const std::string model = body.is_object() && body.contains("model") && body["model"].is_string() ? PlainModel(body["model"].get<std::string>()) : "";
         if (model != line->model) return Refuse(socket, 403, "permission_error", "This conversation uses only the model " + line->model);
+        // The router also has the accounts of Claude of the person, and those are for Claude Code itself.
+        if (line->service == &m_router && !IsOfRouter(model)) return Refuse(socket, 403, "permission_error", "Only Grok and Kimi go through the router");
         if (const std::string part = DearerPart(body); !part.empty()) return Refuse(socket, 403, "permission_error", "This conversation uses only its own model, so nothing with \"" + part + "\" goes through here");
         // Written again, so that OpenRouter reads what was looked at here, also when a name was there two times.
         body["model"] = model;
@@ -289,16 +336,18 @@ private:
     }
 
     void PassOn(SOCKET socket, const Request& request, const std::string& path, const Line& line) {
+        const services::Service& service = *line.service;
+        const bool isRouter = &service == &m_router;
         WebKeys keys;
         {
             const std::scoped_lock lock(m_guard);
-            keys = m_keys.For(m_service);
+            keys = m_keys.For(service);
         }
         if (keys.keys.empty()) {
-            Say({{"is", "answer"}, {"id", line.id}, {"status", 401}, {"cost", 0}, {"problem", WordsOf(0, "no-key", "", line.model)}});
-            return Refuse(socket, 401, "authentication_error", "There is no key of OpenRouter in the editor");
+            Say({{"is", "answer"}, {"id", line.id}, {"status", 401}, {"cost", 0}, {"problem", WordsOf(service.id, 0, "no-key", "", line.model)}});
+            return Refuse(socket, 401, "authentication_error", std::format("There is no key of {} in the editor", service.name), isRouter ? kNoRetry : "");
         }
-        WebRequest out{.method = "POST", .address = m_options.service + path.substr(1), .headers = {{"authorization", "Bearer {key}"}}, .body = request.body, .seconds = kSilence};
+        WebRequest out{.method = "POST", .address = service.addresses.front() + path.substr(1), .headers = {{"authorization", "Bearer {key}"}}, .body = request.body, .seconds = kSilence};
         for (const std::string_view name : kPassed)
             if (const std::string value = request.Header(std::string(name).c_str()); !value.empty() && !value.contains('{')) out.headers.emplace_back(name, value); // a brace would be the place of a key
 
@@ -309,6 +358,7 @@ private:
             std::string text = std::format("HTTP/1.1 {} Answer\r\n", head.status);
             for (const std::string_view name : kReturned)
                 if (const auto found = head.headers.find(std::string(name)); found != head.headers.end()) text += std::format("{}: {}\r\n", name, found->second);
+            if (isRouter && head.status >= 400 && !IsShortWait(head)) text += kNoRetry;
             isHere = SendAll(socket, text + "transfer-encoding: chunked\r\nconnection: close\r\n\r\n");
         };
         const WebReply reply = StreamWeb(out, keys, [&](const WebReply& head, std::string_view piece) {
@@ -320,15 +370,16 @@ private:
         if (isWhole && !hasHead) begin(reply);
         // Told before the end of the answer, so the window knows it before Claude Code says that it is done.
         const AnswerReader::Read read = reader.End(reply.status);
-        const std::string problem = !isHere ? "" : !isWhole ? WordsOf(0, "", reply.problem, line.model) : read.status >= 400 ? WordsOf(read.status, read.type, read.message, line.model) : "";
-        Say({{"is", "answer"}, {"id", line.id}, {"status", isWhole ? read.status : 0}, {"cost", read.cost}, {"problem", problem}});
-        if (!hasHead) return Refuse(socket, 502, "api_error", problem);
+        const std::string problem = !isHere ? "" : !isWhole ? WordsOf(service.id, 0, "", reply.problem, line.model) : read.status >= 400 ? WordsOf(service.id, read.status, read.type, read.message, line.model) : "";
+        Say({{"is", "answer"}, {"id", line.id}, {"status", isWhole ? read.status : 0}, {"cost", isRouter ? 0 : read.cost}, {"problem", problem}});
+        if (!hasHead) return Refuse(socket, 502, "api_error", problem, isRouter ? kNoRetry : "");
         // An answer that broke gets no end, so Claude Code sees that it is not whole.
         if (isWhole && isHere) SendAll(socket, "0\r\n\r\n");
     }
 
     AddressOptions m_options;
-    services::Service m_service;
+    const services::Service m_openRouter, m_router;
+    ULONGLONG m_lookedAt = 0;
     SOCKET m_socket = INVALID_SOCKET;
     unsigned short m_port = 0;
     std::atomic<int> m_atWork = 0;

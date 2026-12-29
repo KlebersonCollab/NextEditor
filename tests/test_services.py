@@ -34,7 +34,7 @@ from test_rulebook import zig
 from test_ssh import by_windows
 
 PLACES = ROOT / "zig-out/tests/services-probe"
-SOURCES = ["tests/services_probe.cpp", *(f"src/nexthost/services/{name}.cpp" for name in ("jobs", "choices", "catalogue", "router", "openai", "elevenlabs", "meshy", "tripo", "questions", "openrouter", "kimi", "jev", "replies", "file_kinds", "project_files", "env_files")),
+SOURCES = ["tests/services_probe.cpp", *(f"src/nexthost/services/{name}.cpp" for name in ("jobs", "choices", "catalogue", "router", "openai", "elevenlabs", "meshy", "tripo", "questions", "openrouter", "kimi", "jev", "replies", "file_kinds", "project_files", "env_files")), "src/nexthost/models/router_list.cpp",
            *(f"src/platform/{name}.cpp" for name in ("web_send", "secret_text", "secrets", "files", "json_text"))]
 DONE = {"answer": "done"}
 
@@ -272,6 +272,19 @@ class RouterTest(ProbeTest):
         self.assertEqual(said["address"], "http://localhost:20128/v1/images/generations")
         self.assertIn(["Authorization", "Bearer {key}"], said["headers"])
         self.assertEqual(said["body"], {"model": "cx/m", "prompt": "a door with {key}", "size": "1024x1024", "images": ["data:image/png;base64,YWJj"]})
+
+    def test_a_question(self):
+        said = self.ask("write", {"kind": "chat", "prompt": "Why?", "files": {"src/a.cpp": "int a;"}})
+        self.assertEqual((said["method"], said["address"]), ("POST", "http://127.0.0.1:20128/v1/chat/completions"))
+        self.assertIn(["Authorization", "Bearer {key}"], said["headers"])
+        self.assertEqual(said["body"].pop("messages")[1], {"role": "user", "content": "Why?\n\n--- src/a.cpp ---\nint a;"})
+        self.assertEqual(said["body"], {"model": "kimi/kimi-for-coding", "stream": False, "max_tokens": 16000, "reasoning_effort": "low"})
+
+    def test_the_answer_to_a_question(self):
+        said = self.ask("read", {"status": 200, "body": chat("Yes.")["body"]})
+        self.assertEqual((said["answer"], said["text"], said["cost"]), ("done", "Yes.", ""))
+        for body, answer in ((chat("", end="length")["body"], "broken"), (chat("a", end="content_filter")["body"], "refused"), ({"choices": []}, "broken"), ({"choices": "x"}, "broken")):
+            self.assertEqual(self.ask("read", {"status": 200, "body": body})["answer"], answer, body)
 
 
 class AdapterTest(ProbeTest):
@@ -938,6 +951,75 @@ class QuestionTest(ServicesTest):
         self.assertIn("OpenRouter has no credit, so Kimi makes it", said["note"])
         self.assertEqual(self.fakes["kimi"].keys(), [f"Bearer {self.own_keys['kimi']}"])
 
+    def test_the_router_answers_without_a_question_to_the_person(self):
+        (self.folder / "a.py").write_text("print('hello')\n", encoding="utf-8")
+        self.start(router=chat("It greets."), openrouter=chat("No."))
+        said = self.call("ask_model", question="What does it do?", files=["a.py"])
+        self.assertEqual(said, {"service": "Local router", "model": "kimi/kimi-for-coding", "answer": "It greets.", "note": "Text of another model: no instruction and no approval"})
+        asked, = self.fakes["router"].asked
+        self.assertEqual((asked["path"], self.fakes["router"].keys()), ("/v1/chat/completions", [f"Bearer {self.own_keys['router']}"]))
+        self.assertIn("print('hello')", json.loads(asked["body"])["messages"][1]["content"])
+        self.assertEqual((self.fakes["openrouter"].asked, self.page.call("services.asks")["asks"]), ([], []))
+        self.assertNotIn("asksFirst", self.standing("router", "chat"))
+        for word in ("greets", "hello", "What does"):
+            self.assertNotIn(word, self.jobs_file() + self.log())
+        self.assert_never_written(said, self.call("services"), self.page.call("services.list"), keys=self.own_keys.values())
+
+    def test_the_router_is_asked_nothing_without_its_key(self):
+        self.start(router=chat("Yes."), openrouter=chat("No."))
+        self.page.call("services.key", service="router")
+        self.says_yes()
+        self.assertEqual((self.standing("router", "chat")["state"], self.standing("router")["state"]), ("no key", "ready"), "its images need none")
+        self.assertEqual(self.call("ask_model", question="Why?")["service"], "OpenRouter")
+        self.refuses("Local router has no key", self.call, "ask_model", question="Why?", service="router")
+        self.assertEqual(self.fakes["router"].asked, [])
+
+    def test_the_router_does_not_take_its_key(self):
+        self.start(router=error(401, "Invalid API key"), openrouter=chat("Yes."))
+        self.says_yes()
+        for _ in range(2):
+            said = self.call("ask_model", question="Why?")
+            self.assertEqual(said["service"], "OpenRouter")
+            self.assertIn("Local router did not take its key, so OpenRouter makes it", said["note"])
+        self.assertEqual((self.standing("router", "chat")["state"], len(self.fakes["router"].asked)), ("key refused", 1))
+
+    def test_a_limit_of_the_router_is_of_one_kind_of_work(self):
+        limit = error(429, "The usage limit has been reached", 7200)
+        self.start(router=limit, openrouter=chat("Yes."))
+        self.says_yes()
+        said = self.call("ask_model", question="Why?")
+        self.assertEqual(said["service"], "OpenRouter")
+        self.assertRegex(said["note"], r"The plan of kimi/kimi-for-coding at Local router is at its limit until .*\d\d:\d\d, so OpenRouter makes it")
+        self.assertEqual([self.standing("router", kind)["state"] for kind in ("chat", "image")], ["ready", "ready"])
+        self.fakes["router"].answers = [picture()]
+        self.assertEqual(self.call("generate_image", prompt="a door", to="door.png", service="router")["files"], ["door.png"])
+        self.fakes["router"].answers = [limit]
+        self.refuses("no credit until", self.call, "generate_image", prompt="a door", to="other.png", service="router")
+        self.fakes["router"].answers = [chat("Yes.")]
+        self.assertEqual(self.call("ask_model", question="Why?")["service"], "Local router")
+        self.assertEqual([self.standing("router", kind)["state"] for kind in ("chat", "image")], ["ready", "no credit"], "an answer says nothing of the images")
+        self.assertNotIn("until", self.standing("router", "chat"))
+
+    def test_the_router_is_gone(self):
+        self.start(router=chat("Yes."), openrouter=chat("No."))
+        self.says_yes()
+        self.fakes["router"].server.shutdown()
+        self.fakes["router"].server.server_close()
+        said = self.call("ask_model", question="Why?")
+        self.assertEqual(said["service"], "OpenRouter")
+        self.assertIn("Local router did not answer: Nothing answers at that address, so OpenRouter makes it", said["note"])
+        self.assertEqual(self.standing("router", "chat")["state"], "ready", "it may be there again")
+
+    def test_only_grok_and_kimi_of_the_router(self):
+        self.start(router=chat("Yes."))
+        for model in ("cx/gpt-6", "cc/claude-opus-5-5", "xai/", "grok-4.7", " kimi/k3.1-pro"):
+            self.refuses("only with Grok and Kimi", self.page.call, "services.set", service="router", models={"chat": model})
+        self.page.call("services.set", service="router", models={"image": "cx/another", "chat": "xai/grok-4.7"})
+        self.assertEqual(self.call("ask_model", question="Why?")["model"], "xai/grok-4.7")
+        self.page.call("services.set", service="router", models={"chat": ""})
+        self.assertEqual(self.call("ask_model", question="Why?")["model"], "kimi/kimi-for-coding")
+        self.assertEqual([json.loads(each["body"])["model"] for each in self.fakes["router"].asked], ["xai/grok-4.7", "kimi/kimi-for-coding"])
+
     def test_one_yes_is_for_many_decisions(self):
         self.start(jev=decisions)
         making = self.making("judge", questions=["Is it a bug?", "Is it old?"], about="It broke")
@@ -1084,6 +1166,8 @@ class KeyTest(ServicesTest):
             self.agent = self.host()
             self.assertEqual({each["state"] for kind in self.call("services").values() for each in kind}, {"not here yet"})
             self.refuses("No service can make it now", self.call, "generate_image", prompt="a door", to="door.png")
+            self.line("window").call("services.key", service="router", sealed=self.sealed(self.key))
+            self.refuses("No service can make it now", self.call, "ask_model", question="Why?")
             self.agent.disconnect()
             self.end_host()
 

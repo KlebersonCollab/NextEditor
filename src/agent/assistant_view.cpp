@@ -117,7 +117,7 @@ AccountLook LookOf(const Assistant& assistant) {
         return {icon::kUser, name, note.empty() ? "" : " · " + note, name + (note.empty() ? "" : ", " + note) + "\nThe agent and account that this conversation uses. Click to go on with another one", isOut || used >= 0.8};
     }
     if (tab.HasOtherModel()) {
-        const std::string cost = CostText(tab.Cost());
+        const std::string cost = CostToShow(tab);
         return {icon::kSparkles, NameOfOtherModel(tab.ModelOfOthers()), cost.empty() ? "" : " · " + cost, OtherModelTip(assistant, tab)};
     }
     const Account& account = assistant.Shown();
@@ -239,6 +239,7 @@ void AssistantView::DrawAccountMenu(App& app, Assistant& assistant) {
             ImGui::PopID();
         }
         DrawOtherModels(app, assistant, m_otherModel);
+        DrawRouterModels(app, assistant, m_routerModel);
         ImGui::Separator();
     } else {
         ProviderAccounts& provAccounts = assistant.shared.providerAccounts;
@@ -398,7 +399,9 @@ void AssistantView::DrawWelcome(const App& app, Assistant& assistant, float widt
     ImGui::Dummy({0, Px(metric::kMargin)});
     const Conversation& tab = assistant.Active();
     Wrapped(tab.ProviderId() != "claude" ? "What you write, and what the agent reads to answer, goes to the company of " + tab.ProviderName() + " with your account. Nothing goes before the first message."
-            : assistant.Active().HasOtherModel()
+            : tab.HasOtherModel() && tab.GoesOnWith().service == kRouterAccount
+                ? "What you write, and what the model reads to answer, goes by your router to the company of the model, with your plan there. Nothing goes before the first message."
+            : tab.HasOtherModel()
                 ? "What you write, and what the model reads to answer, goes to OpenRouter and to the company that runs the model. Nothing goes before the first message."
                 : "What you write, and what Claude reads to answer, goes to Anthropic with your account. Nothing goes before the first message.", color::kFaint, metric::kSmallText);
     ImGui::EndChild();

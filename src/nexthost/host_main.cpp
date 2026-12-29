@@ -9,6 +9,7 @@
 #include "settings/settings.h"
 #include <cstdlib>
 #include <cwchar>
+#include <optional>
 #include <thread>
 #include <windows.h>
 
@@ -28,6 +29,7 @@
 ///   --idle <seconds>       how long it stays when nothing needs it
 ///   --break <file>         breaks for real when this file is there, for the report of it
 ///   --openrouter <address> stands for OpenRouter, on this computer
+///   --router <address>     stands for the router of the person. A check without it has none
 namespace {
 
 namespace fs = std::filesystem;
@@ -41,6 +43,7 @@ struct Arguments {
     std::string crashReport, keeps;
     fs::path log, breaksAt;
     std::string openRouter = next::models::kOpenRouter;
+    std::optional<std::string> router;
     int modelsPort = -1;
     bool isUnderstood = true;
 };
@@ -74,6 +77,7 @@ Arguments Parse() {
         else if (name == L"--break") arguments.breaksAt = fs::absolute(value);
         else if (name == L"--models") arguments.modelsPort = static_cast<int>(std::wcstoul(values[i], nullptr, 10) & 0xFFFF);
         else if (name == L"--openrouter") arguments.openRouter = text;
+        else if (name == L"--router") arguments.router = text;
         else arguments.isUnderstood = false;
     }
     LocalFree(values);
@@ -103,7 +107,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (!arguments.isUnderstood || host.store.empty() || (isCheck && next::HostIdOf(host.store) == next::HostIdOf(ofPerson))) return kWrongUse;
     // The key goes to another address only in a check, and there it is not the one of the person.
     if (arguments.openRouter != next::models::kOpenRouter && (!isCheck || !next::IsOwnComputer(arguments.openRouter))) return kWrongUse;
-    if (arguments.modelsPort >= 0) return next::models::RunAddress({host.store / "host/services/keys.dat", arguments.openRouter, static_cast<unsigned short>(arguments.modelsPort)});
+    if (arguments.router && (!isCheck || !next::IsOwnComputer(*arguments.router))) return kWrongUse;
+    // Without a stand-in a check would ask the plans of the person.
+    const std::string router = arguments.router.value_or(isCheck ? "" : next::models::kRouter);
+    if (arguments.modelsPort >= 0) return next::models::RunAddress({host.store / "host/services/keys.dat", arguments.openRouter, router, static_cast<unsigned short>(arguments.modelsPort)});
     if (host.editor.empty()) host.editor = next::OwnProgram().parent_path() / "nexteditor.exe";
     if (!arguments.keeps.empty()) return next::keep::RunKeeper({arguments.keeps, host.store, host.editor, host.owner, host.idle});
 
