@@ -5,6 +5,7 @@ Build first (zig build), then: python scripts/test.py plugins
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import re
 import threading
 import time
 import unittest
@@ -259,6 +260,42 @@ class MakePluginTest(PluginBase):
         ed.command("try.count")
         self.assertIn("2 of them with text", self.wait_message(ed, "a.txt has "))
         self.assertEqual(self.plugin(ed)["state"], "running")
+
+
+class GuideTest(PluginBase):
+    """Each example of docs/plugins.md does what the guide says."""
+
+    def setUp(self):
+        super().setUp()
+        guide = (ROOT / "docs/plugins.md").read_text(encoding="utf-8")
+        self.examples = re.findall(r"^```python\n(.*?)^```$", guide, re.DOTALL | re.MULTILINE)
+        self.about, = (json.loads(text) for text in re.findall(r"^```json\n(.*?)^```$", guide, re.DOTALL | re.MULTILINE))
+
+    def test_commands(self):
+        ids = [f"hello{i}" for i in range(len(self.examples))]
+        for id, code in zip(ids, self.examples, strict=True):
+            self.put({"main.py": code}, **{**self.about, "id": id})
+        self.allow(*ids)
+        self.write("a.txt", "red\nblue\n")
+        ed = self.start()
+        for id in ids:
+            self.wait_for(ed, "running", id)
+        ed.open(path="a.txt")
+        for command, said in (("hello.say", "Hello!"), ("hello.notes", "No notes here: "), ("hello.count", "Used 1 times"), ("hello.work", "The long work is done")):
+            ed.command(command)
+            self.wait_message(ed, said)
+        ed.command("hello.sort")
+        wait_until(lambda: ed.status()["undo"] == "Sort the lines")
+        self.assertEqual(ed.read("a.txt"), "blue\nred\n\n")
+        ed.command("hello.count")
+        self.wait_message(ed, "Used 2 times")
+        self.assertEqual({self.plugin(ed, id)["state"] for id in ids}, {"running"})
+
+    def test_panel(self):
+        code, = (each for each in self.examples if "editor.panel(" in each)
+        self.put({"main.py": code}, **self.about)
+        self.allow("hello")
+        self.play_remembering('until "hello":"running"', "wait 5", 'click "##title/Tools"', "wait 5", 'click "Greetings"', "see Say hello", 'click "Say hello"', 'until "log":"Hello!')
 
 
 class FakeGitHub(BaseHTTPRequestHandler):

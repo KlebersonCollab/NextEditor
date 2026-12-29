@@ -1,17 +1,33 @@
 #include "agent/thrift.h"
 #include "agent/claude_link.h"
 #include "settings/settings.h"
+#include <algorithm>
 #include <cstdlib>
 #include <format>
+#include <string_view>
 
 namespace next {
 namespace {
 
 constexpr double kMinute = 60'000;
+/// Claude Code takes no smaller window.
+constexpr int64_t kLeastWindow = 100'000;
+
+/// A setting in thousands of tokens.
+int64_t ThousandsOf(std::string_view id) { return static_cast<int64_t>(GetSettings().Number(id)) * 1000; }
 
 } // namespace
 
-int64_t HandOverAt() { return static_cast<int64_t>(GetSettings().Number("agent.hand-over-at")) * 1000; }
+int64_t HandOverAt() { return ThousandsOf("agent.hand-over-at"); }
+
+int64_t CompactAt() {
+    const int64_t window = ThousandsOf("agent.compact-at");
+    return window > 0 ? std::max(window, kLeastWindow) : 0;
+}
+
+int64_t WarnAt() { return ThousandsOf("agent.warn-at"); }
+
+int64_t FreshAt() { return ThousandsOf("agent.fresh-at"); }
 
 Json Thrift::BeforeCommand(const std::string& agent, const Json& input) const {
     const double minutes = GetSettings().Number("agent.longest-wait"), limit = minutes * kMinute;

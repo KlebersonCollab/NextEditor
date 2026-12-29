@@ -62,13 +62,17 @@ What the editor does by itself:
 
 | When | What |
 |------|------|
-| Always | Shows the context beside the message box, and what the next step costs only for reading it |
-| Above `agent.warn-at`, 150 thousand | One line: this is the moment to close the task and begin afresh |
-| Above `agent.compact-at`, 200 thousand | Compacts, with the open requests and the decisions of the journal as what to keep. The editor gives the number to Claude Code as [`autoCompactWindow`](https://code.claude.com/docs/en/model-config) |
+| Always | Shows the size of the conversation beside the message box, and what the next step costs only for reading it: 5% of the size. In a narrow panel the cost goes first and then the size |
+| Above `agent.warn-at`, 120 thousand | When it does not work, a card over the message box: begin afresh, or not now. After a "not now" it comes back when the conversation grew by a third. Nothing is written to the model, so it costs nothing |
+| Before `agent.compact-at`, 200 thousand | Claude Code sums the conversation up. The editor gives it the number as [`autoCompactWindow`](https://code.claude.com/docs/en/model-config) in `--settings`, so it wins over the files of the person, and it counts for the agents too. See below |
 | The person comes back after the cache ended, with more than 100 thousand | Offers to begin afresh from the journal, because the next message pays for all of it as new. The cache of a main conversation lasts [1 hour in a plan](https://code.claude.com/docs/en/prompt-caching), and that of an agent 5 minutes |
 | A task ends and another begins | Offers a new conversation with the summary of the journal |
-| The output of a tool is longer than `agent.longest-output`, 12 thousand letters | Goes to a file, and the model gets the start, the end and the name of the file: a `PostToolUse` hook with [`updatedToolOutput`](https://code.claude.com/docs/en/hooks) |
+| The output of a command is longer than `agent.longest-output`, 12 thousand letters | Goes to a file, and the model gets its start and the place of the file. Claude Code does it by itself, with `bashOutputMaxChars` in the same `--settings` (from 2.1.261 on), for a command that worked |
 | Messages of agents and of other windows arrive one after the other | They wait up to 60 s and go in together, because each one alone makes the model read everything again. What the person writes never waits |
+
+**When it sums up.** Tried with Claude Code 2.1.337 against a server of a script: with a window of 200 thousand it sums up at the first message after 167 thousand, and by itself at 367 thousand. So it is 33 thousand below the number, and the card at 120 thousand, and once more at 160, comes before it. A step at the end costs 8.4 thousand tokens of new input for reading, and not 18.4. Between two summaries the conversation is about half as long, so by calculation its steps cost about half for reading. The price is a summary about twice as often, each one a request that reads all once and writes the new start to the cache. 0 leaves it to Claude Code, and it takes no window under 100 thousand.
+
+**What the summary keeps.** `python/nexteditor_keep.py` is a hook `PreCompact` of the kind command, in the same `--settings`. What it prints goes into the order for the summary; for an answer through the protocol of the editor nothing says so. It prints the open requests of the journal of Rulebook in the words of the person, with how far each one is, in at most about 3,000 letters: about 800 tokens, once for each summary. It asks no model. Without a journal, and for an agent, it prints nothing. The rules and decisions come back after the summary by the hook of Rulebook itself.
 
 What the editor tells the model, in its own text (`agent.save-tokens`, about 135 tokens in the cache of each request, so about 7 tokens of new input for each step; agents do not get it): answer the person with results, decisions and problems, and one line for a mere notice; read the lines that are needed and not the whole file; keep a script that runs twice in a file; give an agent the goal and the names of the files, not their content; an agent gives back under 200 words, and the rest in a file; wait for an event and do not ask "is it done".
 

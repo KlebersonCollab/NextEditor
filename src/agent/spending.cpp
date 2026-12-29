@@ -20,7 +20,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr double kWritten = 1.25, kWrittenHour = 2, kRead = 0.05, kOutput = 5;
+using namespace price;
 constexpr int64_t kWeek = 7 * 24 * 60 * 60;
 /// Read at once, and the part of a file in which the search for the first day ends.
 constexpr size_t kPart = 4 * 1024 * 1024;

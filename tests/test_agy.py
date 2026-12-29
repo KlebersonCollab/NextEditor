@@ -21,6 +21,7 @@ SOURCES = [
     "src/agent/agy_link.cpp",
     "src/agent/claude_link.cpp",
     "src/agent/codex_link.cpp",
+    "src/agent/diff.cpp",
     "src/platform/files.cpp",
     "src/platform/json_text.cpp",
     "src/platform/process.cpp",

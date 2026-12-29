@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <map>
 #include <stdexcept>
 #include <utility>
 #include <imgui.h>
@@ -87,20 +88,17 @@ void Assistant::Open(const App& app, const AssistantPlaces& places) {
 }
 
 void Assistant::FindProgram() {
+    shared.store = m_places.store;
     shared.program = m_places.hasNoClaude ? fs::path() : m_places.program.empty() ? ClaudeLink::Find() : m_places.program;
     shared.agyProgram = m_places.hasNoAgy || (!kOthersAreReady && m_places.agyProgram.empty()) ? fs::path() : m_places.agyProgram.empty() ? AgyLink::Find() : m_places.agyProgram;
     const fs::path opencodeProgram = m_places.hasNoAcp || (!kOthersAreReady && m_places.acpProgram.empty()) ? fs::path() : m_places.acpProgram.empty() ? AcpLink::FindOpenCode() : m_places.acpProgram;
     const fs::path geminiProgram = m_places.hasNoAcp || !kOthersAreReady ? fs::path() : AcpLink::FindGemini();
     const fs::path kimiProgram = m_places.hasNoAcp || !kOthersAreReady ? fs::path() : AcpLink::FindKimi();
-    const fs::path codexProgram = m_places.hasNoCodex || (!kOthersAreReady && m_places.codexProgram.empty()) ? fs::path() : m_places.codexProgram.empty() ? CodexLink::Find() : m_places.codexProgram;
+    const fs::path codexProgram = m_places.hasNoCodex || (!kOthersAreReady && !kIsCodexReady && m_places.codexProgram.empty()) ? fs::path() : m_places.codexProgram.empty() ? CodexLink::Find() : m_places.codexProgram;
 
-    shared.providers.clear();
-    shared.providers.push_back({"claude", "Claude Code", AgentProtocol::Claude, shared.program, {}, "CLAUDE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, false});
-    shared.providers.push_back({"antigravity", "Antigravity", AgentProtocol::Acp, shared.agyProgram, {"acp", "--stdio"}, "", {"login"}, {"logout"}, false});
-    shared.providers.push_back({"opencode", "OpenCode", AgentProtocol::Acp, opencodeProgram, {"acp"}, "OPENCODE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, false});
-    shared.providers.push_back({"gemini", "Gemini", AgentProtocol::Acp, geminiProgram, {"--acp"}, "GEMINI_CLI_HOME", {}, {}, false});
-    shared.providers.push_back({"kimi", "Kimi", AgentProtocol::Acp, kimiProgram, {"acp"}, "KIMI_HOME", {"login"}, {"logout"}, false});
-    shared.providers.push_back({"codex", "Codex", AgentProtocol::Codex, codexProgram, {"app-server"}, "CODEX_HOME", {"login"}, {"logout"}, false});
+    const std::map<std::string_view, fs::path> programs = {{"claude", shared.program}, {"antigravity", shared.agyProgram}, {"opencode", opencodeProgram}, {"gemini", geminiProgram}, {"kimi", kimiProgram}, {"codex", codexProgram}};
+    shared.providers = KnownProviders();
+    for (ProviderSpec& spec : shared.providers) spec.program = programs.at(spec.id);
     if (kOthersAreReady || !m_places.isOwnHome)
         for (ProviderSpec& custom : ParseCustomAcpAgents(GetSettings().Text("agent.acp-agents"))) shared.providers.push_back(std::move(custom));
 
@@ -793,7 +791,11 @@ Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string
     const bool wasWorking = tab.IsWorking();
     if (!tab.Relay(app, project, text)) throw std::runtime_error("The agent does not start in that window. It shows the reason to the person");
     count = next;
-    return {{"delivered", true}, {"conversation", tab.Title()}, {"session", tab.Session()}, {"state", wasWorking ? "It was working, and reads the message as soon as it can" : "It began to work on the message"}, {"inARow", count}};
+    const double seconds = GetSettings().Number("agent.join-messages");
+    const std::string state = tab.CountRelayed() > 0 && seconds > 0 ? std::format("It waits up to {:.0f} s there, so that messages that come one after the other go in together. It goes in sooner when the person writes", seconds)
+                              : wasWorking                    ? "It was working, and reads the message as soon as it can"
+                                                              : "It began to work on the message";
+    return {{"delivered", true}, {"conversation", tab.Title()}, {"session", tab.Session()}, {"state", state}, {"inARow", count}};
 }
 
 // ─── For the checks ─────────────────────────────────────────────────────────
@@ -816,6 +818,10 @@ Json Assistant::Tokens() const {
     return all;
 }
 
+bool Assistant::TypesSecret() const {
+    return std::ranges::any_of(m_views, [](const auto& each) { return each.second->TypesSecret(); });
+}
+
 std::string Assistant::State() const {
     if (!m_isOpen) return "\"agentTabs\":0";
     using Kind = ChatEntry::Kind;
@@ -833,8 +839,8 @@ std::string Assistant::State() const {
     constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem", "relayed"};
     std::string text = std::format("\"agentTabs\":{},\"agentActive\":{},\"agentMessages\":{},\"agentWaiting\":{},\"agentAnswering\":{},\"agentLast\":{},\"agentTitle\":{},\"agentSession\":{}", m_tabs.size(), m_active,
                                    entries.size(), tab.Questions().size(), tab.IsWorking(), Quoted(last == entries.rend() ? "" : last->text), Quoted(tab.Title()), Quoted(tab.Session()));
-    text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentProvider\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
-                        Quoted(tab.Model()), Quoted(tab.Effort()), Quoted(tab.ProviderId()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.Context().Share() * 100, tab.Lines().Todos().size());
+    text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentProvider\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentRelayed\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
+                        Quoted(tab.Model()), Quoted(tab.Effort()), Quoted(tab.ProviderId()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.CountRelayed(), tab.Context().Share() * 100, tab.Lines().Todos().size());
     text += ",\"agentProviders\":" + list(shared.InstalledProviders(), [](const ProviderSpec* spec) { return Quoted(spec->id); });
     text += ",\"agentRunningFaces\":{" + [&] {
         std::string faces;
@@ -844,6 +850,8 @@ std::string Assistant::State() const {
     text += ",\"agentRunning\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) { return Quoted(agent.name + ": " + agent.doing); });
     text += ",\"agentBackground\":" + list(tab.Lines().Background().Shown(), [](const BackgroundTask* task) { return Quoted(task->about + ": " + StateText(*task)); });
     text += ",\"agentTokens\":" + Tokens().dump(-1, ' ', false, Json::error_handler_t::replace);
+    text += std::format(",\"agentSize\":{},\"agentIsLong\":{}", tab.Size(), tab.IsLong());
+    text += ",\"agentAfresh\":" + Quoted(tab.WhyAfresh());
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
     text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");

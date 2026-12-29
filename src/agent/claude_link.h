@@ -42,6 +42,12 @@ struct ClaudeStart {
     bool savesTokens = false;
     /// The cache of its agents lasts 1 hour and not 5 minutes, and costs more to write.
     bool hasHourCache = false;
+    /// Tokens of the window that it counts with: it sums a conversation up a little before. 0 leaves it to Claude Code.
+    int64_t compactAt = 0;
+    /// Letters of the output of a command that the model gets. A longer one goes to a file. 0 leaves it to Claude Code.
+    int longestOutput = 0;
+    /// Folder of the notes that Claude Code keeps about the project. Empty leaves them in the folder of the account.
+    std::filesystem::path notes;
     /// Conversation of this process, a new one.
     std::string session;
     /// File of a conversation that it goes on with. Its history is copied to `session` and the file stays as it is.
@@ -105,6 +111,8 @@ private:
 bool OpenLogin(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& account, bool isLogin);
 /// Asks who is logged in with a folder. It answers with one JSON and ends.
 bool AskStatus(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& account);
+/// Runs `claude mcp` with these arguments in the folder of a project, which adds or removes a server for an account.
+bool StartServerChange(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& account, const std::filesystem::path& folder, std::vector<std::string> arguments);
 /// System prompt shared across agent providers describing NextEditor context.
 const char* EditorAgentRole();
 /// A new name for a conversation or a message.

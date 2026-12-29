@@ -21,7 +21,10 @@ struct Document;
 /// Agents of other makers show only when a test names their program, until their permissions are as safe as those of Claude Code. Until
 /// then the lists of settings leave out what is only for them.
 constexpr bool kOthersAreReady = false;
-constexpr bool IsHiddenSetting(std::string_view id) { return !kOthersAreReady && (id == "agent.provider" || id == "agent.acp-agents"); }
+/// Codex alone, before the others.
+constexpr bool kIsCodexReady = false;
+constexpr bool IsHiddenSetting(std::string_view id) { return !kOthersAreReady && (id == "agent.acp-agents" || (id == "agent.provider" && !kIsCodexReady)); }
+constexpr bool IsHiddenOption(std::string_view id, std::string_view option) { return !kOthersAreReady && id == "agent.provider" && option != "Claude Code" && (option != "Codex" || !kIsCodexReady); }
 
 /// Where the assistant finds what it needs. A check gives its own places and never sees those of the person.
 struct AssistantPlaces {
@@ -76,6 +79,8 @@ public:
     void AskName(std::string_view tab);
     /// Members of a JSON object for the checks.
     std::string State() const;
+    /// The person fills in the form of an MCP server, which can have keys.
+    bool TypesSecret() const;
     /// What each conversation used, and each of its agents, for who watches over them.
     Json Tokens() const;
 

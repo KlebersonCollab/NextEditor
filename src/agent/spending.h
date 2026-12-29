@@ -9,6 +9,11 @@
 
 namespace next {
 
+/// What a token costs beside one of new input, by the price list: written to the cache for 5 minutes or for 1 hour, read from it, and output.
+namespace price {
+inline constexpr double kWritten = 1.25, kWrittenHour = 2, kRead = 0.05, kOutput = 5;
+}
+
 /// What some days cost, in tokens of new input by the price list: cache written 1.25, or 2 for one hour, cache read 0.05, output 5.
 /// The models are not weighed. It is for comparing, and is not a bill.
 struct SpendingDays {

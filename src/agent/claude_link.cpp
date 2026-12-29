@@ -101,6 +101,18 @@ std::vector<std::string> ArgumentsOfReview(const ClaudeStart& start) {
     return arguments;
 }
 
+/// What the editor sets for this one process. It wins over the settings files of the person, and the hooks of both run.
+Json SettingsOf(const ClaudeStart& start, const fs::path& python) {
+    Json settings = Json::object();
+    if (start.compactAt > 0) settings["autoCompactWindow"] = start.compactAt;
+    if (start.longestOutput > 0) settings["bashOutputMaxChars"] = start.longestOutput;
+    if (!start.notes.empty()) settings["autoMemoryDirectory"] = PlainPath(start.notes);
+    // What it prints goes into the order for the summary. An answer to a hook of the protocol does not.
+    const Json keeper = {{"type", "command"}, {"command", PathText(python)}, {"args", Json::array({"-B", "-X", "utf8", PathText(start.server.parent_path() / "nexteditor_keep.py")})}, {"timeout", 10}};
+    settings["hooks"]["PreCompact"] = Json::array({{{"hooks", Json::array({keeper})}}});
+    return settings;
+}
+
 std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& python) {
     if (!start.schema.empty()) return ArgumentsOfReview(start);
     std::vector<std::string> arguments = {"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--forward-subagent-text",
@@ -110,7 +122,7 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
         return arguments;
     }
     const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({PathText(start.server), "--inside"})}, {"env", {{"NEXTEDITOR", std::to_string(OwnId())}}}}}}}};
-    arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", std::string(kRole) + (start.savesTokens ? kThrift : "")});
+    arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", std::string(kRole) + (start.savesTokens ? kThrift : ""), "--settings", OneLine(SettingsOf(start, python))});
     Add(arguments, "--model", start.model);
     Add(arguments, "--effort", start.effort);
     Add(arguments, "--permission-mode", start.mode);
@@ -247,6 +259,12 @@ bool AskStatus(ChildProcess& process, const fs::path& program, const fs::path& a
     fs::path file = program;
     std::vector<std::string> arguments = {"auth", "status"};
     return PrepareScript(file, arguments) && StartHeld(process, file, arguments, {}, account, false);
+}
+
+bool StartServerChange(ChildProcess& process, const fs::path& program, const fs::path& account, const fs::path& folder, std::vector<std::string> arguments) {
+    fs::path file = program;
+    arguments.insert(arguments.begin(), "mcp");
+    return PrepareScript(file, arguments) && StartHeld(process, file, arguments, folder, account, false);
 }
 
 const char* EditorAgentRole() { return kRole; }
