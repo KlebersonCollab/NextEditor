@@ -31,6 +31,7 @@ constexpr double kStart = 5, kOnlyStart = 20;
 constexpr int kMostSilent = 3;
 constexpr size_t kMostFalls = 3;
 constexpr int64_t kFallsCount = 300; // seconds
+constexpr const char* kFellOften = "The host fell 3 times in 5 minutes";
 constexpr size_t kKeptBroken = 10;
 constexpr DWORD kLookAgain = 5000, kTryAgain = 100, kTurn = 1000; // milliseconds
 
@@ -224,25 +225,36 @@ struct HostLink::Shared {
         if (isAsked) life = {};
         const fs::path running = folder / nexthost::kRunning;
         std::error_code failed;
-        if (const unsigned long before = ReadJson(running).value("process", 0UL)) {
-            if (IsHostProgram(before)) return Say(State::Looking), rest = kTryAgain, false; // it is about to end
+        const auto countFall = [&] {
             life.falls.push_back(Seconds());
             fs::remove(running, failed);
             WriteLog("warning", "Host", "The host fell");
+        };
+        if (const unsigned long before = ReadJson(running).value("process", 0UL)) {
+            if (IsHostProgram(before)) return Say(State::Looking), rest = kTryAgain, false; // it is about to end
+            countFall();
         }
         std::erase_if(life.falls, [](int64_t time) { return time < Seconds() - kFallsCount; });
         CopyOfHost(folder.parent_path());
         std::vector<std::string> builds = Builds(life);
         const std::string newest = builds.empty() ? "" : builds.front();
-        if (life.falls.size() >= kMostFalls && life.stopped.empty()) life.stopped = "The host fell 3 times in 5 minutes", life.stoppedBuild = newest;
+        if (life.falls.size() >= kMostFalls && life.stopped.empty()) life.stopped = kFellOften, life.stoppedBuild = newest;
         if (!life.stopped.empty() && newest > life.stoppedBuild) life.stopped.clear(), life.falls.clear();
         if (!life.stopped.empty()) return life.Write(LifeFile()), Say(State::Stopped, life.stopped), false;
         Say(State::Looking);
         for (size_t i = 0; i < builds.size(); ++i) {
-            if (StartBuild(builds[i], i + 1 < builds.size() ? kStart : kOnlyStart)) {
+            const bool isLast = i + 1 == builds.size();
+            Begun begun = Begun::Fell;
+            while (begun == Begun::Fell && life.falls.size() < kMostFalls)
+                if (begun = StartBuild(builds[i], isLast ? kOnlyStart : kStart); begun == Begun::Fell) countFall();
+            if (begun == Begun::Known) {
                 life.Write(LifeFile());
                 Clean(builds, i);
                 return true;
+            }
+            if (begun == Begun::Fell) {
+                if (isLast) return life.stopped = kFellOften, life.stoppedBuild = newest, life.Write(LifeFile()), Say(State::Stopped, life.stopped), false;
+                life.falls.clear(); // they are of this build, and not of the one before it
             }
             WriteLog("error", "Host", "The host of the build " + builds[i] + " did not start");
             life.broken.push_back(builds[i]);
@@ -254,18 +266,23 @@ struct HostLink::Shared {
         return false;
     }
 
-    bool StartBuild(const std::string& build, double patience) {
+    /// How the start of a build ended. One that fell had its place already and ended before it answered, so the build works.
+    enum class Begun { Known, Fell, Failed };
+
+    Begun StartBuild(const std::string& build, double patience) {
         const HANDLE started = OpenApart(ProgramOfBuild(build), arguments, folder);
-        if (!started) return false;
+        if (!started) return Begun::Failed;
+        bool hasEnded = false;
         Greeting greeting = Greeting::Nobody;
         for (const ULONGLONG giveUp = GetTickCount64() + static_cast<ULONGLONG>(patience * 1000); greeting != Greeting::Known && GetTickCount64() < giveUp;) {
-            const bool isRunning = WaitForSingleObject(started, 20) == WAIT_TIMEOUT;
+            hasEnded = WaitForSingleObject(started, 20) != WAIT_TIMEOUT;
             greeting = Greet();
-            if (!isRunning && greeting != Greeting::Known) break;
+            if (hasEnded && greeting != Greeting::Known) break;
         }
+        const bool hasFallen = hasEnded && ReadJson(folder / nexthost::kRunning).value("process", 0UL) == GetProcessId(started);
         if (greeting != Greeting::Known) TerminateProcess(started, EXIT_FAILURE);
         CloseHandle(started);
-        return greeting == Greeting::Known;
+        return greeting == Greeting::Known ? Begun::Known : hasFallen ? Begun::Fell : Begun::Failed;
     }
 
     /// Leaves the build that runs, the one before it, and those that a keeper runs from.

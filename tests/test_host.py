@@ -187,6 +187,19 @@ class LifeTest(HostTest):
         self.assertEqual(self.knows(1)[0]["project"], "folder")
         self.assertEqual([each["kind"] for each in self.line("bar").call("events", after=0, seconds=1)["events"]], ["window.opened"], "the window was here all the time")
 
+    def test_a_fall_before_the_window_knows_it_is_only_a_fall(self):
+        """The window once took the build for one that does not start, and nobody started a host any more."""
+        self.window()
+        first = self.host_is_here()
+        self.knows(1)
+        os.kill(first, signal.SIGTERM)
+        give_up = time.monotonic() + 30
+        while not (is_open(self.store) and (second := self.host_process()) not in (0, first)):  # without a rest: the window says hello in some milliseconds
+            self.assertLess(time.monotonic(), give_up, "no host came")
+        os.kill(second, signal.SIGTERM)
+        self.host_is_here(second)
+        self.assertNotIn("does not start", self.life())
+
     def test_three_falls_stop_it_until_the_person_wants_it(self):
         _, editor = self.window()
         fallen = 0

@@ -181,7 +181,9 @@ class WindowsTest(AgentTest):
         process = subprocess.Popen(command(*after, folder=folder, extra=[*self.options(), *extra]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
-        return process, connect(process.pid, self)
+        editor = connect(process.pid, self)
+        editor.status()  # its pipe is there before its fence, and an answer comes only after both
+        return process, editor
 
     def busy(self, folder, extra=()):
         """A window whose agent keeps two processors busy, and the processes that do it."""
