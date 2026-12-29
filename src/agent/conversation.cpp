@@ -11,6 +11,8 @@
 #include "platform/files.h"
 #include "platform/guard.h"
 #include "platform/host.h"
+#include "remote/channel.h"
+#include "remote/host_copy.h"
 #include "settings/settings.h"
 #include <algorithm>
 #include <chrono>
@@ -410,6 +412,15 @@ std::filesystem::path Conversation::NotesFor(App& app, const Account& account) c
     return shared.folder;
 }
 
+std::optional<KeeperPlace> Conversation::KeeperFor(App& app, const Account& account) const {
+    // The way to the models of others goes through this window, so a process with one ends with it.
+    if (!GetSettings().On("keep.programs") || m_shared.store.empty() || !account.service.empty()) return {};
+    KeeperPlace place{.keeper = CopyOfHost(m_shared.store), .store = std::filesystem::absolute(m_shared.store), .ceiling = HostIdOf(m_shared.store), .limits = GetAgentCeiling().Given(), .hours = GetSettings().Number("keep.hours"), .owner = m_shared.keepersOwner};
+    if (!place.keeper.empty()) return place;
+    app.Log(LogLevel::Warning, "Agent", "The program that keeps Claude Code could not be copied, so this one ends with the window");
+    return {};
+}
+
 bool Conversation::Start(App& app) {
     const bool usesOtherAccount = m_providerId != "claude" && !m_isWorking && m_processHome != m_shared.providerAccounts.ActiveFolder(m_providerId);
     if (m_link && m_link->IsRunning() && !usesOtherAccount) return true;
@@ -449,6 +460,7 @@ bool Conversation::Start(App& app) {
         start.goesOn = !m_cut && !m_file.empty() && m_account == account.Id() && !isElsewhere;
         start.session = start.goesOn ? m_session : NewUuid();
         if (!start.goesOn && !(m_cut && m_cut->empty())) start.from = m_file, start.until = m_cut.value_or("");
+        start.keeper = KeeperFor(app, account);
         m_link = MakeAgentLink(AgentProtocol::Claude);
         if (const std::string problem = m_link->Start(start); !problem.empty()) return m_link.reset(), m_timeline.Add(Kind::Problem, problem), false;
         m_nextSession = start.session;

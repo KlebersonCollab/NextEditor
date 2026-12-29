@@ -50,6 +50,8 @@ struct AssistantPlaces {
     std::filesystem::path store;
     /// The editor started again after a restart or a crash, so the conversations that were working go on.
     bool goesOn = false;
+    /// The keepers of its programs end with this process, 0 for none. Only the window of a check has one.
+    unsigned long keepersOwner = 0;
 };
 
 /// A window that talks to this one: its folder, and the name of its editor, such as "UzEditor".

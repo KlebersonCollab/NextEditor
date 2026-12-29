@@ -53,6 +53,8 @@ struct AgentShared {
     ProviderAccounts providerAccounts;
     /// Where the editor keeps the notes of Claude Code for all accounts. Empty leaves each account with its own.
     std::filesystem::path store;
+    /// The keepers of the processes end with this one, 0 for none.
+    unsigned long keepersOwner = 0;
     /// What the conversations say about the last change of the account.
     std::string accountNews;
     /// What the newest process said that it can do.
@@ -328,6 +330,8 @@ private:
     bool Start(App& app);
     /// The folder with the notes of Claude Code about this project, the same for all accounts of the person. Empty leaves it to Claude Code.
     std::filesystem::path NotesFor(App& app, const Account& account) const;
+    /// What keeps its process when the editor restarts or falls (`keep.programs`), and nothing when the editor has it itself.
+    std::optional<KeeperPlace> KeeperFor(App& app, const Account& account) const;
     void AskAbilities();
     /// Agents of other makers tell the mode that they are truly in, and some change it only with a new process.
     void SetModeOfOther(std::string mode);

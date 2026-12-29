@@ -1,10 +1,13 @@
 #pragma once
 #include "platform/json_text.h"
+#include "platform/kept_process.h"
 #include "platform/process.h"
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace next {
@@ -63,9 +66,11 @@ struct ClaudeStart {
     std::vector<std::wstring> variables;
     /// Last message of the history that counts, empty for all of it.
     std::string until;
+    /// A keeper has the process, so that it goes on when the editor restarts or falls. Without one it ends with the editor.
+    std::optional<KeeperPlace> keeper;
 };
 
-/// Claude Code of the person, in a process of its own that ends with the editor. It speaks by lines of JSON, as the public
+/// Claude Code of the person, in a process of its own that ends with the editor, unless a keeper has it. It speaks by lines of JSON, as the public
 /// SDK of its agents. The editor starts the program as it is and never sees a login.
 class ClaudeLink {
 public:
@@ -76,14 +81,26 @@ public:
     static std::filesystem::path Find();
     /// Returns why it did not start, empty when it did.
     std::string Start(const ClaudeStart& start);
-    bool IsRunning() const { return m_process.IsRunning(); }
+    /// Takes the process that this keeper has, with its lines after this one. It costs no tokens: nothing is said to it, not even who asks.
+    /// Waits a moment for the keeper. False when it is gone.
+    bool Attach(const std::string& keeper, uint64_t after);
+    /// The keeper of the process, null without one.
+    KeptProcess* Kept() { return std::get_if<KeptProcess>(&m_process); }
+    const KeptProcess* Kept() const { return std::get_if<KeptProcess>(&m_process); }
+    bool IsRunning() const {
+        return std::visit([](const auto& process) { return process.IsRunning(); }, m_process);
+    }
     /// It told what it can do, so it reads what it gets.
     bool IsReady() const { return m_isReady; }
     /// Ends it in the middle of what it does. The conversation stays in its file.
     void End();
-    unsigned long ExitCode() const { return m_process.ExitCode(); }
+    unsigned long ExitCode() const {
+        return std::visit([](const auto& process) { return process.ExitCode(); }, m_process);
+    }
     /// Its process.
-    unsigned long Id() const { return m_process.Id(); }
+    unsigned long Id() const {
+        return std::visit([](const auto& process) { return process.Id(); }, m_process);
+    }
     /// What it said outside of JSON, for when it ends with a problem.
     const std::string& LastWords() const { return m_lastWords; }
 
@@ -98,11 +115,14 @@ public:
 
 private:
     void TakeAnswer(const Json& response);
+    void SendLine(const std::string& line);
 
-    ChildProcess m_process;
+    std::variant<ChildProcess, KeptProcess> m_process;
     std::map<std::string, Reply> m_replies;
     std::vector<std::string> m_waiting;
     std::string m_lastWords;
+    /// Start of the names of its requests. That of a window that came back is a new one: the answers to the window before it still come.
+    std::string m_asker = "editor";
     int m_requests = 0;
     bool m_isReady = false;
 };

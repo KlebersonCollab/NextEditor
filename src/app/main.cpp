@@ -328,6 +328,10 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     if (!places.hasNoAcp) places.acpProgram = next::PathFrom(arguments.acp);
     if (!places.hasNoCodex) places.codexProgram = next::PathFrom(arguments.codex);
     places.store = store;
+    if (arguments.window.hidden) {
+        const auto owner = std::ranges::find(arguments.host, "--owner"); // of the check, whose windows come and go
+        places.keepersOwner = owner == arguments.host.end() || owner + 1 == arguments.host.end() ? next::OwnId() : std::strtoul((owner + 1)->c_str(), nullptr, 10);
+    }
     places.goesOn = wasCutOff || !arguments.afterCrash.empty() || !arguments.ready.empty();
     return places;
 }

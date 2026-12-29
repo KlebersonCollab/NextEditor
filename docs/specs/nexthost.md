@@ -188,7 +188,8 @@ Both sides send lines that begin with a word. A line of the program goes as it i
 
 Not built yet:
 
-- No window uses a keeper so far: the conversations come first, then the terminals. The settings `keep.programs` and `keep.hours` come with them.
+- With `keep.programs` on, `ClaudeLink` starts Claude Code in a keeper, but a window that opens again does not take it: `ClaudeLink::Attach` is there and nobody calls it. Until then the conversation goes on with a new process, as without a keeper, and that one reads the whole conversation again, which costs tokens. Attaching costs none. The terminals come after that.
+- A conversation with a model of another company has no keeper, because its way to the model goes through the window.
 - A question of permission that nobody answered is among those lines, so it comes back on the screen.
 - `size`, and a terminal that gives back its last 1 MB as it came, and then takes the size again, so that the program draws itself. **To be tried** with a program of the whole screen.
 - What a program got at its start does not change, so nothing in it may name a window: the MCP server gets the folder and finds the window of now, and the SSH passphrases move from the window to the host ([ssh-keys](ssh-keys.md)).
@@ -200,7 +201,7 @@ Not built yet:
 |---------|---------|---|
 | `host.enabled` | off until it is proven | Off: no host, no assistant, no services |
 | `host.with-windows` | on | Start when the person signs in to Windows. It counts only with the assistant on |
-| `keep.programs` | off until it is proven | AI programs and shells go in keepers |
+| `keep.programs` | off until it is proven | Claude Code goes in keepers, and shells later. It does not need `host.enabled` |
 | `keep.hours` | 2 | Without a window |
 
 ## Tests

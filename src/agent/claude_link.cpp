@@ -14,6 +14,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// Milliseconds that a window which comes back waits for the keeper to say that it has the process.
+constexpr unsigned long long kAttachesIn = 3000;
+
 constexpr const char* kRole =
     "You run inside NextEditor, a code editor, and the person reads you in a panel beside the code. Read and change files with your own tools. "
     "The MCP server nexteditor is this very editor: it tells what is open, what is not saved and what its log says, and it runs the commands that the person has there. "
@@ -192,27 +195,44 @@ std::string ClaudeLink::Start(const ClaudeStart& start) {
     m_isReady = false;
     fs::path program = start.program;
     std::vector<std::string> arguments = ArgumentsOf(start, python);
-    if (!PrepareScript(program, arguments) || !StartHeld(m_process, program, arguments, start.folder, start.account, start.hasHourCache, start.variables)) return "Claude Code could not be started";
-    return "";
+    m_asker = "editor";
+    if (!PrepareScript(program, arguments)) return "Claude Code could not be started";
+    const bool isStarted = start.keeper ? m_process.emplace<KeptProcess>().Start(*start.keeper, program, arguments, start.folder, VariablesOf(start.account, start.hasHourCache, start.variables))
+                                        : StartHeld(m_process.emplace<ChildProcess>(), program, arguments, start.folder, start.account, start.hasHourCache, start.variables);
+    return isStarted ? "" : "Claude Code could not be started";
+}
+
+bool ClaudeLink::Attach(const std::string& keeper, uint64_t after) {
+    m_replies.clear(), m_waiting.clear(), m_lastWords.clear();
+    KeptProcess& process = m_process.emplace<KeptProcess>();
+    if (!process.Attach(keeper, after)) return false;
+    for (const ULONGLONG giveUp = GetTickCount64() + kAttachesIn; !process.Id() && process.IsRunning() && GetTickCount64() < giveUp;) Sleep(1);
+    if (!process.Id()) return false;
+    m_asker = "editor-" + NewUuid();
+    return m_isReady = true;
 }
 
 void ClaudeLink::End() {
-    m_process.Kill();
+    std::visit([](auto& process) { process.Kill(); }, m_process);
     m_replies.clear(), m_waiting.clear();
     m_isReady = false;
 }
 
+void ClaudeLink::SendLine(const std::string& line) {
+    std::visit([&](auto& process) { process.SendLine(line); }, m_process);
+}
+
 void ClaudeLink::Send(const Json& message) {
-    if (m_isReady) m_process.SendLine(OneLine(message));
+    if (m_isReady) SendLine(OneLine(message));
     else m_waiting.push_back(OneLine(message));
 }
 
 void ClaudeLink::Ask(Json request, Reply reply) {
-    const std::string id = std::format("editor-{}", ++m_requests);
+    const std::string id = std::format("{}-{}", m_asker, ++m_requests);
     const bool isFirst = TextOf(request, "subtype") == "initialize";
     const std::string line = OneLine({{"type", "control_request"}, {"request_id", id}, {"request", std::move(request)}});
     m_replies[id] = std::move(reply);
-    if (m_isReady || isFirst) m_process.SendLine(line);
+    if (m_isReady || isFirst) SendLine(line);
     else m_waiting.push_back(line);
 }
 
@@ -227,14 +247,14 @@ void ClaudeLink::TakeAnswer(const Json& response) {
     m_replies.erase(found);
     if (!m_isReady) {
         m_isReady = true;
-        for (const std::string& line : std::exchange(m_waiting, {})) m_process.SendLine(line);
+        for (const std::string& line : std::exchange(m_waiting, {})) SendLine(line);
     }
     if (reply) reply(PartOf(response, "response"), TextOf(response, "subtype") == "success" ? "" : TextOf(response, "error"));
 }
 
 std::vector<Json> ClaudeLink::Read() {
     std::vector<Json> messages;
-    for (const std::string& line : m_process.ReadLines()) {
+    for (const std::string& line : std::visit([](auto& process) { return process.ReadLines(); }, m_process)) {
         Json message = Json::parse(line, nullptr, false);
         if (!message.is_object()) {
             if (!line.empty()) m_lastWords = line;
@@ -244,6 +264,7 @@ std::vector<Json> ClaudeLink::Read() {
             messages.push_back(std::move(message));
         }
     }
+    if (const KeptProcess* kept = Kept(); kept && m_lastWords.empty()) m_lastWords = kept->Problem();
     return messages;
 }
 
