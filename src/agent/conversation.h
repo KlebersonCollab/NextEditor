@@ -420,6 +420,8 @@ private:
     ChildProcess m_agyTitle;
     std::string m_agyTitleBuffer;
     bool m_isAskingAgyTitle = false;
+    /// The title that was asked for is there, and one that the agent tells later does not take its place.
+    bool m_hasAskedTitle = false;
     bool m_needsAgyLoad = false;
 };
 

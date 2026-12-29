@@ -535,7 +535,7 @@ void Conversation::Update(App& app) {
             } else {
                 generated.clear();
             }
-            if (!generated.empty() && !m_isNamed) m_title = generated, Changed();
+            if (!generated.empty() && !m_isNamed) m_title = generated, m_hasAskedTitle = true, Changed();
         }
     }
     if (m_isWorking || IsReading() || (m_link && m_link->IsRunning()) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle) app.host.Wake();
@@ -755,7 +755,7 @@ void Conversation::Take(App& app, const Json& message) {
     if (!m_isWorking && ((type == "system" && subtype == "init") || (type == "stream_event" && TextOf(PartOf(message, "event"), "type") == "message_start"))) BeginTurn();
     if (type == "user" && FlagOf(message, "isReplay")) TakeReplay(message);
     if (type == "system" && subtype == "init") m_modelInUse = TextOf(message, "model");
-    if (type == "system" && subtype == "session_title_changed" && !m_isNamed) m_title = TextOf(message, "title"), Changed();
+    if (type == "system" && subtype == "session_title_changed" && !m_isNamed && !m_hasAskedTitle) m_title = TextOf(message, "title"), Changed();
     if (type == "system" && subtype == "status") {
         m_status = TextOf(message, "status");
         // In this mode the editor says yes for an agent of another maker, which itself stays in one of its own.

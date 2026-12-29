@@ -9,6 +9,7 @@ Prompt text keywords select deterministic test scenarios:
   - "error_limit"    : returns JSON-RPC error RESOURCE_EXHAUSTED: quota exceeded
   - "error_login"    : returns JSON-RPC error UNAUTHENTICATED: not logged in
   - "meta_usage"     : returns usage inside _meta.antigravity.turnUsage only
+  - "late_title"     : the default, with the title of the session three seconds later
   - "second_turn"    : completes immediately with "Second reply"
   - (default)        : streams thought, text, tool_call, permission request,
                        tool_call_update, usage_update, text, and result
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 
 
 def emit(obj: dict) -> None:
@@ -324,6 +326,8 @@ def main() -> int:
                 pending_prompt_id = None
                 continue
 
+            if "late_title" in text:
+                time.sleep(3)  # the title that the editor asked for is there before
             notify(session_id, {"sessionUpdate": "session_info_update", "title": "Fake ACP Chat"})
             notify(
                 session_id,

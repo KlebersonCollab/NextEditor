@@ -44,6 +44,11 @@ class AgyUiTest(FolderTest):
         self.assertTrue(any("Done." in line for line in state["agentLines"]))
         self.assertEqual(state["agentTitle"], "Fake Generated Title")
 
+    def test_title_that_was_asked_for_stays_when_the_agent_tells_its_own_later(self):
+        """Which of the two came last was chance: 9 of 96 turns ended with the other title on 2026-12-28."""
+        state = self.run_editor(*OPEN, "type late_title", SEND, 'until "agentTitle":"Fake Generated Title"', ASKS, "key enter", ENDS)
+        self.assertEqual(state["agentTitle"], "Fake Generated Title")
+
     def test_agy_error_limit_stops_turn_cleanly(self):
         state = self.run_editor(
             *OPEN,
