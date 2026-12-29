@@ -116,7 +116,45 @@ Open it in the menu **Tools**, or in the page *Plugins*.
 
 The editor knows a slider by its place. So put sliders first, and rows that come and go under them.
 
-## 5. More files, and things to remember
+## 5. Events and the status bar
+The editor can tell a plugin what happens to the files, and a plugin has one text in the status bar. This one counts the words of a file
+when you go to it and when you save it:
+
+```python
+def count(path):
+    if not path or not path.endswith((".md", ".txt")):
+        return editor.status("")
+    text = editor.call("code", path=path, to=1_000_000)["text"]
+    editor.status(f"{len(text.split())} words", detail=path)
+
+
+editor.on("document", count)
+editor.on("save", count)
+```
+
+It needs a permission, so write `"permissions": ["files"]` in `plugin.json`, as in part 9. The person sees what a plugin asks for before
+it runs. Without the permission the plugin stops at the line with `editor.on`.
+
+| Event | When | Permission |
+| --- | --- | --- |
+| `"open"` | A file was opened in a tab | `files` |
+| `"close"` | Its tab was closed | `files` |
+| `"save"` | It was saved in the editor | `files` |
+| `"document"` | Another file is in front. The path is `None` when there is none | `files` |
+| `"selection"` | The cursor, the selection or the text changed | `text` |
+| `"unload"` | The plugin is turned off or starts again. The function takes nothing and has one second | None |
+
+- All but `"unload"` give the path of the file. What was open before the plugin started is not told.
+- The editor does not wait for a plugin. It tells it one thing at a time, and many changes of the text that came in the meantime are
+  told once.
+- A function that fails, or gives no answer for 5 seconds, ends the plugin, as with a command.
+- `editor.status(text, detail="", run=None)` takes the place of the text of before, and an empty text takes it away. `detail` shows under
+  the mouse, after the name of the plugin, and `run` is called at a click. A long text is cut, and in a narrow window it is left out.
+
+A permission is only about what the editor sends by itself. A plugin runs with your access to the computer: with no permission at all it
+can still read your files, and ask for the text of an open one with `editor.call`.
+
+## 6. More files, and things to remember
 Code in another file of the folder loads with `import`. Data goes in a file too, and `editor.folder` is the folder of the plugin:
 
 ```python
@@ -140,7 +178,7 @@ lost.
 
 The plugin runs with the Python of the computer. A package that you installed with `pip` works for you, and is missing for others.
 
-## 6. Work that takes long
+## 7. Work that takes long
 A command or a panel that gives no answer for 5 seconds is ended. Time that the editor takes for a call does not count. Put long work in
 a thread:
 
@@ -159,11 +197,11 @@ editor.command(id="hello.work", title="Work for long", run=lambda: threading.Thr
 
 The time is the setting *Time without an answer*.
 
-## 7. When it breaks
+## 8. When it breaks
 The editor goes on. The page *Plugins* shows the error with its file and line, and **Open code** goes there. Correct it and save: the
 plugin starts again.
 
-## 8. Give it to others
+## 9. Give it to others
 `plugin.json` says what people see before they add it:
 
 ```json
@@ -172,11 +210,13 @@ plugin starts again.
     "name": "Hello",
     "description": "Says hello",
     "version": "1.0.0",
-    "entry": "main.py"
+    "entry": "main.py",
+    "permissions": ["files"]
 }
 ```
 
-- `id` has only letters, numbers and `-` `_` `.`. All but `description` must be there.
+- `id` has only letters, numbers and `-` `_` `.`. All but `description` and `permissions` must be there.
+- `permissions` has only what the events of part 5 need. Leave it out when you use none of them.
 - Put the folder in a public repository on GitHub, with `plugin.json` at its root. Or make a `.zip` of it. The limit is 16 MB.
 - Others click **Add** in the page *Plugins*, and give the address, the folder or the `.zip`.
 - To give out a new version, write a higher `version` in `plugin.json` and push it to the main branch. The page *Plugins* of the others
@@ -188,5 +228,5 @@ A plugin can do on the computer all that you can. The editor asks each person be
 that you trust.
 
 ## Plugin or mod?
-A plugin runs beside the editor, so it cannot break it. A [mod](specs/mods.md) runs inside: it can also change the status bar and the
-colors, and act when a file is saved, but the window waits for it. Begin with a plugin.
+A plugin runs beside the editor, so it cannot break it. A [mod](specs/mods.md) runs inside: it can also draw anything in a panel, change
+the colors and act in each frame, but the window waits for it. Begin with a plugin.

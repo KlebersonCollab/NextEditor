@@ -1,8 +1,10 @@
 #pragma once
+#include "app/editor_events.h"
 #include "platform/later.h"
 #include "platform/process.h"
 #include "plugins/plugin_files.h"
 #include "plugins/plugin_source.h"
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -10,6 +12,14 @@
 namespace next {
 
 class App;
+
+/// Text that a plugin has in the status bar.
+struct PluginStatus {
+    std::string text;
+    std::string detail;
+    /// A click calls a function of the plugin.
+    bool canPress = false;
+};
 
 struct PluginCommand {
     std::string id;
@@ -69,9 +79,20 @@ struct Plugin {
     int errorLine = 0;
     std::vector<PluginCommand> commands;
     std::vector<PluginPanel> panels;
+    PluginStatus status;
+    /// Names of the events that it wants, and what happened that it was not told yet: it is told one thing at a time.
+    std::vector<std::string> listens;
+    std::vector<EditorEvent> untold;
     ChildProcess process;
+    /// The process of before, which was told that it ends, and when it is ended if it does not do so.
+    ChildProcess leaving;
+    double leavesUntil = 0;
+    /// Lines of it that were read, but not looked at yet.
+    std::deque<std::string> said;
     /// Seconds without an answer to something that was asked, -1 when nothing was.
     float waiting = -1;
+    /// How many answers it owes.
+    int asked = 0;
     /// It waits for the editor, so its own time does not count.
     bool isCalling = false;
 };
@@ -112,6 +133,8 @@ public:
     /// Starts the plugin of a file that was saved again, if there is one.
     void FileSaved(App& app, const std::string& path);
     bool RunCommand(App& app, std::string_view id);
+    /// Calls the function behind the text of a plugin in the status bar.
+    void PressStatus(Plugin& plugin);
     /// The panels of all plugins that are open.
     void DrawPanels(App& app);
 
@@ -123,6 +146,18 @@ private:
     void Look(App& app);
     void Follow(App& app, const PluginFolder& folder, PluginPlace place);
     void Allow(App& app, const Plugin& plugin, std::optional<bool> isOn);
+    /// Starts the process of one that was made ready for it.
+    void Begin(App& app, Plugin& plugin);
+    /// Ends the process. One that listens to "unload" has a moment to do its last things.
+    void End(Plugin& plugin);
+    /// Reads the last words of a process that ends. Returns true while it is there.
+    bool IsLeaving(App& app, Plugin& plugin);
+    /// Asks for something, which has to be answered in time.
+    void Ask(Plugin& plugin, const std::vector<std::string>& fields);
+    /// Reads what it says, for a moment.
+    void Hear(App& app, Plugin& plugin);
+    /// Tells the plugins what happened in the editor.
+    void TellEvents(App& app);
     void Draw(Plugin& plugin, PluginPanel& panel);
     void Receive(App& app, Plugin& plugin, const std::vector<std::string>& fields);
     /// Ends it and takes back what it added.
@@ -134,6 +169,7 @@ private:
     PluginPermissions m_permissions;
     Later<NewestPlugins> m_looking;
     NewestPlugins m_newest;
+    EditorEvents m_events;
     double m_nextLook = 0;
     /// Folders whose id is taken, which the person was told about.
     std::vector<std::string> m_doubled;

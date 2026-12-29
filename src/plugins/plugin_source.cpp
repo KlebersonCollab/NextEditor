@@ -87,6 +87,11 @@ std::string ProblemOf(int status) {
 
 } // namespace
 
+std::string_view PermissionForEvent(std::string_view event) {
+    if (event == "selection") return "text";
+    return event == "open" || event == "close" || event == "save" || event == "document" ? "files" : "";
+}
+
 std::optional<PluginPackage> ReadManifest(std::string_view text, std::string& problem) {
     const Json json = Json::parse(text, nullptr, false);
     if (!json.is_object()) return problem = std::format("{} is not valid JSON", kPluginManifest), std::nullopt;

@@ -23,6 +23,9 @@ inline constexpr PluginPermission kPluginPermissions[] = {
     {"text", "Is told each time you write or select in a file, and can follow what you write"},
 };
 
+/// The permission that an event of the editor needs. Empty for one that says nothing about the person, and for an unknown one.
+std::string_view PermissionForEvent(std::string_view event);
+
 /// What a plugin says about itself in its manifest, and where it came from.
 struct PluginPackage {
     std::string id;
