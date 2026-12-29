@@ -454,7 +454,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
         next::DrawWorkbench(app);
         app.remote.EndFrame(app);
         app.link.Update(app);
-        if (driver) driver->Advance(app);
+        if (driver) driver->Advance(app), host.SetPaced(driver->Rests());
         sessions.Follow(app, ImGui::GetTime());
         if (!isReady && ImGui::GetFrameCount() >= kFramesToReady) {
             isReady = true;
@@ -504,7 +504,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     sessions.Remember(folder);
     sessions.Open(folder);
 
-    // Only a check hurries. A hidden editor of an agent stays open for long, and rests between two frames.
+    // Only a check hurries, and only while its steps do not wait. A hidden editor of an agent stays open for long, and rests between two frames.
     arguments.window.isPaced = arguments.window.hidden && arguments.steps.empty();
     Host host;
     if (!host.Open(arguments.window, arguments.root / "assets/icon.ico")) return Refuse(arguments, "The window could not be created. Direct3D 11 is required.");

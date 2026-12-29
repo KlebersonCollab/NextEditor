@@ -46,7 +46,7 @@ public:
         bool hidden = false;
         /// 0 follows the scale of the monitor.
         float scale = 0;
-        /// A hidden window that nobody hurries draws at the pace of a monitor.
+        /// As SetPaced.
         bool isPaced = false;
     };
 
@@ -131,6 +131,8 @@ public:
     bool IsHidden() const;
     /// Goes on drawing for a moment also when the window is minimized. Any thread can call it.
     void Wake() const;
+    /// A hidden window that nobody hurries draws at the pace of a monitor, and what another thread brings wakes it before that.
+    void SetPaced(bool on);
     /// Puts the window on the screen or takes it away, before the next frame. It goes on drawing while nobody sees it.
     void Show(bool on);
     /// Puts a window that is not on the screen yet where it was another time. When that screen is gone, it takes only the size.

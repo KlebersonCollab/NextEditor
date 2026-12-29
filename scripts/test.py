@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 
-from tools import turn
+from tools import TEST_TURN, turn
 
 TESTS = Path(__file__).resolve().parent.parent / "tests"
 LONGEST = 300  # seconds for one class
@@ -114,6 +114,7 @@ def again(failed):
 
 def main(options):
     failed, count, start = [], 0, time.monotonic()
+    print(f"{AT_ONCE} classes at once on {os.cpu_count()} processors", flush=True)
     with ThreadPoolExecutor(AT_ONCE) as pool:
         for work in as_completed([pool.submit(run, name) for name in of_part(classes(options.names), *options.part)]):
             name, code, said, seconds = work.result()
@@ -132,6 +133,6 @@ if __name__ == "__main__":
     parser.add_argument("--again", action="store_true")
     parser.add_argument("--part", type=part, default=(1, 1))
     asked = parser.parse_args()
-    with turn():
+    with turn(place=TEST_TURN):
         code = main(asked)
     sys.exit(code)

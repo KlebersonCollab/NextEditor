@@ -446,7 +446,8 @@ void Host::Run(const std::function<void()>& drawFrame) {
             continue;
         }
         state.Frame();
-        if (!state.target || (state.hidden ? state.isPaced : !state.isShown || isMinimized)) Sleep(kUnseenFrame);
+        if (state.target && state.hidden && state.isPaced) MsgWaitForMultipleObjectsEx(0, nullptr, kUnseenFrame, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        else if (!state.target || (!state.hidden && (!state.isShown || isMinimized))) Sleep(kUnseenFrame);
     }
     state.drawFrame = nullptr;
 }
@@ -539,8 +540,11 @@ void Host::Capture(PictureTaker taker, Region region) {
 
 void Host::Wake() const {
     m_state->awakeUntil = GetTickCount64() + kAwake;
+    if (m_state->hidden && GetWindowThreadProcessId(m_state->window, nullptr) == GetCurrentThreadId()) return; // it draws anyway, and a message would take its rest
     PostMessageW(m_state->window, WM_NULL, 0, 0);
 }
+
+void Host::SetPaced(bool on) { m_state->isPaced = on; }
 
 void Host::SetCaption(float height, std::vector<CaptionSpan> controls) {
     m_state->captionHeight = height;

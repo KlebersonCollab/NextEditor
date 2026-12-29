@@ -95,6 +95,22 @@ with tools.turn(is_first=sys.argv[3] == "gate", place=Path(sys.argv[2]) / "turn.
                     each.kill()
                     each.wait()
 
+    def test_test_run_goes_beside_a_build_and_what_it_starts_waits_for_nobody(self):
+        without = {name: value for name, value in os.environ.items() if name != tools.HAS_TURN}
+        inner = "import os, sys; sys.path.insert(0, sys.argv[1]); import tools\nwith tools.turn(place=tools.Path(sys.argv[2])): print('in')"
+        outer = """import os, subprocess, sys; sys.path.insert(0, sys.argv[1]); import tools
+build, tests = (tools.Path(sys.argv[2]) / name for name in ("turn.txt", "tests.txt"))
+free = lambda place: tools.is_free(place.open("a+"))
+with tools.turn(place=tests):
+    print(free(build), free(tests))
+    with tools.turn(place=build), tools.turn(place=build):
+        print(free(build), free(tests))
+    print(free(tests), subprocess.run([sys.executable, "-B", "-c", sys.argv[3], sys.argv[1], str(tests)], capture_output=True, text=True, timeout=20).stdout.strip())
+print(free(tests), tools.HAS_TURN in os.environ)"""
+        with tempfile.TemporaryDirectory(dir=tools.ROOT / "zig-out") as folder:
+            done = subprocess.run([sys.executable, "-B", "-c", outer, str(tools.ROOT / "scripts"), folder, inner], env=without, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.stdout.split("\n"), ["True False", "False False", "False in", "True False", ""], done.stderr)
+
     def test_ticket_that_another_one_looks_at_ends_nothing(self):
         """Windows deletes no file that is open. What stays is nobody's, and the next one that looks takes it away."""
         with tempfile.TemporaryDirectory(dir=tools.ROOT / "zig-out") as folder:
