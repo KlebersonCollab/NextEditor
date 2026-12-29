@@ -34,6 +34,15 @@ ed.send_message(folder="G:/Projects/Other", text="Continue from where you left o
 - On the screen it is an entry of the work with the name of the project, and never a message of the person. After a restart it is the same, also when Claude Code wrote it in one record with a message of the person.
 - A message that was not read when the editor closed goes out at the next start of that window.
 
+### Messages that wait for each other
+
+Each message alone makes the conversation read all of itself again. So a message of another window waits 30 seconds, and those that come meanwhile go in with it as one. The setting is `agent.join-messages`, up to 600 seconds, and 0 sends each one at once.
+
+- What waits is on the screen, in the queue over the message box, with the project that it is from. The person cannot change its text.
+- When the person writes, it goes in at once with those words, but not with a command that begins with `/`.
+- While a question is open, or the account is at its limit, it waits longer.
+- When the editor closes meanwhile, it goes out at the next start, without the wait.
+
 ### The frame
 
 The window that gets the message writes the frame. The text and the name of the project come from outside, so neither can end it, open another one or stand where the editor or the person begins a line.
