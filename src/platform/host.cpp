@@ -39,6 +39,9 @@ constexpr int kResizeBorder = 6;
 constexpr int kMinimumWidth = 960;
 constexpr int kMinimumHeight = 600;
 constexpr DWORD kUnseenFrame = 15; // milliseconds: a window that is not on the screen does not wait for the monitor
+/// The least that a frame of a hidden window with steps takes, in parts of 100 nanoseconds. The steps count frames, and one that
+/// is not drawn is over in a tenth of a millisecond, before the programs and threads that they wait for did anything.
+constexpr LONGLONG kHurriedFrame = 20'000;
 constexpr ULONGLONG kAwake = 1000;  // milliseconds
 constexpr ULONGLONG kTryCardAgain = 250; // milliseconds
 /// After this the processor draws the window, as on a computer without a card.
@@ -103,6 +106,7 @@ struct Host::State {
     void Resize(UINT width, UINT height);
     void Frame();
     void FollowShow();
+    void FollowTextures();
     void SaveCapture();
 };
 
@@ -310,6 +314,7 @@ void Host::State::Frame() {
     ImGui::NewFrame();
     drawFrame();
     ImGui::Render();
+    if (hidden && !capture) return FollowTextures(), void(drawing = false);
     context->OMSetRenderTargets(1, &target, nullptr);
     context->ClearRenderTargetView(target, kBackground);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -321,6 +326,14 @@ void Host::State::Frame() {
     swapChain->Present(hidden || hasBeat ? 0 : 1, 0);
     hasBeat = !hidden && isShown && beat.Wait(window); // after the picture is given, so the next one starts with the screen
     drawing = false;
+}
+
+/// Of a frame that nobody sees, only what the next ones need goes to the card. Without a graphics card the processors draw, and
+/// two hidden windows took all four of a computer, also those that their programs waited for.
+void Host::State::FollowTextures() {
+    for (ImTextureData* texture : ImGui::GetPlatformIO().Textures)
+        if (texture->Status != ImTextureStatus_OK) ImGui_ImplDX11_UpdateTexture(texture);
+    context->Flush(); // Present does it for a frame that is shown
 }
 
 void Host::State::SaveCapture() {
@@ -436,6 +449,7 @@ void Host::Run(const std::function<void()>& drawFrame) {
     State& state = *m_state;
     state.drawFrame = drawFrame;
     state.awakeUntil = GetTickCount64() + kAwake; // a window that starts minimized opens its folder too
+    const HANDLE timer = state.hidden ? CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS) : nullptr;
     while (!state.closing) {
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -448,10 +462,15 @@ void Host::Run(const std::function<void()>& drawFrame) {
             WaitMessage();
             continue;
         }
+        LARGE_INTEGER least{};
+        least.QuadPart = -kHurriedFrame;
+        const bool isTimed = timer && SetWaitableTimer(timer, &least, 0, nullptr, nullptr, FALSE);
         state.Frame();
         if (state.target && state.hidden && state.isPaced) MsgWaitForMultipleObjectsEx(0, nullptr, kUnseenFrame, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         else if (!state.target || (!state.hidden && (!state.isShown || isMinimized))) Sleep(kUnseenFrame);
+        else if (isTimed) WaitForSingleObject(timer, INFINITE);
     }
+    if (timer) CloseHandle(timer);
     state.drawFrame = nullptr;
 }
 

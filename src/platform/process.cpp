@@ -310,14 +310,15 @@ std::vector<std::string> ChildProcess::ReadLines() {
     std::vector<std::string> lines;
     if (!m_state || !m_state->output) return lines;
     m_state->SendWhatFits();
-    DWORD available = 0;
-    std::size_t total = 0;
-    while (total < kMaxReadPerFrame && PeekNamedPipe(m_state->output, nullptr, 0, nullptr, &available, nullptr) && available) {
-        char block[8192];
-        DWORD read = 0;
-        if (!ReadFile(m_state->output, block, std::min<DWORD>(available, sizeof block), &read, nullptr)) break;
-        m_state->pending.append(block, read);
-        total += read;
+    std::string& pending = m_state->pending;
+    DWORD available = 0, read = 1;
+    // As much as there is in one read. Each read takes longer the more pieces wait in the pipe, and a program can fill it with
+    // 200 000 short lines: 32 small reads took a second then.
+    for (std::size_t total = 0; read && total < kMaxReadPerFrame && PeekNamedPipe(m_state->output, nullptr, 0, nullptr, &available, nullptr) && available; total += read) {
+        const std::size_t before = pending.size();
+        pending.resize(before + std::min<std::size_t>(available, kMaxReadPerFrame - total));
+        if (!ReadFile(m_state->output, pending.data() + before, static_cast<DWORD>(pending.size() - before), &read, nullptr)) read = 0;
+        pending.resize(before + read);
     }
     std::size_t start = 0;
     for (std::size_t end; (end = m_state->pending.find('\n', start)) != std::string::npos; start = end + 1) {

@@ -436,7 +436,7 @@ class RunningAgentsTest(AgentTest):
         """A server that it left running would hold it back for ever."""
         self.two_accounts(small=False)
         self.scripts(t=self.with_job(seconds=60))
-        now = self.panel(*say("do t"), self.WAITS, 'until "agentLast":"castle ended"', ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', "wait 60", "run agent.focus", "wait 3", *say("told"), 'until "agentMessages":6', ENDS)[-1]
+        now = self.panel(*say("do t"), self.WAITS, 'until "agentLast":"castle ended"', ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', "wait 60", "run agent.focus", "wait 3", *say("told"), 'until "agentMessages":7', ENDS)[-1]
         self.assertEqual((now["agentLeaving"], now["agentRunning"], now["agentAccount"]), (False, [], "Studio"))
         self.assertIn('"castle". They will not report, and their transcripts are kept', now["agentLast"])
 
