@@ -402,10 +402,10 @@ class AdapterTest(ProbeTest):
         self.assertEqual((said["answer"], said["text"], said["cost"]), ("done", "Yes.", "900 tokens in and 40 out"))
 
     def test_chat_requests(self):
-        for service, address, model, most in (("openrouter", "https://openrouter.ai/api/v1/chat/completions", "minimax/minimax-m3", "max_tokens"),
-                                              ("kimi", "https://api.moonshot.ai/v1/chat/completions", "kimi-k3.2-flash", "max_completion_tokens")):
+        for service, address, model, most, thinking in (("openrouter", "https://openrouter.ai/api/v1/chat/completions", "minimax/minimax-m3", "max_tokens", {"reasoning": {"enabled": False}}),
+                                                        ("kimi", "https://api.moonshot.ai/v1/chat/completions", "kimi-k3.2-flash", "max_completion_tokens", {"reasoning_effort": "low"})):
             said, body = self.write(service, kind="chat", prompt="Why?", files={"src/a.cpp": "int a;"})
-            self.assertEqual((said, body["model"], body[most], body["reasoning_effort"]), (address, model, 16000, "low"))
+            self.assertEqual((said, body["model"], body[most], {name: body[name] for name in thinking}), (address, model, 16000, thinking))
             self.assertEqual(body["messages"][1], {"role": "user", "content": "Why?\n\n--- src/a.cpp ---\nint a;"})
 
     def test_jev_answers(self):
