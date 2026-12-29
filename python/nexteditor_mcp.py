@@ -319,6 +319,8 @@ class Server:
         elif name in nextbrowser.NAMES:
             result = nextbrowser.use(name, parameters, Path(self.folder or os.getcwd()).name)
         elif name in {tool["name"] for tool in self.host.tools}:
+            if self.inside:
+                self.host.folder = self.call_editor("status", {})["folder"]  # a server of a window is not told which folder it has
             result = self.host.call(name, parameters)
         else:
             result = self.call_editor(name, parameters)
