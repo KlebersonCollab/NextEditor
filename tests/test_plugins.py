@@ -17,9 +17,9 @@ PLUGINS = ".nexteditor/plugins"
 MANIFEST = "plugin.json"
 
 
-def plugin_zip(id, folder="", manifest=None, entry="main.py", code="editor.log('it runs')\n"):
+def plugin_zip(id, folder="", manifest=None, entry="main.py", code="editor.log('it runs')\n", **more):
     """A plugin as the .zip that a person makes, or with everything in one folder as GitHub sends it."""
-    about = {"id": id, "name": id.title(), "description": "Made by a check", "version": "2.1.0", "entry": entry} if manifest is None else manifest
+    about = {"id": id, "name": id.title(), "description": "Made by a check", "version": "2.1.0", "entry": entry, **more} if manifest is None else manifest
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as file:
         file.writestr(folder + MANIFEST, json.dumps(about))
@@ -64,6 +64,18 @@ class PluginBase(FolderTest):
                 self.fail(plugin["error"])
             return plugin if plugin and plugin["state"] == state else None
         return wait_until(look, 40, f"{id} was never {state}")
+
+    def github(self, answers=None):
+        """The arguments of an editor for which GitHub is a server of this computer."""
+        class Server(FakeGitHub):
+            ANSWERS = FakeGitHub.ANSWERS if answers is None else answers
+            asked = self.asked = []
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return ["--github", f"http://127.0.0.1:{server.server_port}"]
 
     def wait_message(self, ed, text):
         return wait_until(lambda: next((str(message) for message in ed.log()["messages"] if text in str(message)), None), 30, f"The log never said {text}")
@@ -307,8 +319,13 @@ class FakeGitHub(BaseHTTPRequestHandler):
         "/someone/huge/zip/HEAD": bytes(17 << 20),
     }
 
+    asked = []
+
     def do_GET(self):
+        self.asked.append(self.path)
         body = self.ANSWERS.get(self.path)
+        if isinstance(body, list):  # one after the other
+            body = body.pop(0)
         self.send_response(200 if body else 404)
         self.send_header("Content-Length", str(len(body or b"")))
         self.end_headers()
@@ -331,13 +348,6 @@ class AddPluginTest(PluginBase):
         file = self.place / f"{name}.zip"
         file.write_bytes(data)
         return file
-
-    def github(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return ["--github", f"http://127.0.0.1:{server.server_port}"]
 
     def sources(self):
         return json.loads((self.folder / PLUGINS / "sources.json").read_text(encoding="utf-8"))
@@ -389,6 +399,103 @@ class AddPluginTest(PluginBase):
                 self.assertIn(reason, state["addProblem"])
         self.assertFalse((self.folder / ".nexteditor").exists())
         self.assertEqual(list(self.place.rglob("bad.py")), [])
+
+
+class UpdatePluginTest(PluginBase):
+    """A newer version of a plugin that came from GitHub."""
+    PAGE = "/someone/word-tools/HEAD/plugin.json"
+    PACKAGE = "/someone/word-tools/zip/HEAD"
+    OPEN = 'until "word-tools":"running"', "run tools.plugins"
+
+    def setUp(self):
+        super().setUp()
+        self.put({"main.py": "editor.log('the old one')\n"}, "word-tools")
+        self.write(f"{PLUGINS}/sources.json", json.dumps({"word-tools": "someone/word-tools"}))
+        self.allow("word-tools")
+
+    def answers(self, version="1.10.0", **more):
+        about = {"id": "word-tools", "name": "Word tools", "version": version, "entry": "main.py", **more}
+        return {self.PAGE: json.dumps(about).encode(), self.PACKAGE: plugin_zip("", "word-tools-main/", about, code="editor.log('the new one')\n")}
+
+    def version(self):
+        return json.loads((self.folder / PLUGINS / "word-tools" / MANIFEST).read_text(encoding="utf-8"))["version"]
+
+    def test_one_click_updates_and_nothing_before_it(self):
+        github = self.github(self.answers())
+        self.play_remembering('until "word-tools":"running"', "wait 60", extra=github)
+        self.assertEqual(self.asked, [])  # the page was not open
+        self.play_remembering(*self.OPEN, "see Update to 1.10.0", "wait 90", extra=github)
+        self.assertEqual((self.asked, self.version()), ([self.PAGE], "1.0.0"))
+        state = self.play_remembering(*self.OPEN, "see Update to 1.10.0", 'click "Update to 1.10.0"', "until the new one", 'until "word-tools":"running"', "state", extra=github)[0]
+        self.assertEqual((self.version(), state["add"], state["updateProblem"]), ("1.10.0", "closed", ""))
+        self.assertEqual(json.loads(self.allowed().read_text(encoding="utf-8")), {(self.folder / PLUGINS / "word-tools").as_posix(): True})
+
+    def test_the_person_looks_again(self):
+        answers = {self.PAGE: [self.answers(version)[self.PAGE] for version in ("0.9", "1.10.0")]}
+        self.play_remembering(*self.OPEN, "wait 90", 'click "Look for new versions on GitHub"', "see Update to 1.10.0", extra=self.github(answers))
+        self.assertEqual(self.asked, [self.PAGE] * 2)
+
+    def test_what_is_newer(self):
+        cases = [("1.0.0", "1.0.0", False), ("1.10.0", "1.9.9", True), ("1.9.9", "1.10.0", False), ("v2", "1.99", True), ("1.0", "1.0.0", False), ("1.0.1", "1.0", True), ("2.0", "2.0-beta", True),
+                 ("2.0-beta", "2.0", False), ("1.0+7", "1.0+5", False), ("99999999999999999999999", "99999999999999999999998", True), ("new", "old", True), ("same", "same", False)]
+        answers, sources = {}, {}
+        for index, (there, here, _) in enumerate(cases):
+            id = f"try{index}"
+            self.put({"main.py": ""}, id, version=here)
+            sources[id] = f"someone/{id}"
+            answers[f"/someone/{id}/HEAD/plugin.json"] = json.dumps({"id": id, "name": id, "version": there, "entry": "main.py"}).encode()
+        self.write(f"{PLUGINS}/sources.json", json.dumps(sources))
+        self.allow(*sources, isOn=False)
+        ed = self.start(*self.github(answers))
+        ed.command("tools.plugins")
+        self.assertEqual(wait_until(lambda: (plugin := self.plugin(ed, "try1")) and plugin.get("newer")), "1.10.0")
+        self.assertEqual([self.plugin(ed, id).get("newer") for id in sources], [there if isNewer else None for there, _, isNewer in cases])
+
+    def test_one_that_is_off_stays_off(self):
+        self.allow("word-tools", isOn=False)
+        state = self.play_remembering("run tools.plugins", "see Update to 1.10.0", 'click "Update to 1.10.0"', "until is version 1.10.0 now", "wait 30", "state", extra=self.github(self.answers()))[0]
+        self.assertEqual((self.version(), state["plugins"]), ("1.10.0", {"word-tools": "off"}))
+
+    def test_one_that_asks_for_more_asks_the_person(self):
+        github = self.github(self.answers(permissions=["files"]))
+        ask = (*self.OPEN, "see Update to 1.10.0", 'click "Update to 1.10.0"', 'until "add":"review"', "wait 5")
+        state = self.play_remembering(*ask, 'click "Keep the old one"', "wait 5", "state", extra=github)[0]
+        self.assertEqual((state["add"], state["plugins"], self.version()), ("closed", {"word-tools": "running"}, "1.0.0"))
+        self.play_remembering(*ask, 'click "Replace version 1.0.0"', "until the new one", 'until "word-tools":"running"', extra=github)
+        self.assertEqual(json.loads(self.allowed().read_text(encoding="utf-8")), {(self.folder / PLUGINS / "word-tools").as_posix(): {"on": True, "permissions": ["files"]}})
+
+    def test_files_that_ask_for_more_wait_too(self):
+        ed = self.start()
+        self.wait_for(ed, "running", "word-tools")
+        self.put({"main.py": "editor.log('the new one')\n"}, "word-tools", permissions=["text"])  # as git pull does
+        self.wait_for(ed, "waiting", "word-tools")
+        self.wait_message(ed, "asks for more than you gave it")
+        self.assertNotIn("the new one", str(ed.log()))
+
+    def test_no_network_is_no_error(self):
+        state = self.play_remembering(*self.OPEN, "wait 60", "state", extra=["--github", "off"])[0]
+        self.assertEqual((state["plugins"], state["updateProblem"]), ({"word-tools": "running"}, ""))
+        self.assertNotIn("GitHub", str(state["lines"]))
+
+    def test_what_a_stranger_wrote_is_not_followed(self):
+        self.write(f"{PLUGINS}/sources.json", json.dumps({"word-tools": "someone/word-tools/../../else"}))
+        self.play_remembering(*self.OPEN, "wait 60", extra=self.github(self.answers()))
+        self.allowed().unlink()  # a folder of someone else, whose plugins nobody allowed
+        self.write(f"{PLUGINS}/sources.json", json.dumps({"word-tools": "someone/word-tools"}))
+        self.play_remembering("run tools.plugins", "wait 60", extra=self.github(self.answers()))
+        self.assertEqual(self.asked, [])
+
+    def test_another_plugin_does_not_take_its_place(self):
+        answers = self.answers()
+        about = {"id": "other", "name": "Other", "version": "9", "entry": "main.py"}
+        answers[self.PACKAGE] = plugin_zip("", "word-tools-main/", about)
+        state = self.play_remembering(*self.OPEN, "see Update to 1.10.0", 'click "Update to 1.10.0"', "until has another plugin now", "state", extra=self.github(answers))[0]
+        self.assertEqual((state["plugins"], self.version()), ({"word-tools": "running"}, "1.0.0"))
+
+    def test_unknown_permission_is_refused_with_its_name(self):
+        self.put({"main.py": ""}, "word-tools", permissions=["everything"])
+        ed = self.start()
+        self.assertIn("asks for the permission everything", self.wait_for(ed, "failed", "word-tools")["error"])
 
 
 if __name__ == "__main__":

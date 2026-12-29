@@ -179,7 +179,10 @@ plugin starts again.
 - `id` has only letters, numbers and `-` `_` `.`. All but `description` must be there.
 - Put the folder in a public repository on GitHub, with `plugin.json` at its root. Or make a `.zip` of it. The limit is 16 MB.
 - Others click **Add** in the page *Plugins*, and give the address, the folder or the `.zip`.
-- There is no notice of a new version. Whoever wants it adds the same address again.
+- To give out a new version, write a higher `version` in `plugin.json` and push it to the main branch. The page *Plugins* of the others
+  looks for it when it opens, or with the button **Look for new versions on GitHub**. One click on **Update to ...** gets it. Nothing
+  is updated by itself.
+- A new version that asks for more `permissions` than the person gave shows them first, and the old one goes on until the person agrees.
 
 A plugin can do on the computer all that you can. The editor asks each person before it runs one for the first time. Add only plugins
 that you trust.

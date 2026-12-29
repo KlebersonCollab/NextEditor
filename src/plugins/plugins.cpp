@@ -41,6 +41,10 @@ const char* StateName(const Plugin& plugin) {
     return !plugin.isAllowed && plugin.state != PluginState::Failed ? "waiting" : kStates[static_cast<int>(plugin.state)];
 }
 
+bool AsksForMore(const std::vector<std::string>& asked, const std::vector<std::string>& given) {
+    return std::ranges::any_of(asked, [&](const std::string& name) { return !std::ranges::contains(given, name); });
+}
+
 // ─── List ───────────────────────────────────────────────────────────────────
 
 Plugin* Plugins::Find(std::string_view id) {
@@ -90,18 +94,22 @@ void Plugins::Follow(App& app, const PluginFolder& folder, PluginPlace place) {
     plugin->version = package.version;
     plugin->source = package.source;
     plugin->filesVersion = folder.version;
-    plugin->isAllowed = isOn.has_value();
-    plugin->enabled = isOn.value_or(false);
+    plugin->permissions = package.permissions;
+    plugin->given = m_permissions.Given(app.Resolve(path));
+    const bool asksForMore = isOn && AsksForMore(plugin->permissions, plugin->given);
+    plugin->isAllowed = isOn && !asksForMore;
+    plugin->enabled = plugin->isAllowed && *isOn;
     if (!folder.problem.empty()) return Fail(app, *plugin, folder.problem, kPluginManifest);
     if (plugin->enabled && (!isNew || GetSettings().On("plugins.start"))) return Restart(app, *plugin);
+    Stop(*plugin);
     plugin->enabled = false;
-    plugin->state = PluginState::Off;
     plugin->error.clear();
-    if (isNew && !plugin->isAllowed) app.Notify(LogLevel::Info, "Plugins", plugin->name + " waits for you to allow it, in Plugins");
+    if (asksForMore) app.Notify(LogLevel::Info, "Plugins", plugin->name + " asks for more than you gave it, so it waits for you, in Plugins");
+    else if (isNew && !plugin->isAllowed) app.Notify(LogLevel::Info, "Plugins", plugin->name + " waits for you to allow it, in Plugins");
 }
 
 void Plugins::Allow(App& app, const Plugin& plugin, std::optional<bool> isOn) {
-    if (const std::string problem = m_permissions.Set(app.Resolve(plugin.folder), isOn); !problem.empty()) app.Notify(LogLevel::Warning, "Plugins", "What you allowed counts only until the editor closes: " + problem);
+    if (const std::string problem = m_permissions.Set(app.Resolve(plugin.folder), isOn, plugin.given); !problem.empty()) app.Notify(LogLevel::Warning, "Plugins", "What you allowed counts only until the editor closes: " + problem);
 }
 
 // ─── Adding and removing ────────────────────────────────────────────────────
@@ -124,7 +132,7 @@ void Plugins::Remove(App& app, const std::string& id) {
     all.erase(all.begin() + (plugin - all.data()));
 }
 
-bool Plugins::Add(App& app, const PluginPackage& package, PluginPlace place) {
+bool Plugins::Add(App& app, const PluginPackage& package, PluginPlace place, bool isUpdate) {
     const std::string folder = FolderOf(app, package.id, place);
     if (folder.empty()) return app.Notify(LogLevel::Error, "Plugins", "Open a folder first"), false;
     // The new files are complete before the old ones leave.
@@ -133,6 +141,7 @@ bool Plugins::Add(App& app, const PluginPackage& package, PluginPlace place) {
     std::filesystem::remove_all(arriving, failure);
     std::string problem = WritePlugin(arriving, package);
     Plugin* old = Find(package.id);
+    const bool isOn = !isUpdate || !old || old->enabled;
     if (old) old->process.Kill();
     if (problem.empty()) problem = app.host.MoveToBin(target);
     if (problem.empty()) std::filesystem::rename(arriving, target, failure), problem = failure ? failure.message() : "";
@@ -142,12 +151,26 @@ bool Plugins::Add(App& app, const PluginPackage& package, PluginPlace place) {
         app.Notify(LogLevel::Error, "Plugins", std::format("{} was not written: {}", folder, problem));
         return false;
     }
-    m_permissions.Set(target, true);
+    m_permissions.Set(target, isOn, package.permissions);
     if (old) old->filesVersion = 0;
     m_nextLook = 0;
     Look(app);
-    if (Plugin* added = Find(package.id); added && !added->enabled && added->error.empty()) SetEnabled(app, *added, true); // the person asked for this one
+    if (Plugin* added = Find(package.id); added && isOn && !added->enabled && added->error.empty()) SetEnabled(app, *added, true); // the person asked for this one
+    if (isUpdate) app.Log(LogLevel::Info, "Plugins", std::format("{} is version {} now", package.name, package.version));
     return true;
+}
+
+void Plugins::LookForVersions() {
+    if (m_looking.IsWorking()) return;
+    std::vector<std::string> repositories;
+    for (const Plugin& plugin : all) // a folder of someone else can say anything about where its plugins come from
+        if (plugin.isAllowed && RepositoryOf(plugin.source) == plugin.source && !plugin.source.empty() && !std::ranges::contains(repositories, plugin.source)) repositories.push_back(plugin.source);
+    if (!repositories.empty()) m_looking.Start([github = github, repositories] { return github.ReadNewest(repositories); });
+}
+
+std::string Plugins::NewerOf(const Plugin& plugin) const {
+    const auto found = m_newest.found.find(plugin.source);
+    return found != m_newest.found.end() && found->second.id == plugin.id && IsNewerVersion(found->second.version, plugin.version) ? found->second.version : "";
 }
 
 std::string Plugins::Make(App& app, const std::string& name, PluginPlace place) {
@@ -196,13 +219,18 @@ void Plugins::Restart(App& app, Plugin& plugin) {
 void Plugins::SetEnabled(App& app, Plugin& plugin, bool enabled) {
     plugin.enabled = enabled;
     plugin.isAllowed = true;
+    if (enabled) plugin.given = plugin.permissions; // the page shows them beside the button
     Allow(app, plugin, enabled);
     if (enabled) return Restart(app, plugin);
+    Stop(plugin);
+    app.Log(LogLevel::Info, "Plugins", plugin.name + " turned off");
+}
+
+void Plugins::Stop(Plugin& plugin) {
     plugin.process.Kill();
     plugin.state = PluginState::Off;
     plugin.commands.clear();
     plugin.panels.clear();
-    app.Log(LogLevel::Info, "Plugins", plugin.name + " turned off");
 }
 
 void Plugins::FileSaved(App&, const std::string& path) {
@@ -226,6 +254,7 @@ void Plugins::Fail(App& app, Plugin& plugin, std::string message, const std::str
 
 void Plugins::Update(App& app, float seconds) {
     Look(app);
+    if (std::optional<NewestPlugins> newest = m_looking.Take()) m_newest = std::move(*newest);
     for (Plugin& plugin : all) {
         if (plugin.state != PluginState::Starting && plugin.state != PluginState::Running) continue;
         const bool isRunning = plugin.process.IsRunning();

@@ -54,8 +54,11 @@ struct Plugin {
     std::string description;
     std::string version;
     std::string source;
+    /// Names of kPluginPermissions: what it asks for, and what the person gave it.
+    std::vector<std::string> permissions;
+    std::vector<std::string> given;
     bool enabled = false;
-    /// The person let it run on this computer. It is asked for each plugin.
+    /// The person let it run on this computer, with all that it asks for. It is asked for each plugin.
     bool isAllowed = false;
     /// Of its files, to see when they change.
     uint64_t filesVersion = 0;
@@ -75,6 +78,8 @@ struct Plugin {
 
 /// In one word: waiting (for the permission), off, starting, running or failed.
 const char* StateName(const Plugin& plugin);
+/// If somebody asks for something that was not given.
+bool AsksForMore(const std::vector<std::string>& asked, const std::vector<std::string>& given);
 /// Asks where a new plugin goes. Without an open folder it is always the user.
 void ChoosePluginPlace(const App& app, PluginPlace& place);
 
@@ -84,9 +89,16 @@ public:
     void OpenProject(App& app);
     /// Takes a plugin out. Its folder goes to the Recycle Bin.
     void Remove(App& app, const std::string& id);
-    /// Installs a package that the person confirmed. One with the same id is replaced where it is. Returns false when it
-    /// cannot be written.
-    bool Add(App& app, const PluginPackage& package, PluginPlace place);
+    /// Installs a package that the person confirmed, with all that it asks for. One with the same id is replaced where it is,
+    /// and an update leaves one off that was off. Returns false when it cannot be written.
+    bool Add(App& app, const PluginPackage& package, PluginPlace place, bool isUpdate = false);
+    /// Asks GitHub for the versions of the plugins that came from there and that the person allowed. Never by itself.
+    void LookForVersions();
+    bool IsLookingForVersions() const { return m_looking.IsWorking(); }
+    /// The version on GitHub when it comes after the one that is here. Empty when there is none, or nobody looked.
+    std::string NewerOf(const Plugin& plugin) const;
+    /// Why the versions could not be read.
+    const std::string& VersionProblem() const { return m_newest.problem; }
     /// Makes a plugin from the template, and opens its code. Returns why it was not made.
     std::string Make(App& app, const std::string& name, PluginPlace place);
     /// Folder that a plugin has or would get.
@@ -113,11 +125,15 @@ private:
     void Allow(App& app, const Plugin& plugin, std::optional<bool> isOn);
     void Draw(Plugin& plugin, PluginPanel& panel);
     void Receive(App& app, Plugin& plugin, const std::vector<std::string>& fields);
-    /// Ends it. `file` is where the error is, from the folder of the plugin.
+    /// Ends it and takes back what it added.
+    void Stop(Plugin& plugin);
+    /// Ends it because of an error. `file` is where the error is, from the folder of the plugin.
     void Fail(App& app, Plugin& plugin, std::string message, const std::string& file = {}, int line = 0);
     void AskToDraw(Plugin& plugin, PluginPanel& panel);
 
     PluginPermissions m_permissions;
+    Later<NewestPlugins> m_looking;
+    NewestPlugins m_newest;
     double m_nextLook = 0;
     /// Folders whose id is taken, which the person was told about.
     std::vector<std::string> m_doubled;
