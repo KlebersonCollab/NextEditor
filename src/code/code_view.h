@@ -6,6 +6,7 @@
 #include "platform/later.h"
 #include <array>
 #include <imgui.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +42,8 @@ public:
     /// Moves the cursor to a line, counted from 1, and brings it to the middle.
     void GoTo(int line);
     void OpenFind(bool replace);
+    /// Where the file has tabs, null for nowhere.
+    void SetTabs(std::shared_ptr<const TabbedLines> tabs) { m_tabs = std::move(tabs), m_tabStarts.clear(); }
     void Focus() { m_wantsFocus = true; }
     /// The keys go to the text, and not to Find or to another part of the window.
     bool HasKeys() const { return m_frameWithKeys >= ImGui::GetFrameCount() - 1; }
@@ -90,6 +93,11 @@ private:
     /// The scroll that has a line at the top, with the part of it that is above, and the other way.
     float ScrollOf(float line) const;
     float LineOf(float scroll) const;
+    /// The room that the lines that stay at the top take at this scroll, and how many they can be.
+    float LeadRoom(float scroll) const;
+    int MostLeads() const;
+    /// The line that names a block: the one above a bracket that stands alone.
+    int HeadOf(int line) const;
     /// The line this many rows further down, and not past the ends.
     int LineBelow(int rows) const;
     // ─── Input ───────────────────────────────────────────────────────────
@@ -126,7 +134,13 @@ private:
     void DrawText(const Layout& layout, const std::vector<CodeProblem>& problems, const CodeDiffMarks* diff);
     void DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const;
     void DrawGuides(const Layout& layout);
-    void DrawLine(const Layout& layout, int line);
+    void DrawLine(const Layout& layout, int line, float top);
+    static void DrawNumber(const Layout& layout, int line, float top, ImU32 tint);
+    /// The first lines of the blocks at the top, over the text. Returns the room that they take.
+    float DrawLeads(const Layout& layout);
+    /// A dot in each space and an arrow in each tab, in what is selected or in all.
+    void DrawSpaces(const Layout& layout);
+    const std::vector<int>& TabsOf(int line);
     /// The arrows beside the numbers, and how many lines are hidden after each closed block.
     void DrawFolds(const Layout& layout);
     /// Where the text of a line ends on the screen.
@@ -143,6 +157,9 @@ private:
     /// The colors of the lines that were on the screen since the last change.
     std::unordered_map<int, std::vector<Token>> m_tokens;
     size_t m_longest = 0;
+    std::shared_ptr<const TabbedLines> m_tabs;
+    /// Where the tabs of the lines that were on the screen since the last change begin.
+    std::unordered_map<int, std::vector<int>> m_tabStarts;
     /// The guide of the cursor, for this line, revision and indent.
     Guide m_guide;
     std::array<int, 3> m_guideOf{-1, -1, -1};
@@ -152,8 +169,8 @@ private:
     bool m_areFoldsOld = false;
     double m_changedAt = 0;
     Later<std::vector<next::Fold>> m_findingFolds;
-    /// The mouse is over an arrow or a count of lines, so a click is not for the text.
-    bool m_isOverFold = false;
+    /// The mouse is over an arrow, a count of lines or a line that stays at the top, so a click is not for the text.
+    bool m_isOverButton = false;
 
     std::vector<std::string> m_suggestions;
     int m_suggestion = 0;

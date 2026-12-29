@@ -82,6 +82,13 @@ void CodeEditor::Load(const std::filesystem::path& file) {
     m_hasTabs = m_disk.Text().starts_with('\t') || m_disk.Text().contains("\n\t");
     m_tab = IndentSize();
     m_buffer = TextBuffer(TextOfDisk());
+    ReadTabs();
+}
+
+void CodeEditor::ReadTabs() {
+    m_view.SetTabs(nullptr);
+    m_readingTabs.Drop();
+    if (TextOfDisk().contains('\t')) m_readingTabs.Start([text = std::string(TextOfDisk()), tab = m_tab] { return std::make_shared<const TabbedLines>(text, tab); });
 }
 
 void CodeEditor::Save(App& app) {
@@ -89,6 +96,7 @@ void CodeEditor::Save(App& app) {
     const std::string text = (m_hasMark ? std::string(kMark) : "") + WithTabsOf(m_buffer.Text(), std::string(TextOfDisk()), m_tab);
     if (const std::string problem = m_disk.Write(text); !problem.empty()) return app.Notify(LogLevel::Warning, "Code", File() + " was not saved: " + problem);
     m_buffer.MarkSaved();
+    ReadTabs();
     app.Log(LogLevel::Info, "Code", File() + " saved");
     app.FileSaved(m_path);
 }
@@ -97,6 +105,7 @@ std::string CodeEditor::Rewrite(App& app, std::string text, std::string label) {
     if (std::string problem = m_disk.WriteAsIs(std::move(text)); !problem.empty()) return problem;
     m_buffer.ReplaceAll(AsShown(TextOfDisk(), m_tab), std::move(label));
     m_buffer.MarkSaved();
+    ReadTabs();
     app.FileSaved(m_path);
     return "";
 }
@@ -275,7 +284,8 @@ void CodeEditor::Draw(App& app) {
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     DrawGoToLine({corner.x + ImGui::GetContentRegionAvail().x * 0.5f, corner.y + Px(metric::kGap)});
     if (m_view.Draw(m_problems, IsPython(m_language) ? "Run Python File  (Ctrl+Enter)" : nullptr, m_headText != nullptr ? &m_diffMarks : nullptr)) Run(app);
-    if (m_view.IsSearching()) app.host.Wake();
+    if (std::optional<std::shared_ptr<const TabbedLines>> tabs = m_readingTabs.Take()) m_view.SetTabs(std::move(*tabs));
+    if (m_view.IsSearching() || m_readingTabs.IsWorking()) app.host.Wake();
     ImGui::PopID();
 }
 

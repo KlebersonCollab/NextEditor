@@ -119,6 +119,10 @@ class TextTest(unittest.TestCase):
         text = "a\n\tb\n    c\n\td\te\n\t"
         self.assertEqual(ask("save", text=text), "// new\n" + text)
 
+    def test_where_the_tabs_are(self):
+        self.assertEqual(ask("tabs", text="\tone\ttwo\r\n    three\n  \tfour"), [[0, 7], [], [2], [0, 4]])
+        self.assertEqual(ask("tabs", text="    one"), [[], []])
+
     def test_change_tells_its_first_line(self):
         self.assertEqual(ask("edit", text="a\nb\nc"), [["a\nb\nc", 0], ["a\nxyb\nc", 1], ["a\nb\nc", 1], ["a\nxyb\nc", 1], ["a\nxyb\nxyb\nc", 1]])
 
@@ -234,8 +238,19 @@ class FoldTest(unittest.TestCase):
         self.assertEqual(self.seen(["close", 1], ["replace", [1, 0], [4, 5], "x;"])[1], list(range(8)))
         self.assertEqual(self.seen(["close", 1], ["type", [1, 0], [4, 5], "x;"])[1][:2], [0, 1])
 
+    def test_the_first_lines_that_stay_at_the_top(self):
+        def leads(top, *before, most=5):
+            return self.seen(*before, ["leads", top, most])[-1]
+
+        self.assertEqual([leads(top) for top in (0, 0.5, 1, 1.5, 2)], [[], *[[[0, 0], [1, 1]]] * 4])
+        self.assertEqual([leads(top) for top in (2.5, 3, 3.5)], [[[0, 0], [1, 0.5]], [[0, 0]], [[0, 0], [4, 1]]], "the end of a block pushes it out")
+        self.assertEqual([leads(top) for top in (6.75, 7.5, 8)], [[[0, 0]], [[0, -0.5]], []])
+        self.assertEqual(leads(2, most=1), [[0, 0]])
+        self.assertEqual(leads(1.5, ["close", 1]), [[0, 0], [4, 1]], "a closed one has nothing below")
+        self.assertEqual(leads(0.5, ["close-all"]), [])
+
     def test_a_long_block_costs_little(self):
-        guide, find, take, rows, follow = ask("pace", text="")
+        guide, find, take, rows, leads, follow = ask("pace", text="")
         print(f"\n120 thousand lines: guide {guide:.2f} ms, folds {find:.1f}, take {take:.2f}, 100 rows {rows:.4f}, follow {follow:.3f}")
         self.assertLess(guide, 2)
         self.assertLess(rows, 1)

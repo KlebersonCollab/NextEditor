@@ -1,11 +1,12 @@
 // Runs the part of src/code that needs no window, for test_code.py. Answers with one JSON.
 //   code_probe colors NAME   the kinds of the words of the text at the input, by the name of its file: [[["int", 1], ...], ...]
 //   code_probe save          what is written to the disk after "// new" is typed at the start of the text
+//   code_probe tabs          the columns where the tabs of each line begin, and then the ones of a new line with 9 spaces
 //   code_probe symbols NAME  the names of its functions and types
 //   code_probe closing NAME  what is put after each typed sign of {"at": [["text before the cursor", "text after it", "sign"], ...]}
 //   code_probe guides        how many guides each line has, then the one of each line: [step, first line, last line]
-//   code_probe folds FILE     {"text": "...", "steps": [["close", line], ["open", line], ["close-all"], ["open-all"], ["show", line], ["around", line], ["replace", [line, column], [line, column], "text"]]}, and "type" to change it before anybody looks again
-//                             what can be closed at first, [[first line, last line], ...], then after each step the lines that are left to see, or for "around" the smallest open and closed one
+//   code_probe folds FILE     {"text": "...", "steps": [["close", line], ["open", line], ["close-all"], ["open-all"], ["show", line], ["around", line], ["leads", rows above the screen, most], ["replace", [line, column], [line, column], "text"]]}, and "type" to change it before anybody looks again
+//                             what can be closed at first, [[first line, last line], ...], then after each step the lines that are left to see, or for "around" the smallest open and closed one, and for "leads" [[line, row], ...]
 //   code_probe pace           milliseconds: the guide of the cursor, the folds, and their rows, in a block of 120 thousand lines
 //   code_probe edit          the text and the first line that changed, after each of some changes and their undo
 //   code_probe run           what is there after each step of {"text": "...", "steps": [["join"], ...]}: the text, the selection, the matches, ...
@@ -197,6 +198,11 @@ int main(int count, char** given) {
                 answer.push_back({lines(folds.Around(step[1], false)), lines(folds.Around(step[1], true))});
                 continue;
             }
+            if (does == "leads") {
+                answer.push_back(Json::array());
+                for (const Folds::Lead& lead : folds.Leads(step[1], step[2])) answer.back().push_back({lead.line, lead.row});
+                continue;
+            }
             if (does == "close" || does == "open") folds.Set(step[1], does == "close");
             if (does == "close-all" || does == "open-all") folds.SetAll(does == "close-all");
             if (does == "show") folds.Show(step[1]);
@@ -221,12 +227,18 @@ int main(int count, char** given) {
         measure([&] { folds.Take(std::move(found)), folds.SetAll(true); });
         folds.Set(0, false);
         measure([&] { for (int i = 0; i < 100; ++i) (void)folds.LineAt(folds.RowOf(50000 + i)); });
+        folds.SetAll(false);
+        measure([&] { for (int i = 0; i < 10; ++i) (void)folds.Leads(119000, 5); });
         measure([&] { folds.Follow({60000, 60000}, static_cast<int>(large.Lines().size()) + 1); });
     } else if (what == "symbols") {
         for (const Symbol& symbol : FindSymbols(language, buffer.Lines())) answer.push_back(symbol.name);
     } else if (what == "save") {
         buffer.Type("// new\n");
         answer = WithTabsOf(buffer.Text(), text, IndentSize());
+    } else if (what == "tabs") {
+        const TabbedLines tabs(text, IndentSize());
+        for (const std::string& line : buffer.Lines()) answer.push_back(tabs.StartsIn(line));
+        answer.push_back(tabs.StartsIn("         new"));
     } else if (what == "edit") {
         const auto note = [&] { answer.push_back({buffer.Text(), buffer.TakeChanged().first}); };
         note();

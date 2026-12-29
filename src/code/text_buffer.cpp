@@ -50,24 +50,35 @@ std::string AsShown(std::string_view text, int tab) { return TextOf(SplitLines(t
 
 std::string WithTabsOf(const std::string& text, const std::string& original, int tab) {
     if (!original.contains('\t')) return text;
-    std::unordered_map<std::string, std::string> known;
-    bool indentsWithTabs = false;
+    const TabbedLines tabbed(original, tab);
+    std::vector<std::string> lines = SplitLines(text);
+    for (std::string& line : lines) line = tabbed.InFile(line);
+    return TextOf(lines);
+}
+
+TabbedLines::TabbedLines(std::string_view original, int tab) : m_tab(tab) {
     for (const auto part : std::views::split(original, '\n')) {
         std::string line(part.begin(), part.end());
         std::erase(line, '\r');
-        indentsWithTabs |= line.starts_with('\t');
-        known.emplace(SplitLines(line, tab).front(), line);
+        m_indentsWithTabs |= line.starts_with('\t');
+        m_known.emplace(SplitLines(line, tab).front(), line);
     }
-    std::vector<std::string> lines = SplitLines(text);
-    for (std::string& line : lines) {
-        if (const auto same = known.find(line); same != known.end()) {
-            line = same->second;
-            continue;
-        }
-        const size_t spaces = std::min(line.find_first_not_of(' '), line.size()), tabs = indentsWithTabs ? spaces / Index(tab) : 0;
-        line.replace(0, tabs * Index(tab), std::string(tabs, '\t'));
+}
+
+std::string TabbedLines::InFile(const std::string& line) const {
+    if (const auto same = m_known.find(line); same != m_known.end()) return same->second;
+    const size_t spaces = std::min(line.find_first_not_of(' '), line.size()), tabs = m_indentsWithTabs ? spaces / Index(m_tab) : 0;
+    return std::string(tabs, '\t') + line.substr(tabs * Index(m_tab));
+}
+
+std::vector<int> TabbedLines::StartsIn(const std::string& line) const {
+    std::vector<int> starts;
+    int column = 0;
+    for (const char letter : InFile(line)) {
+        if (letter == '\t') starts.push_back(column);
+        column += letter == '\t' ? m_tab : 1;
     }
-    return TextOf(lines);
+    return starts;
 }
 
 void TextBuffer::Load(std::string_view text) { m_lines = SplitLines(text); }

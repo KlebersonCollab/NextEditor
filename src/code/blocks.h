@@ -55,6 +55,15 @@ public:
     int RowOf(int line) const;
     int LineAt(int row) const;
 
+    /// A first line that stays at the top while its block goes on below.
+    struct Lead {
+        int line = 0;
+        /// Rows from the top. The end of the block pushes the last one out.
+        float row = 0;
+    };
+    /// The ones of the blocks at the top of the screen, from the outside in, when `top` rows are above it.
+    std::vector<Lead> Leads(float top, int most) const;
+
 private:
     struct Hidden {
         int first = 0;

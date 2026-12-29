@@ -190,6 +190,22 @@ int Folds::LineAt(int row) const {
     return row + above.before + above.Size();
 }
 
+std::vector<Folds::Lead> Folds::Leads(float top, int most) const {
+    std::vector<Lead> leads;
+    const int first = LineAt(static_cast<int>(top));
+    for (const Fold& fold : m_folds) {
+        const float place = static_cast<float>(leads.size());
+        if (static_cast<int>(leads.size()) == most) break;
+        if (fold.last < first) continue;
+        if (static_cast<float>(RowOf(fold.first)) - top >= place) break; // it is there by itself, and so are the ones after it
+        const float last = static_cast<float>(RowOf(fold.last)) - top;
+        if (fold.isClosed || Hides(fold.first) || last <= place - 1) continue;
+        leads.push_back({fold.first, std::min(place, last)});
+        if (last < place) break;
+    }
+    return leads;
+}
+
 void Folds::Count() {
     m_hidden.clear();
     for (const Fold& fold : m_folds) {

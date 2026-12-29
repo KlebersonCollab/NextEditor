@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -12,8 +13,23 @@ namespace next {
 /// Spaces of one level of indentation, from the settings.
 int IndentSize();
 
-/// The same text with the tabs that `original` had. A buffer holds spaces instead, so without this a line that nobody
-/// touched would change in the file. `tab` is how many spaces a tab became when the text was loaded.
+/// Where a file has tabs. A buffer holds spaces instead, `tab` of them for each one.
+class TabbedLines {
+public:
+    TabbedLines(std::string_view original, int tab);
+    /// A line of the buffer as it goes to the file. One that nobody touched is as it was, and a new one begins with tabs when others do.
+    std::string InFile(const std::string& line) const;
+    /// The column where each tab of a line of the buffer begins.
+    std::vector<int> StartsIn(const std::string& line) const;
+    int Size() const { return m_tab; }
+
+private:
+    int m_tab;
+    bool m_indentsWithTabs = false;
+    std::unordered_map<std::string, std::string> m_known;
+};
+
+/// The same text with the tabs that `original` had, so that a line that nobody touched does not change in the file.
 std::string WithTabsOf(const std::string& text, const std::string& original, int tab);
 
 /// The text as a buffer holds it: `tab` spaces for each tab, and lines that end with \n alone. For any thread, as it reads no settings.

@@ -82,6 +82,8 @@ private:
     void Load(const std::filesystem::path& file);
     /// What the buffer gets of the text of the disk.
     std::string_view TextOfDisk() const;
+    /// Looks for the tabs of the file beside the window, for the arrows in their places.
+    void ReadTabs();
     void Check();
     void ReadPythonCheck();
     void RefreshDiffMarks(App& app);
@@ -100,6 +102,7 @@ private:
     /// Spaces that each tab of the file became.
     int m_tab = 4;
     bool m_hasTabs = false;
+    Later<std::shared_ptr<const TabbedLines>> m_readingTabs;
     bool m_hasReturns = false;
     /// The three bytes that some programs put before a text in UTF-8. The person does not see them.
     bool m_hasMark = false;

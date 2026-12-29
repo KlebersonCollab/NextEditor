@@ -1,4 +1,4 @@
-# Find, lines, brackets, guides and folding
+# Find, lines, brackets, guides, folding, spaces and first lines
 
 ## Goal
 
@@ -68,6 +68,19 @@ A closed block leaves its first line, with the count of the lines that are hidde
 - Up to 500 lines the blocks are found in the frame. A longer text is read in another thread, 0.3 s after the last change (about 45 ms for 120 thousand lines), and what is closed follows the changes until then.
 - Closed blocks are not kept when the file or the editor closes.
 
+## Spaces and tabs
+
+A dot for each space and an arrow for each tab: in the selection, always or never, with `code.whitespace`. The text in memory has spaces in the place of tabs, so `TabbedLines` (`src/code/text_buffer.h`) says where the file has them, with the rule that saving uses. It is read in another thread, and only for a file with tabs.
+
+## First lines that stay at the top
+
+The first lines of the blocks that the top of the screen is in stay there, from the outside in, and the end of a block pushes its line out. Off with `code.sticky-scroll`.
+
+- Five at most, and never more than a quarter of the height: large letters leave less room.
+- A click goes to the line. Of a bracket that stands alone, the line above it is shown.
+- The cursor is never left under them when a key, Find or Go to Line moves it. The wheel can take it there.
+- `Folds::Leads` finds them, with the blocks of folding. A closed block has none.
+
 ## Checks
 
-`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`, `FoldTest`.
+`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`.

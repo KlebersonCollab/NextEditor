@@ -586,6 +586,68 @@ class FoldTest(FolderTest):
         self.assertEqual(self.after("run edit.fold-all", "wait 5", "state", text="class A:\n    def b(self):\n        pass\n\n    c = 1\n\nd = 2\n", name="a.py"), [(1, 4)])
 
 
+class LeadTest(FolderTest):
+    """The first lines of the blocks at the top of the window, which stay there."""
+    CODE = "int F() {\n    if (a) {\n" + "        b;\n" * 60 + "    }\n    else\n    {\n" + "        c;\n" * 60 + "    }\n}\n" + "int g;\n" * 60
+    HEADS = "int F() {", "if (a) {", "else"
+
+    def look(self, *steps, extra=()):
+        """The heads that are there, the first line under the top, counted from 1, and the one of the cursor, at each "names"."""
+        self.write("a.cpp", self.CODE)
+        states = self.play("open a.cpp", "wait 5", *(each for step in steps for each in ((step, "state") if step == "names" else (step,))), extra=extra)
+        return [([name for name in self.HEADS if name in names(shown, "center")], round(state["textTop"][1] + 1), state["line"]) for shown, state in itertools.batched(states, 2)]
+
+    @staticmethod
+    def go(line):
+        return "key ctrl+g", "wait 5", f"type {line}", "key enter", "wait 10"
+
+    def test_the_blocks_of_the_top_line(self):
+        shown = [heads for heads, _, _ in self.look("names", *self.go(45), "names", *self.go(110), "names", *self.go(170), "names")]
+        self.assertEqual(shown, [[], ["int F() {", "if (a) {"], ["int F() {", "else"], []])
+
+    def test_a_click_goes_there(self):
+        looks = self.look(*self.go(110), 'click "center/else"', "wait 10", "names", *self.go(110), 'click "center/int F() {"', "wait 10", "names")
+        self.assertEqual(looks, [(["int F() {"], 63, 64), ([], 1, 1)])
+
+    def test_the_cursor_is_never_under_them(self):
+        for heads, top, line in self.look(*self.go(50), *["key uparrow", "wait 2", "names"] * 35):
+            self.assertGreaterEqual(line - top, len(heads), (heads, top, line))
+
+    def test_large_letters_and_the_setting(self):
+        small = "--size", "1000x420", "--set"
+        self.assertEqual(self.look(*self.go(45), "names", extra=(*small, "code.text-size=28", "--set", "code.line-height=220"))[0][0], ["int F() {"])
+        self.assertEqual(self.look(*self.go(45), "names", extra=(*small, "code.sticky-scroll=false"))[0][0], [])
+
+
+class SpaceTest(FolderTest):
+    """The dots and arrows in the place of spaces and tabs."""
+
+    def picture(self, shown, *steps):
+        self.write("a.txt", "a   b\n\tc\n    d\n")
+        file = self.folder / "a.png"
+        self.play("open a.txt", "wait 15", *steps, "wait 10", f"shot {file.as_posix()}", "wait 5", extra=("--set", f"code.whitespace={shown}"))
+        step, rows = pixels(file, 200)
+        return [[row[at:at + step] for at in range(0, len(row), step)] for row in rows]
+
+    def marks(self, shown, *steps):
+        """What each line has more than without the marks: a dot is as wide as high, and an arrow is wider."""
+        changed = [{x for x, pair in enumerate(zip(*rows, strict=True)) if pair[0] != pair[1]} for rows in zip(self.picture("Never", *steps), self.picture(shown, *steps), strict=True)]
+        cursor = {x for x in set().union(*changed) if sum(x in row for row in changed) > 12}  # it blinks
+        lines = []
+        for isNew, rows in itertools.groupby(changed, lambda row: bool(row - cursor)):
+            if isNew:
+                columns = sorted(set().union(*rows) - cursor)
+                starts = [x for x in columns if x - 1 not in columns]
+                lines.append("".join("." if x + 5 not in columns else ">" for x in starts))
+        return lines
+
+    def test_in_the_selection_or_everywhere(self):
+        select = "key rightarrow", "key shift+downarrow", "key shift+end"
+        self.assertEqual(self.marks("Selection", *select), ["...", ">"])
+        self.assertEqual(self.marks("Selection"), [])
+        self.assertEqual(self.marks("Always"), ["...", ">", "...."])
+
+
 class ReplaceTest(FolderTest):
     """The new text in the place of the old one, in the files of the folder."""
 
