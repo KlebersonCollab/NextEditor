@@ -69,8 +69,8 @@ std::string MentionOf(const std::string& path) { return path.contains(' ') ? "@\
 void MentionFiles::Read() {
     m_nextRead = ImGui::GetTime() + kReadEvery;
     m_arriving.clear();
-    wchar_t git[MAX_PATH] = {};
-    m_isReading = SearchPathW(nullptr, L"git.exe", nullptr, MAX_PATH, git, nullptr) && m_git.Start(git, {"-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard"}, m_folder);
+    const fs::path git = FindGit();
+    m_isReading = !git.empty() && m_git.Start(git, {"-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard"}, m_folder);
     if (!m_isReading) m_walk.Start([folder = m_folder] { return Walk(folder); });
 }
 

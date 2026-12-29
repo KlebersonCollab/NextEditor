@@ -79,6 +79,9 @@ std::wstring VariablesWith(const std::vector<std::wstring>& without, const std::
 /// or these when there are some, as Start takes them. One that says more than `mostOutput` bytes is ended, 0 is as much as it wants.
 ProgramResult RunProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::string& input = {}, const std::wstring& variables = {}, size_t mostOutput = 0);
 
+/// A program of the variable PATH. The current folder is left out, because it can be one that the person only opened to read.
+std::filesystem::path FindProgram(const wchar_t* name);
+
 /// The line that starts a program, as the programs of Windows take it apart.
 std::wstring CommandLineOf(const std::filesystem::path& program, const std::vector<std::string>& arguments);
 /// Opens a program that goes on when the editor ends. Returns false when it did not start.

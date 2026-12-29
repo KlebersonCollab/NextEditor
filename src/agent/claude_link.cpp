@@ -152,7 +152,7 @@ std::string OneLine(const Json& json) { return json.dump(-1, ' ', false, Json::e
 fs::path ClaudeLink::Find() {
     std::vector<std::pair<fs::path, ProgramVersion>> found;
     std::error_code problem;
-    wchar_t path[MAX_PATH] = {}, home[MAX_PATH] = {};
+    wchar_t home[MAX_PATH] = {};
     const fs::path user = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH) ? fs::path(home) : fs::path();
     // Where its installer puts it, also when the editor was opened by a program that does not know the new PATH. The
     // installer keeps each version that it took in a folder named after it, and the program is a copy of the newest.
@@ -163,7 +163,7 @@ fs::path ClaudeLink::Find() {
     const auto add = [&](const fs::path& program, ProgramVersion version) {
         if (fs::is_regular_file(program, problem) && std::ranges::none_of(found, [&](const auto& other) { return fs::equivalent(other.first, program, problem); })) found.emplace_back(program, std::move(version));
     };
-    if (SearchPathW(nullptr, L"claude.exe", nullptr, MAX_PATH, path, nullptr)) add(path, fs::equivalent(path, own, problem) ? installed : ProgramVersion());
+    if (const fs::path path = FindProgram(L"claude.exe"); !path.empty()) add(path, fs::equivalent(path, own, problem) ? installed : ProgramVersion());
     if (!own.empty()) add(own, installed);
     // The extension for VS Code brings its own copy, which is often newer than the one of the terminal.
     if (!user.empty())
