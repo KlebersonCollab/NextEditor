@@ -22,7 +22,7 @@ struct Document;
 /// then the lists of settings leave out what is only for them.
 constexpr bool kOthersAreReady = false;
 /// Codex alone, before the others.
-constexpr bool kIsCodexReady = false;
+constexpr bool kIsCodexReady = true;
 constexpr bool IsHiddenSetting(std::string_view id) { return !kOthersAreReady && (id == "agent.acp-agents" || (id == "agent.provider" && !kIsCodexReady)); }
 constexpr bool IsHiddenOption(std::string_view id, std::string_view option) { return !kOthersAreReady && id == "agent.provider" && option != "Claude Code" && (option != "Codex" || !kIsCodexReady); }
 
