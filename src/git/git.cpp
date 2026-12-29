@@ -1,10 +1,13 @@
 #include "git/git.h"
+#include "git/repositories.h"
 #include "platform/files.h"
 #include "platform/process.h"
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <format>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -17,6 +20,9 @@ constexpr double kLookEvery = 2;
 /// While git looks. A Refresh in that time puts 0 here, and so is not lost.
 constexpr double kAfterThisLook = std::numeric_limits<double>::infinity();
 constexpr size_t kShortCommit = 7;
+constexpr auto kReadEvery = std::chrono::milliseconds(20);
+/// Of what a pull that failed said, the end.
+constexpr size_t kMostOfFailure = 2000;
 
 /// The paths of an action come through its input, so that their number and their letters do not matter.
 const std::vector<std::string> kPathsFromInput = {"--pathspec-from-file=-", "--pathspec-file-nul"};
@@ -41,10 +47,10 @@ int NumberIn(std::string_view text) {
     return number;
 }
 
-void ReadHeader(GitState& state, std::string_view line, std::string& commit) {
+void ReadHeader(GitState& state, std::string_view line) {
     const std::string_view name = CutTo(line, ' ');
-    if (name == "branch.oid") commit = line.substr(0, kShortCommit);
-    else if (name == "branch.head") state.branch = line == "(detached)" ? commit : std::string(line);
+    if (name == "branch.oid") state.commit = line == "(initial)" ? "" : line;
+    else if (name == "branch.head") state.branch = line == "(detached)" ? state.commit.substr(0, kShortCommit) : std::string(line);
     else if (name == "branch.upstream") state.hasUpstream = true;
     else if (name == "branch.ab") {
         const std::string_view ahead = CutTo(line, ' ');
@@ -52,10 +58,10 @@ void ReadHeader(GitState& state, std::string_view line, std::string& commit) {
     }
 }
 
-void AddChange(GitState& state, char status, bool isStaged, std::string_view path, std::string_view from) {
+void AddChange(GitState& state, char status, bool isStaged, std::string_view path, std::string_view from, std::string_view committed = {}, std::string_view indexed = {}) {
     if (status == '.') return;
     const bool isMoved = status == 'R' || status == 'C';
-    state.changes.push_back({std::string(path), isMoved ? std::string(from) : "", status == 'T' ? 'M' : status, isStaged}); // T is another type, such as a link
+    state.changes.push_back({std::string(path), isMoved ? std::string(from) : "", status == 'T' ? 'M' : status, isStaged, std::string(committed), std::string(indexed)}); // T is another type, such as a link
 }
 
 /// Of the changes inside a folder, the one that it shows: a conflict, then a change, then a new file.
@@ -73,21 +79,21 @@ void MarkFolders(GitState& state) {
 
 /// @ref git-status(1), "Porcelain Format Version 2"
 void ReadStatus(GitState& state, std::string_view text) {
-    std::string commit;
     while (!text.empty()) {
         std::string_view line = CutTo(text, '\0');
         const std::string_view kind = CutTo(line, ' ');
-        if (kind == "#") ReadHeader(state, line, commit);
+        if (kind == "#") ReadHeader(state, line);
         else if (kind == "?") AddChange(state, '?', false, line, {});
         else if (kind == "!") state.ignored.emplace_back(line.ends_with('/') ? line.substr(0, line.size() - 1) : line);
         else if (kind == "1" || kind == "2" || kind == "u") {
             const std::string_view status = CutTo(line, ' ');
-            const int fields = kind == "1" ? 6 : kind == "2" ? 7 : 8; // before the path, which can have spaces
-            for (int i = 0; i < fields; ++i) CutTo(line, ' ');
+            for (int i = 0; i < 4; ++i) CutTo(line, ' '); // what it is in a submodule, and the kinds of file
+            const std::string_view committed = CutTo(line, ' '), indexed = CutTo(line, ' ');
+            for (int i = kind == "1" ? 0 : kind == "2" ? 1 : 2; i > 0; --i) CutTo(line, ' '); // the rest before the path, which can have spaces
             const std::string_view from = kind == "2" ? CutTo(text, '\0') : std::string_view();
             if (status.size() != 2) continue;
             if (kind == "u") AddChange(state, 'U', false, line, {});
-            else AddChange(state, status[0], true, line, from), AddChange(state, status[1], false, line, from);
+            else AddChange(state, status[0], true, line, from, committed, indexed), AddChange(state, status[1], false, line, from, committed, indexed);
         }
     }
     std::ranges::sort(state.changes, {}, [](const GitChange& change) { return std::tie(change.path, change.isStaged); });
@@ -118,6 +124,44 @@ GitState Look(const fs::path& folder) {
     if (status.started && !status.code) ReadStatus(state, status.output);
     return state;
 }
+
+/// What git says to a question, nothing when it could not answer. An answer of more than `most` bytes is cut some way after them, 0 is all of it.
+std::optional<std::string> Ask(const fs::path& root, std::vector<std::string> arguments, size_t most = 0) {
+    const fs::path git = root.empty() ? fs::path() : FindGit();
+    if (git.empty()) return {};
+    arguments.insert(arguments.begin(), "--no-optional-locks");
+    ProgramResult result = RunProgram(git, arguments, root, {}, {}, most);
+    if (!result.started || (result.code && !result.isTooLong)) return {};
+    return std::move(result.output);
+}
+
+/// Runs a git that can wait for the network or for a hook, until it ends, it takes too long or somebody stops it. Returns why it
+/// did not work, empty when it did.
+std::string RunFor(const fs::path& root, const std::vector<std::string>& arguments, std::chrono::duration<double> most, const std::atomic<bool>* stops, const char* late) {
+    const fs::path git = FindGit();
+    if (git.empty()) return "Git was not found on this computer";
+    ChildProcess process;
+    if (!process.StartWithChildren(git, arguments, root, QuietGit())) return "Git could not be started";
+    process.SendAllAndClose("");
+    const auto start = std::chrono::steady_clock::now();
+    std::string said;
+    for (bool isRunning = true; isRunning;) {
+        isRunning = process.IsRunning(); // before the reading, so that its last lines are not lost
+        for (const std::string& line : process.ReadLines()) said.append(line) += '\n';
+        if (said.size() > 2 * kMostOfFailure) said.erase(0, said.find('\n', said.size() - kMostOfFailure) + 1);
+        if (stops && *stops) return "The pull was stopped. No file was changed";
+        if (!isRunning) break;
+        if (std::chrono::steady_clock::now() - start > most) return std::format("The pull was ended because it took longer than {:.3g} minutes. {}", most.count() / 60, late);
+        std::this_thread::sleep_for(kReadEvery);
+    }
+    const unsigned long code = process.ExitCode();
+    if (!code) return "";
+    const std::string_view reason = Trimmed(said);
+    return reason.empty() ? "Git ended with code " + std::to_string(code) : std::string(reason);
+}
+
+/// A path inside of the repository, from its root. Not one that only begins with two dots.
+bool IsInside(std::string_view relative) { return !relative.empty() && relative != "." && relative != ".." && !relative.starts_with("../"); }
 
 /// What the action says about its failure, empty when it worked.
 std::string Act(const fs::path& root, const std::vector<std::string>& arguments, const std::string& input) {
@@ -151,6 +195,9 @@ void Git::Open(const fs::path& folder) {
     m_problem.clear();
     m_looking.Drop();
     m_action.Drop();
+    StopPull();
+    m_fetching.Drop();
+    m_hasLooked = false;
     m_nextLook = 0;
 }
 
@@ -160,9 +207,18 @@ void Git::Update(double now) {
         m_problem = std::move(*problem);
         m_looking.Drop(); // it may have looked before the action ended
         m_nextLook = 0;
+        ++m_ended;
+    } else if (!m_action.IsWorking()) {
+        if (std::optional<Fetched> fetched = m_fetching.Take()) {
+            m_problem = fetched->problem;
+            ++m_ended; // the branches of the remote can be others, also when it failed later
+            m_nextLook = 0;
+            if (m_problem.empty()) m_action.Start([root = m_state.root, fetched = std::move(*fetched), most = m_mostOfPull] { return Join(root, fetched, most); });
+        }
     }
     if (std::optional<GitState> state = m_looking.Take()) {
         m_state = std::move(*state);
+        m_hasLooked = true;
         if (m_nextLook == kAfterThisLook) m_nextLook = now + kLookEvery;
     }
     if (now < m_nextLook || m_looking.IsWorking() || m_action.IsWorking()) return;
@@ -172,18 +228,13 @@ void Git::Update(double now) {
 
 std::string Git::RelativePath(const fs::path& file) const {
     if (!IsRepository()) return {};
-    const std::string relative = PathText(file.lexically_relative(m_state.root));
-    if (relative.empty() || relative == "." || relative.starts_with("..")) return {};
+    std::string relative = PathText(file.lexically_relative(m_state.root));
+    if (!IsInside(relative)) relative.clear();
     return relative;
 }
 
-std::optional<std::string> Git::ShowFile(const fs::path& root, const std::string& spec) {
-    if (root.empty() || spec.empty()) return std::nullopt;
-    const fs::path git = FindGit();
-    if (git.empty()) return std::nullopt;
-    const ProgramResult result = RunProgram(git, {"--no-optional-locks", "show", spec}, root);
-    if (!result.started || result.code) return std::nullopt;
-    return result.output;
+std::optional<std::string> Git::ShowFile(const fs::path& root, const std::string& spec, size_t most) {
+    return Ask(root, {"cat-file", "blob", spec}, most);
 }
 
 char Git::StatusOf(const fs::path& file) const {
@@ -197,7 +248,7 @@ char Git::MarkOf(const fs::path& path) const {
     if (!IsRepository()) return 0;
     if (const char status = StatusOf(path)) return status;
     const std::string relative = PathText(path.lexically_relative(m_state.root));
-    if (relative.empty() || relative == "." || relative.starts_with("..")) return 0;
+    if (!IsInside(relative)) return 0;
     if (const auto folder = m_state.folders.find(relative); folder != m_state.folders.end()) return folder->second;
     // It, or a folder above it that git ignores whole.
     for (std::string_view each = relative;;) {
@@ -234,64 +285,62 @@ void Git::CreateBranch(const std::string& name) {
     if (!name.empty()) Run({"switch", "-c", name});
 }
 
-void Git::Pull() { Run({"pull"}); }
+void Git::Pull(double mostMinutes) {
+    if (!IsRepository() || m_action.IsWorking() || m_fetching.IsWorking()) return;
+    m_problem.clear();
+    m_mostOfPull = std::chrono::duration<double, std::ratio<60>>(mostMinutes);
+    m_stops = std::make_shared<std::atomic<bool>>(false);
+    m_fetching.Start([root = m_state.root, most = m_mostOfPull, stops = m_stops] { return Fetch(root, most, *stops); });
+}
+
+void Git::StopPull() {
+    if (m_stops) *m_stops = true;
+}
+
+Git::Fetched Git::Fetch(const fs::path& root, std::chrono::duration<double> most, const std::atomic<bool>& stops) {
+    Fetched fetched;
+    fetched.branch = Trimmed(Ask(root, {"rev-parse", "--symbolic-full-name", "HEAD"}).value_or(""));
+    fetched.upstream = Trimmed(Ask(root, {"rev-parse", "--symbolic-full-name", "@{upstream}"}).value_or(""));
+    if (fetched.upstream.empty()) fetched.problem = "This branch follows none of a remote";
+    // Its own cleaning up would go on after it, and be ended in the middle together with it.
+    else fetched.problem = RunFor(root, {"-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet"}, most, &stops, "No file was changed");
+    return fetched;
+}
+
+/// A pull from the repository itself, which needs no network and joins them as the person told git to: a merge or a rebase.
+std::string Git::Join(const fs::path& root, const Fetched& fetched, std::chrono::duration<double> most) {
+    if (Trimmed(Ask(root, {"rev-parse", "--symbolic-full-name", "HEAD"}).value_or("")) != fetched.branch) return "Another branch was opened while the commits came, so they were not joined to it";
+    return RunFor(root, {"-c", "gc.auto=0", "-c", "maintenance.auto=false", "pull", "--quiet", ".", fetched.upstream}, most, nullptr, "It was joining the commits: look at the files before you go on");
+}
 
 std::vector<std::string> Git::Branches(const fs::path& root) {
     std::vector<std::string> branches;
-    if (root.empty()) return branches;
-    const fs::path git = FindGit();
-    if (git.empty()) return branches;
-    const ProgramResult result = RunProgram(git, {"--no-optional-locks", "branch", "--format=%(refname:short)"}, root);
-    if (!result.started || result.code) return branches;
-    std::string_view text = result.output;
-    while (!text.empty()) {
-        const std::string_view line = Trimmed(CutTo(text, '\n'));
-        if (!line.empty()) branches.emplace_back(line);
-    }
+    const std::string said = Ask(root, {"for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"}).value_or("");
+    for (std::string_view text = said; !text.empty();)
+        if (const std::string_view line = Trimmed(CutTo(text, '\n')); !line.empty()) branches.emplace_back(line);
     return branches;
 }
 
 std::vector<GitCommit> Git::History(const fs::path& root, const std::string& path, int limit) {
+    // Each field ends with a zero, as each commit does, so that no name and no subject can break it.
+    std::vector<std::string> arguments = {"--literal-pathspecs", "-c", "i18n.logOutputEncoding=UTF-8", "log", "-z", "--no-show-signature", "-n", std::to_string(limit), "--format=%h%x00%p%x00%D%x00%s%x00%an%x00%cr"};
+    if (path.empty()) arguments.insert(arguments.end(), {"--all", "--topo-order"});
+    else arguments.insert(arguments.end(), {"--", path});
     std::vector<GitCommit> commits;
-    if (root.empty()) return commits;
-    const fs::path git = FindGit();
-    if (git.empty()) return commits;
-    std::vector<std::string> args = {"--no-optional-locks", "log", "-n", std::to_string(limit)};
-    if (path.empty()) args.push_back("--all"), args.push_back("--topo-order");
-    args.push_back("--format=%h%x09%p%x09%D%x09%s%x09%an%x09%cr");
-    if (!path.empty()) args.push_back("--"), args.push_back(path);
-    const ProgramResult result = RunProgram(git, args, root);
-    if (!result.started || result.code) return commits;
-    std::string_view text = result.output;
-    while (!text.empty()) {
-        std::string_view line = CutTo(text, '\n');
-        if (line.ends_with('\r')) line.remove_suffix(1);
-        if (line.empty()) continue;
-        const std::string_view hash = CutTo(line, '\t');
-        std::string_view parentsText = CutTo(line, '\t');
-        std::string_view refsText = CutTo(line, '\t');
-        const std::string_view subject = CutTo(line, '\t');
-        const std::string_view author = CutTo(line, '\t');
+    const std::string said = Ask(root, std::move(arguments)).value_or("");
+    for (std::string_view text = said; !text.empty();) {
         GitCommit commit;
-        commit.hash = std::string(hash);
-        commit.subject = std::string(subject);
-        commit.author = std::string(author);
-        commit.when = std::string(line);
-        while (!parentsText.empty()) {
-            const std::string_view p = CutTo(parentsText, ' ');
-            if (!p.empty()) commit.parents.emplace_back(p);
-        }
-        while (!refsText.empty()) {
-            std::string_view r = CutTo(refsText, ',');
-            while (r.starts_with(' ')) r.remove_prefix(1);
-            if (r.starts_with("HEAD -> ")) {
-                commit.isHead = true;
-                r.remove_prefix(8);
-            } else if (r == "HEAD") {
-                commit.isHead = true;
-                continue;
-            }
-            if (!r.empty()) commit.refs.emplace_back(r);
+        commit.hash = CutTo(text, '\0');
+        std::string_view parents = CutTo(text, '\0'), refs = CutTo(text, '\0');
+        commit.subject = CutTo(text, '\0'), commit.author = CutTo(text, '\0'), commit.when = CutTo(text, '\0');
+        while (!parents.empty()) commit.parents.emplace_back(CutTo(parents, ' '));
+        while (!refs.empty()) {
+            const size_t end = refs.find(", "); // the name of a branch can have a comma, but no space
+            std::string_view ref = refs.substr(0, end);
+            refs.remove_prefix(end == std::string_view::npos ? refs.size() : end + 2);
+            constexpr std::string_view kHead = "HEAD -> ";
+            if (ref == "HEAD" || ref.starts_with(kHead)) commit.isHead = true, ref.remove_prefix(std::min(kHead.size(), ref.size()));
+            if (!ref.empty()) commit.refs.emplace_back(ref);
         }
         commits.push_back(std::move(commit));
     }
@@ -300,27 +349,14 @@ std::vector<GitCommit> Git::History(const fs::path& root, const std::string& pat
 
 std::vector<GitChange> Git::CommitFiles(const fs::path& root, const std::string& hash) {
     std::vector<GitChange> files;
-    if (root.empty() || hash.empty()) return files;
-    const fs::path git = FindGit();
-    if (git.empty()) return files;
-    const ProgramResult result = RunProgram(git, {"--no-optional-locks", "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "-m", "--first-parent", hash}, root);
-    if (!result.started || result.code) return files;
-    std::string_view text = result.output;
-    while (!text.empty()) {
-        std::string_view line = CutTo(text, '\n');
-        if (line.ends_with('\r')) line.remove_suffix(1);
-        if (line.empty()) continue;
-        const std::string_view statusText = CutTo(line, '\t');
-        if (statusText.empty() || line.empty()) continue;
-        const char status = statusText[0];
+    const std::string said = Ask(root, {"diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "-M", "--root", "--diff-merges=first-parent", hash}).value_or("");
+    for (std::string_view text = said; !text.empty();) {
+        const std::string_view status = CutTo(text, '\0');
+        if (status.empty()) break;
         GitChange change;
-        change.status = status;
-        if (status == 'R' || status == 'C') {
-            change.from = std::string(CutTo(line, '\t'));
-            change.path = std::string(line);
-        } else {
-            change.path = std::string(line);
-        }
+        change.status = status[0];
+        if (change.status == 'R' || change.status == 'C') change.from = CutTo(text, '\0');
+        change.path = CutTo(text, '\0');
         if (!change.path.empty()) files.push_back(std::move(change));
     }
     return files;

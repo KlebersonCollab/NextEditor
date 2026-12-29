@@ -34,7 +34,8 @@
         {
             "title": "Source control",
             "settings": [
-                {"id": "ssh.unlock-hours", "userOnly": true, "title": "Keep SSH passphrases", "detail": "How long a passphrase typed once opens the SSH key for git push, pull and fetch, here and for the agents. For every window, also after a restart, in a file that Windows encrypts for you", "type": "number", "default": 24, "minimum": 0.001, "maximum": 24, "step": 1, "unit": "h"}
+                {"id": "ssh.unlock-hours", "userOnly": true, "title": "Keep SSH passphrases", "detail": "How long a passphrase typed once opens the SSH key for git push, pull and fetch, here and for the agents. For every window, also after a restart, in a file that Windows encrypts for you", "type": "number", "default": 24, "minimum": 0.001, "maximum": 24, "step": 1, "unit": "h"},
+                {"id": "git.pull-minutes", "title": "Longest pull", "detail": "A pull that takes longer is ended, so that a remote that does not answer holds nothing. Counts for the download and then for the merge", "type": "number", "default": 10, "minimum": 0.001, "maximum": 600, "step": 1, "unit": "min"}
             ]
         },
         {

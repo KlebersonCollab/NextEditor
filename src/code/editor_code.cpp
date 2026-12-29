@@ -2,6 +2,8 @@
 #include "agent/diff.h"
 #include "app/app.h"
 #include "code/script_run.h"
+#include "platform/files.h"
+#include "platform/host.h"
 #include "settings/settings.h"
 #include "terminal/terminal.h"
 #include "ui/icons.h"
@@ -25,16 +27,31 @@ constexpr const char* kPythonCheck = "import sys\n"
                                      "try: compile(sys.stdin.read(), 'file', 'exec')\n"
                                      "except SyntaxError as error: print(error.lineno, error.msg, sep='\\t')\n";
 
-/// The bytes 0 are in no text of UTF-8, and at the start of almost any other file. The same look as git takes.
-bool IsText(std::string_view bytes) {
-    constexpr size_t kLooked = 8000;
-    return !bytes.substr(0, kLooked).contains('\0');
-}
-
 bool IsPython(const Language& language) { return std::string_view(language.name) == "Python"; }
 
 long long Letters(std::string_view text) {
     return std::ranges::count_if(text, [](char letter) { return (static_cast<unsigned char>(letter) & 0xC0) != 0x80; });
+}
+
+/// Which lines of the text are not as in the last commit. A line that took the place of another one is a change, not a new one.
+/// The commit has the tabs and the mark of the file, and the text on the screen has neither.
+CodeDiffMarks MarksOf(std::string_view head, std::string_view text, int tab) {
+    using Kind = DiffLine::Kind;
+    if (head.starts_with(kMark)) head.remove_prefix(kMark.size());
+    const std::vector<DiffLine> diff = DiffOf(AsShown(head, tab), text);
+    CodeDiffMarks marks;
+    for (size_t i = 0; i < diff.size();) {
+        if (diff[i].kind == Kind::Same) {
+            marks.lines.push_back(LineChange::None), ++i;
+            continue;
+        }
+        size_t removed = 0, added = 0;
+        for (; i < diff.size() && diff[i].kind != Kind::Same; ++i) ++(diff[i].kind == Kind::Removed ? removed : added);
+        marks.lines.insert(marks.lines.end(), std::min(removed, added), LineChange::Modified);
+        if (added > removed) marks.lines.insert(marks.lines.end(), added - removed, LineChange::Added);
+        else if (removed > added) marks.deletedAfter.push_back(static_cast<int>(marks.lines.size()) - 1);
+    }
+    return marks;
 }
 
 } // namespace
@@ -159,9 +176,10 @@ std::string CodeEditor::Status() const {
 
 std::string CodeEditor::State() const {
     const Position cursor = m_buffer.cursor;
-    return std::format("\"line\":{},\"column\":{},\"lines\":{},\"lineText\":{},\"problems\":{},\"firstProblem\":{},\"suggestions\":{},\"symbols\":{},\"refusal\":{},{}", cursor.line + 1, cursor.column + 1,
+    const std::string marks = m_comparing.IsWorking() ? "\"comparing\"" : !m_headText ? "null" : std::format("[{},{},{}]", std::ranges::count(m_diffMarks.lines, LineChange::Added), std::ranges::count(m_diffMarks.lines, LineChange::Modified), m_diffMarks.deletedAfter.size());
+    return std::format("\"line\":{},\"column\":{},\"lines\":{},\"lineText\":{},\"problems\":{},\"firstProblem\":{},\"suggestions\":{},\"symbols\":{},\"refusal\":{},\"marks\":{},{}", cursor.line + 1, cursor.column + 1,
                        m_buffer.Lines().size(), Quoted(m_buffer.Lines()[static_cast<size_t>(cursor.line)]), m_problems.size(), Quoted(m_problems.empty() ? "" : m_problems.front().text),
-                       m_view.Suggestions(), Symbols().size(), Quoted(m_refusal), ScriptState());
+                       m_view.Suggestions(), Symbols().size(), Quoted(m_refusal), marks, ScriptState());
 }
 
 // ─── Drawing ────────────────────────────────────────────────────────────────
@@ -213,60 +231,27 @@ void CodeEditor::DrawGoToLine(ImVec2 top) {
 
 void CodeEditor::RefreshDiffMarks(App& app) {
     if (!CanSave()) return;
-    if (!app.git.IsRepository()) {
-        m_headText.reset();
-        m_diffMarks = {};
-        return;
-    }
-    const std::string& branch = app.git.State().branch;
-    if (m_diffBranch != branch && !m_headReading.IsWorking()) {
-        m_diffBranch = branch;
-        const std::string rel = app.git.RelativePath(app.Resolve(m_path));
-        if (!rel.empty()) {
-            const std::filesystem::path root = app.git.State().root;
-            m_headReading.Start([root, spec = "HEAD:" + rel] { return Git::ShowFile(root, spec); });
-        }
+    const GitState& git = app.git.State();
+    if (m_headCommit != git.commit || m_headRoot != git.root) {
+        m_headCommit = git.commit, m_headRoot = git.root;
+        m_headReading.Drop();
+        const std::string path = git.commit.empty() ? "" : app.git.RelativePath(app.Resolve(m_path));
+        if (path.empty()) m_headText.reset(), m_comparing.Drop();
+        else m_headReading.Start([root = git.root, spec = "HEAD:" + path] { return Git::ShowFile(root, spec); });
     }
     if (std::optional<std::optional<std::string>> read = m_headReading.Take()) {
-        m_headText = std::move(*read);
+        m_headText = *read ? std::make_shared<const std::string>(std::move(**read)) : nullptr;
+        m_comparing.Drop();
+        m_diffMarks = {};
         m_diffRevision = -1;
     }
-    if (!m_headText || m_diffRevision == m_buffer.Revision()) return;
-    m_diffRevision = m_buffer.Revision();
-    m_diffMarks = {};
-    m_diffMarks.lines.assign(m_buffer.Lines().size(), LineChange::None);
-
-    const std::vector<DiffLine> diff = DiffOf(*m_headText, m_buffer.Text());
-    size_t i = 0;
-    int lastAfterLine = 0; // 1-based line number of the last non-Removed line seen
-    while (i < diff.size()) {
-        if (diff[i].kind == DiffLine::Kind::Same) {
-            lastAfterLine = diff[i].after;
-            ++i;
-            continue;
-        }
-        std::vector<int> addedLines;
-        int removedCount = 0;
-        while (i < diff.size() && diff[i].kind != DiffLine::Kind::Same) {
-            if (diff[i].kind == DiffLine::Kind::Removed) ++removedCount;
-            else if (diff[i].kind == DiffLine::Kind::Added) addedLines.push_back(diff[i].after);
-            ++i;
-        }
-        const int modifiedCount = std::min(removedCount, static_cast<int>(addedLines.size()));
-        for (int k = 0; k < modifiedCount; ++k) {
-            const int idx = addedLines[static_cast<size_t>(k)] - 1;
-            if (idx >= 0 && static_cast<size_t>(idx) < m_diffMarks.lines.size()) m_diffMarks.lines[static_cast<size_t>(idx)] = LineChange::Modified;
-        }
-        for (size_t k = static_cast<size_t>(modifiedCount); k < addedLines.size(); ++k) {
-            const int idx = addedLines[k] - 1;
-            if (idx >= 0 && static_cast<size_t>(idx) < m_diffMarks.lines.size()) m_diffMarks.lines[static_cast<size_t>(idx)] = LineChange::Added;
-        }
-        if (removedCount > static_cast<int>(addedLines.size())) {
-            const int afterIdx = addedLines.empty() ? (lastAfterLine - 1) : (addedLines.back() - 1);
-            m_diffMarks.deletedAfter.push_back(afterIdx);
-        }
-        if (!addedLines.empty()) lastAfterLine = addedLines.back();
+    if (std::optional<CodeDiffMarks> marks = m_comparing.Take()) m_diffMarks = std::move(*marks);
+    // One comparison at a time: while a large one runs, the letters typed meanwhile wait for the next one.
+    if (m_headText && !m_comparing.IsWorking() && m_diffRevision != m_buffer.Revision()) {
+        m_diffRevision = m_buffer.Revision();
+        m_comparing.Start([head = m_headText, text = m_buffer.Text(), tab = m_tab] { return MarksOf(*head, text, tab); });
     }
+    if (m_headReading.IsWorking() || m_comparing.IsWorking()) app.host.Wake();
 }
 
 void CodeEditor::Draw(App& app) {
@@ -275,7 +260,7 @@ void CodeEditor::Draw(App& app) {
     TakeShortcuts(app);
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     DrawGoToLine({corner.x + ImGui::GetContentRegionAvail().x * 0.5f, corner.y + Px(metric::kGap)});
-    if (m_view.Draw(m_problems, IsPython(m_language) ? "Run Python File  (Ctrl+Enter)" : nullptr, m_headText ? &m_diffMarks : nullptr)) Run(app);
+    if (m_view.Draw(m_problems, IsPython(m_language) ? "Run Python File  (Ctrl+Enter)" : nullptr, m_headText != nullptr ? &m_diffMarks : nullptr)) Run(app);
     ImGui::PopID();
 }
 

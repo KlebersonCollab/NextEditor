@@ -4,6 +4,7 @@
 #include "git/editor_diff.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "settings/settings.h"
 #include "ui/file_icons.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
@@ -27,9 +28,14 @@ struct ChangesState {
     std::vector<std::string> branches;
     Later<std::vector<GitCommit>> loadingHistory;
     std::vector<GitCommit> history;
-    std::filesystem::path historyRoot;
-    std::string historyBranch;
-    size_t historyChanges = 0;
+    /// What the history was read of. Another one means that it is old.
+    struct HistoryOf {
+        bool operator==(const HistoryOf&) const = default;
+        std::filesystem::path root;
+        std::string branch, commit;
+        int ahead = 0, behind = 0, ended = 0;
+    };
+    HistoryOf historyOf;
     std::string expandedCommit;
     std::string loadingCommitHash;
     Later<std::vector<GitChange>> loadingCommitFiles;
@@ -258,7 +264,7 @@ void DrawDiscard(App& app, ChangesState& state) {
 
 void DrawBranchBar(App& app, ChangesState& state) {
     if (std::optional<std::vector<std::string>> loaded = state.loadingBranches.Take()) state.branches = std::move(*loaded);
-    if (state.loadingBranches.IsWorking() || state.loadingHistory.IsWorking() || state.loadingCommitFiles.IsWorking()) app.host.Wake();
+    if (state.loadingBranches.IsWorking() || state.loadingHistory.IsWorking() || state.loadingCommitFiles.IsWorking() || app.git.IsWorking() || app.git.IsFetching()) app.host.Wake();
     const std::string& branch = app.git.State().branch;
     const std::string label = branch.empty() ? "Branch" : branch;
     if (TextButton(icon::kGitBranch, label.c_str())) {
@@ -271,10 +277,15 @@ void DrawBranchBar(App& app, ChangesState& state) {
     }
     Tooltip("Switch or create branch");
     ImGui::SameLine();
-    ImGui::BeginDisabled(app.git.IsWorking() || !app.git.State().hasUpstream);
-    if (TextButton(icon::kArrowDown, "Pull")) app.git.Pull();
-    ImGui::EndDisabled();
-    Tooltip("Pull changes from upstream");
+    if (app.git.IsFetching()) {
+        if (TextButton(icon::kCircleStop, "Stop Pull")) app.git.StopPull();
+        Tooltip("The commits of the remote are coming. No file has changed yet");
+    } else {
+        ImGui::BeginDisabled(app.git.IsWorking() || !app.git.State().hasUpstream);
+        if (TextButton(icon::kArrowDown, "Pull")) app.git.Pull(GetSettings().Number("git.pull-minutes"));
+        ImGui::EndDisabled();
+        Tooltip("Pull changes from upstream");
+    }
 
     if (!BeginMenuPopup("##branches")) return;
     ImGui::SetNextItemWidth(Px(170));
@@ -458,22 +469,24 @@ void DrawCommitFileRow(App& app, const GraphRow& parentRow, const std::string& h
     ImGui::PopID();
 }
 
-void DrawHistory(App& app, ChangesState& state, size_t changesCount) {
-    if (std::optional<std::vector<GitCommit>> loaded = state.loadingHistory.Take()) {
-        state.history = std::move(*loaded);
-        state.commitFilesCache.clear();
-    }
+void DrawHistory(App& app, ChangesState& state) {
+    if (std::optional<std::vector<GitCommit>> loaded = state.loadingHistory.Take()) state.history = std::move(*loaded); // the files of a commit never change, so those that were read stay
     if (std::optional<std::vector<GitChange>> loadedFiles = state.loadingCommitFiles.Take()) {
         if (!state.loadingCommitHash.empty()) state.commitFilesCache[state.loadingCommitHash] = std::move(*loadedFiles);
         state.loadingCommitHash.clear();
     }
-    const std::filesystem::path& root = app.git.State().root;
-    const std::string& branch = app.git.State().branch;
-    if ((state.historyRoot != root || state.historyBranch != branch || state.historyChanges != changesCount) && !state.loadingHistory.IsWorking()) {
-        state.historyRoot = root;
-        state.historyBranch = branch;
-        state.historyChanges = changesCount;
+    const GitState& git = app.git.State();
+    const std::filesystem::path& root = git.root;
+    ChangesState::HistoryOf now{root, git.branch, git.commit, git.ahead, git.behind, app.git.Ended()};
+    if (state.historyOf != now && !state.loadingHistory.IsWorking()) {
+        if (state.historyOf.root != root) state.history.clear(), state.commitFilesCache.clear(), state.loadingCommitFiles.Drop();
+        state.historyOf = std::move(now);
         state.loadingHistory.Start([root] { return Git::History(root, "", 40); });
+    }
+    // The person can open another commit while the files of the one before are still read.
+    if (!state.expandedCommit.empty() && !state.commitFilesCache.contains(state.expandedCommit) && !state.loadingCommitFiles.IsWorking()) {
+        state.loadingCommitHash = state.expandedCommit;
+        state.loadingCommitFiles.Start([root, hash = state.expandedCommit] { return Git::CommitFiles(root, hash); });
     }
     if (!Section("History###history")) return;
     if (state.history.empty()) return Muted("No commits yet.");
@@ -493,18 +506,7 @@ void DrawHistory(App& app, ChangesState& state, size_t changesCount) {
         NameItem(commit.subject);
         Tooltip(std::format("{} - {} ({}, {})", commit.hash, commit.subject, commit.author, commit.when).c_str());
 
-        if (isPressed) {
-            if (isExpanded) {
-                state.expandedCommit.clear();
-            } else {
-                state.expandedCommit = commit.hash;
-                if (!state.commitFilesCache.contains(commit.hash) && !state.loadingCommitFiles.IsWorking()) {
-                    state.loadingCommitHash = commit.hash;
-                    const std::string hash = commit.hash;
-                    state.loadingCommitFiles.Start([root, hash] { return Git::CommitFiles(root, hash); });
-                }
-            }
-        }
+        if (isPressed) state.expandedCommit = isExpanded ? "" : commit.hash;
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
         DrawGraphColumn(draw, row, &commit, from.x + Px(metric::kMargin), from.y, from.y + height, laneStep);
@@ -515,8 +517,8 @@ void DrawHistory(App& app, ChangesState& state, size_t changesCount) {
             const std::string& badge = commit.refs.front();
             const float badgeTextW = ImGui::CalcTextSize(badge.c_str()).x;
             const float badgeW = std::min(badgeTextW + Px(12), Px(110));
-            const ImVec2 bFrom(rightEdge - badgeW, from.y + Px(3));
-            const ImVec2 bTo(rightEdge, from.y + height - Px(3));
+            const ImVec2 bFrom(rightEdge - badgeW, from.y + Px(2));
+            const ImVec2 bTo(rightEdge, from.y + height - Px(1));
             draw->AddRectFilled(bFrom, bTo, color::kSurface, Px(4));
             draw->AddRect(bFrom, bTo, LaneColor(row.lane), Px(4));
             draw->PushClipRect({bFrom.x + Px(4), bFrom.y}, {bTo.x - Px(4), bTo.y}, true);
@@ -527,7 +529,7 @@ void DrawHistory(App& app, ChangesState& state, size_t changesCount) {
 
         const float textX = from.x + graphW;
         draw->PushClipRect({textX, from.y}, {rightEdge, from.y + height}, true);
-        draw->AddText({textX, y}, commit.isHead ? color::kText : color::kText, commit.subject.c_str());
+        draw->AddText({textX, y}, color::kText, commit.subject.c_str());
         draw->PopClipRect();
         ImGui::PopID();
 
@@ -580,7 +582,7 @@ void DrawChanges(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     DrawGroup(app, state, "Staged Changes", changes, true);
     DrawGroup(app, state, "Changes", changes, false);
-    DrawHistory(app, state, changes.size());
+    DrawHistory(app, state);
     ImGui::PopStyleVar();
     if (changes.empty()) EmptyState(icon::kCheck, "Nothing to commit", "Files that you change show up here");
     ImGui::EndChild();
