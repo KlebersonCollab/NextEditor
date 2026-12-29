@@ -170,23 +170,22 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     fs::path executable = start.program;
     if (!PrepareProgramLaunch(executable, arguments)) return "Could not prepare ACP agent executable";
 
-    const std::wstring env = m_isAntigravity ? std::wstring() : EnvWithOverride(start.envHomeVar, start.account);
+    const std::wstring env = VariablesOfAgent(start.program, m_isAntigravity ? "" : start.envHomeVar, start.account);
     if (!m_process.Start(executable, arguments, start.folder, env, [](void* started) { GetAgentCeiling().Hold(started); }))
         return "ACP agent could not be started";
 
-    const LinkStart copy = start;
     SendRpc("initialize",
             {
                 {"protocolVersion", 1},
                 {"clientCapabilities", {{"fs", {{"readTextFile", false}, {"writeTextFile", false}}}, {"terminal", false}}},
                 {"clientInfo", {{"name", "nexteditor"}, {"version", "0.1"}}},
             },
-            [this, copy, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
+            [this, start, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
                 if (msg.contains("error")) {
                     m_lastWords = TextOf(PartOf(msg, "error"), "message");
                     return;
                 }
-                OpenSession(copy, std::move(onSession), std::move(onModels));
+                OpenSession(start, std::move(onSession), std::move(onModels));
             });
     return "";
 }

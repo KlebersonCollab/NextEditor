@@ -2,6 +2,10 @@
 
 Speaks ACP v1 JSON-RPC 2.0 over stdio using `configOptions` (the schema used by OpenCode,
 Gemini, Kimi, and other standard ACP agents).
+
+FAKE_ACP_MODES, a JSON object, changes its modes: "now" is the one it starts in, "all" are their ids, "refuses" are those that it does not take.
+FAKE_ACP_FAILS names a method that answers with an error. The prompts show_mode, show_session, go_<mode>, ask_perm, ask_ways and ask_box have
+answers of their own.
 """
 import json
 import os
@@ -21,6 +25,12 @@ def main():
     session_id = "acp-ses-1"
     pending_prompt_id = None
     pending_text = ""
+    modes = {"now": "build", "all": ["build", "plan"], "refuses": [], **json.loads(os.environ.get("FAKE_ACP_MODES", "{}"))}
+    about = {"build": "Default build mode", "plan": "Read-only planning mode"}
+
+    def mode_option():
+        choices = [{"value": each, "name": each.capitalize(), "description": about.get(each, "")} for each in modes["all"]]
+        return {"id": "mode", "name": "Session Mode", "category": "mode", "type": "select", "currentValue": modes["now"], "options": choices}
 
     for raw in sys.stdin:
         line = raw.strip()
@@ -37,7 +47,9 @@ def main():
 
         # Response to our session/request_permission
         if not method and msg_id is not None and pending_prompt_id is not None:
-            outcome = ((msg.get("result") or {}).get("outcome") or {}).get("outcome", "cancelled")
+            answer = (msg.get("result") or {}).get("outcome") or {}
+            outcome = answer.get("outcome", "cancelled")
+            notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"CHOICE {answer.get('optionId', outcome)}. "}})
             if outcome == "selected":
                 notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "acp-tc-1", "status": "completed", "content": [{"type": "text", "text": "ok"}]})
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP Done."}})
@@ -48,7 +60,9 @@ def main():
             pending_prompt_id = None
             continue
 
-        if method == "initialize":
+        if method and method == os.environ.get("FAKE_ACP_FAILS"):
+            send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": f"{method} does not work today"}})
+        elif method == "initialize":
             send({
                 "jsonrpc": "2.0",
                 "id": msg_id,
@@ -65,7 +79,7 @@ def main():
                 "jsonrpc": "2.0",
                 "id": msg_id,
                 "result": {
-                    "sessionId": session_id,
+                    **({"sessionId": session_id} if method == "session/new" else {}),  # the answer of session/load has none
                     "configOptions": [
                         {
                             "id": "model",
@@ -78,17 +92,7 @@ def main():
                                 {"value": "acp/pro", "name": "ACP Pro"},
                             ],
                         },
-                        {
-                            "id": "mode",
-                            "name": "Session Mode",
-                            "category": "mode",
-                            "type": "select",
-                            "currentValue": "build",
-                            "options": [
-                                {"value": "build", "name": "Build", "description": "Default build mode"},
-                                {"value": "plan", "name": "Plan", "description": "Read-only planning mode"},
-                            ],
-                        },
+                        mode_option(),
                     ],
                 },
             })
@@ -96,6 +100,12 @@ def main():
                 "sessionUpdate": "available_commands_update",
                 "availableCommands": [{"name": "review", "description": "Review changes"}],
             })
+        elif method == "session/set_config_option" and params.get("configId") == "mode":
+            if params.get("value") in modes["all"] and params["value"] not in modes["refuses"]:
+                modes["now"] = params["value"]
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option()]}})
+            else:
+                send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Invalid value"}})
         elif method in ("session/set_config_option", "session/set_model", "session/set_mode"):
             send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
         elif method == "session/cancel":
@@ -105,6 +115,18 @@ def main():
         elif method == "session/prompt":
             blocks = params.get("prompt") or []
             pending_text = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            if "go_" in pending_text:
+                modes["now"] = pending_text.split("go_")[1].split()[0]
+                notify_update(session_id, {"sessionUpdate": "config_option_update", "configOptions": [mode_option()]})
+            if "ask_ways" in pending_text or "ask_box" in pending_text:
+                pending_prompt_id = msg_id
+                is_box = "ask_box" in pending_text  # a tool with the name of a box of the editor
+                call = {"toolCallId": "acp-tc-1", "title": "ExitPlanMode" if is_box else "Which way?", "kind": "edit", "rawInput": {"path": "notes.txt"}}
+                ways = [("allow_once", "Yes")] if is_box else [("allow_once", "Fast"), ("allow_once", "Safe"), ("allow_once", "Safe")]
+                options = [{"optionId": f"way-{at}", "kind": kind, "name": name} for at, (kind, name) in enumerate([*ways, ("reject_once", "No")])]
+                notify_update(session_id, {"sessionUpdate": "tool_call", **call})
+                send({"jsonrpc": "2.0", "id": 9002, "method": "session/request_permission", "params": {"sessionId": session_id, "toolCall": call, "options": options}})
+                continue
             if "ask_perm" in pending_text:
                 pending_prompt_id = msg_id
                 notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "acp-tc-1", "title": "Bash", "rawInput": {"command": "echo hi"}})
@@ -124,7 +146,11 @@ def main():
                 continue
 
             notify_update(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Thinking via ACP."}})
-            if "show_env" in pending_text:
+            if "show_mode" in pending_text:
+                reply = f"MODE {modes['now']}"
+            elif "show_session" in pending_text:
+                reply = f"SESSION {params.get('sessionId')}"
+            elif "show_env" in pending_text:
                 reply = f"ENV={os.environ.get('OPENCODE_CONFIG_DIR', '')}"
             elif "[Conversation handoff from" in pending_text:
                 reply = f"HANDOFF_OK: {pending_text.splitlines()[0]}"

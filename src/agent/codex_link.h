@@ -29,7 +29,12 @@ public:
     void SendPrompt(const Json& content, const std::string& uuid = {}) override;
     void Interrupt() override;
     void SetModel(const std::string& model) override { m_model = model; }
-    void SetMode(const std::string& mode) override { m_mode = mode; }
+    /// Codex takes its rights when the thread opens, so another mode waits for a new start and this only tells the one that counts.
+    void SetMode(const std::string& mode) override;
+    std::string Mode() const override { return m_isReady ? m_mode : ""; }
+    bool NeedsNewStart(const std::string& mode) const override;
+    /// What the person can choose, without the mode that never asks.
+    static const std::vector<ProviderModeInfo>& Modes();
     void SetEffort(const std::string& effort) override { m_effort = effort; }
     void AnswerPermission(const std::string& requestId, const Json& answer) override;
     std::vector<Json> Read() override;
@@ -43,10 +48,15 @@ private:
     void HandleApprovalRequest(const std::string& method, const Json& message, std::vector<Json>& out);
     void CloseLiveBlock(std::vector<Json>& out);
     void FlushWaiting();
+    void TellMode();
+    /// Ends the program and the turn, with the reason for the person.
+    void Fail(const std::string& why);
 
     ChildProcess m_process;
     std::map<int, std::function<void(const Json&)>> m_replies;
     std::map<std::string, Json> m_permissions;
+    std::map<std::string, Json> m_changes; ///< of the files, by item: the question about them does not repeat them
+    std::vector<Json> m_events;            ///< that no message of Codex brought
     std::vector<Json> m_waitingPrompts;
     std::string m_lastWords;
     std::string m_threadId;

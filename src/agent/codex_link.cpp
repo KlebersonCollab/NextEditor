@@ -1,6 +1,10 @@
 #include "agent/codex_link.h"
 #include "platform/agent_ceiling.h"
 #include "platform/files.h"
+#include <algorithm>
+#include <format>
+#include <iterator>
+#include <utility>
 #include <windows.h>
 
 namespace next {
@@ -19,17 +23,24 @@ std::string RpcIdKey(const Json& id) {
     return OneLine(id);
 }
 
-std::string ApprovalPolicyOf(const std::string& mode, bool canBypass) {
-    if (mode == "bypassPermissions" && canBypass) return "never";
-    if (mode == "plan") return "untrusted";
-    if (mode == "acceptEdits" || mode == "auto") return "on-failure";
-    return "on-request";
+/// The mode of Codex for one of the editor. What it does not have is the one that asks.
+std::string KnownMode(const std::string& mode, bool canBypass) {
+    if (mode == "plan" || mode == "auto" || (mode == "bypassPermissions" && canBypass)) return mode;
+    return "default";
 }
 
-std::string SandboxOf(const std::string& mode, bool canBypass) {
-    if (mode == "bypassPermissions" && canBypass) return "danger-full-access";
-    if (mode == "plan") return "read-only";
-    return "workspace-write";
+/// With "on-request" Codex changes the files of the folder without a question, so only "untrusted" asks before each edit.
+std::string ApprovalPolicyOf(const std::string& mode) { return mode == "bypassPermissions" ? "never" : mode == "auto" ? "on-request" : "untrusted"; }
+
+std::string SandboxOf(const std::string& mode) { return mode == "bypassPermissions" ? "danger-full-access" : mode == "plan" ? "read-only" : "workspace-write"; }
+
+/// If the thread opened with more rights than the mode has, which the settings of the person can do. What Codex does not say counts as more.
+bool HasMoreRights(const Json& thread, const std::string& mode) {
+    if (mode == "bypassPermissions") return false;
+    const std::string policy = TextOf(thread, "approvalPolicy"), sandbox = TextOf(PartOf(thread, "sandbox"), "type"), reviewer = TextOf(thread, "approvalsReviewer");
+    const bool isPolicyRight = policy == "untrusted" || (policy == "on-request" && mode == "auto");
+    const bool isSandboxRight = sandbox == "readOnly" || (sandbox == "workspaceWrite" && mode != "plan");
+    return !isPolicyRight || !isSandboxRight || (!reviewer.empty() && reviewer != "user"); // a Codex without the field has no other reviewer
 }
 
 Json ToCodexInput(const Json& content) {
@@ -56,6 +67,27 @@ Json ToCodexInput(const Json& content) {
 
 } // namespace
 
+const std::vector<ProviderModeInfo>& CodexLink::Modes() {
+    static const std::vector<ProviderModeInfo> modes = {
+        {"default", "Ask before edits", "Asks before it changes a file or runs a command that does more than read."},
+        {"auto", "Auto", "Changes the files of the folder and runs commands in its sandbox by itself. Asks for the internet and for other files."},
+        {"plan", "Read only", "Looks at the files and changes nothing."},
+    };
+    return modes;
+}
+
+void CodexLink::TellMode() { m_events.push_back({{"type", "system"}, {"subtype", "status"}, {"permissionMode", m_mode}}); }
+
+bool CodexLink::NeedsNewStart(const std::string& mode) const { return KnownMode(mode, true) != m_mode; }
+
+void CodexLink::SetMode(const std::string&) { TellMode(); }
+
+void CodexLink::Fail(const std::string& why) {
+    End();
+    m_lastWords = why;
+    m_events.push_back({{"type", "result"}, {"is_error", true}, {"result", why}});
+}
+
 fs::path CodexLink::Find() {
     const fs::path appData = EnvPath(L"APPDATA");
     const fs::path home = EnvPath(L"USERPROFILE");
@@ -72,6 +104,8 @@ std::string CodexLink::Start(const LinkStart& start, SessionCallback onSession, 
     if (start.program.empty()) return "Codex CLI was not found on this computer";
     m_replies.clear();
     m_permissions.clear();
+    m_changes.clear();
+    m_events.clear();
     m_waitingPrompts.clear();
     m_lastWords.clear();
     m_threadId.clear();
@@ -81,7 +115,7 @@ std::string CodexLink::Start(const LinkStart& start, SessionCallback onSession, 
     m_isReady = false;
     m_turnActive = false;
     m_model = start.model;
-    m_mode = start.mode;
+    m_mode = KnownMode(start.mode, start.canBypass);
     m_effort = start.effort;
 
     std::vector<std::string> arguments = start.args;
@@ -89,20 +123,16 @@ std::string CodexLink::Start(const LinkStart& start, SessionCallback onSession, 
     fs::path executable = start.program;
     if (!PrepareProgramLaunch(executable, arguments)) return "Could not prepare Codex CLI executable";
 
-    const std::wstring env = EnvWithOverride(start.envHomeVar.empty() ? "CODEX_HOME" : start.envHomeVar, start.account);
+    const std::wstring env = VariablesOfAgent(start.program, start.envHomeVar.empty() ? "CODEX_HOME" : start.envHomeVar, start.account);
     if (!m_process.Start(executable, arguments, start.folder, env, [](void* started) { GetAgentCeiling().Hold(started); }))
         return "Codex CLI could not be started";
 
-    const LinkStart copy = start;
     SendRpc("initialize",
             {{"clientInfo", {{"name", "nexteditor"}, {"title", "NextEditor"}, {"version", "0.1"}}}},
-            [this, copy, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
-                if (msg.contains("error")) {
-                    m_lastWords = TextOf(PartOf(msg, "error"), "message");
-                    return;
-                }
+            [this, start, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
+                if (msg.contains("error")) return Fail(TextOf(PartOf(msg, "error"), "message"));
                 SendNotification("initialized", Json::object());
-                OpenThread(copy, std::move(onSession), std::move(onModels));
+                OpenThread(start, std::move(onSession), std::move(onModels));
             });
     return "";
 }
@@ -111,8 +141,9 @@ void CodexLink::OpenThread(const LinkStart& start, SessionCallback onSession, Mo
     const bool resume = start.goesOn && !start.session.empty();
     Json params = {
         {"cwd", PathText(start.folder)},
-        {"approvalPolicy", ApprovalPolicyOf(start.mode, start.canBypass)},
-        {"sandbox", SandboxOf(start.mode, start.canBypass)},
+        {"approvalPolicy", ApprovalPolicyOf(m_mode)},
+        {"sandbox", SandboxOf(m_mode)},
+        {"approvalsReviewer", "user"}, // for some accounts another model answers the questions
     };
     if (!start.model.empty()) params["model"] = start.model;
     if (resume) params["threadId"] = start.session;
@@ -127,17 +158,20 @@ void CodexLink::OpenThread(const LinkStart& start, SessionCallback onSession, Mo
                         OpenThread(fallbackStart, std::move(onSession), std::move(onModels));
                         return;
                     }
-                    m_lastWords = TextOf(PartOf(msg, "error"), "message");
-                    return;
+                    return Fail(TextOf(PartOf(msg, "error"), "message"));
                 }
                 const Json& res = PartOf(msg, "result");
+                if (HasMoreRights(res, m_mode)) {
+                    const auto mode = std::ranges::find(Modes(), m_mode, &ProviderModeInfo::id);
+                    return Fail(std::format("Codex started with more rights than \"{}\" has, so it was stopped. Look at the approvals and the sandbox in its own settings", mode->name));
+                }
                 m_threadId = TextOf(PartOf(res, "thread"), "id");
                 if (m_threadId.empty()) m_threadId = TextOf(res, "threadId");
                 if (onSession && !m_threadId.empty()) onSession(m_threadId);
 
                 const std::string currentModel = TextOf(res, "model");
-                SendRpc("model/list", Json::object(), [onModels = std::move(onModels), currentModel](const Json& listMsg) {
-                    if (!onModels || listMsg.contains("error")) return;
+                SendRpc("model/list", Json::object(), [this, onModels = std::move(onModels), currentModel](const Json& listMsg) {
+                    if (!onModels) return;
                     std::vector<ProviderModelInfo> models;
                     const Json& data = PartOf(PartOf(listMsg, "result"), "data");
                     if (data.is_array()) {
@@ -147,10 +181,11 @@ void CodexLink::OpenThread(const LinkStart& start, SessionCallback onSession, Mo
                             if (!id.empty()) models.push_back({id, name.empty() ? id : name});
                         }
                     }
-                    onModels(models, {}, currentModel, "default");
+                    onModels(models, Modes(), currentModel, m_mode);
                 });
 
                 m_isReady = true;
+                TellMode();
                 FlushWaiting();
             });
 }
@@ -159,6 +194,7 @@ void CodexLink::End() {
     m_process.Kill();
     m_replies.clear();
     m_permissions.clear();
+    m_changes.clear();
     m_waitingPrompts.clear();
     m_liveKind.clear();
     m_isReady = false;
@@ -195,8 +231,8 @@ void CodexLink::SendPrompt(const Json& content, const std::string&) {
     SendRpc("turn/start", std::move(params), [this](const Json& msg) {
         if (msg.contains("error")) {
             m_turnActive = false;
-            m_lastWords = TextOf(PartOf(msg, "error"), "message");
-            return;
+            m_events.push_back({{"type", "result"}, {"is_error", true}, {"result", TextOf(PartOf(msg, "error"), "message")}});
+            return FlushWaiting();
         }
         const Json& res = PartOf(msg, "result");
         m_activeTurnId = TextOf(PartOf(res, "turn"), "id");
@@ -219,7 +255,7 @@ void CodexLink::AnswerPermission(const std::string& requestId, const Json& answe
 
     const bool allow = TextOf(answer, "behavior") == "allow";
     const bool always = PartOf(answer, "updatedPermissions").is_array() && !PartOf(answer, "updatedPermissions").empty();
-    const char* decision = allow ? (always ? "acceptForSession" : "accept") : "decline";
+    const char* decision = allow ? (always ? "acceptForSession" : "accept") : FlagOf(answer, "interrupt") ? "cancel" : "decline"; // after "decline" the turn goes on
     m_process.SendLine(OneLine({{"jsonrpc", "2.0"}, {"id", rpcId}, {"result", {{"decision", decision}}}}));
 }
 
@@ -257,7 +293,7 @@ void CodexLink::HandleNotification(const std::string& method, const Json& params
             if (name.empty()) name = type;
             Json input = Json::object();
             if (type == "commandExecution") input["command"] = TextOf(item, "command");
-            else if (type == "fileChange") input["changes"] = PartOf(item, "changes");
+            else if (type == "fileChange") input["changes"] = m_changes[id] = PartOf(item, "changes");
             else if (PartOf(item, "arguments").is_object()) input = PartOf(item, "arguments");
             out.push_back({{"type", "system"}, {"subtype", "pre_tool_use"}, {"tool_name", name}, {"input", input}});
             out.push_back({{"type", "assistant"}, {"message", {{"content", Json::array({{{"type", "tool_use"}, {"id", id}, {"name", name}, {"input", input}}})}}}});
@@ -271,6 +307,7 @@ void CodexLink::HandleNotification(const std::string& method, const Json& params
         if (type == "commandExecution" || type == "fileChange" || type == "mcpToolCall") {
             CloseLiveBlock(out);
             const std::string id = TextOf(item, "id");
+            m_changes.erase(id);
             std::string output = TextOf(item, "aggregatedOutput");
             if (output.empty()) output = TextOf(item, "output");
             const bool isError = TextOf(item, "status") == "failed";
@@ -283,6 +320,7 @@ void CodexLink::HandleNotification(const std::string& method, const Json& params
         CloseLiveBlock(out);
         m_turnActive = false;
         m_activeTurnId.clear();
+        m_changes.clear();
         const Json& turn = PartOf(params, "turn");
         const std::string status = TextOf(turn, "status");
         const bool isError = status == "failed";
@@ -306,7 +344,7 @@ void CodexLink::HandleApprovalRequest(const std::string& method, const Json& mes
     const std::string toolName = isCommand ? "Bash" : "Edit";
     Json input = Json::object();
     if (isCommand) input["command"] = TextOf(params, "command");
-    else input["changes"] = PartOf(params, "changes");
+    else if (const auto found = m_changes.find(TextOf(params, "itemId")); found != m_changes.end()) input["changes"] = found->second;
 
     out.push_back({
         {"type", "control_request"},
@@ -349,7 +387,7 @@ void CodexLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
 }
 
 std::vector<Json> CodexLink::Read() {
-    std::vector<Json> messages;
+    std::vector<Json> messages = std::exchange(m_events, {});
     for (const std::string& line : m_process.ReadLines()) {
         Json message = Json::parse(line, nullptr, false);
         if (!message.is_object()) {
@@ -357,6 +395,7 @@ std::vector<Json> CodexLink::Read() {
             continue;
         }
         HandleRpcMessage(message, messages);
+        std::ranges::move(std::exchange(m_events, {}), std::back_inserter(messages));
     }
     return messages;
 }

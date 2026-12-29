@@ -47,6 +47,9 @@ struct LinkStart : ClaudeStart {
     std::string envHomeVar;
 };
 
+/// If an agent in this mode does everything with no question. The protocols have no field that says so: it is a guess from the words of its id and name.
+bool NeverAsks(std::string_view id, std::string_view name = {});
+
 /// Common interface implemented by Claude, ACP, and Codex links.
 /// Every implementation translates wire messages into the same Timeline/Conversation JSON events.
 class AgentLink {
@@ -71,7 +74,12 @@ public:
     virtual void SendPrompt(const Json& content, const std::string& uuid = {}) = 0;
     virtual void Interrupt() = 0;
     virtual void SetModel(const std::string& model) = 0;
+    /// A link that is not of Claude tells the mode that it is truly in, by an event "status" with permissionMode.
     virtual void SetMode(const std::string& mode) = 0;
+    /// The mode that the agent is truly in. Empty when that is not known.
+    virtual std::string Mode() const { return {}; }
+    /// If this mode counts only after the program starts again.
+    virtual bool NeedsNewStart(const std::string&) const { return false; }
     virtual void SetEffort(const std::string& effort) = 0;
     /// Answers a pending permission/tool approval request.
     /// `answer` uses Claude control_response shape: {"behavior":"allow"|"deny", "updatedPermissions":..., "message":...}.
@@ -79,7 +87,7 @@ public:
     /// Says that the editor does not answer a request of another kind.
     virtual void Decline(const std::string&) {}
     /// Sends a protocol control request (supported natively by Claude; optional elsewhere).
-    virtual void AskControl(Json request, Reply reply = {});
+    virtual void AskControl(const Json& request, const Reply& reply = {});
     /// Reads new wire messages and returns translated Timeline/Conversation JSON events.
     virtual std::vector<Json> Read() = 0;
 };
@@ -103,16 +111,16 @@ public:
     void SetEffort(const std::string& effort) override { m_link.Ask({{"subtype", "apply_flag_settings"}, {"settings", {{"effortLevel", effort.empty() ? Json() : Json(effort)}}}}); }
     void AnswerPermission(const std::string& requestId, const Json& answer) override { m_link.Answer(requestId, answer); }
     void Decline(const std::string& requestId) override { m_link.Send({{"type", "control_response"}, {"response", {{"subtype", "error"}, {"request_id", requestId}, {"error", "The editor does not answer this"}}}}); }
-    void AskControl(Json request, Reply reply = {}) override { m_link.Ask(std::move(request), std::move(reply)); }
+    void AskControl(const Json& request, const Reply& reply = {}) override { m_link.Ask(request, reply); }
     std::vector<Json> Read() override { return m_link.Read(); }
 
 private:
     ClaudeLink m_link;
 };
 
-/// Builds a Windows environment block inheriting the current process environment and overriding `varName` with `value`.
-/// Returns an empty string if `varName` or `value` is empty (causing ChildProcess to inherit the parent environment as-is).
-std::wstring EnvWithOverride(std::string_view varName, const std::filesystem::path& value);
+/// The variables for the program of an agent: `homeVariable` says where its account is, and a batch file takes no program from the folder
+/// where it runs, which is the one of the project. Empty when it gets those of the editor as they are.
+std::wstring VariablesOfAgent(const std::filesystem::path& program, const std::string& homeVariable, const std::filesystem::path& home);
 
 /// Prepares a script (.py) or batch (.cmd/.bat) command for ChildProcess::Start.
 bool PrepareProgramLaunch(std::filesystem::path& program, std::vector<std::string>& arguments);

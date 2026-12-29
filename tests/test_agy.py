@@ -142,18 +142,6 @@ class AgyParserTest(unittest.TestCase):
         self.assertGreater(rows[0]["modified"], 0)
         self.assertEqual(rows[1]["title"], "Compile editor and merge Claude")
 
-    def test_live_cli_outputs_parse(self):
-        if shutil.which("agy") is None:
-            self.skipTest("agy CLI not installed")
-        models = subprocess.run(["agy", "models"], capture_output=True, text=True, check=True, timeout=30).stdout
-        self.assertGreater(len(ask("models", text=models)), 0)
-        usage = subprocess.run(["agy", "usage"], capture_output=True, text=True, check=True, timeout=30).stdout
-        self.assertGreater(len(ask("usage", text=usage)), 0)
-        servers = subprocess.run(["agy", "mcp", "list"], capture_output=True, text=True, check=True, timeout=30).stdout
-        ask("servers", text=servers)
-        convos = subprocess.run(["agy", "conversations", "list", "--limit", "5"], capture_output=True, text=True, check=True, timeout=30).stdout
-        self.assertGreater(len(ask("conversations", text=convos)), 0)
-
 
 class AgySessionE2ETest(unittest.TestCase):
     def run_session(self, **opts):

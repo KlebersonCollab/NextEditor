@@ -119,9 +119,7 @@ std::string AgyLink::FromAgyMode(const std::string& mode) {
 
 fs::path AgyLink::Find() {
     std::error_code problem;
-    wchar_t found[MAX_PATH] = {};
-    if (SearchPathW(nullptr, L"agy.exe", nullptr, MAX_PATH, found, nullptr))
-        if (fs::is_regular_file(found, problem)) return fs::path(found);
+    if (fs::path found = FindProgram(L"agy.exe"); fs::is_regular_file(found, problem)) return found;
 
     wchar_t localAppData[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, MAX_PATH)) {
@@ -166,19 +164,18 @@ std::string AgyLink::Start(const AgyStart& start, SessionCallback onSession, Mod
     if (!m_process.Start(executable, arguments, start.folder, {}, [](void* started) { GetAgentCeiling().Hold(started); }))
         return "Antigravity CLI (agy.exe) could not be started";
 
-    const AgyStart copy = start;
     SendRpc("initialize",
             {
                 {"protocolVersion", 1},
                 {"clientCapabilities", Json::object()},
                 {"clientInfo", {{"name", "nexteditor"}, {"version", "0.1"}}},
             },
-            [this, copy, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
+            [this, start, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
                 if (msg.contains("error")) {
                     m_lastWords = TextOf(PartOf(msg, "error"), "message");
                     return;
                 }
-                OpenSession(copy, std::move(onSession), std::move(onModels));
+                OpenSession(start, std::move(onSession), std::move(onModels));
             });
     return "";
 }

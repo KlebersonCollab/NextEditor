@@ -162,7 +162,7 @@ std::string BuildHandoff(const Timeline& timeline, std::string_view fromName, si
     const size_t budget = kMaxHandoff > header.size() ? kMaxHandoff - header.size() : 2048;
     for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
         if (body.size() + it->size() + 1 > budget && kept > 0) break;
-        body = *it + (body.empty() ? "" : "\n") + body;
+        body.insert(0, *it + (body.empty() ? "" : "\n"));
         ++kept;
     }
     const std::string truncated = kept < lines.size() ? "(earlier messages omitted)\n" : "";

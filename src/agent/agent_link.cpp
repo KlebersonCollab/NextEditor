@@ -4,8 +4,6 @@
 #include "platform/files.h"
 #include <algorithm>
 #include <cctype>
-#include <cstring>
-#include <cwctype>
 #include <sstream>
 #include <windows.h>
 
@@ -23,8 +21,9 @@ std::wstring ToWide(std::string_view text) {
     return wide;
 }
 
-bool EqualsIgnoreCase(std::wstring_view a, std::wstring_view b) {
-    return a.size() == b.size() && std::ranges::equal(a, b, [](wchar_t x, wchar_t y) { return std::towupper(x) == std::towupper(y); });
+bool IsBatch(const fs::path& program) {
+    const std::wstring extension = program.extension().wstring();
+    return _wcsicmp(extension.c_str(), L".cmd") == 0 || _wcsicmp(extension.c_str(), L".bat") == 0;
 }
 
 std::string Trim(std::string_view sv) {
@@ -69,14 +68,25 @@ std::vector<std::string> SplitCommandLine(std::string_view text) {
 fs::path ResolveCommandPath(const std::string& command) {
     if (command.empty()) return {};
     std::error_code ec;
-    const fs::path direct = PathFrom(command);
-    if (fs::is_regular_file(direct, ec)) return direct;
+    fs::path direct = PathFrom(command);
+    if (direct.is_absolute()) return fs::is_regular_file(direct, ec) ? direct : fs::path();
+    if (direct.has_parent_path() || direct.has_root_path()) return {}; // it would be a program of the current folder
     return FindCliOnSystem({command, command + ".exe", command + ".cmd"});
 }
 
 } // namespace
 
-void AgentLink::AskControl(Json, Reply reply) {
+bool NeverAsks(std::string_view id, std::string_view name) {
+    const auto isFree = [](std::string_view text) {
+        std::string letters; // so that "Full access", "full_access" and "fullAccess" are the same
+        for (const unsigned char each : text)
+            if (std::isalnum(each)) letters.push_back(static_cast<char>(std::tolower(each)));
+        return std::ranges::any_of(std::initializer_list<std::string_view>{"bypass", "yolo", "fullaccess", "danger", "unrestricted", "never", "dontask"}, [&](std::string_view word) { return letters.contains(word); });
+    };
+    return isFree(id) || isFree(name);
+}
+
+void AgentLink::AskControl(const Json&, const Reply& reply) {
     if (reply) reply(Json::object(), "not supported by this provider");
 }
 
@@ -87,23 +97,15 @@ std::string ClaudeLinkAdapter::Start(const LinkStart& start, SessionCallback, Mo
 void ClaudeLinkAdapter::SendPrompt(const Json& content, const std::string& uuid) {
     Json msg = {{"type", "user"}, {"message", {{"role", "user"}, {"content", content}}}};
     if (!uuid.empty()) msg["uuid"] = uuid;
-    m_link.Send(std::move(msg));
+    m_link.Send(msg);
 }
 
-std::wstring EnvWithOverride(std::string_view varName, const fs::path& value) {
-    if (varName.empty() || value.empty()) return {};
-    const std::wstring targetKey = ToWide(varName);
-    std::wstring all;
-    wchar_t* const own = GetEnvironmentStringsW();
-    for (const wchar_t* each = own; *each; each += std::wcslen(each) + 1) {
-        const std::wstring_view entry(each);
-        const size_t eq = entry.find(L'=');
-        if (eq != std::wstring_view::npos && EqualsIgnoreCase(entry.substr(0, eq), targetKey)) continue;
-        all.append(entry).push_back(L'\0');
-    }
-    FreeEnvironmentStringsW(own);
-    all.append(targetKey).append(L"=").append(fs::path(value).make_preferred().wstring()).push_back(L'\0');
-    return all;
+std::wstring VariablesOfAgent(const fs::path& program, const std::string& homeVariable, const fs::path& home) {
+    std::vector<std::wstring> without, more;
+    const auto set = [&](const std::wstring& name, const std::wstring& value) { without.push_back(name), more.push_back(name + L"=" + value); };
+    if (!homeVariable.empty() && !home.empty()) set(ToWide(homeVariable), fs::path(home).make_preferred().wstring());
+    if (IsBatch(program)) set(L"NoDefaultCurrentDirectoryInExePath", L"1"); // cmd looks for `node` in the current folder first
+    return more.empty() ? std::wstring() : VariablesWith(without, more);
 }
 
 bool PrepareProgramLaunch(fs::path& program, std::vector<std::string>& arguments) {
@@ -115,7 +117,7 @@ bool PrepareProgramLaunch(fs::path& program, std::vector<std::string>& arguments
         program = FindPython();
         return !program.empty();
     }
-    if (ext == ".cmd" || ext == ".bat") {
+    if (IsBatch(program)) {
         arguments.insert(arguments.begin(), {"/c", PathText(program)});
         wchar_t comspec[MAX_PATH] = {};
         if (GetEnvironmentVariableW(L"COMSPEC", comspec, MAX_PATH)) program = fs::path(comspec);
@@ -129,10 +131,7 @@ fs::path FindCliOnSystem(const std::vector<std::string>& names, const std::vecto
     std::error_code ec;
     for (const std::string& name : names) {
         if (name.empty()) continue;
-        const std::wstring wide = ToWide(name);
-        wchar_t found[MAX_PATH] = {};
-        if (SearchPathW(nullptr, wide.c_str(), nullptr, MAX_PATH, found, nullptr))
-            if (fs::is_regular_file(found, ec)) return fs::path(found);
+        if (fs::path found = FindProgram(ToWide(name).c_str()); fs::is_regular_file(found, ec)) return found;
     }
     for (const fs::path& candidate : extraPaths) {
         if (!candidate.empty() && fs::is_regular_file(candidate, ec)) return candidate;
@@ -221,8 +220,8 @@ bool OpenProviderLogin(ChildProcess& process, const ProviderSpec& spec, const fs
         args.emplace_back("--app-data-dir");
         args.push_back(PathText(accountFolder / "antigravity-cli"));
     }
+    const std::wstring env = VariablesOfAgent(spec.program, spec.id == "antigravity" ? "" : spec.envHomeVar, accountFolder);
     if (!PrepareProgramLaunch(program, args)) return false;
-    const std::wstring env = spec.id == "antigravity" ? std::wstring() : EnvWithOverride(spec.envHomeVar, accountFolder);
     return process.StartInTerminal(program, args, env);
 }
 
