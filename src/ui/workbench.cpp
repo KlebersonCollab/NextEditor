@@ -737,6 +737,7 @@ void DrawWorkbench(App& app) {
     app.serviceKey.Draw(app);
     DrawCrashNotice(app);
     DrawGuardNotice(app);
+    app.registerOffer.DrawQuestion(app);
     app.mods.EndFrame(app);
 }
 

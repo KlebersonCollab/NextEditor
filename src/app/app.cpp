@@ -180,6 +180,7 @@ void App::BeginFrame(float seconds) {
     pythonTools.Update(*this);
     ReadTerminals(*this);
     rulebook.Update(*this);
+    registerOffer.Update(*this);
     updates.Update(ImGui::GetTime());
     chat.Update(*this);
     supervisor.Update(*this);

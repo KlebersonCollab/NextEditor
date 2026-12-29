@@ -21,6 +21,7 @@
 #include "services_page/key_box.h"
 #include "services_page/key_import.h"
 #include "services_page/question.h"
+#include "ui/register_offer.h"
 #include "update/update.h"
 #include <filesystem>
 #include <functional>
@@ -314,6 +315,8 @@ public:
     /// What waits for the person and what comes next.
     Board board;
     Supervisor supervisor;
+    /// The command "next" and the menu of the Explorer, while Windows has neither.
+    RegisterOffer registerOffer;
     /// Newer builds of the editor, and the restart into them.
     Updates updates;
 

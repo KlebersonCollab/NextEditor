@@ -62,6 +62,25 @@ LSTATUS Write(const std::wstring& key, const wchar_t* name, const std::wstring& 
     return RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
 }
 
+/// If this place of the menu opens an editor that is still there. The program is the first part of the command, in quotes.
+bool OpensAnEditor(const std::wstring& classes, const Place& place) {
+    wchar_t value[1024] = {};
+    DWORD size = sizeof value;
+    if (RegGetValueW(HKEY_CURRENT_USER, (KeyOf(classes, place) + L"\\command").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS) return false;
+    const std::wstring command = value;
+    std::error_code problem;
+    return command.starts_with(L'"') && std::filesystem::is_regular_file(command.substr(1, command.find(L'"', 1) - 1), problem);
+}
+
+/// If this folder of the PATH, with its variables in it, has the command "next" of an editor that is still there.
+bool HasCommand(const std::wstring& entry) {
+    std::vector<wchar_t> whole(ExpandEnvironmentStringsW(entry.c_str(), nullptr, 0) + 1);
+    ExpandEnvironmentStringsW(entry.c_str(), whole.data(), static_cast<DWORD>(whole.size()));
+    const std::filesystem::path folder = whole.data();
+    std::error_code problem;
+    return folder.is_absolute() && std::filesystem::is_regular_file(folder / L"next.cmd", problem) && std::filesystem::is_regular_file(folder / L"../nexteditor.exe", problem);
+}
+
 std::string Describe(LSTATUS result) { return result == ERROR_SUCCESS ? "" : std::system_category().message(static_cast<int>(result)); }
 
 } // namespace
@@ -110,6 +129,22 @@ std::string RemoveFromPath(const std::filesystem::path& folder, const std::wstri
     LSTATUS result = ReadPath(variables, path);
     if (result == ERROR_SUCCESS && std::erase_if(path.folders, [&](const std::wstring& entry) { return IsFolder(entry, name); })) result = WritePath(variables, path);
     return Describe(result);
+}
+
+std::string Register(const Registration& registration) {
+    const std::string problem = RegisterMenu(registration.icon, registration.classes);
+    return problem.empty() ? AddToPath(registration.commands, registration.variables) : problem;
+}
+
+std::string Unregister(const Registration& registration) {
+    const std::string problem = UnregisterMenu(registration.classes);
+    return problem.empty() ? RemoveFromPath(registration.commands, registration.variables) : problem;
+}
+
+bool IsRegistered(const Registration& registration) {
+    UserPath path;
+    return std::ranges::all_of(kPlaces, [&](const Place& place) { return OpensAnEditor(registration.classes, place); }) && ReadPath(registration.variables, path) == ERROR_SUCCESS &&
+           std::ranges::any_of(path.folders, HasCommand);
 }
 
 } // namespace next
