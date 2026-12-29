@@ -347,7 +347,7 @@ class MovingTest(PictureTest):
     def test_nothing_goes_on_behind_another_tab(self):
         self.put("a.gif", blink(2, 2, 2))
         self.put("b.txt", "b")
-        start, seen, back = (state["steps"] for state in self.play("open a.gif", 'until "round":3', "state", "wait 1000", "state", "open b.txt", "wait 1000", "open a.gif", "wait 3", "state"))
+        start, seen, back = (state["steps"] for state in self.play("open a.gif", 'until "round":3', "state", 'until "steps">=12', "state", "open b.txt", "wait 1000", "open a.gif", "wait 3", "state"))
         self.assertGreater(seen - start, 10)
         self.assertLess(back - seen, (seen - start) / 2)
 
@@ -518,9 +518,10 @@ class DiskTest(PictureTest):
         self.put("two.txt", "two")
         self.open(png(8000, 6000))  # 192 MB of pixels
         self.wait_status("8000 x 6000")
+        opened = self.memory()
         self.editor.close_document(path="one.png")
         self.editor.open(path="two.txt")
-        wait_until(lambda: self.memory() < 192 << 20, 20, "the memory of the picture never went back")
+        wait_until(lambda: self.memory() < opened - (192 << 20), 20, "the memory of the picture never went back")
 
     def memory(self):
         """Memory that only this editor has, in bytes."""
