@@ -2,6 +2,7 @@
 #include "platform/later.h"
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,16 @@ struct GitChange {
     /// Letter of git: M, A, D, R, C, U for a conflict and ? for one that git does not know yet.
     char status = 'M';
     bool isStaged = false;
+};
+
+struct GitCommit {
+    std::string hash;
+    std::vector<std::string> parents;
+    std::vector<std::string> refs;
+    bool isHead = false;
+    std::string subject;
+    std::string author;
+    std::string when;
 };
 
 struct GitState {
@@ -50,6 +61,10 @@ public:
 
     bool IsRepository() const { return !m_state.root.empty(); }
     const GitState& State() const { return m_state; }
+    /// Relative path from repository root using "/", or empty if outside.
+    std::string RelativePath(const std::filesystem::path& file) const;
+    /// Reads a blob at `spec` (e.g. "HEAD:src/main.cpp" or ":src/main.cpp"), nullopt if absent.
+    static std::optional<std::string> ShowFile(const std::filesystem::path& root, const std::string& spec);
     /// The letter of a file by its whole path, 0 when it has no change.
     char StatusOf(const std::filesystem::path& file) const;
     /// What the explorer shows of a file or a folder by its whole path: the letter of its change, the strongest one
@@ -62,6 +77,12 @@ public:
     /// Takes back the changes of these files. One that git does not know goes to the Recycle Bin by who calls this.
     void Discard(const std::vector<std::string>& paths);
     void Commit(const std::string& message);
+    void SwitchBranch(const std::string& name);
+    void CreateBranch(const std::string& name);
+    void Pull();
+    static std::vector<std::string> Branches(const std::filesystem::path& root);
+    static std::vector<GitCommit> History(const std::filesystem::path& root, const std::string& path = "", int limit = 40);
+    static std::vector<GitChange> CommitFiles(const std::filesystem::path& root, const std::string& hash);
     bool IsWorking() const { return m_action.IsWorking(); }
     const std::string& Problem() const { return m_problem; }
 

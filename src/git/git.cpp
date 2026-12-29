@@ -170,6 +170,22 @@ void Git::Update(double now) {
     m_looking.Start([folder = m_folder] { return Look(folder); });
 }
 
+std::string Git::RelativePath(const fs::path& file) const {
+    if (!IsRepository()) return {};
+    const std::string relative = PathText(file.lexically_relative(m_state.root));
+    if (relative.empty() || relative == "." || relative.starts_with("..")) return {};
+    return relative;
+}
+
+std::optional<std::string> Git::ShowFile(const fs::path& root, const std::string& spec) {
+    if (root.empty() || spec.empty()) return std::nullopt;
+    const fs::path git = FindGit();
+    if (git.empty()) return std::nullopt;
+    const ProgramResult result = RunProgram(git, {"--no-optional-locks", "show", spec}, root);
+    if (!result.started || result.code) return std::nullopt;
+    return result.output;
+}
+
 char Git::StatusOf(const fs::path& file) const {
     if (m_state.changes.empty()) return 0;
     const std::string path = PathText(file.lexically_relative(m_state.root));
@@ -209,6 +225,106 @@ void Git::Discard(const std::vector<std::string>& paths) {
 }
 
 void Git::Commit(const std::string& message) { Run({"commit", "--quiet", "-F", "-"}, message); }
+
+void Git::SwitchBranch(const std::string& name) {
+    if (!name.empty()) Run({"switch", name});
+}
+
+void Git::CreateBranch(const std::string& name) {
+    if (!name.empty()) Run({"switch", "-c", name});
+}
+
+void Git::Pull() { Run({"pull"}); }
+
+std::vector<std::string> Git::Branches(const fs::path& root) {
+    std::vector<std::string> branches;
+    if (root.empty()) return branches;
+    const fs::path git = FindGit();
+    if (git.empty()) return branches;
+    const ProgramResult result = RunProgram(git, {"--no-optional-locks", "branch", "--format=%(refname:short)"}, root);
+    if (!result.started || result.code) return branches;
+    std::string_view text = result.output;
+    while (!text.empty()) {
+        const std::string_view line = Trimmed(CutTo(text, '\n'));
+        if (!line.empty()) branches.emplace_back(line);
+    }
+    return branches;
+}
+
+std::vector<GitCommit> Git::History(const fs::path& root, const std::string& path, int limit) {
+    std::vector<GitCommit> commits;
+    if (root.empty()) return commits;
+    const fs::path git = FindGit();
+    if (git.empty()) return commits;
+    std::vector<std::string> args = {"--no-optional-locks", "log", "-n", std::to_string(limit)};
+    if (path.empty()) args.push_back("--all"), args.push_back("--topo-order");
+    args.push_back("--format=%h%x09%p%x09%D%x09%s%x09%an%x09%cr");
+    if (!path.empty()) args.push_back("--"), args.push_back(path);
+    const ProgramResult result = RunProgram(git, args, root);
+    if (!result.started || result.code) return commits;
+    std::string_view text = result.output;
+    while (!text.empty()) {
+        std::string_view line = CutTo(text, '\n');
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        if (line.empty()) continue;
+        const std::string_view hash = CutTo(line, '\t');
+        std::string_view parentsText = CutTo(line, '\t');
+        std::string_view refsText = CutTo(line, '\t');
+        const std::string_view subject = CutTo(line, '\t');
+        const std::string_view author = CutTo(line, '\t');
+        GitCommit commit;
+        commit.hash = std::string(hash);
+        commit.subject = std::string(subject);
+        commit.author = std::string(author);
+        commit.when = std::string(line);
+        while (!parentsText.empty()) {
+            const std::string_view p = CutTo(parentsText, ' ');
+            if (!p.empty()) commit.parents.emplace_back(p);
+        }
+        while (!refsText.empty()) {
+            std::string_view r = CutTo(refsText, ',');
+            while (r.starts_with(' ')) r.remove_prefix(1);
+            if (r.starts_with("HEAD -> ")) {
+                commit.isHead = true;
+                r.remove_prefix(8);
+            } else if (r == "HEAD") {
+                commit.isHead = true;
+                continue;
+            }
+            if (!r.empty()) commit.refs.emplace_back(r);
+        }
+        commits.push_back(std::move(commit));
+    }
+    return commits;
+}
+
+std::vector<GitChange> Git::CommitFiles(const fs::path& root, const std::string& hash) {
+    std::vector<GitChange> files;
+    if (root.empty() || hash.empty()) return files;
+    const fs::path git = FindGit();
+    if (git.empty()) return files;
+    const ProgramResult result = RunProgram(git, {"--no-optional-locks", "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "-m", "--first-parent", hash}, root);
+    if (!result.started || result.code) return files;
+    std::string_view text = result.output;
+    while (!text.empty()) {
+        std::string_view line = CutTo(text, '\n');
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        if (line.empty()) continue;
+        const std::string_view statusText = CutTo(line, '\t');
+        if (statusText.empty() || line.empty()) continue;
+        const char status = statusText[0];
+        GitChange change;
+        change.status = status;
+        if (status == 'R' || status == 'C') {
+            change.from = std::string(CutTo(line, '\t'));
+            change.path = std::string(line);
+        } else {
+            change.path = std::string(line);
+        }
+        if (!change.path.empty()) files.push_back(std::move(change));
+    }
+    return files;
+}
 
 void Git::Run(std::vector<std::string> arguments, std::string input) {
     if (!IsRepository() || m_action.IsWorking()) return;

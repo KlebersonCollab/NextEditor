@@ -241,6 +241,8 @@ public:
     void LeaveAgents();
     /// Takes away this entry and what comes after it.
     void CutFrom(size_t index);
+    /// Removes a user or relayed message by its id (used when cancelling or editing a queued message).
+    void Remove(const std::string& id);
     void Clear();
 
 private:

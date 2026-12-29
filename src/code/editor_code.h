@@ -2,6 +2,7 @@
 #include "app/editor.h"
 #include "code/code_view.h"
 #include "platform/disk_text.h"
+#include "platform/later.h"
 #include "platform/process.h"
 #include <optional>
 #include <string>
@@ -74,6 +75,7 @@ private:
     std::string_view TextOfDisk() const;
     void Check();
     void ReadPythonCheck();
+    void RefreshDiffMarks(App& app);
     void TakeShortcuts(App& app);
     void Run(App& app);
     void DrawGoToLine(ImVec2 top);
@@ -99,6 +101,11 @@ private:
     mutable int m_symbolsRevision = -1;
     int m_checkedRevision = -1;
     int m_seenRevision = 0;
+    Later<std::optional<std::string>> m_headReading;
+    std::optional<std::string> m_headText;
+    CodeDiffMarks m_diffMarks;
+    int m_diffRevision = -1;
+    std::string m_diffBranch;
     /// Letters in the selection, counted when it changes.
     long long m_selected = 0;
     Position m_seenCursor;

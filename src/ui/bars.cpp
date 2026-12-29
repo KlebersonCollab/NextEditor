@@ -249,7 +249,7 @@ std::string AccountTip(const Account& account) {
 /// The account of the project of this window, as "Claude: work · Team · 55%", and a menu to change it.
 void DrawAccountStatus(App& app) {
     Assistant& assistant = app.chat;
-    if (!assistant.HasProgram()) return;
+    if (assistant.shared.program.empty()) return;
     Accounts& accounts = assistant.shared.accounts;
     const Account& used = assistant.Shown();
     const Conversation& tab = assistant.Active();

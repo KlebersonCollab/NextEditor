@@ -1,0 +1,101 @@
+"""Fake Codex CLI (`codex app-server`) JSON-RPC 2.0 server for NextEditor tests."""
+import json
+import os
+import sys
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def notify(method, params):
+    send({"jsonrpc": "2.0", "method": method, "params": params})
+
+
+def main():
+    thread_id = "thr-codex-1"
+    turn_seq = 0
+    waiting_approval_turn = None
+
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        method = msg.get("method", "")
+        msg_id = msg.get("id")
+        params = msg.get("params") or {}
+
+        # Response to our item/commandExecution/requestApproval
+        if not method and msg_id is not None and waiting_approval_turn is not None:
+            decision = (msg.get("result") or {}).get("decision", "decline")
+            if decision in ("accept", "acceptForSession"):
+                notify("item/completed", {"item": {"id": "cmd-1", "type": "commandExecution", "status": "completed", "aggregatedOutput": "ok"}})
+                notify("item/agentMessage/delta", {"delta": "Codex Approved."})
+            else:
+                notify("item/completed", {"item": {"id": "cmd-1", "type": "commandExecution", "status": "failed", "aggregatedOutput": "declined"}})
+                notify("item/agentMessage/delta", {"delta": "Codex Declined."})
+            notify("turn/completed", {"turn": {"id": waiting_approval_turn, "status": "completed"}})
+            waiting_approval_turn = None
+            continue
+
+        if method == "initialize":
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"userAgent": "FakeCodex/1.0"}})
+        elif method == "initialized":
+            continue
+        elif method in ("thread/start", "thread/resume"):
+            if params.get("threadId"):
+                thread_id = params["threadId"]
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"thread": {"id": thread_id}, "model": "gpt-5.3-codex"}})
+        elif method == "model/list":
+            send({
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "result": {
+                    "data": [
+                        {"id": "gpt-5.3-codex", "displayName": "GPT-5.3 Codex"},
+                        {"id": "gpt-5.3-codex-mini", "displayName": "GPT-5.3 Codex Mini"},
+                    ]
+                },
+            })
+        elif method == "turn/interrupt":
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+            if waiting_approval_turn:
+                notify("turn/completed", {"turn": {"id": waiting_approval_turn, "status": "interrupted"}})
+                waiting_approval_turn = None
+        elif method == "turn/start":
+            turn_seq += 1
+            turn_id = f"turn-{turn_seq}"
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+            items = params.get("input") or []
+            text = "\n".join(it.get("text", "") for it in items if isinstance(it, dict) and it.get("type") == "text")
+
+            if "ask_perm" in text:
+                waiting_approval_turn = turn_id
+                notify("item/started", {"item": {"id": "cmd-1", "type": "commandExecution", "command": "dir"}})
+                send({
+                    "jsonrpc": "2.0",
+                    "id": 8001,
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "cmd-1", "command": "dir", "reason": "Run shell command"},
+                })
+                continue
+
+            notify("item/reasoning/summaryTextDelta", {"delta": "Codex thinking..."})
+            if "show_env" in text:
+                reply = f"CODEX_ENV={os.environ.get('CODEX_HOME', '')}"
+            elif "[Conversation handoff from" in text:
+                reply = f"CODEX_HANDOFF_OK: {text.splitlines()[0]}"
+            else:
+                reply = f"Codex reply: {text.strip()}"
+            notify("item/agentMessage/delta", {"delta": reply})
+            notify("turn/completed", {"turn": {"id": turn_id, "status": "completed"}, "tokenUsage": {"inputTokens": 42, "outputTokens": 12}})
+
+
+if __name__ == "__main__":
+    main()
