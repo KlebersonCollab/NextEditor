@@ -4,6 +4,7 @@
 #include "platform/host.h"
 #include "platform/png.h"
 #include "remote/operations.h"
+#include "services_page/question.h"
 #include "services_page/services_page.h"
 #include "ui/item_names.h"
 #include <algorithm>
@@ -35,6 +36,7 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
         const std::string_view name = window->Name; // with the names of all that it is inside of
         const auto isIn = [&](std::string_view part) { return name.contains(part); };
         if (isIn(kTrustNotice)) return "Only the person says which folders they trust";
+        if (isIn(kServiceQuestion)) return "Only the person says what may be paid";
         if (isIn("/##panel_") && IsInFront(app, BottomTab::Terminal)) return "Commands for the terminal go through your own tool for them, where the person can see and allow them";
         if (isIn("/##documentSettings_")) return "Settings are changed with the operation set_settings, or by the person";
         if (isIn("/##document" + std::string(kPullDocument)) || isIn("/##document" + std::string(kRepositoriesDocument) + "_")) return "Pull requests are for the person: a click there can spend their account or write in their name";
