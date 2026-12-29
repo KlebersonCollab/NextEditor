@@ -8,7 +8,10 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+from editor import (
+    ROOT,  # it also drops the variables of git, which the hook of a push has
+)
+
 LAUNCHER = ROOT / ".claude/hooks/rulebook-hook-main.js"
 ENTRY = "@hivehub/rulebook/dist/cli/hook-main.js"
 NODE = shutil.which("node")
