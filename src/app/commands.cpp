@@ -74,6 +74,11 @@ Command LineCommand(const char* id, const char* title, const char* image, ImGuiK
     return {id, title, image, keys, [run](App& app) { run(static_cast<CodeEditor*>(app.ActiveEditor())->Buffer()); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}, 0, true};
 }
 
+/// Command that closes or opens blocks of the text in front.
+Command FoldCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, ImGuiKeyChord then, void (*run)(CodeEditor&)) {
+    return {id, title, image, keys, [run](App& app) { run(*static_cast<CodeEditor*>(app.ActiveEditor())); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}, then, true};
+}
+
 void ToggleComment(App& app) {
     auto* code = static_cast<CodeEditor*>(app.ActiveEditor());
     code->Buffer().ToggleComment(code->Speech().lineComment);
@@ -173,6 +178,10 @@ std::vector<Command> BuildCommands() {
         LineCommand("edit.join-lines", "Join Lines", icon::kCornerDownRight, 0, [](TextBuffer& text) { text.JoinLines(); }),
         LineCommand("edit.sort-ascending", "Sort Lines Ascending", icon::kArrowDownAZ, 0, [](TextBuffer& text) { text.SortLines(false); }),
         LineCommand("edit.sort-descending", "Sort Lines Descending", icon::kArrowDownZA, 0, [](TextBuffer& text) { text.SortLines(true); }),
+        FoldCommand("edit.fold", "Fold", icon::kChevronRight, kCtrl | kShift | ImGuiKey_LeftBracket, 0, [](CodeEditor& code) { code.Fold(true); }),
+        FoldCommand("edit.unfold", "Unfold", icon::kChevronDown, kCtrl | kShift | ImGuiKey_RightBracket, 0, [](CodeEditor& code) { code.Fold(false); }),
+        FoldCommand("edit.fold-all", "Fold All", icon::kChevronRight, kCtrl | ImGuiKey_K, kCtrl | ImGuiKey_0, [](CodeEditor& code) { code.FoldAll(true); }),
+        FoldCommand("edit.unfold-all", "Unfold All", icon::kChevronDown, kCtrl | ImGuiKey_K, kCtrl | ImGuiKey_J, [](CodeEditor& code) { code.FoldAll(false); }),
         {"view.files", "Go to File...", icon::kSearch, kCtrl | ImGuiKey_P, [](App& app) { app.openPalette = ""; }, {}, {}},
         {"view.commands", "Command Palette...", icon::kSquareTerminal, kCtrl | kShift | ImGuiKey_P, [](App& app) { app.openPalette = ">"; }, {}, {}},
         TabCommand("view.next-tab", "Next Editor", icon::kArrowDown, kCtrl | ImGuiKey_Tab, [](size_t) { return size_t{1}; }),

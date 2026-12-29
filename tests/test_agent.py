@@ -669,7 +669,7 @@ class WritingTest(AgentTest):
         self.assertEqual(file.read_text(encoding="utf-8"), "# other")
 
     def test_errors_of_the_document_are_written_in_the_message(self):
-        nothing, broken = self.panel("run agent.fix", "wait 5", "state", *self.EDIT_SPIN, "key ctrl+end", "type spin(", 'until "problems":1', "run agent.fix", "wait 5")
+        nothing, broken = self.panel("run agent.fix", "wait 5", "state", *self.EDIT_SPIN, "key ctrl+end", "type spin(]", 'until "problems":1', "run agent.fix", "wait 5")
         self.assertEqual(nothing["agentDraft"], "")
         self.assertRegex(broken["agentDraft"], r"^Fix these problems:\n- src/spin\.py:\d+: .+")
 

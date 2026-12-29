@@ -62,6 +62,9 @@ public:
 
     /// Lines count from 1.
     void GoToLine(int line) { m_view.GoTo(line); }
+    /// Closes or opens the block around the cursor, or all of them. Nothing of it is in the file.
+    void Fold(bool isClosed) { m_view.Fold(isClosed); }
+    void FoldAll(bool isClosed) { m_view.FoldAll(isClosed); }
     /// Takes the keyboard.
     void Focus() { m_view.Focus(); }
     bool HasKeys() const { return m_view.HasKeys(); }

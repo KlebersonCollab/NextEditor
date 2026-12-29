@@ -186,6 +186,61 @@ class GuideTest(unittest.TestCase):
         self.assertEqual(self.guides("if a {", "    if b {", "        c", "", "    }", "    d", "}", "e")[1], [inside, inner, inner, inner, inner, inside, inside, none])
 
 
+class FoldTest(unittest.TestCase):
+    """What can be closed, and which lines are left to see."""
+
+    CODE = "int F() {\n    if (a) {\n        b;\n        c;\n    } else {\n        d;\n        e;\n    }\n}\n\nint g;"
+
+    def folds(self, name, *lines):
+        return ask("folds", name, text=json.dumps({"text": "\n".join(lines), "steps": []}))[0]
+
+    def seen(self, *steps, text=CODE, name="a.cpp"):
+        return ask("folds", name, text=json.dumps({"text": text, "steps": steps}))[1:]
+
+    def test_between_brackets(self):
+        self.assertEqual(self.folds("a.cpp", *self.CODE.split("\n")), [[0, 7], [1, 3], [4, 6]])
+        self.assertEqual(self.folds("a.js", "call({", "    a: [", "        1,", "    ],", "}, b", ");"), [[0, 4], [1, 2]], "the longest one of a line")
+        self.assertEqual(self.folds("a.cpp", "f() {", "}", "g()", "{", "    a", "}"), [[3, 4]], "nothing to hide in the first one")
+
+    def test_brackets_that_are_text_or_wrong_do_not_count(self):
+        self.assertEqual(self.folds("a.cpp", "{", '    "}";', "    // }", "    /* }", "    } */", "    a )", "}"), [[0, 5]])
+        self.assertEqual(self.folds("a.cpp", "{", "    ( [", "    a", "}", "{", "    b"), [[0, 2]])
+
+    def test_by_the_indent(self):
+        self.assertEqual(self.folds("a.py", "class A:", "    def b(self):", "        c = {", "        }", "", "    def d(self):", "        pass", "", "", "e = 1"), [[0, 6], [1, 3], [5, 6]])
+        self.assertEqual(self.folds("a.yaml", "", "a:", "  b:", "    - c", "  d: 1", ""), [[1, 4], [2, 3]])
+
+    def test_a_closed_one_leaves_its_first_line(self):
+        self.assertEqual(self.seen(["close", 1], ["close", 4], ["close", 0], ["open", 0], ["open-all"], ["close-all"], ["show", 5]),
+                         [[0, 1, 4, 5, 6, 7, 8, 9, 10], [0, 1, 4, 7, 8, 9, 10], [0, 8, 9, 10], [0, 1, 4, 7, 8, 9, 10], list(range(11)), [0, 8, 9, 10], [0, 1, 4, 5, 6, 7, 8, 9, 10]])
+
+    def test_the_smallest_one_around_a_line(self):
+        answers = self.seen(["around", 2], ["close", 1], ["around", 1], ["around", 5], ["around", 9])
+        self.assertEqual([answers[0], *answers[2:]], [[[1, 3], None], [[0, 7], [1, 3]], [[4, 6], None], [None, None]])
+
+    def test_a_change_moves_what_is_closed(self):
+        closed = [0, 1, 4, 5, 6, 7, 8, 9, 10]
+        for way in ("replace", "type"):
+            with self.subTest(way):
+                self.assertEqual(self.seen(["close", 1], [way, [0, 0], [0, 0], "// 1\n// 2\n"])[1], [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12], "lines above it")
+                self.assertEqual(self.seen(["close", 1], [way, [9, 0], [9, 0], "x\n\n"])[1], [*closed, 11, 12], "lines below it")
+                self.assertEqual(self.seen(["close", 1], [way, [1, 8], [1, 9], "abc"])[1], closed, "its first line")
+                self.assertEqual(self.seen(["close", 1], [way, [2, 0], [2, 0], "x;\n"])[1], [0, 1, 5, 6, 7, 8, 9, 10, 11], "lines inside of it")
+
+    def test_a_line_before_the_first_one_leaves_it_closed(self):
+        self.assertEqual(self.seen(["close", 1], ["replace", [1, 0], [1, 0], "\n"])[1], [0, 1, 2, 5, 6, 7, 8, 9, 10, 11])
+
+    def test_one_that_is_gone_shows_its_lines(self):
+        self.assertEqual(self.seen(["close", 1], ["replace", [1, 0], [4, 5], "x;"])[1], list(range(8)))
+        self.assertEqual(self.seen(["close", 1], ["type", [1, 0], [4, 5], "x;"])[1][:2], [0, 1])
+
+    def test_a_long_block_costs_little(self):
+        guide, find, take, rows, follow = ask("pace", text="")
+        print(f"\n120 thousand lines: guide {guide:.2f} ms, folds {find:.1f}, take {take:.2f}, 100 rows {rows:.4f}, follow {follow:.3f}")
+        self.assertLess(guide, 2)
+        self.assertLess(rows, 1)
+
+
 class CursorTest(unittest.TestCase):
     """Where the cursor goes, what is selected, and what one key adds or takes away."""
     LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT, LINE_START, LINE_END, PAGE_UP, PAGE_DOWN, START, END = range(12)

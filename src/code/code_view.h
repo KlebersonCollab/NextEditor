@@ -3,6 +3,7 @@
 #include "code/syntax.h"
 #include "code/text_buffer.h"
 #include "code/text_find.h"
+#include "platform/later.h"
 #include <array>
 #include <imgui.h>
 #include <string>
@@ -44,8 +45,12 @@ public:
     /// The keys go to the text, and not to Find or to another part of the window.
     bool HasKeys() const { return m_frameWithKeys >= ImGui::GetFrameCount() - 1; }
     size_t Suggestions() const { return m_suggestions.size(); }
-    /// Find is not ready yet, so another frame is needed.
-    bool IsSearching() const { return m_find.IsWorking(); }
+    /// Find, or what can be closed, is not ready yet, so another frame is needed.
+    bool IsSearching() const { return m_find.IsWorking() || m_areFoldsOld || m_findingFolds.IsWorking(); }
+    /// Closes the smallest block around the cursor that is open, or opens the one that is closed there.
+    void Fold(bool isClosed);
+    void FoldAll(bool isClosed);
+    int HiddenLines() const { return m_folds.HiddenLines(); }
     /// The first line on the screen, with the part of it that is above.
     float FirstLine() const;
     void ScrollTo(float line) { m_wantedLine = line; }
@@ -58,12 +63,14 @@ private:
         ImVec2 origin;
         ImVec2 cell;
         float gutter = 0;
-        int firstLine = 0;
-        int lastLine = 0;
+        int firstRow = 0;
         int firstColumn = 0;
         int lastColumn = 0;
+        /// The ones on the screen, from the top. Closed blocks leave their lines out.
+        std::vector<int> lines;
+        const Folds* folds = nullptr;
 
-        float Top(int line) const { return origin.y + static_cast<float>(line - firstLine) * cell.y; }
+        float Top(int line) const { return origin.y + static_cast<float>(folds->RowOf(line) - firstRow) * cell.y; }
     };
 
     static float LineHeight();
@@ -72,6 +79,19 @@ private:
     /// Reads the lines up to this one, for as long as a frame can wait. The next frame goes on.
     void ReadUpTo(int line);
     const std::vector<Token>& TokensOf(int line);
+    // ─── Folds ───────────────────────────────────────────────────────────
+    /// Looks for what can be closed: at once in a short text, and in a long one beside the window when the person rests.
+    void FindFoldsOfText(bool hasChanged);
+    /// The folds of the text of now, however long it is.
+    void FindFoldsNow();
+    /// Goes on from the same first line after some were closed or opened, with the cursor on a line that is there.
+    void KeepPlace(float firstLine);
+    void SetFold(int line, bool isClosed);
+    /// The scroll that has a line at the top, with the part of it that is above, and the other way.
+    float ScrollOf(float line) const;
+    float LineOf(float scroll) const;
+    /// The line this many rows further down, and not past the ends.
+    int LineBelow(int rows) const;
     // ─── Input ───────────────────────────────────────────────────────────
     void HandleInput(int page);
     void HandleKeys(int page);
@@ -80,6 +100,7 @@ private:
     void HandleText();
     void TypeLetter(std::string_view letter);
     void HandleMouse(const Layout& layout);
+    void SelectLinesAt(int line);
     Position At(const Layout& layout, ImVec2 mouse) const;
     // ─── Completion ──────────────────────────────────────────────────────
     void Suggest();
@@ -106,6 +127,12 @@ private:
     void DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const;
     void DrawGuides(const Layout& layout);
     void DrawLine(const Layout& layout, int line);
+    /// The arrows beside the numbers, and how many lines are hidden after each closed block.
+    void DrawFolds(const Layout& layout);
+    /// Where the text of a line ends on the screen.
+    float EndOf(const Layout& layout, int line) const;
+    static std::string CountOf(const next::Fold& fold);
+    static float CountWidth(const next::Fold& fold);
     void DrawProblem(const Layout& layout, const CodeProblem& problem) const;
     void DrawMinimap(ImVec2 from, ImVec2 size, const std::vector<CodeProblem>& problems);
 
@@ -119,6 +146,14 @@ private:
     /// The guide of the cursor, for this line, revision and indent.
     Guide m_guide;
     std::array<int, 3> m_guideOf{-1, -1, -1};
+
+    Folds m_folds;
+    /// They are of a text of before, which changed last at this time.
+    bool m_areFoldsOld = false;
+    double m_changedAt = 0;
+    Later<std::vector<next::Fold>> m_findingFolds;
+    /// The mouse is over an arrow or a count of lines, so a click is not for the text.
+    bool m_isOverFold = false;
 
     std::vector<std::string> m_suggestions;
     int m_suggestion = 0;

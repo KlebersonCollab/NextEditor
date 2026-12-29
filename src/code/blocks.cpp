@@ -1,11 +1,16 @@
 #include "code/blocks.h"
 #include <algorithm>
+#include <cstdlib>
+#include <string_view>
+#include <utility>
 
 namespace next {
 namespace {
 
 /// Empty lines are looked past up to here, so that many of them cost nothing.
 constexpr int kFarthest = 500;
+/// A guide goes up and down to here and not further, so that a move of the cursor costs the same in a block of any length.
+constexpr int kLongestGuide = 10000;
 
 /// Spaces before the text of a line, -1 for one that has no text.
 int IndentOf(const std::string& line) {
@@ -18,6 +23,50 @@ int IndentBeside(const std::vector<std::string>& lines, int line, int direction)
     for (int left = kFarthest; left > 0 && line >= 0 && line < static_cast<int>(lines.size()); --left, line += direction)
         if (const int indent = IndentOf(lines[static_cast<size_t>(line)]); indent >= 0) return indent;
     return -1;
+}
+
+/// Closes at the last line with text before one that is not further to the right.
+std::vector<Fold> FoldsByIndent(const std::vector<std::string>& lines) {
+    std::vector<Fold> found;
+    std::vector<std::pair<int, int>> open; // the indent and the line
+    int last = 0;
+    const auto close = [&](int indent) {
+        for (; !open.empty() && open.back().first >= indent; open.pop_back())
+            if (last > open.back().second) found.push_back({open.back().second, last});
+    };
+    for (int line = 0; line < static_cast<int>(lines.size()); ++line) {
+        const int indent = IndentOf(lines[static_cast<size_t>(line)]);
+        if (indent < 0) continue;
+        close(indent);
+        open.emplace_back(indent, line);
+        last = line;
+    }
+    close(0);
+    return found;
+}
+
+/// Closes before the line with the closing bracket, which stays to be seen.
+std::vector<Fold> FoldsByBracket(const Language& language, const std::vector<std::string>& lines) {
+    constexpr std::string_view kOpen = "([{", kClose = ")]}";
+    std::vector<Fold> found;
+    std::vector<std::pair<size_t, int>> open; // the kind and the line
+    LineState state;
+    for (int line = 0; line < static_cast<int>(lines.size()); ++line) {
+        const std::string_view text = lines[static_cast<size_t>(line)];
+        for (const Token& token : TokenizeLine(language, text, state)) {
+            if (token.kind == TokenKind::String || token.kind == TokenKind::Comment || token.kind == TokenKind::Escape) continue;
+            for (const char sign : text.substr(static_cast<size_t>(token.start), static_cast<size_t>(token.length))) {
+                if (const size_t opens = kOpen.find(sign); opens != std::string_view::npos) open.emplace_back(opens, line);
+                const size_t closes = kClose.find(sign);
+                if (closes == std::string_view::npos) continue;
+                const auto pair = std::ranges::find(open.rbegin(), open.rend(), closes, &std::pair<size_t, int>::first);
+                if (pair == open.rend()) continue; // it closes nothing
+                if (line - 1 > pair->second) found.push_back({pair->second, line - 1});
+                open.erase(std::prev(pair.base()), open.end());
+            }
+        }
+    }
+    return found;
 }
 
 } // namespace
@@ -41,9 +90,113 @@ Guide GuideAround(const std::vector<std::string>& lines, int line, int indent) {
         const int spaces = IndentOf(lines[static_cast<size_t>(at)]);
         return spaces < 0 || spaces > guide.step * indent;
     };
-    while (isInside(guide.first - 1)) --guide.first;
-    while (isInside(guide.last + 1)) ++guide.last;
+    while (line - guide.first < kLongestGuide && isInside(guide.first - 1)) --guide.first;
+    while (guide.last - line < kLongestGuide && isInside(guide.last + 1)) ++guide.last;
     return guide;
+}
+
+std::vector<Fold> FindFolds(const Language& language, const std::vector<std::string>& lines) {
+    std::vector<Fold> found = language.foldsByIndent ? FoldsByIndent(lines) : FoldsByBracket(language, lines);
+    std::ranges::sort(found, {}, [](const Fold& fold) { return std::pair(fold.first, -fold.last); }); // the longest of a line comes first
+    const auto others = std::ranges::unique(found, {}, &Fold::first);
+    found.erase(others.begin(), others.end());
+    return found;
+}
+
+// ─── Folds ──────────────────────────────────────────────────────────────────
+
+void Folds::Follow(ChangedLines changed, int count) {
+    const int added = count - std::exchange(m_count, count), after = m_count - added - changed.after; // the first line after the change, as it was
+    if (changed.first >= count || !added) return;
+    std::erase_if(m_folds, [&](const Fold& fold) { return fold.first > changed.first && fold.first < after; });
+    for (Fold& fold : m_folds) {
+        if (fold.first >= after) fold.first += added;
+        if (fold.last >= after) fold.last += added;
+        else if (fold.last >= changed.first) fold.last = std::min(fold.last, after + added - 1);
+    }
+    std::erase_if(m_folds, [](const Fold& fold) { return fold.last <= fold.first; });
+    Count();
+}
+
+void Folds::Take(std::vector<Fold> found) {
+    for (const Fold& old : m_folds) {
+        if (!old.isClosed) continue;
+        const auto same = std::ranges::lower_bound(found, old.first, {}, &Fold::first);
+        if (same != found.end() && same->first == old.first) {
+            same->isClosed = true;
+            continue;
+        }
+        // Its first line moved, as when somebody puts another one in the place of it.
+        const auto distance = [&](const Fold& fold) { return std::pair(fold.last != old.last, std::abs(fold.first - old.first)); };
+        const auto nearest = std::ranges::min_element(found, {}, distance);
+        if (nearest != found.end() && nearest->last == old.last) nearest->isClosed = true;
+    }
+    m_folds = std::move(found);
+    Count();
+}
+
+const Fold* Folds::At(int line) const {
+    const auto found = std::ranges::lower_bound(m_folds, line, {}, &Fold::first);
+    return found != m_folds.end() && found->first == line ? &*found : nullptr;
+}
+
+const Fold* Folds::Around(int line, bool isClosed) const {
+    const Fold* smallest = nullptr;
+    for (const Fold& fold : m_folds) {
+        if (fold.first > line) break;
+        if (fold.last >= line && fold.isClosed == isClosed) smallest = &fold; // one that begins later is inside of the others
+    }
+    return smallest;
+}
+
+void Folds::Set(int line, bool isClosed) {
+    const auto found = std::ranges::lower_bound(m_folds, line, {}, &Fold::first);
+    if (found != m_folds.end() && found->first == line) found->isClosed = isClosed;
+    Count();
+}
+
+void Folds::SetAll(bool isClosed) {
+    for (Fold& fold : m_folds) fold.isClosed = isClosed;
+    Count();
+}
+
+void Folds::Show(int line) {
+    if (!Hides(line)) return;
+    for (Fold& fold : m_folds)
+        if (fold.first < line && fold.last >= line) fold.isClosed = false;
+    Count();
+}
+
+const Folds::Hidden* Folds::Above(int line) const {
+    const auto after = std::ranges::upper_bound(m_hidden, line, {}, &Hidden::first);
+    return after == m_hidden.begin() ? nullptr : &*std::prev(after);
+}
+
+bool Folds::Hides(int line) const {
+    const Hidden* above = Above(line);
+    return above && line <= above->last;
+}
+
+int Folds::RowOf(int line) const {
+    const Hidden* above = Above(line);
+    if (!above) return line;
+    return line > above->last ? line - above->before - above->Size() : above->first - 1 - above->before;
+}
+
+int Folds::LineAt(int row) const {
+    const auto after = std::ranges::lower_bound(m_hidden, row, {}, [](const Hidden& hidden) { return hidden.first - 1 - hidden.before; });
+    if (after == m_hidden.begin()) return row;
+    const Hidden& above = *std::prev(after);
+    return row + above.before + above.Size();
+}
+
+void Folds::Count() {
+    m_hidden.clear();
+    for (const Fold& fold : m_folds) {
+        if (!fold.isClosed) continue;
+        if (m_hidden.empty() || fold.first > m_hidden.back().last) m_hidden.push_back({fold.first + 1, fold.last, HiddenLines()});
+        else m_hidden.back().last = std::max(m_hidden.back().last, fold.last);
+    }
 }
 
 } // namespace next

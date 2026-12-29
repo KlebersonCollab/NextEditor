@@ -4,6 +4,9 @@
 //   code_probe symbols NAME  the names of its functions and types
 //   code_probe closing NAME  what is put after each typed sign of {"at": [["text before the cursor", "text after it", "sign"], ...]}
 //   code_probe guides        how many guides each line has, then the one of each line: [step, first line, last line]
+//   code_probe folds FILE     {"text": "...", "steps": [["close", line], ["open", line], ["close-all"], ["open-all"], ["show", line], ["around", line], ["replace", [line, column], [line, column], "text"]]}, and "type" to change it before anybody looks again
+//                             what can be closed at first, [[first line, last line], ...], then after each step the lines that are left to see, or for "around" the smallest open and closed one
+//   code_probe pace           milliseconds: the guide of the cursor, the folds, and their rows, in a block of 120 thousand lines
 //   code_probe edit          the text and the first line that changed, after each of some changes and their undo
 //   code_probe run           what is there after each step of {"text": "...", "steps": [["join"], ...]}: the text, the selection, the matches, ...
 //   code_probe rounds        in how many of many random rounds the matches after a change are not the ones of a new search
@@ -38,6 +41,18 @@ void Settle(TextBuffer& buffer, TextFind& find) {
         find.Follow(buffer.TakeChanged());
         std::this_thread::sleep_for(std::chrono::milliseconds(find.IsWorking()));
     } while (find.IsWorking());
+}
+
+/// The lines that are left to see, or null when the rows do not lead to the same ones.
+Json RowsOf(const Folds& folds, int count) {
+    Json seen = Json::array(), rows = Json::array();
+    bool fits = true;
+    for (int line = 0; line < count; ++line) {
+        if (!folds.Hides(line)) seen.push_back(line);
+        fits &= folds.RowOf(line) == static_cast<int>(seen.size()) - 1;
+    }
+    for (int row = 0; row < folds.Rows(); ++row) rows.push_back(folds.LineAt(row));
+    return fits && rows == seen ? seen : Json();
 }
 
 Json PlaceOf(Position from, Position to) { return {from.line, from.column, to.line, to.column}; }
@@ -164,6 +179,49 @@ int main(int count, char** given) {
             const Guide guide = GuideAround(buffer.Lines(), line, 4);
             answer.push_back({GuidesOf(buffer.Lines(), line, 4), {guide.step, guide.first, guide.last}});
         }
+    } else if (what == "folds") {
+        const Json asked = Json::parse(text);
+        TextBuffer changing(asked["text"].get<std::string>());
+        Folds folds;
+        const auto look = [&] {
+            folds.Follow(changing.TakeChanged(), static_cast<int>(changing.Lines().size()));
+            folds.Take(FindFolds(language, changing.Lines()));
+        };
+        look();
+        answer.push_back(Json::array());
+        for (const Fold& fold : FindFolds(language, changing.Lines())) answer.back().push_back({fold.first, fold.last});
+        for (const Json& step : asked["steps"]) {
+            const std::string does = step[0];
+            if (does == "around") {
+                const auto lines = [](const Fold* fold) { return fold ? Json{fold->first, fold->last} : Json(); };
+                answer.push_back({lines(folds.Around(step[1], false)), lines(folds.Around(step[1], true))});
+                continue;
+            }
+            if (does == "close" || does == "open") folds.Set(step[1], does == "close");
+            if (does == "close-all" || does == "open-all") folds.SetAll(does == "close-all");
+            if (does == "show") folds.Show(step[1]);
+            if (does == "type") changing.Replace({step[1][0], step[1][1]}, {step[2][0], step[2][1]}, step[3].get<std::string>(), "Change"), folds.Follow(changing.TakeChanged(), static_cast<int>(changing.Lines().size()));
+            if (does == "replace") changing.Replace({step[1][0], step[1][1]}, {step[2][0], step[2][1]}, step[3].get<std::string>(), "Change"), look();
+            answer.push_back(RowsOf(folds, static_cast<int>(changing.Lines().size())));
+        }
+    } else if (what == "pace") {
+        std::string code = "void F() {\n";
+        for (int i = 0; i < 20000; ++i) code += "    if (a) {\n        SomeLongerName(\"{\", another);\n\n        c[0] = 1; // {\n    }\n    SomeOtherName(another);\n";
+        const TextBuffer large(code + "}\n");
+        const auto measure = [&](const auto& work) {
+            const auto start = std::chrono::steady_clock::now();
+            work();
+            answer.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        };
+        measure([&] { (void)GuideAround(large.Lines(), 60000, 4); });
+        Folds folds;
+        std::vector<Fold> found;
+        measure([&] { found = FindFolds(LanguageOf("a.cpp"), large.Lines()); });
+        folds.Follow({0, 0}, static_cast<int>(large.Lines().size()));
+        measure([&] { folds.Take(std::move(found)), folds.SetAll(true); });
+        folds.Set(0, false);
+        measure([&] { for (int i = 0; i < 100; ++i) (void)folds.LineAt(folds.RowOf(50000 + i)); });
+        measure([&] { folds.Follow({60000, 60000}, static_cast<int>(large.Lines().size()) + 1); });
     } else if (what == "symbols") {
         for (const Symbol& symbol : FindSymbols(language, buffer.Lines())) answer.push_back(symbol.name);
     } else if (what == "save") {

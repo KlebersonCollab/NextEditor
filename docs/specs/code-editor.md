@@ -1,4 +1,4 @@
-# Find, lines, brackets and guides
+# Find, lines, brackets, guides and folding
 
 ## Goal
 
@@ -48,8 +48,26 @@ They work on the lines of the selection, or on the one of the cursor. All are in
 
 ## Guides of the indent
 
-One line for each step of the indent, through empty lines too. The one of the block that the cursor is in, opens or closes is lighter. Off with `code.indent-guides`. `src/code/blocks.cpp` finds them.
+One line for each step of the indent, through empty lines too. The one of the block that the cursor is in, opens or closes is lighter. Off with `code.indent-guides`. `src/code/blocks.cpp` finds them, up to 10 thousand lines from the cursor.
+
+## Folding
+
+A closed block leaves its first line, with the count of the lines that are hidden, and the line with the closing bracket.
+
+| Command | Keys | What it does |
+|---|---|---|
+| `edit.fold` | Ctrl+Shift+[ | Closes the smallest open block around the cursor |
+| `edit.unfold` | Ctrl+Shift+] | Opens the closed block of the cursor |
+| `edit.fold-all` | Ctrl+K Ctrl+0 | Closes all |
+| `edit.unfold-all` | Ctrl+K Ctrl+J | Opens all |
+
+- The arrow beside the number does the same, and so does the count. Open arrows show only while the mouse is over the numbers. A click on the number of a closed block selects all of it.
+- Python, YAML, Markdown, HTML, shell, SQL and plain text fold by the indent (`Language::foldsByIndent`), the others between two brackets that are not in a text or comment.
+- One rule opens for all: a block that hides the cursor opens. So Find, Go to Line, a problem, an undo or a key need nothing of their own.
+- `Folds` (`src/code/blocks.h`) is the only place that knows which row of the screen a line has. The place that is kept for the session and the preview of Markdown stay in lines of the text.
+- Up to 500 lines the blocks are found in the frame. A longer text is read in another thread, 0.3 s after the last change (about 45 ms for 120 thousand lines), and what is closed follows the changes until then.
+- Closed blocks are not kept when the file or the editor closes.
 
 ## Checks
 
-`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `LineTest`, `FindInTextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`.
+`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`, `FoldTest`.

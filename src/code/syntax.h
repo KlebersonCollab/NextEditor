@@ -97,6 +97,8 @@ struct Language {
     bool hasPatterns = false;
     /// The first word of each part of a line is a command, as in a shell.
     bool hasCommands = false;
+    /// Its blocks are what stands further to the right, and not what is between two brackets.
+    bool foldsByIndent = false;
     /// Finds functions and types: 1 is what is before the name, 2 or 3 is the name.
     const char* symbols = nullptr;
 };

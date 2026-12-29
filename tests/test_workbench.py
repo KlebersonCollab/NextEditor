@@ -523,6 +523,69 @@ class PairTest(FolderTest):
         self.assertEqual(self.typed('type a("'), 'a("')
 
 
+class FoldTest(FolderTest):
+    """Blocks of a file that are closed, so that only their first line is left."""
+    CODE = "int F() {\n    if (a) {\n        b;\n        c;\n    } else {\n        d;\n        e;\n    }\n}\n\nint g;\n"
+
+    def after(self, *steps, text=CODE, name="a.cpp"):
+        """The line of the cursor and how many lines are hidden, at each "state"."""
+        self.write(name, text)
+        return [(state["line"], state["hiddenLines"]) for state in self.play(f"open {name}", "wait 5", *steps)]
+
+    def test_keys_and_the_palette(self):
+        look = "wait 5", "state"
+        palette = "key ctrl+shift+p", "wait 5"
+        states = self.after("key downarrow", "key ctrl+shift+[", *look, "key ctrl+shift+[", *look, "key ctrl+shift+]", *look, "key ctrl+shift+]", *look, "key ctrl+k", "key ctrl+0", *look, "key ctrl+k", "key ctrl+j", *look,
+                            *palette, "type fold all", "wait 5", "key enter", *look, "run edit.unfold-all", *look, "run edit.fold", *look)
+        self.assertEqual(states, [(2, 2), (1, 7), (1, 2), (1, 2), (1, 7), (1, 0), (1, 7), (1, 0), (1, 7)])
+
+    def test_the_mouse_on_the_arrow_and_on_the_count(self):
+        look = "wait 5", "state"
+        states = self.after(
+            "run edit.fold-all", "wait 5", 'click "Unfold"', *look, 'click "Unfold:1"', *look, 'click "Fold:2"', *look, 'click "2 lines"', *look, "run edit.fold-all", *look, 'click "7 lines"', *look)
+        self.assertEqual([hidden for _, hidden in states], [4, 2, 4, 2, 7, 4])
+
+    def test_up_and_down_go_over_it(self):
+        states = self.after("key downarrow", "key end", "key ctrl+shift+[", "key downarrow", "wait 5", "state", "key uparrow", "wait 5", "state", "key pagedown", "wait 5", "state", "key pageup", "wait 5", "state")
+        self.assertEqual(states, [(5, 2), (2, 2), (12, 2), (1, 2)])
+
+    def test_the_cursor_opens_what_hides_it(self):
+        close = "run edit.fold-all", "wait 5"
+        states = self.after(*close, "key ctrl+g", "wait 5", "type 3", "key enter", "wait 10", "state", *close, "key ctrl+f", "wait 5", "type d;", "wait 10", "state", "key escape", "wait 5",
+                            "run edit.unfold-all", "key ctrl+g", "wait 5", "type 4", "key enter", "wait 5", "type x", *close, "key ctrl+z", "wait 5", "state")
+        self.assertEqual(states, [(3, 2), (6, 2), (4, 2)])
+
+    def test_the_cursor_goes_out_of_what_is_closed(self):
+        state = self.play_one("key ctrl+g", "wait 5", "type 6", "key enter", "wait 5", "key ctrl+shift+[", "wait 5", "state")
+        self.assertEqual((state["line"], state["lineText"], state["column"], state["unsaved"]), (5, "    } else {", 13, []))
+
+    def play_one(self, *steps):
+        self.write("a.cpp", self.CODE)
+        return self.play("open a.cpp", "wait 5", *steps)[0]
+
+    def test_a_click_on_the_number_takes_all_of_it(self):
+        self.write("a.cpp", self.CODE)
+        close = "open a.cpp", "wait 5", "run edit.fold-all", "wait 5"
+        shown = self.play(*close, "names")[0]["names"]
+        x, y = next(item[2:4] for item in shown if item[1] == "Unfold")
+        self.play(*close, f"click {x - 30:.0f} {y:.0f}", "wait 5", "key delete", "key ctrl+s", "wait 5")
+        self.assertEqual((self.folder / "a.cpp").read_text(), "}\n\nint g;\n")
+
+    def test_typing_above_and_in_its_first_line_leaves_it_closed(self):
+        self.assertEqual(self.after("run edit.fold", "key home", "key enter", "wait 5", "state", "key end", "type  // x", "wait 5", "state", "key enter", "wait 5", "state"), [(2, 7), (2, 7), (3, 0)])
+
+    def test_a_long_file_is_read_beside_the_window(self):
+        text = self.CODE * 10000
+        self.write("a.cpp", text)
+        states = self.play("open a.cpp", "wait 5", "run edit.fold-all", "wait 5", "state", "key ctrl+end", "wait 5", "state", "key ctrl+home", "type // x", "key enter", "wait 60", "state", "run edit.unfold-all", "wait 5", "state",
+                           "key ctrl+g", "wait 5", "type 60001", "key enter", "wait 10", "state", "key ctrl+k", "key ctrl+0", "wait 10", "state")
+        self.assertEqual([state["hiddenLines"] for state in states], [70000, 70000, 70000, 0, 0, 70000])
+        self.assertAlmostEqual(states[-1]["textTop"][1], states[-2]["textTop"][1], delta=11, msg="the text stays where it was")
+
+    def test_by_the_indent_in_python(self):
+        self.assertEqual(self.after("run edit.fold-all", "wait 5", "state", text="class A:\n    def b(self):\n        pass\n\n    c = 1\n\nd = 2\n", name="a.py"), [(1, 4)])
+
+
 class ReplaceTest(FolderTest):
     """The new text in the place of the old one, in the files of the folder."""
 
