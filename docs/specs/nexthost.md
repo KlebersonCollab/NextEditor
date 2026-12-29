@@ -1,6 +1,6 @@
 # The host: one process for all the windows
 
-Not built yet. The reasons are in [0007](../decisions/0007-one-host-for-the-user.md).
+Built in part: the base (the pipe, its messages, its life and `replace`), the first AI services and the keepers. The assistant, with its bar and its voice, is not built, so `take_order` is not either. The reasons are in [0007](../decisions/0007-one-host-for-the-user.md).
 
 ## Goal
 
@@ -184,7 +184,7 @@ Both sides send lines that begin with a word. A line of the program goes as it i
 - Without a window for `keep.hours` the program gets no more input, so it ends after its answer. After as long again it is ended. A window that comes back between the two gets the lines, and `takesInput` is false.
 - A keeper costs no tokens. It says nothing to Claude, and a window that attaches sends nothing either: the program is the same one, so the conversation and its cache go on.
 - It runs from the copy of the host in `host/<build>/`, so an update never waits for it. `HostLink` takes an old build away only when no keeper runs from it.
-- `src/platform/kept_process.*` is the window's side, with the interface of `ChildProcess`. Its end is `Kill`, as there. A restart calls `Leave`, and a window that falls calls nothing: then the program goes on.
+- `src/platform/kept_process.*` is the window's side, with the interface of `ChildProcess`. Its end is `Kill`, as there. A restart and a change of build call `Leave` (`Host::reopens`, `Assistant::Leave`), but only when the file has the conversation with its keeper, and a window that falls calls nothing: then the program goes on. When the person closes the window or the tab, its programs end.
 
 The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 
@@ -193,6 +193,7 @@ The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 - The file of Claude Code can have the same turn already, so the screen is cut where the lines begin. Messages that Claude Code did not read are saved with their ids, so none is lost or sent twice.
 - When the keeper is gone, or the program did not begin yet, a new process goes on, which reads the conversation again and costs tokens. While the window that saved it still runs, a second one with the same folder leaves the program to it, and keeps what the file says of it for the next window. It knows that window by its process and the moment in which that started, because another window can get the same number later. A message that the person writes in the second one goes to a copy of the conversation.
 - A program that takes no input any more ends after its answer, and what the person writes meanwhile goes to a new one.
+- When a program ended because it was alone for too long, its keeper leaves an empty file, `host/keep/<id>.alone`. The next window then does not go on by itself, because that would read the whole conversation again and pay for it: it shows where the conversation stopped, says why, and waits for the next message. When the keeper fell, or there was none, the window goes on after a restart or a crash as it always did.
 
 Not built yet:
 

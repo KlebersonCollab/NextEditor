@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <deque>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,6 +32,7 @@ constexpr double kStartsIn = 30; // seconds that the first window has to say whi
 constexpr double kLooksAgain = 3600;
 constexpr size_t kMostAtOnce = 1 << 16;
 constexpr int kKeptLogs = 40;
+constexpr std::chrono::days kKeptMarks{90};
 constexpr size_t kLastWords = 1 << 20; // bytes that are still read when the program ended: what its pipe can hold
 constexpr const char* kNoWindow = "refused Only a window of the editor may talk to the keeper of a program\n";
 constexpr const char* kNotAttached = "refused The program is with another window now\n";
@@ -103,6 +105,7 @@ public:
         if (m_options.owner) std::thread([this] { WaitForOwner(); }).detach();
         std::unique_lock lock(m_mutex);
         for (double left = SecondsLeft(); !m_isOver && left > 0; left = SecondsLeft()) m_changed.wait_for(lock, std::chrono::duration<double>(std::min(left, kLooksAgain)));
+        if (!m_isOver && m_process) std::ofstream(MarkOfAlone(m_options.store, m_options.id)); // so the next window does not go on by itself
         return EXIT_SUCCESS;
     }
 
@@ -358,6 +361,13 @@ private:
     bool m_isOver = false;
 };
 
+/// Takes away the marks of keepers whose window did not come back for months.
+void ForgetOldMarks(const std::filesystem::path& folder) {
+    std::error_code problem;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, problem))
+        if (entry.path().extension() == ".alone" && std::filesystem::file_time_type::clock::now() - entry.last_write_time(problem) > kKeptMarks) std::filesystem::remove(entry.path(), problem);
+}
+
 } // namespace
 
 int RunKeeper(const KeeperOptions& options) {
@@ -368,6 +378,7 @@ int RunKeeper(const KeeperOptions& options) {
     // Apart from the ones of the editor, because there is a keeper for each conversation.
     StartCrashReports(folder, true);
     KeepNewestLogs(folder, kKeptLogs);
+    ForgetOldMarks(folder);
     // Never destroyed: its threads wait for the program and for windows until the process ends.
     auto* keeper = new Keeper(options);
     return keeper->Run();

@@ -8,12 +8,13 @@ import subprocess
 import sys
 import time
 
-from editor import command, wait_until
+from editor import command, connect, wait_until
 from test_agent import ASKS, BASH, ENDS, OPEN, PICTURE, SEND, AgentTest, say
 from test_ceiling import is_running
+from test_update import UNSIZED, InstalledTest
 
 
-class KeptChatTest(AgentTest):
+class KeptTest(AgentTest):
     def setUp(self):
         super().setUp()
         # The keepers end with this one, so none is left over from a test that fails.
@@ -65,6 +66,8 @@ class KeptChatTest(AgentTest):
     def people(self, state):
         return [line for line in state["agentLines"] if line.startswith("person")]
 
+
+class KeptChatTest(KeptTest):
     def test_the_answer_that_went_on_is_there_when_the_window_opens_again(self):
         self.fall("say first|pause 4|say second", 'until "agentLast":"first"')
         done = self.panel('until "agentLast":"second"', ENDS, extra=self.kept)[-1]
@@ -95,7 +98,7 @@ class KeptChatTest(AgentTest):
         self.assertEqual(len(names), len(set(names)))
 
     def test_without_its_keeper_the_conversation_goes_on_in_a_new_process(self):
-        self.fall("say first|pause 30|say second", 'until "agentLast":"first"')
+        self.fall("say first|pause 30|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
         self.end_owner()
         back = self.panel('until "agentLast":"I know', ENDS, extra=(*self.kept[:-1], f"--owner {os.getpid()}"))[-1]
         self.assertIn("notice: The editor started again. Going on from where it stopped", back["agentLines"])
@@ -149,6 +152,18 @@ class KeptChatTest(AgentTest):
         self.assertEqual((done["agentWaiting"], done["agentAnswering"], self.people(done), self.processes()), (0, False, ["person: do t"], 1))
         wait_until(lambda: not self.claudes(), 10, "the process whose question nobody can answer goes on")
 
+    def test_what_ended_alone_after_too_long_waits_for_the_person(self):
+        self.kept = *self.kept[:-1], self.kept[-1] + " --idle 3"
+        self.fall("say first|pause 5|say second|pause 60", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
+        wait_until(lambda: list(self.store.glob("host/keep/*.alone")), 20, "the keeper did not say that it was alone")
+        for _ in range(2):  # and the window after that one does the same
+            back = self.panel("wait 60", extra=self.kept)[-1]
+            self.assertEqual((back["agentAnswering"], self.people(back), self.processes()), (False, ["person: do t"], 1))
+            self.assertEqual([line for line in back["agentLines"] if "without a window for too long" in line], back["agentLines"][-1:])
+        done = self.panel(*say("say third"), 'until "agentLast":"third"', ENDS, extra=self.kept)[-1]
+        self.assertEqual((self.people(done), self.processes()), (["person: do t", "person: say third"], 2))
+        self.assertNotIn("The editor", json.dumps(self.texts(done["agentSession"])))
+
     def test_a_second_window_leaves_the_conversation_to_the_first(self):
         self.settle({})
         first = self.begin("say first|pause 12|say second", 'until "agentLast":"first"')
@@ -182,6 +197,17 @@ class KeptChatTest(AgentTest):
         done = self.panel('until "agentLast":"second"', ENDS, extra=self.kept)[-1]
         self.assertEqual((self.people(done), self.processes()), (["person: do t"], 1))
 
+    def test_a_window_that_the_person_closes_ends_its_program(self):
+        done = self.talk("say first|pause 60", 'until "agentLast":"first"', extra=self.kept)[-1]
+        self.assertTrue(done["agentAnswering"])
+        wait_until(lambda: not self.claudes(), 10, "the program went on without its window")
+
+    def test_a_tab_that_the_person_closes_ends_only_its_own_program(self):
+        self.scripts(t="say first|pause 10|say second", other="say there|pause 60")
+        steps = *say("do t"), 'until "agentLast":"first"', "run agent.new", "wait 5", *say("do other"), 'until "agentLast":"there"', "run file.close"
+        done = self.panel(*steps, 'until "agentLast":"second"', ENDS, extra=self.kept)[-1]
+        self.assertEqual((done["agentLines"], self.processes()), (["person: do t", "text: first", "text: second"], 2))
+
     def test_claude_answers_through_a_keeper(self):
         done = self.talk("say first|pause 1|say second", ENDS, extra=self.kept)[-1]
         self.assertEqual((done["agentLast"], len(self.keepers()), self.processes()), ("second", 1, 1))
@@ -189,3 +215,40 @@ class KeptChatTest(AgentTest):
     def test_without_the_setting_there_is_no_keeper(self):
         done = self.talk("say first", ENDS)[-1]
         self.assertEqual((done["agentLast"], self.keepers(), self.processes()), ("first", [], 1))
+
+
+class KeptRestartTest(InstalledTest, KeptTest):
+    """The editor restarts by itself, in a place of its own, and the updater opens it again."""
+
+    def restarted(self):
+        """The window after the restart, and the program that both had."""
+        self.scripts(t="say first|pause 12|say second")
+        steps = [part for step in ("wait 20", *OPEN, *say("do t"), "wait 1000000") for part in ("--step", step)]
+        process = subprocess.Popen([str(self.current / "nexteditor.exe"), str(self.folder), *UNSIZED, *self.options(*self.kept), *steps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        editor = connect(process.pid, self)
+        wait_until(lambda: (self.store / "assistant.json").exists() and self.saved().get("keeper", {}).get("ready") and "first" in self.texts(self.saved()["keeper"]["session"]), 30, "Claude did not begin")
+        if self.build.exists():
+            wait_until(lambda: "newBuild" in editor.status(), 10, "the new build was not seen")
+        claude = self.claudes()
+        editor.command("app.restart")
+        return self.opened_again([editor]), claude
+
+    def went_on(self, claude):
+        session = self.saved()["keeper"]["session"]
+        self.assertNotIn("second", self.texts(session), "the answer was over before the restart, so this shows nothing")
+        wait_until(lambda: "second" in self.texts(session), 40, "the answer did not go on")
+        self.assertEqual((self.texts(session), self.claudes(), self.processes()), (["do t", "first", "second"], claude, 1))
+
+    def test_an_answer_goes_on_through_a_restart_and_ends_with_the_window(self):
+        again, claude = self.restarted()
+        self.went_on(claude)
+        again.call("close")
+        wait_until(lambda: not self.claudes(), 20, "the program went on after the person closed the window")
+
+    def test_an_answer_goes_on_through_a_new_build(self):
+        self.newer_build()
+        _, claude = self.restarted()
+        self.assertEqual((self.current / "nexteditor.exe").stat().st_mtime, (self.build / "nexteditor.exe").stat().st_mtime)
+        self.went_on(claude)

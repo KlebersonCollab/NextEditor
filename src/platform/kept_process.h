@@ -42,6 +42,8 @@ public:
     /// Takes the program of this keeper, with the lines after this number. The window that had it gets nothing more. Returns false when
     /// that keeper is gone.
     bool Attach(const std::string& keeper, uint64_t after);
+    /// That keeper is gone because no window came for too long, and not because it fell or was told to end.
+    static bool WasAlone(const std::filesystem::path& store, const std::string& keeper);
 
     void Send(const std::vector<std::string>& fields);
     void SendLine(const std::string& text);

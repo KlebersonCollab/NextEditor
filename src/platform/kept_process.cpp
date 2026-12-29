@@ -235,6 +235,11 @@ bool KeptProcess::Attach(const std::string& keeper, uint64_t after) {
     return true;
 }
 
+bool KeptProcess::WasAlone(const std::filesystem::path& store, const std::string& keeper) {
+    std::error_code problem;
+    return !keeper.empty() && std::filesystem::exists(MarkOfAlone(store, keeper), problem);
+}
+
 void KeptProcess::Send(const std::vector<std::string>& fields) { SendLine(JoinFields(fields)); }
 
 void KeptProcess::SendLine(const std::string& text) {

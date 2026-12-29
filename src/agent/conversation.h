@@ -188,6 +188,8 @@ public:
     Json Saved() const;
     /// What Saved gave is in the file now, so the keeper of its process does not have to keep the lines before it.
     void LinesAreSaved();
+    /// Its process goes on in its keeper without this window. Only after Saved is in the file, and then this one is not used any more.
+    void Leave();
     /// `goesOn` is for the start after a restart or a crash: a conversation that was working then goes on by itself.
     void Restore(const Json& saved, bool goesOn = false);
 
@@ -438,6 +440,9 @@ private:
     /// Claude was told to go on after that and did not take it yet, so the next start of the editor has to say it again.
     bool m_isToldToGoOn = false;
     bool m_wasCutOff = false;
+    /// Its process was without a window for too long and ended. To go on by itself then would read the whole conversation again, and pay for
+    /// it, with nobody there to read the answer. So it says that and waits for the next message.
+    bool m_wasAlone = false;
     /// From other windows and not sent yet: the project and the whole text.
     std::vector<std::pair<std::string, std::string>> m_relayed;
     /// Until when they wait for more, so that all go in together and the conversation is read once.

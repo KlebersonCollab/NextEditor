@@ -151,7 +151,8 @@ LRESULT Host::State::Handle(UINT message, WPARAM wide, LPARAM low) {
         return 0;
     }
     case WM_CLOSE:
-        owner->RequestClose(wide != kClosesToReopen);
+        owner->reopens = wide == kClosesToReopen;
+        owner->RequestClose(!owner->reopens);
         return 0;
     case WM_QUERYENDSESSION:
         return !owner->mayClose || owner->mayClose();
@@ -453,6 +454,7 @@ void Host::Run(const std::function<void()>& drawFrame) {
 }
 
 void Host::RequestClose(bool asks) {
+    if (asks) reopens = false; // the person closes it, also after a restart that was given up
     const bool isAsked = asks && asksFirst && asksFirst();
     if (!isAsked && (!mayClose || mayClose())) return CloseNow();
     if (IsIconic(m_state->window)) ShowWindow(m_state->window, SW_RESTORE); // the question is inside the window

@@ -66,6 +66,8 @@ public:
     std::function<bool()> asksFirst;
     /// Asked before the window closes, by whatever way. Empty when it always may.
     std::function<bool()> mayClose;
+    /// It closes to open again, for a restart or a new build, so what can go on without a window does.
+    bool reopens = false;
     /// Called when Windows shuts down, restarts or logs off. It has to write everything before it returns, because Windows may end
     /// the process right after that. The window closes then, without a question.
     std::function<void()> sessionEnds;

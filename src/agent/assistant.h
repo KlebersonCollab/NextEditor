@@ -73,7 +73,11 @@ public:
     ~Assistant();
     void Open(const App& app, const AssistantPlaces& places);
     /// Writes the conversations that are open, when they changed. `isLast` is when the editor closes, and nothing can be written later.
-    void Save(bool isLast = false);
+    /// False when the file does not have them as they are now.
+    bool Save(bool isLast = false);
+    /// The last thing before the window closes to open again: what a keeper has goes on, and the next window takes it. Without this the
+    /// programs end with their conversations, because the person closed the window.
+    void Leave();
     void Update(App& app);
     /// Draws the conversation of a tab of the workbench, by the name of the tab, with the panel of its own.
     void Draw(App& app, std::string_view tab);

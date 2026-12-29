@@ -159,8 +159,15 @@ void Assistant::ReadStore() {
     m_active = std::min(static_cast<size_t>(NumberOf(open, "active")), m_tabs.size() - 1);
 }
 
-void Assistant::Save(bool isLast) {
-    if (m_places.store.empty()) return;
+void Assistant::Leave() {
+    // A program that the file does not name would be found by nobody, so it ends then.
+    if (!m_isOpen || !Save(true)) return;
+    for (const auto& tab : m_tabs) tab->Leave();
+    m_isOpen = false; // what was saved names the programs, which are not here any more
+}
+
+bool Assistant::Save(bool isLast) {
+    if (m_places.store.empty()) return false;
     Json open = Json::array();
     size_t active = 0;
     for (size_t i = 0; i < m_tabs.size(); ++i) {
@@ -171,14 +178,14 @@ void Assistant::Save(bool isLast) {
         open.push_back(std::move(saved));
     }
     Json kept = {{"account", shared.accounts.InUse().Id()}, {"active", active}, {"open", std::move(open)}}, accounts = shared.accounts.Saved();
-    if (!shared.hasChanged && kept == m_kept && accounts == m_accounts) return;
+    if (!shared.hasChanged && kept == m_kept && accounts == m_accounts) return true;
     const fs::path file = m_places.store / kStoreFile;
     // Another window of the editor writes the same file, so only what changed here goes over what is there, and nobody writes
     // between the reading and the writing. When it is not the turn of this one, it tries again in a second.
     const FileTurn turn(file, isLast ? kLastTurn : 0);
-    if (!turn.IsMine() && !isLast) return;
+    if (!turn.IsMine() && !isLast) return false;
     const std::string there = ReadFile(file);
-    if (std::error_code none; there.empty() && fs::exists(file, none) && fs::file_size(file, none) > 0) return; // it could not be read, and what others keep is in it
+    if (std::error_code none; there.empty() && fs::exists(file, none) && fs::file_size(file, none) > 0) return false; // it could not be read, and what others keep is in it
     Json store = Json::parse(there, nullptr, false);
     if (!store.is_object()) store = Json::object();
     if (accounts["accounts"] != PartOf(m_accounts, "accounts") || !store.contains("accounts")) {
@@ -200,11 +207,12 @@ void Assistant::Save(bool isLast) {
         store["conversations"][session] = {{"name", note.name}, {"archived", note.isArchived}, {"replaced", note.isReplaced}};
     }
     store["projects"][KeyOf(m_folder)] = kept;
-    if (const std::string text = JsonText(store); text != there && !WriteWhole(file, text).empty()) return; // it tries again later
+    if (const std::string text = JsonText(store); text != there && !WriteWhole(file, text).empty()) return false; // it tries again later
     m_kept = std::move(kept), m_accounts = std::move(accounts), m_providers = std::move(providers);
     m_noted.clear(), m_chosen.reset();
     shared.hasChanged = false;
     for (const auto& tab : m_tabs) tab->LinesAreSaved();
+    return true;
 }
 
 Assistant::Note& Assistant::NoteOf(const std::string& session) {

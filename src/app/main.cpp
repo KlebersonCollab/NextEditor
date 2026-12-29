@@ -476,6 +476,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.link.Close();
     app.board.Keep();
     sessions.Follow(app, 0, true);
+    if (host.reopens) app.chat.Leave();
     // The settings are written only while no field has the keyboard, so a change such as a zoom from the box of the agent may still wait.
     next::GetSettings().Update(0, true);
 }

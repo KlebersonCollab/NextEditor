@@ -90,6 +90,8 @@ bool KeptPipe::Write(std::string_view text) {
 
 void KeptPipe::Stop() { SetEvent(m_stops); }
 
+std::filesystem::path MarkOfAlone(const std::filesystem::path& store, const std::string& id) { return store / "host/keep" / (id + ".alone"); }
+
 unsigned long KeptPipe::Window() const {
     ULONG process = 0;
     return GetNamedPipeClientProcessId(m_pipe, &process) ? process : 0;

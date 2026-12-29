@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -8,6 +9,8 @@ namespace next {
 
 /// Name of the pipe of a keeper: "NextKeep-<id>".
 std::string KeeperPipe(const std::string& id);
+/// The empty file that a keeper leaves when it ends because no window came for too long.
+std::filesystem::path MarkOfAlone(const std::filesystem::path& store, const std::string& id);
 
 /// One end of the line between a window and the keeper of a program (docs/specs/nexthost.md, Keepers). Both speak at any time, so one
 /// thread can read while another one writes. Each message is a line that begins with a word: "send <text>", "line 12 <text>".

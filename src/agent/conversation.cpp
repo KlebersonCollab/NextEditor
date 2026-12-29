@@ -258,6 +258,7 @@ Json Conversation::Saved() const {
     addRelayed(m_relayed);
     if (!relayed.empty()) saved["relayed"] = std::move(relayed);
     if (m_wasCutOff) saved["interrupted"] = true;
+    if (m_wasAlone) saved["alone"] = true;
     add(draft);
     saved["draft"] = std::move(text);
     if (!attachments.empty()) saved["attachments"] = std::move(attachments);
@@ -289,6 +290,11 @@ Json Conversation::Saved() const {
 
 void Conversation::LinesAreSaved() {
     if (KeptProcess* kept = m_link ? m_link->Kept() : nullptr; kept && m_restLine > m_savedLine) kept->Have(m_savedLine = m_restLine);
+}
+
+void Conversation::Leave() {
+    // Before it is ready it got no message, and the next window would only end it.
+    if (KeptProcess* kept = m_link ? m_link->Kept() : nullptr; kept && !m_nextSession.empty() && m_link->IsReady()) kept->Leave();
 }
 
 void Conversation::Restore(const Json& saved, bool goesOn) {
@@ -331,10 +337,12 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     const Json& chosen = PartOf(saved, "goesWith");
     m_goesWith = chosen.is_string() ? chosen.get<std::string>() : account;
     if (const Json& cut = PartOf(saved, "cut"); cut.is_string()) m_cut = cut.get<std::string>();
-    if ((m_goesOnAfterStart = goesOn && !isElsewhere && FlagOf(saved, "working")))
+    const bool wasAlone = !isElsewhere && (FlagOf(saved, "alone") || KeptProcess::WasAlone(m_shared.store, TextOf(kept, "id")));
+    if ((m_goesOnAfterStart = goesOn && !wasAlone && !isElsewhere && FlagOf(saved, "working")))
         for (const Json& each : PartOf(saved, "lost"))
             m_lostAgents.push_back(each.is_string() ? LostAgent{each.get<std::string>(), ""} : LostAgent{TextOf(each, "name"), TextOf(each, "id")});
-    m_wasCutOff = !goesOn && !isElsewhere && (FlagOf(saved, "working") || FlagOf(saved, "interrupted"));
+    m_wasCutOff = (!goesOn || wasAlone) && !isElsewhere && (FlagOf(saved, "working") || FlagOf(saved, "interrupted"));
+    m_wasAlone = wasAlone && m_wasCutOff;
     Open(past);
     if (isElsewhere) m_elsewhere = kept;
 }
@@ -481,6 +489,7 @@ void Conversation::TakePast(const ReadConversation& read) {
     // The start of a long file is not read, so its first message is not there to make the title.
     if (!m_isNamed) m_title = read.hasName || m_title.empty() || !read.isCut ? read.title : ShortTitle(m_title);
     if (!read.problem.empty()) m_timeline.Add(Kind::Problem, read.problem);
+    if (m_wasAlone) m_timeline.Add(Kind::Notice, "Claude Code was without a window for too long, so it ended. It stopped here and goes on with your next message");
     ReadJournal();
 }
 
@@ -834,7 +843,7 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
     const bool isInLine = m_isWorking;
     if (!isInLine) m_open.clear(), m_toldAgents.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = m_isTaken = m_isToldToGoOn = false, m_workingSince = ImGui::GetTime();
     const bool isThere = Start(app);
-    m_wasCutOff = false;
+    m_wasCutOff = m_wasAlone = false;
     bool sentTurn = false;
     const bool serialTurns = m_providerId != "claude" || (isInLine && m_link && m_link->Kept() && !m_link->Kept()->TakesInput());
     // A command that worked behind the answer has no result that could tell it.
@@ -886,6 +895,7 @@ bool Conversation::Relay(App& app, const std::string& project, const std::string
     const std::string from = NameFromOutside(project);
     std::string whole = RelayText(from, text);
     if (m_relayed.empty()) m_relayedUntil = ImGui::GetTime() + GetSettings().Number("agent.join-messages");
+    m_wasAlone = false; // somebody asks it for something now
     m_relayed.emplace_back(from, std::move(whole));
     Changed();
     return !SendRelayed(app) || m_leaves || m_isWorking;
@@ -894,7 +904,7 @@ bool Conversation::Relay(App& app, const std::string& project, const std::string
 bool Conversation::SendRelayed(App& app) {
     if (m_relayed.empty() || ImGui::GetTime() < m_relayedUntil) return false;
     // At the limit of the account the request that hit it is still open, and a new one would take its place.
-    if (IsReading() || m_goesOnAfterStart || m_needsLoad || !m_questions.empty() || m_isBlocked || IsModelStarting()) return false;
+    if (IsReading() || m_goesOnAfterStart || m_wasAlone || m_needsLoad || !m_questions.empty() || m_isBlocked || IsModelStarting()) return false;
     Queued message{NewUuid(), Json::array(), {}, m_leaves, std::exchange(m_relayed, {})};
     for (const auto& [from, whole] : message.relayed) message.content.push_back(TextBlock(whole));
     const std::string first = SentText(message.relayed.front().second);
