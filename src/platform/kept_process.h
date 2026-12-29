@@ -62,6 +62,8 @@ public:
     const std::string& Keeper() const;
     /// Number of the last line that ReadLines gave.
     uint64_t LastLine() const;
+    /// Number of the last line that the keeper had when this window took the program. Until ReadLines gave it, what comes was said before that.
+    uint64_t LastBefore() const;
     /// The session has the lines up to this one, so the keeper needs them no more.
     void Have(uint64_t line);
     /// Another window has the program now.

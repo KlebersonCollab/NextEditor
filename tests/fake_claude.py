@@ -5,7 +5,7 @@ or more every request ends with the limit, and with "small" the step `limit` fil
 With "refuses" every request ends with the limit too, but the account goes on saying that it has room. With "expired" it says
 that it is logged in, and every request asks for the login. With "untitled" Claude Code makes no title for a conversation.
 With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
-What the program was asked is added to asked.jsonl there, and how far each process came to steps.txt.
+What the program was asked is added to asked.jsonl there, the name of each request to requests.txt, and how far each process came to steps.txt.
 While there is a file "holds" there, it has a message and does not take it, for a minute at most.
 
 A review is a turn of its own: the account says in "review" what is done, a list of
@@ -430,6 +430,7 @@ class Claude:
         elif line["type"] == "control_request":
             request = line["request"]
             fake_agy.note(str(CONFIG / "asked.jsonl"), json.dumps(request) + "\n")
+            fake_agy.note(str(CONFIG / "requests.txt"), f"{os.getpid()} {line['request_id']}\n")
             answer = getattr(self, "on_" + request["subtype"], None)
             response = {"subtype": "success", "request_id": line["request_id"], "response": answer(request) or {}} if answer else {"subtype": "error", "request_id": line["request_id"], "error": "Unsupported request"}
             send({"type": "control_response", "response": response})

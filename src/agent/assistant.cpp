@@ -204,6 +204,7 @@ void Assistant::Save(bool isLast) {
     m_kept = std::move(kept), m_accounts = std::move(accounts), m_providers = std::move(providers);
     m_noted.clear(), m_chosen.reset();
     shared.hasChanged = false;
+    for (const auto& tab : m_tabs) tab->LinesAreSaved();
 }
 
 Assistant::Note& Assistant::NoteOf(const std::string& session) {
@@ -532,6 +533,7 @@ void Assistant::Close(size_t index) {
     if (index >= m_tabs.size()) return;
     if (!m_tabs[index]->IsNew()) {
         m_closed.push_back(m_tabs[index]->Saved());
+        m_closed.back().erase("keeper"); // its program ends with the tab
         if (m_closed.size() > kMostClosed) m_closed.erase(m_closed.begin());
     }
     const Conversation* closed = m_tabs[index].get();

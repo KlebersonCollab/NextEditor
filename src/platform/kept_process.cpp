@@ -77,7 +77,7 @@ struct KeptProcess::State {
     std::optional<unsigned long> code;
     std::string problem;
     unsigned long process = 0;
-    uint64_t last = 0, read = 0;
+    uint64_t last = 0, read = 0, before = 0;
     bool isAttached = false, isTaken = false, takesInput = true;
     /// All that the program will say is here, whatever the reason.
     bool isOver = false;
@@ -160,7 +160,7 @@ struct KeptProcess::State {
             if (value > last) lines.push_back({last = value, std::string(message)});
         } else if (word == "attached") {
             const Json said = Json::parse(message, nullptr, false);
-            if (said.is_object()) process = said.value("process", 0UL), takesInput = said.value("takesInput", true);
+            if (said.is_object()) process = said.value("process", 0UL), before = said.value("last", uint64_t{0}), takesInput = said.value("takesInput", true);
             isAttached = true;
         } else if (word == "ended") {
             unsigned long value = 1;
@@ -322,6 +322,12 @@ uint64_t KeptProcess::LastLine() const {
     if (!m_state) return 0;
     const std::scoped_lock lock(m_state->mutex);
     return m_state->read;
+}
+
+uint64_t KeptProcess::LastBefore() const {
+    if (!m_state) return 0;
+    const std::scoped_lock lock(m_state->mutex);
+    return m_state->before;
 }
 
 void KeptProcess::Have(uint64_t line) {

@@ -100,6 +100,12 @@ public:
     virtual void AskControl(const Json& request, const Reply& reply = {});
     /// Reads new wire messages and returns translated Timeline/Conversation JSON events.
     virtual std::vector<Json> Read() = 0;
+
+    /// Takes the process that this keeper has, with its lines after this one, as ClaudeLink::Attach. False for one that no keeper can have.
+    virtual bool Attach(const std::string&, uint64_t) { return false; }
+    /// The keeper of the process, null without one.
+    virtual KeptProcess* Kept() { return nullptr; }
+    const KeptProcess* Kept() const { return const_cast<AgentLink*>(this)->Kept(); }
 };
 
 /// Wraps ClaudeLink behind the unified AgentLink interface.
@@ -123,6 +129,8 @@ public:
     void Decline(const std::string& requestId) override { m_link.Send({{"type", "control_response"}, {"response", {{"subtype", "error"}, {"request_id", requestId}, {"error", "The editor does not answer this"}}}}); }
     void AskControl(const Json& request, const Reply& reply = {}) override { m_link.Ask(request, reply); }
     std::vector<Json> Read() override { return m_link.Read(); }
+    bool Attach(const std::string& keeper, uint64_t after) override { return m_link.Attach(keeper, after); }
+    KeptProcess* Kept() override { return m_link.Kept(); }
 
 private:
     ClaudeLink m_link;

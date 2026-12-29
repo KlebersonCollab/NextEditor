@@ -186,11 +186,18 @@ Both sides send lines that begin with a word. A line of the program goes as it i
 - It runs from the copy of the host in `host/<build>/`, so an update never waits for it. `HostLink` takes an old build away only when no keeper runs from it.
 - `src/platform/kept_process.*` is the window's side, with the interface of `ChildProcess`. Its end is `Kill`, as there. A restart calls `Leave`, and a window that falls calls nothing: then the program goes on.
 
+The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
+
+- The conversation is saved with its keeper and with the number of the last line when it was at rest: no answer, question, agent or message that waits. `have` is said only when that is in the file.
+- A window that opens again attaches after that line, and reads what works, what waits and what is asked out of the lines. A question of permission that nobody answered is among them, so it comes back. The requests that were answered since the rest are saved, so none is answered twice.
+- The file of Claude Code can have the same turn already, so the screen is cut where the lines begin. Messages that Claude Code did not read are saved with their ids, so none is lost or sent twice.
+- When the keeper is gone, or the program did not begin yet, a new process goes on, which reads the conversation again and costs tokens. While the window that saved it still runs, a second one leaves the program to it.
+- A program that takes no input any more ends after its answer, and what the person writes meanwhile goes to a new one.
+
 Not built yet:
 
-- With `keep.programs` on, `ClaudeLink` starts Claude Code in a keeper, but a window that opens again does not take it: `ClaudeLink::Attach` is there and nobody calls it. Until then the conversation goes on with a new process, as without a keeper, and that one reads the whole conversation again, which costs tokens. Attaching costs none. The terminals come after that.
+- The terminals have no keeper yet.
 - A conversation with a model of another company has no keeper, because its way to the model goes through the window.
-- A question of permission that nobody answered is among those lines, so it comes back on the screen.
 - `size`, and a terminal that gives back its last 1 MB as it came, and then takes the size again, so that the program draws itself. **To be tried** with a program of the whole screen.
 - What a program got at its start does not change, so nothing in it may name a window: the MCP server gets the folder and finds the window of now, and the SSH passphrases move from the window to the host ([ssh-keys](ssh-keys.md)).
 - The person closes a window: its programs end, as today. The window restarts or crashes: they go on.

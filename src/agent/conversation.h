@@ -184,6 +184,8 @@ public:
     const std::string& AccountId() const { return m_account; }
     bool IsNew() const { return m_timeline.Entries().empty() && m_session.empty() && m_relayed.empty() && !IsReading(); }
     Json Saved() const;
+    /// What Saved gave is in the file now, so the keeper of its process does not have to keep the lines before it.
+    void LinesAreSaved();
     /// `goesOn` is for the start after a restart or a crash: a conversation that was working then goes on by itself.
     void Restore(const Json& saved, bool goesOn = false);
 
@@ -191,7 +193,7 @@ public:
     void Open(const PastConversation& past);
     /// Reads what was left out of a long one.
     void ReadAll();
-    bool IsReading() const { return m_reading.IsWorking(); }
+    bool IsReading() const { return m_reading.IsWorking() || m_comesBack; }
     /// If its agent starts, to tell what was said before.
     bool IsLoading() const { return m_isLoading && m_link; }
     bool IsCut() const { return m_isCut; }
@@ -333,6 +335,14 @@ private:
     /// What keeps its process when the editor restarts or falls (`keep.programs`), and nothing when the editor has it itself.
     std::optional<KeeperPlace> KeeperFor(App& app, const Account& account) const;
     void AskAbilities();
+    /// Takes the process that went on in its keeper without a window. False when there is none any more, and then a new one goes on.
+    bool TakeProcess(const Json& saved);
+    /// Reads what its process said since it was at rest the last time, and shows it when all of it is there.
+    void ComeBack(App& app);
+    /// Nothing works, waits or is asked, so the file of Claude Code has all that was said until now.
+    bool IsAtRest() const;
+    /// Answers what Claude Code asked about this use of a tool.
+    void Answer(const std::string& request, const std::string& tool, const Json& answer);
     /// Agents of other makers tell the mode that they are truly in, and some change it only with a new process.
     void SetModeOfOther(std::string mode);
     /// If an agent of another maker asks nothing in this mode.
@@ -441,6 +451,16 @@ private:
     /// It was told to stop and did not in time, so only the person ends its process.
     bool m_isStuck = false;
     double m_workingSince = 0;
+    /// The number of the last line of its process when it was at rest. A window that comes back reads on from there, and so knows by itself
+    /// what works, what waits and what is asked.
+    uint64_t m_restLine = 0;
+    /// The same, as the file of the editor has it.
+    uint64_t m_savedLine = 0;
+    /// What was answered since then and the lines do not show yet: the request, and the use of the tool that it was about.
+    std::vector<std::pair<std::string, std::string>> m_answered;
+    /// Its process is one of before, and what it said meanwhile is not on the screen yet.
+    bool m_comesBack = false;
+    std::vector<Json> m_back;
     double m_stopBy = 0;
 
     std::string m_mode;
