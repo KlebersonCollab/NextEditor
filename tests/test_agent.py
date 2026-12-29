@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+from pathlib import Path
 import struct
 import subprocess
 import time
@@ -16,6 +17,7 @@ from unittest import mock
 import zlib
 
 from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove, wait_until
+from test_workbench import pixels
 
 CLAUDE = ROOT / "tests/fake_claude.py"
 NOTES, SPIN = "notes.txt", "src/spin.py"
@@ -1436,6 +1438,51 @@ class QuestionPreviewTest(AgentTest):
 
     def test_question_without_preview_has_none(self):
         self.assertIsNone(self.ask(script=TWO_QUESTIONS)[0]["agentPreview"])
+
+
+@unittest.skipUnless((Path(os.environ.get("SystemRoot", "C:/Windows")) / "Fonts/seguiemj.ttf").is_file(), "this Windows has no emoji")
+class EmojiTest(AgentTest):
+    """The emoji of Windows in their colours, where a "?" was."""
+    SIGNS = "👋 ✅ ❤️ 👍🏽 👨‍👩‍👧 ✅"
+
+    def question(self, preview, *steps):
+        """The states of a question that shows this text."""
+        ask = {"question": "Send it?", "header": "Message", "multiSelect": False, "options": [{"label": "Send", "description": "", "preview": preview}, {"label": "No", "description": ""}]}
+        return self.talk("ask AskUserQuestion " + json.dumps({"questions": [ask]}), ASKS, "wait 5", "state", *steps)
+
+    def greens(self, answer):
+        """How many pixels of the window are as green as the box of a check mark, with this answer in the chat."""
+        shot = self.folder / "shot.png"
+        self.talk(f"say {answer}", ENDS, "wait 5", f"shot {shot}", "wait 5", extra=("--size", "1000x600"))
+        step, rows = pixels(shot, 600)
+        return sum(green > max(red, blue) + 60 for row in rows for red, green, blue in zip(row[::step], row[1::step], row[2::step], strict=True))
+
+    def test_emoji_are_drawn_in_their_colours(self):
+        self.assertGreater(self.greens("Ready ✅"), self.greens("Ready x") + 50)
+
+    def test_font_of_windows_is_opened_with_the_first_emoji(self):
+        plain = self.talk("say Olá… it’s “ready” — 日本", ENDS, "wait 5", "state")[0]
+        self.assertEqual(plain["emoji"], {"open": False, "drawn": 0, "coloured": 0})
+        shown = self.talk("say Ready 🚀", ENDS, "wait 5", "state")[0]
+        self.assertTrue(shown["emoji"]["open"])
+        self.assertGreater(shown["emoji"]["coloured"], 0)
+
+    def test_copied_text_keeps_every_part_of_an_emoji(self):
+        left, top, width, height = self.question(self.SIGNS)[0]["agentPreview"]["box"]
+        y = top + height / 2
+        copied = self.question(self.SIGNS, f"drag {left + width / 2:.0f} {y:.0f} {left + 2:.0f} {y:.0f}", "wait 3", "key ctrl+c", "wait 5")[-1]
+        self.assertEqual(copied["agentPreview"]["copied"], self.SIGNS)
+
+    def test_click_in_code_finds_its_place_among_emoji(self):
+        """An emoji has the width of two letters there. A tone of skin and the form of a sign have none."""
+        signs = ["👋", "👍🏽", "❤️"] * 20
+        self.write("plain.txt", ("x" * 120 + "\n") * 40)
+        self.write("signs.txt", ("".join(signs) + "\n") * 40)
+        for x in (600, 655, 703):
+            with self.subTest(x=x):
+                plain, among = (self.play(f"open {name}.txt", "wait 10", f"click {x} 400", "wait 3", "type |", "wait 5", "state")[0]["lineText"] for name in ("plain", "signs"))
+                self.assertGreater(plain.index("|"), 4)
+                self.assertEqual(among.split("|")[0], "".join(signs[:(plain.index("|") + 1) // 2]))
 
 
 if __name__ == "__main__":

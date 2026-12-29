@@ -1,5 +1,6 @@
 #include "ui/theme.h"
 #include "settings/settings.h"
+#include "ui/emoji_font.h"
 #include <filesystem>
 #include <string>
 #include <windows.h>
@@ -27,6 +28,8 @@ ImFont* LoadFace(const char* file, float height, const char* iconFont) {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     ImFontConfig letters;
     letters.ExtraSizeScale = height / kLineOfLetter;
+    static constexpr ImWchar kJoiner[] = {0x200D, 0x200D, 0}; // the faces draw a bar for it, and between two emoji nothing must show
+    letters.GlyphExcludeRanges = kJoiner;
     ImFont* font = atlas->AddFontFromFileTTF(reinterpret_cast<const char*>(path.u8string().c_str()), metric::kLine, &letters);
     if (font && std::filesystem::exists(iconFont)) {
         ImFontConfig icons;
@@ -36,6 +39,7 @@ ImFont* LoadFace(const char* file, float height, const char* iconFont) {
         icons.GlyphMinAdvanceX = metric::kIcon;
         atlas->AddFontFromFileTTF(iconFont, metric::kLine, &icons);
     }
+    if (font) MergeEmoji(font);
     return font;
 }
 

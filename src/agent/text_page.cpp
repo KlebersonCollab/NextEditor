@@ -1,4 +1,5 @@
 #include "agent/text_page.h"
+#include "ui/emoji_font.h"
 #include <algorithm>
 #include <filesystem>
 #include <imgui.h>
@@ -136,6 +137,7 @@ const SlantedFaces& GetSlantedFaces() {
             ImFontConfig config;
             config.ExtraSizeScale = 1.33f * metric::kText / metric::kLine; // as theme.cpp does for Segoe UI
             ImFont* face = ImGui::GetIO().Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(path.u8string().c_str()), metric::kLine, &config);
+            if (face) MergeEmoji(face);
             return face ? face : fallback;
         };
         return SlantedFaces{load("segoeuii.ttf", GetFonts().body), load("seguisbi.ttf", GetFonts().bold)};

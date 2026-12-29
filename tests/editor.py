@@ -26,7 +26,7 @@ os.environ["GIT_CEILING_DIRECTORIES"] = str(FOLDERS)  # the folder of a test is 
 # Nothing here reaches the person: no window, no accounts, no GitHub, and no rulebook in the folders of the tests.
 HIDDEN = ["--hidden", "--scale", "1", "--size", "1600x1000", "--github", "off", "--set", "rulebook.install=Never"]
 LONGEST_WORDS = 6000  # of the state in the message of a test that failed
-LOST = ("nothing on the window", "never saw", "unknown step", "there is no key", "command not available")
+LOST = ("nothing on the window", "never saw", "unknown step", "there is no key", "command not available", "the click did not reach")
 
 
 def remove(folder):
@@ -56,13 +56,23 @@ def command(*steps, folder=None, extra=()):
     return line
 
 
+def read_states(printed):
+    """What the steps printed, without a line that was cut off in the middle, and the errors in it."""
+    states = [json.loads(line) for line in printed.split("\n") if line.startswith("{") and line.endswith("}")]  # splitlines also cuts inside of a text
+    return states, [state["error"] for state in states if state.get("error", "").startswith(LOST)]
+
+
 def play(*steps, folder=None, extra=(), seconds=90):
     """Runs the steps and returns what each step "state" and "names" printed."""
-    done = subprocess.run(command("wait 20", *steps, folder=folder, extra=extra), capture_output=True, encoding="utf-8", timeout=seconds, check=False)
+    try:
+        done = subprocess.run(command("wait 20", *steps, folder=folder, extra=extra), capture_output=True, encoding="utf-8", timeout=seconds, check=False)
+    except subprocess.TimeoutExpired as late:
+        printed = late.stdout or ""  # bytes on some systems, although a text was asked for
+        states, lost = read_states(printed.decode("utf-8", "replace") if isinstance(printed, bytes) else printed)
+        raise AssertionError(f"The editor did not end in {seconds} seconds. Errors: {'; '.join(lost) or 'none'}\nThe last that it said: {states[-1] if states else 'nothing'}"[:LONGEST_WORDS]) from None
     if done.returncode:
         raise AssertionError(f"The editor ended with code {done.returncode}: {done.stdout}{done.stderr}")
-    states = [json.loads(line) for line in done.stdout.split("\n") if line.startswith("{")]  # splitlines also cuts inside of a text
-    lost = [state["error"] for state in states if state.get("error", "").startswith(LOST)]
+    states, lost = read_states(done.stdout)
     if lost:
         raise AssertionError("; ".join(lost) + f"\nThe last that it said: {states[-1]}"[-LONGEST_WORDS:])
     return states

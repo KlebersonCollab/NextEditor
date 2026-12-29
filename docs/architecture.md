@@ -7,7 +7,7 @@ This is the target design. What already works is in the [README](../README.md#pr
 | Folder | Does | Depends on |
 |--------|------|------------|
 | `platform/` | Window, Direct3D 11, files, processes, clipboard, reports of crashes and hangs ([spec](specs/reports.md)) | Windows |
-| `ui/` | Theme, widgets, workbench, command palette | platform, Dear ImGui |
+| `ui/` | Theme, widgets, workbench, command palette, the emoji of Windows in their colours | platform, Dear ImGui |
 | `settings/` | Settings files (default, user, folder) and their page | platform |
 | `code/` | Text buffer, text view, highlighting, preview of Markdown, pictures in their tab | ui, settings |
 | `terminal/` | Terminal emulator over ConPTY, the shells of this computer side by side, each one back in its folder after a restart, wrapping of long lines at each width, signs from the fonts of Windows, search and links in the text | platform, ui, settings |
