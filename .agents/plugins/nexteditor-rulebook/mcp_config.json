@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "rulebook": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "--package=@hivehub/rulebook@8.0.0",
+        "rulebook-mcp"
+      ]
+    }
+  }
+}
