@@ -190,6 +190,8 @@ public:
     void LinesAreSaved();
     /// Its process goes on in its keeper without this window. Only after Saved is in the file, and then this one is not used any more.
     void Leave();
+    /// The conversation that its program in a keeper was started with, which that program goes by. Empty without one.
+    std::string KeptSession() const { return m_link && std::as_const(*m_link).Kept() ? m_nextSession : std::string(); }
     /// `goesOn` is for the start after a restart or a crash: a conversation that was working then goes on by itself.
     void Restore(const Json& saved, bool goesOn = false);
 

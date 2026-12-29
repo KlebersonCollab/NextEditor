@@ -194,13 +194,16 @@ The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 - When the keeper is gone, or the program did not begin yet, a new process goes on, which reads the conversation again and costs tokens. While the window that saved it still runs, a second one with the same folder leaves the program to it, and keeps what the file says of it for the next window. It knows that window by its process and the moment in which that started, because another window can get the same number later. A message that the person writes in the second one goes to a copy of the conversation.
 - A program that takes no input any more ends after its answer, and what the person writes meanwhile goes to a new one.
 - When a program ended because it was alone for too long, its keeper leaves an empty file, `host/keep/<id>.alone`. The next window then does not go on by itself, because that would read the whole conversation again and pay for it: it shows where the conversation stopped, says why, and waits for the next message. When the keeper fell, or there was none, the window goes on after a restart or a crash as it always did.
+- What a program got at its start stays as it was, so its window is found by the conversation. `NEXTEDITOR` is the number of the window that started it, which another window can get later, and `NEXTEDITOR_SESSION` is the conversation that it was started with. `status` lists those of its window in `keeps`. `nexteditor.connect()` takes only a window that has the conversation, never one because of its folder or its number, and otherwise says that there is none and nothing about the others. A script that names a folder itself gets that one, as before.
+- The MCP server gets the window in the same way. When it closed between two calls, the next call goes to the window of now. Without one, a call waits up to 20 s for it, and the calls after that do not wait until there was a window again. A call that was cut in the middle may have been done, so it is not repeated: the answer says to look first. `keeps` is taken out of what a tool or a script gets, so it costs no tokens.
+- The [guard](agent-ceiling.md) knows a program by its Claude Code and by who started that, which is the keeper, so the next window tells the conversation what was ended. That it was told is on the board of all the windows, so it pays for those words once. Its agents are told for 10 minutes, and again after a restart in that time. The board goes away with the last window, and nothing watches while there is none.
 
 Not built yet:
 
 - The terminals have no keeper yet.
 - A conversation with a model of another company has no keeper, because its way to the model goes through the window.
 - `size`, and a terminal that gives back its last 1 MB as it came, and then takes the size again, so that the program draws itself. **To be tried** with a program of the whole screen.
-- What a program got at its start does not change, so nothing in it may name a window: the MCP server gets the folder and finds the window of now, and the SSH passphrases move from the window to the host ([ssh-keys](ssh-keys.md)).
+- The passphrases of SSH are still asked for at the window that started the program, so git with one fails in a program that went on without it. They move to the host, at an address that names no window ([ssh-keys](ssh-keys.md)).
 - The person closes a window: its programs end, as today. The window restarts or crashes: they go on.
 
 ## Settings

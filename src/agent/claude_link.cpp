@@ -14,6 +14,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// The conversation of a program in a keeper. What it starts finds its window by this, because the number of the window changes with a restart.
+constexpr const char* kSession = "NEXTEDITOR_SESSION";
 /// Milliseconds that a window which comes back waits for the keeper to say that it has the process.
 constexpr unsigned long long kAttachesIn = 3000;
 
@@ -130,7 +132,9 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
         arguments.insert(arguments.end(), {"--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"});
         return arguments;
     }
-    const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({PathText(start.server), "--inside"})}, {"env", {{"NEXTEDITOR", std::to_string(OwnId())}}}}}}}};
+    Json variables = {{"NEXTEDITOR", std::to_string(OwnId())}};
+    if (start.keeper) variables[kSession] = start.session;
+    const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({PathText(start.server), "--inside"})}, {"env", std::move(variables)}}}}}};
     arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", std::string(kRole) + (start.savesTokens ? kThrift : ""), "--settings", OneLine(SettingsOf(start, python))});
     Add(arguments, "--model", start.model);
     Add(arguments, "--effort", start.effort);
@@ -203,8 +207,10 @@ std::string ClaudeLink::Start(const ClaudeStart& start) {
     std::vector<std::string> arguments = ArgumentsOf(start, python);
     m_asker = "editor";
     if (!PrepareScript(program, arguments)) return "Claude Code could not be started";
-    const bool isStarted = start.keeper ? m_process.emplace<KeptProcess>().Start(*start.keeper, program, arguments, start.folder, VariablesOf(start.account, start.hasHourCache, start.variables))
-                                        : StartHeld(m_process.emplace<ChildProcess>(), program, arguments, start.folder, start.account, start.hasHourCache, start.variables);
+    std::vector<std::wstring> variables = start.variables;
+    if (start.keeper) variables.push_back(fs::path(std::string(kSession) + "=" + start.session).wstring());
+    const bool isStarted = start.keeper ? m_process.emplace<KeptProcess>().Start(*start.keeper, program, arguments, start.folder, VariablesOf(start.account, start.hasHourCache, variables))
+                                        : StartHeld(m_process.emplace<ChildProcess>(), program, arguments, start.folder, start.account, start.hasHourCache, variables);
     return isStarted ? "" : "Claude Code could not be started";
 }
 

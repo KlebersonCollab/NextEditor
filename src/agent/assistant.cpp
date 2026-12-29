@@ -828,6 +828,13 @@ Json Assistant::Tokens() const {
     return all;
 }
 
+Json Assistant::Keeps() const {
+    Json all = Json::array();
+    for (const auto& tab : m_tabs)
+        if (std::string session = tab->KeptSession(); !session.empty()) all.push_back(std::move(session));
+    return all;
+}
+
 bool Assistant::TypesSecret() const {
     return std::ranges::any_of(m_views, [](const auto& each) { return each.second->TypesSecret(); });
 }

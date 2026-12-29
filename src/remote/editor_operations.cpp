@@ -29,6 +29,7 @@ Json Status(App& app) {
     if (app.leaving) status["asksThePerson"] = app.leaving->Question();
     if (app.updates.HasNew()) status["newBuild"] = "The command app.restart opens it, with everything as it is now";
     if (Json tokens = app.chat.Tokens(); !tokens.empty()) status["agentTokens"] = std::move(tokens);
+    if (Json keeps = app.chat.Keeps(); !keeps.empty()) status["keeps"] = std::move(keeps);
     status["log"] = app.NextMessage();
     return status;
 }

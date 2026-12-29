@@ -27,6 +27,7 @@ void PrepareScripts(const App& app) {
     GetEnvironmentVariableW(L"PYTHONPATH", before, static_cast<DWORD>(std::size(before)));
     if (const std::wstring_view known = before; !known.contains(folder)) SetEnvironmentVariableW(L"PYTHONPATH", (known.empty() ? folder : folder + L";" + before).c_str());
     SetEnvironmentVariableW(L"NEXTEDITOR", std::to_wstring(OwnId()).c_str());
+    SetEnvironmentVariableW(L"NEXTEDITOR_SESSION", nullptr); // of the program that started this editor, if any
 }
 
 } // namespace

@@ -6,12 +6,19 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from unittest import mock
 
-from editor import command, connect, wait_until
+from editor import command, connect, nexteditor, wait_until
+import nexteditor_mcp
 from test_agent import ASKS, BASH, ENDS, OPEN, PICTURE, SEND, AgentTest, say
 from test_ceiling import is_running
 from test_update import UNSIZED, InstalledTest
+
+NOBODY = "No window of the editor has this conversation now"
+# The window that a script gets, by its process and its folder.
+WHO = "import nexteditor; state = nexteditor.connect().status(); print(state['process'], state['folder'], 'keeps' in state)"
 
 
 class KeptTest(AgentTest):
@@ -62,6 +69,10 @@ class KeptTest(AgentTest):
         """The processes of the conversations that still run, in the order in which they began."""
         steps = (self.home / ".claude/steps.txt").read_text(encoding="utf-8").splitlines()
         return [process for process in dict.fromkeys(int(line.split()[1]) for line in steps if line.endswith("was asked to begin")) if is_running(process)]
+
+    def as_program(self, session, window):
+        """This process has what a program of that conversation has, whose window had this number."""
+        return mock.patch.dict(os.environ, {"NEXTEDITOR": str(window), "NEXTEDITOR_SESSION": session})
 
     def people(self, state):
         return [line for line in state["agentLines"] if line.startswith("person")]
@@ -217,6 +228,99 @@ class KeptChatTest(KeptTest):
         self.assertEqual((done["agentLast"], self.keepers(), self.processes()), ("first", [], 1))
 
 
+class KeptToolsTest(KeptTest):
+    """The tools of the editor and the scripts of a Claude Code that went on find the window that has its conversation."""
+
+    def setUp(self):
+        super().setUp()
+        self.answer = self.folder / "who.txt"
+        self.write("who.py", WHO + f"\nopen({str(self.answer)!r}, 'w').write(str(state['process']))\n")
+        self.scripts(u="use python " + json.dumps({"code": WHO}) + "|program who.py")
+
+    def other_window(self):
+        """A window with another folder, whose number is not that of any conversation here."""
+        folder = self.place / "another folder"
+        folder.mkdir()
+        process = subprocess.Popen(command(folder=folder), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.end, process)
+        return connect(process.pid, self)
+
+    def asked_who(self):
+        """A window that opens now, what a tool of the conversation says of it, and the number that a script from its shell found."""
+        self.answer.unlink(missing_ok=True)
+        window = self.window(*say("do u"), ASKS, 'click "Yes"')
+        wait_until(lambda: self.answer.is_file() and self.answer.read_text(encoding="utf-8"), 30, "the script found no window")
+        said = wait_until(lambda: (told := [text for text in self.texts(self.saved()["session"]) if text.startswith("It answered")])[1:] and told[1], 20, "the tool did not answer")
+        return window, said, self.answer.read_text(encoding="utf-8")
+
+    def test_after_two_windows_that_fell_its_tools_and_scripts_get_the_window_of_now(self):
+        self.other_window()
+        rests = {"is_saved": lambda saved: saved["keeper"]["line"] > 0 and not saved.get("working")}
+        self.fall("use status {}|say first", 'until "agentLast":"first"', ENDS, **rests)
+        second = self.window(**rests)
+        with self.as_program(self.saved()["keeper"]["session"], 1):
+            found = nexteditor.connect()
+        self.addCleanup(found.disconnect)
+        self.assertEqual(found.process, second.pid)
+        self.end(second)
+        window, said, script = self.asked_who()
+        self.assertIn(self.folder.as_posix(), said.replace("\\\\", "/").replace("\\", "/"))
+        self.assertEqual(int(script), window.pid)
+        self.assertIn(f"{script} ", said)
+        self.assertIn("False", said, "the names of conversations cost tokens")
+        self.assertEqual(self.processes(), 1)
+
+    def test_a_program_never_gets_a_window_that_does_not_have_its_conversation(self):
+        other = self.other_window()
+        self.settle({})
+        first = self.begin("say first", ENDS, is_saved=lambda saved: saved["keeper"]["ready"] and not saved.get("working"))
+        session = self.saved()["keeper"]["session"]
+        with self.as_program(session, other.process):  # its number is of another window now
+            found = nexteditor.connect()
+            self.addCleanup(found.disconnect)
+            self.assertEqual(found.process, first.pid)
+            self.end(first)
+            with self.assertRaises(nexteditor.EditorError) as problem:
+                nexteditor.connect()
+        self.assertEqual(str(problem.exception), NOBODY)
+
+    def test_a_tool_waits_once_for_the_window_that_opens_again(self):
+        self.fall("say first", ENDS, is_saved=lambda saved: not saved.get("working"))
+        with self.as_program(self.saved()["keeper"]["session"], 1):
+            server = nexteditor_mcp.Server(inside=True)
+            self.addCleanup(server.disconnect)
+            with mock.patch.object(nexteditor_mcp, "OPENS_AGAIN_IN", 1):
+                for least, most in ((1, 8), (0, 0.9)):
+                    began = time.monotonic()
+                    with self.assertRaises(nexteditor.EditorError) as problem:
+                        server.use("status", {})
+                    self.assertEqual(str(problem.exception), NOBODY)
+                    self.assertTrue(least <= time.monotonic() - began < most, time.monotonic() - began)
+            server.waits = True
+            answers = []
+            asking = threading.Thread(target=lambda: answers.append(server.use("status", {})))
+            asking.start()
+            window = self.window()
+            asking.join(30)
+            state = json.loads(answers[0][0]["text"])
+            self.assertEqual((state["process"], nexteditor.is_same(state["folder"], self.folder), "keeps" in state), (window.pid, True, False))
+            self.end(window)
+            again = self.window()  # it closed between two calls
+            self.assertEqual(json.loads(server.use("status", {})[0]["text"])["process"], again.pid)
+
+    def test_a_call_that_was_cut_is_not_done_again(self):
+        gone = nexteditor.EditorGone("The editor closed while it did save")
+        gone.was_asked = True
+        editor = mock.Mock(process=1, **{"call.side_effect": gone})
+        with self.as_program("none", 1):
+            server = nexteditor_mcp.Server(inside=True)
+        server.editor = editor
+        with self.assertRaises(nexteditor.EditorError) as problem:
+            server.call_editor("save", {})
+        self.assertEqual(str(problem.exception), "The editor closed while it did save. Look at what was done before you ask again")
+        editor.call.assert_called_once()
+
+
 class KeptRestartTest(InstalledTest, KeptTest):
     """The editor restarts by itself, in a place of its own, and the updater opens it again."""
 
@@ -235,16 +339,28 @@ class KeptRestartTest(InstalledTest, KeptTest):
         editor.command("app.restart")
         return self.opened_again([editor]), claude
 
+    def found(self):
+        try:
+            return nexteditor.connect()
+        except nexteditor.EditorError:
+            return None  # the window has the folder already, and not yet the conversation
+
     def went_on(self, claude):
         session = self.saved()["keeper"]["session"]
         self.assertNotIn("second", self.texts(session), "the answer was over before the restart, so this shows nothing")
         wait_until(lambda: "second" in self.texts(session), 40, "the answer did not go on")
         self.assertEqual((self.texts(session), self.claudes(), self.processes()), (["do t", "first", "second"], claude, 1))
 
-    def test_an_answer_goes_on_through_a_restart_and_ends_with_the_window(self):
+    def test_an_answer_goes_on_through_restarts_and_ends_with_the_window(self):
         again, claude = self.restarted()
         self.went_on(claude)
-        again.call("close")
+        again.command("app.restart")
+        third = self.opened_again([again])
+        with self.as_program(self.saved()["keeper"]["session"], again.process):
+            found = wait_until(self.found, 20, "a script did not find the window after two restarts")
+        found.disconnect()
+        self.assertEqual((found.process, self.claudes()), (third.process, claude))
+        third.call("close")
         wait_until(lambda: not self.claudes(), 20, "the program went on after the person closed the window")
 
     def test_an_answer_goes_on_through_a_new_build(self):

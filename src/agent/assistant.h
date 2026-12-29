@@ -91,6 +91,8 @@ public:
     bool TypesSecret() const;
     /// What each conversation used, and each of its agents, for who watches over them.
     Json Tokens() const;
+    /// The conversations whose programs are in a keeper and speak with this window. By them such a program finds its window.
+    Json Keeps() const;
 
     // ─── Where it is seen ────────────────────────────────────────────────
     // Each open conversation is a tab of the workbench, named "agent:" and a number that stays from one start to the next.

@@ -403,6 +403,32 @@ class GuardTest(WindowsTest):
         self.assertRegex(told, r"^<system-reminder>NextEditor ended \S+ \(process \d+\), which a command of this conversation")
         self.assertEqual(after, "The editor told: nothing")
 
+    def test_a_conversation_learns_it_once_also_after_its_window_fell_twice(self):
+        """The program is ended while no window has the conversation, by the guard of another one."""
+        owner = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)  # the keeper ends with it
+        self.addCleanup(owner.stdin.close), self.addCleanup(owner.wait), self.addCleanup(owner.kill)
+        kept = "--guard", str(self.numbers), "--set", "keep.programs=true", "--host", f"--owner {owner.pid}"
+        self.write("tool.py", SLEEPER.format("tool.txt"))
+        self.write("t", "program tool.py|say begun")
+        first, _ = self.window(self.folder, *say("do t"), extra=kept)
+        self.guarded(self.other)
+        file = self.folder / "tool.txt"
+        wait_until(lambda: file.is_file() and self.answers() == ["begun"], 60, "the agent started nothing")
+        time.sleep(2)  # its window writes down that the answer is over
+        first.kill(), first.wait()
+        tool = int(file.read_text())
+        self.so(free=1, programs=[{"id": tool, "memory": 20}])
+        wait_until(lambda: not is_running(tool), 30, "it never ended")
+        self.so(free=32)
+        for count in (2, 3):
+            window, _ = self.window(self.folder, "open tool.py", "run agent.focus", "wait 5", *say("told"), extra=kept)
+            wait_until(lambda count=count: len(self.answers()) == count, 60, "Claude never answered")
+            time.sleep(2)
+            window.kill(), window.wait()
+        _, told, after = self.answers()
+        self.assertIn(f"(process {tool}), which a command of this conversation", told)
+        self.assertNotIn("NextEditor ended", after)
+
     def test_another_window_goes_on_when_the_one_that_watches_closes(self):
         first, _ = self.guarded(self.other)
         time.sleep(1)
