@@ -52,6 +52,8 @@ struct AssistantPlaces {
     bool goesOn = false;
     /// The keepers of its programs end with this process, 0 for none. Only the window of a check has one.
     unsigned long keepersOwner = 0;
+    /// Seconds that they work without a window in a check, 0 for what the settings say.
+    double keepersIdle = 0;
 };
 
 /// A window that talks to this one: its folder, and the name of its editor, such as "UzEditor".

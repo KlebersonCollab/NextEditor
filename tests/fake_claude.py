@@ -6,7 +6,7 @@ With "refuses" every request ends with the limit too, but the account goes on sa
 that it is logged in, and every request asks for the login. With "untitled" Claude Code makes no title for a conversation.
 With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
 What the program was asked is added to asked.jsonl there, the name of each request to requests.txt, and how far each process came to steps.txt.
-While there is a file "holds" there, it has a message and does not take it, for a minute at most.
+While there is a file "holds" there, it has a message and does not take it, for a minute at most. With "sleeps" it does not say that it is ready.
 
 A review is a turn of its own: the account says in "review" what is done, a list of
     {"read": "src/menu.cpp"}, {"pause": 2}, {"tool": "Bash", "input": {...}}, {"ask": "Bash"}, {"say": "text"}, {"result": {...}}, {"fields": {...}}, {"init": {...}}, "limit", "compact", "break"
@@ -130,6 +130,13 @@ def note(what):
     """For a check that waits in vain: when each process did what."""
     if CONFIG.is_dir():
         fake_agy.note(str(CONFIG / "steps.txt"), f"{time.strftime('%H:%M:%S')} {os.getpid()} {(option('--session-id') or option('--resume') or 'none')[:8]} {what}\n")
+
+
+def wait_while(name):
+    """As long as a check leaves this file there."""
+    give_up = time.monotonic() + 60
+    while (CONFIG / name).exists() and time.monotonic() < give_up:
+        time.sleep(0.05)
 
 
 def send(message):
@@ -393,7 +400,7 @@ class Claude:
         self.model = option("--model")
         self.effort = option("--effort")
         self.allowed = set()
-        self.is_stopped = False
+        self.is_stopped = self.is_answering = False
         self.transcript = Transcript()
         self.tools = None
         self.has_begun = False
@@ -415,8 +422,12 @@ class Claude:
             line = self.lines.get(timeout=seconds)
         except queue.Empty:
             return
-        if line is None:
-            sys.exit(0)
+        if line is None:  # nothing more comes, and it ends after its answer
+            if not self.is_answering:
+                sys.exit(0)
+            self.lines.put(None)
+            time.sleep(min(seconds, 0.05))
+            return
         if line["type"] == "user":
             line["command"] = str(uuid.uuid4())  # Claude Code gives each command an id of its own, not the one of the message
             self.messages.append(line)
@@ -439,6 +450,7 @@ class Claude:
         self.hooks = request.get("hooks") or {}
         if self.hooks:
             note("was asked to begin")
+            wait_while("sleeps")
         who = account()
         return {"commands": COMMANDS, "models": MODELS, "account": {"email": who.get("email"), "subscriptionType": who.get("plan", "max")}}
 
@@ -848,9 +860,7 @@ class Claude:
             return
         if not self.has_begun:
             self.has_begun, self.tools = True, Tools()
-        give_up = time.monotonic() + 60
-        while (CONFIG / "holds").exists() and time.monotonic() < give_up:
-            time.sleep(0.05)
+        wait_while("holds")
         note("takes the message")
         send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": [{"name": "nexteditor", "status": "connected"}]})
         for message in messages:
@@ -881,7 +891,9 @@ class Claude:
         while True:
             self.take(0.05)
             if self.messages:
+                self.is_answering = True
                 self.turn()
+                self.is_answering = False
             elif self.ended:
                 self.go_on()
 

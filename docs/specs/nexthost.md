@@ -191,7 +191,7 @@ The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 - The conversation is saved with its keeper and with the number of the last line when it was at rest: no answer, question, agent or message that waits. `have` is said only when that is in the file.
 - A window that opens again attaches after that line, and reads what works, what waits and what is asked out of the lines. A question of permission that nobody answered is among them, so it comes back. The requests that were answered since the rest are saved, so none is answered twice.
 - The file of Claude Code can have the same turn already, so the screen is cut where the lines begin. Messages that Claude Code did not read are saved with their ids, so none is lost or sent twice.
-- When the keeper is gone, or the program did not begin yet, a new process goes on, which reads the conversation again and costs tokens. While the window that saved it still runs, a second one leaves the program to it.
+- When the keeper is gone, or the program did not begin yet, a new process goes on, which reads the conversation again and costs tokens. While the window that saved it still runs, a second one with the same folder leaves the program to it, and keeps what the file says of it for the next window. It knows that window by its process and the moment in which that started, because another window can get the same number later. A message that the person writes in the second one goes to a copy of the conversation.
 - A program that takes no input any more ends after its answer, and what the person writes meanwhile goes to a new one.
 
 Not built yet:

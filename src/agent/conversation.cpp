@@ -11,6 +11,7 @@
 #include "platform/files.h"
 #include "platform/guard.h"
 #include "platform/host.h"
+#include "platform/programs.h"
 #include "remote/channel.h"
 #include "remote/host_copy.h"
 #include "settings/settings.h"
@@ -45,6 +46,26 @@ constexpr const char* kBeforeCommand = "before-command";
 /// Claude Code says this in every problem that a login solves.
 constexpr const char* kAsksLogin = "/login";
 constexpr const char* kStop = "The user doesn't want to proceed with this tool use. The tool use was rejected. Stop what you are doing and wait for the user to tell you how to proceed.";
+
+/// When this process started, as a text because the numbers of a file lose the end of it. Empty when there is none. Another process can get
+/// its number later, but not this too.
+std::string BornAt(unsigned long process) {
+    const std::vector<Program> programs = ReadPrograms();
+    const auto found = std::ranges::find(programs, process, &Program::id);
+    return found == programs.end() ? "" : std::to_string(found->born);
+}
+
+const std::string& OwnBirth() {
+    static const std::string birth = BornAt(OwnId());
+    return birth;
+}
+
+/// The window that saved this of a kept process is another one, and it is still there.
+bool IsInAnotherWindow(const Json& kept) {
+    const auto window = static_cast<unsigned long>(NumberOf(kept, "window"));
+    const std::string born = TextOf(kept, "born");
+    return !born.empty() && born != OwnBirth() && BornAt(window) == born;
+}
 
 Json TextBlock(const std::string& text) { return {{"type", "text"}, {"text", text}}; }
 
@@ -259,7 +280,9 @@ Json Conversation::Saved() const {
         if (!m_isTaken) std::ranges::for_each(m_open, wait);
         std::ranges::for_each(m_queue, wait);
         for (const auto& [request, tool] : m_answered) answered.push_back({request, tool});
-        saved["keeper"] = {{"id", kept->Keeper()}, {"window", OwnId()}, {"ready", m_link->IsReady()}, {"session", m_nextSession}, {"account", m_processAccount}, {"bypass", m_canBypass}, {"line", m_restLine}, {"answered", std::move(answered)}, {"queue", std::move(queue)}, {"draft", draft.text}};
+        saved["keeper"] = {{"id", kept->Keeper()}, {"window", OwnId()}, {"born", OwnBirth()}, {"ready", m_link->IsReady()}, {"session", m_nextSession}, {"account", m_processAccount}, {"bypass", m_canBypass}, {"line", m_restLine}, {"answered", std::move(answered)}, {"queue", std::move(queue)}, {"draft", draft.text}};
+    } else if (m_elsewhere.is_object()) {
+        saved["keeper"] = m_elsewhere; // for the next window, when the first is gone
     }
     return saved;
 }
@@ -294,7 +317,10 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         m_needsLoad = !m_session.empty() && (m_providerId == "antigravity" || m_providerId == "codex");
         return;
     }
-    if (TakeProcess(saved)) return;
+    // A second window with the same folder leaves the conversation to the first, which is still there.
+    const Json& kept = PartOf(saved, "keeper");
+    const bool isElsewhere = IsInAnotherWindow(kept);
+    if (!isElsewhere && TakeProcess(saved)) return;
     const Account* owner = m_shared.accounts.Find(account);
     if (!owner) return;
     PastConversation past;
@@ -305,19 +331,17 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     const Json& chosen = PartOf(saved, "goesWith");
     m_goesWith = chosen.is_string() ? chosen.get<std::string>() : account;
     if (const Json& cut = PartOf(saved, "cut"); cut.is_string()) m_cut = cut.get<std::string>();
-    if ((m_goesOnAfterStart = goesOn && FlagOf(saved, "working")))
+    if ((m_goesOnAfterStart = goesOn && !isElsewhere && FlagOf(saved, "working")))
         for (const Json& each : PartOf(saved, "lost"))
             m_lostAgents.push_back(each.is_string() ? LostAgent{each.get<std::string>(), ""} : LostAgent{TextOf(each, "name"), TextOf(each, "id")});
-    m_wasCutOff = !goesOn && (FlagOf(saved, "working") || FlagOf(saved, "interrupted"));
+    m_wasCutOff = !goesOn && !isElsewhere && (FlagOf(saved, "working") || FlagOf(saved, "interrupted"));
     Open(past);
+    if (isElsewhere) m_elsewhere = kept;
 }
 
 bool Conversation::TakeProcess(const Json& saved) {
     const Json& kept = PartOf(saved, "keeper");
     if (!kept.is_object()) return false;
-    // A second window with the same folder leaves the conversation to the first, which is still there.
-    const auto window = static_cast<unsigned long>(NumberOf(kept, "window"));
-    if (window != OwnId() && _wcsicmp(ProgramOf(window).filename().c_str(), OwnProgram().filename().c_str()) == 0) return false;
     std::unique_ptr<AgentLink> link = MakeAgentLink(AgentProtocol::Claude);
     if (!link->Attach(TextOf(kept, "id"), static_cast<uint64_t>(NumberOf(kept, "line")))) return false;
     const Account* account = m_shared.accounts.Find(TextOf(kept, "account"));
@@ -545,7 +569,7 @@ std::filesystem::path Conversation::NotesFor(App& app, const Account& account) c
 std::optional<KeeperPlace> Conversation::KeeperFor(App& app, const Account& account) const {
     // The way to the models of others goes through this window, so a process with one ends with it.
     if (!GetSettings().On("keep.programs") || m_shared.store.empty() || !account.service.empty()) return {};
-    KeeperPlace place{.keeper = CopyOfHost(m_shared.store), .store = std::filesystem::absolute(m_shared.store), .ceiling = HostIdOf(m_shared.store), .limits = GetAgentCeiling().Given(), .hours = GetSettings().Number("keep.hours"), .owner = m_shared.keepersOwner};
+    KeeperPlace place{.keeper = CopyOfHost(m_shared.store), .store = std::filesystem::absolute(m_shared.store), .ceiling = HostIdOf(m_shared.store), .limits = GetAgentCeiling().Given(), .hours = m_shared.keepersIdle > 0 ? m_shared.keepersIdle / 3600 : GetSettings().Number("keep.hours"), .owner = m_shared.keepersOwner};
     if (!place.keeper.empty()) return place;
     app.Log(LogLevel::Warning, "Agent", "The program that keeps Claude Code could not be copied, so this one ends with the window");
     return {};
@@ -588,7 +612,11 @@ bool Conversation::Start(App& app) {
         } else {
             start.notes = NotesFor(app, account), start.modelTable = ModelTable();
         }
-        const bool isElsewhere = !m_cut && !m_file.empty() && !m_shared.written.contains(m_session) && IsFresh(m_file);
+        const bool isWithAnother = IsInAnotherWindow(m_elsewhere);
+        // The first window is gone, and what it left goes on. Two processes would write the same conversation.
+        if (m_elsewhere.is_object() && !isWithAnother)
+            if (const auto left = MakeAgentLink(AgentProtocol::Claude); left->Attach(TextOf(m_elsewhere, "id"), static_cast<uint64_t>(NumberOf(m_elsewhere, "line")))) left->End();
+        const bool isElsewhere = !m_cut && !m_file.empty() && (isWithAnother || (!m_shared.written.contains(m_session) && IsFresh(m_file)));
         start.goesOn = !m_cut && !m_file.empty() && m_account == account.Id() && !isElsewhere;
         start.session = start.goesOn ? m_session : NewUuid();
         if (!start.goesOn && !(m_cut && m_cut->empty())) start.from = m_file, start.until = m_cut.value_or("");
@@ -596,11 +624,11 @@ bool Conversation::Start(App& app) {
         m_link = MakeAgentLink(AgentProtocol::Claude);
         m_restLine = m_savedLine = 0, m_answered.clear();
         if (const std::string problem = m_link->Start(start); !problem.empty()) return m_link.reset(), m_timeline.Add(Kind::Problem, problem), false;
-        m_nextSession = start.session;
+        m_elsewhere = nullptr, m_nextSession = start.session;
         m_nextFile = m_file.empty() ? m_file : NextFile(m_file, m_shared.accounts.FolderOf(account), m_nextSession);
         // Not to a fork or a copy: the first goes on by itself, and two would write to the same files.
         if (!start.from.empty() && !m_session.empty() && !isElsewhere) BringAgents(m_file, m_nextFile);
-        if (isElsewhere) m_session.clear(), m_timeline.Add(Kind::Notice, "Another program wrote to this conversation a moment ago, so it goes on here as a copy");
+        if (isElsewhere) m_session.clear(), m_timeline.Add(Kind::Notice, isWithAnother ? "Another window has this conversation, so it goes on here as a copy" : "Another program wrote to this conversation a moment ago, so it goes on here as a copy");
         m_processAccount = account.Id(), m_modelOfProcess = account.service.empty() ? "" : start.model;
         AskAbilities();
         app.Log(LogLevel::Info, "Agent", "Claude Code started with the account " + account.name);

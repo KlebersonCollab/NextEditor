@@ -329,8 +329,12 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     if (!places.hasNoCodex) places.codexProgram = next::PathFrom(arguments.codex);
     places.store = store;
     if (arguments.window.hidden) {
-        const auto owner = std::ranges::find(arguments.host, "--owner"); // of the check, whose windows come and go
-        places.keepersOwner = owner == arguments.host.end() || owner + 1 == arguments.host.end() ? next::OwnId() : std::strtoul((owner + 1)->c_str(), nullptr, 10);
+        const auto given = [&](const char* name) { // by the check, whose windows come and go
+            const auto found = std::ranges::find(arguments.host, name);
+            return found == arguments.host.end() || found + 1 == arguments.host.end() ? "" : (found + 1)->c_str();
+        };
+        places.keepersOwner = *given("--owner") ? std::strtoul(given("--owner"), nullptr, 10) : next::OwnId();
+        places.keepersIdle = std::strtod(given("--idle"), nullptr);
     }
     places.goesOn = wasCutOff || !arguments.afterCrash.empty() || !arguments.ready.empty();
     return places;

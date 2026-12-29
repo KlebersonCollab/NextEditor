@@ -55,6 +55,8 @@ struct AgentShared {
     std::filesystem::path store;
     /// The keepers of the processes end with this one, 0 for none.
     unsigned long keepersOwner = 0;
+    /// Seconds that the processes work without a window in a check, 0 for what the settings say.
+    double keepersIdle = 0;
     /// What the conversations say about the last change of the account.
     std::string accountNews;
     /// What the newest process said that it can do.
@@ -461,6 +463,8 @@ private:
     /// Its process is one of before, and what it said meanwhile is not on the screen yet.
     bool m_comesBack = false;
     std::vector<Json> m_back;
+    /// What the file says of its process while another window with the same folder has it.
+    Json m_elsewhere;
     double m_stopBy = 0;
 
     std::string m_mode;
