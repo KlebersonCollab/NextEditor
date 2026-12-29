@@ -50,6 +50,28 @@ class ForgetTest(unittest.TestCase):
             self.assertEqual(tools.forget_changed(start + 30, root, cache), [])
 
 
+    def test_program_is_linked_again_when_a_header_that_its_note_leaves_out_is_new(self):
+        with tempfile.TemporaryDirectory(dir=tools.ROOT / "zig-out") as folder:
+            root, now = Path(folder), time.time()
+            cache = root / "cache"
+
+            def write(file, text, age):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text)
+                os.utime(file, (now - age, now - age))
+
+            write(root / "src/new.h", "", 10)
+            write(root / "src/old.h", "", 100)
+            sources = "0\n3 1 1 abc 0 src\\a.cpp\n3 1 1 abc 0 F:\\p\\src\\b.cpp\n"
+            write(cache / "left-out.txt", sources + "3 1 1 abc 0 src\\old.h\n", 50)
+            write(cache / "has-it.txt", sources + "3 1 1 abc 0 src\\new.h\n", 50)  # Zig sees that by itself
+            write(cache / "made-after.txt", sources, 5)
+            write(cache / "one-object.txt", "0\n3 1 1 abc 0 src\\a.cpp\n", 50)
+            self.assertEqual(tools.forget_left_out(root, cache), ["src/new.h"])
+            self.assertEqual(sorted(note.name for note in cache.iterdir()), ["has-it.txt", "made-after.txt", "one-object.txt"])
+            self.assertEqual(tools.forget_left_out(root, cache), [])
+
+
 class PartsTest(unittest.TestCase):
     def test_each_class_is_in_one_part(self):
         every = list(runner.classes([]))

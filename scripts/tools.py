@@ -79,6 +79,26 @@ def forget_changed(start, root=ROOT, cache=CACHE):
     return sorted(found)
 
 
+def forget_left_out(root=ROOT, cache=CACHE):
+    """Zig notes for a program of several sources only the headers of the objects that it compiled just then, and not those of the ones
+    that it had already. When only such a header changes, it takes the program of before, and says that the build went well. So a
+    program is linked again when a header that its note leaves out is newer. Returns those headers."""
+    headers = {header.relative_to(root).as_posix().lower(): header.stat().st_mtime for folder in ("src", "tests") for header in (root / folder).rglob("*.h")}
+    newest, found = max(headers.values(), default=0), set()
+    for note in cache.glob("*.txt"):
+        try:
+            made = note.stat().st_mtime
+            text = note.read_text("utf-8", "replace").replace("\\", "/").lower() if made < newest else ""
+            if text.count(".cpp\n") < 2:
+                continue
+            if new := {name for name, changed in headers.items() if changed > made and f"{name}\n" not in text}:
+                note.unlink(missing_ok=True)
+                found |= new
+        except (FileNotFoundError, PermissionError):
+            continue  # a build outside of the turn has it, and writes it again
+    return sorted(found)
+
+
 def is_waiting(ticket):
     """If the one that wrote this ticket still waits. It holds the file, and Windows lets go of it when a process ends, however it ends."""
     try:
@@ -137,6 +157,7 @@ def turn(is_first=False, place=TURN):
         file.flush()
         os.environ[HAS_TURN] = str(os.getpid())
         HELD.add(place)
+        forget_left_out()
         start = time.time()
         try:
             yield
