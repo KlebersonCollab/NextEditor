@@ -9,6 +9,7 @@ from ctypes import wintypes
 import itertools
 import json
 import os
+from pathlib import Path
 import re
 import struct
 import subprocess
@@ -231,6 +232,13 @@ class ExplorerFilesTest(FolderTest):
         self.assertEqual(self.tree(), {"notes.txt": "notes\n", "src/main.txt": "main\n", "src/notes.txt": "notes\n"})
         self.assertEqual((state[1]["document"], state[1]["dirty"]), ("notes.txt", False), "the keys went to the text")
         self.assertEqual(names(state[0], "side").count("notes.txt"), 2)
+
+    def test_reveal_shows_the_folder_of_a_file_and_a_folder_itself(self):
+        """A hidden editor opens no window of Windows, and writes down which folder it would show."""
+        self.play_remembering('right "side/notes.txt"', 'click "Reveal in File Explorer"', "wait 5", 'right "side/src"', 'click "Reveal in File Explorer"', "wait 5")
+        logs = "".join(file.read_text(encoding="utf-8") for file in (self.store / "reports/logs").glob("editor_*.log"))
+        shown = [Path(line.split("Would show ")[1]) for line in logs.splitlines() if "Would show " in line]
+        self.assertEqual(shown, [self.folder, self.folder / "src"])
 
     def test_double_click_goes_on_to_write_in_the_file(self):
         state = self.play("see side/notes.txt", 'double "side/notes.txt"', "wait 10", "type new ", "wait 5", "state")[0]

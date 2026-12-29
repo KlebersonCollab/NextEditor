@@ -1,5 +1,7 @@
 #include "platform/host.h"
 #include "platform/clipboard.h"
+#include "platform/crash_report.h"
+#include "platform/files.h"
 #include "platform/ico.h"
 #include "platform/screen_beat.h"
 #include "ui/theme.h"
@@ -625,7 +627,8 @@ void Host::PickFiles(Later<std::vector<std::filesystem::path>>& result, const wc
 std::vector<std::filesystem::path> Host::TakeDropped() { return std::exchange(m_state->dropped, {}); }
 
 void Host::OpenFolder(const std::filesystem::path& folder) const {
-    if (!m_state->hidden) ShellExecuteW(m_state->window, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (m_state->hidden) return WriteLog("info", "Host", "Would show " + PathText(folder)); // for the tests
+    ShellExecuteW(m_state->window, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 std::string Host::MoveToBin(const std::filesystem::path& path) const {
