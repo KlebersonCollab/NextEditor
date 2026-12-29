@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,15 +28,14 @@ public:
     void SendPrompt(const Json& content, const std::string& uuid = {}) override;
     void Interrupt() override;
     void SetModel(const std::string& model) override;
+    /// Ends in one event of the mode that the agent is truly in, also when it does not take the wanted one.
     void SetMode(const std::string& mode) override;
+    std::string Mode() const override { return m_isReady ? TrueMode() : ""; }
+    /// Antigravity takes the mode that never asks only when it starts.
+    bool NeedsNewStart(const std::string& mode) const override { return m_isAntigravity && m_startedFree != (mode == "bypassPermissions"); }
     void SetEffort(const std::string& effort) override;
     void AnswerPermission(const std::string& requestId, const Json& answer) override;
     std::vector<Json> Read() override;
-
-    /// Converts NextEditor/Claude mode ids to ACP mode ids for this provider.
-    static std::string ToAcpMode(const std::string& mode, bool isAntigravity, const std::vector<ProviderModeInfo>& available = {});
-    /// Converts ACP mode ids back to NextEditor/Claude mode ids.
-    static std::string FromAcpMode(const std::string& mode);
 
     /// CLI discovery helpers for built-in ACP providers.
     static std::filesystem::path FindOpenCode();
@@ -48,6 +48,8 @@ private:
         std::string allowOnce;
         std::string allowAlways;
         std::string rejectOnce;
+        std::string question;                       ///< when its options do not fit in a yes and a no
+        std::map<std::string, std::string> options; ///< of that question, their ids by their labels
     };
 
     void SendRpc(const std::string& method, Json params, std::function<void(const Json& msg)> onReply = {});
@@ -59,10 +61,26 @@ private:
     void OpenSession(const LinkStart& start, SessionCallback onSession, ModelsCallback onModels);
     void FlushWaiting();
 
+    std::string TrueMode() const;
+    bool IsForbidden(const std::string& mode) const;
+    /// The mode of this agent for one of the editor: empty when the agent has no modes, and nothing when it has no such mode.
+    std::optional<std::string> ModeFor(const std::string& mode) const;
+    std::string NameOfMode(const std::string& mode) const;
+    /// Takes the modes out of the options that the agent told. False when they are not there.
+    bool TakeModes(const Json& options);
+    /// Tells the mode, or stops the agent when it never asks and the person did not allow that.
+    void CheckMode();
+    void MissMode(const std::string& mode, const std::string& why);
+    /// Changes the agent. The prompts wait until it answered, because the answer can bring another mode.
+    void Configure(const std::string& method, Json params, std::function<void(const Json&)> onReply = {});
+    /// Ends the program and the turn, with the reason for the person.
+    void Fail(const std::string& why);
+
     ChildProcess m_process;
     std::map<int, std::function<void(const Json&)>> m_replies;
     std::map<std::string, PendingPermission> m_permissions;
     std::vector<Json> m_waitingPrompts;
+    std::vector<Json> m_events; ///< that no message of the agent brought
     std::vector<ProviderModeInfo> m_availableModes;
     std::string m_lastWords;
     std::string m_sessionId;
@@ -71,11 +89,19 @@ private:
     std::string m_pendingEffort;
     std::string m_modelConfigId;
     std::string m_modeConfigId;
-    std::string m_liveKind; // "", "text", "thinking"
+    std::string m_currentMode; ///< the true one
+    std::string m_firstMode;   ///< the one that the session opened with
+    std::string m_refusal;     ///< why the prompts that wait do not go
+    std::string m_liveKind;    // "", "text", "thinking"
+    int m_changes = 0;         ///< that the agent did not answer yet
     int m_nextRpcId = 1;
     int m_activePromptId = -1;
     int m_liveIndex = 0;
     bool m_isAntigravity = false;
+    bool m_canBypass = false;
+    bool m_startedFree = false;
+    bool m_hasFailed = false;
+    bool m_skipsHistory = false; ///< the session comes again with lines that the screen has
     bool m_isReady = false;
     bool m_turnActive = false;
     bool m_wasCancelled = false;

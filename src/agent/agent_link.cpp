@@ -222,7 +222,7 @@ bool OpenProviderLogin(ChildProcess& process, const ProviderSpec& spec, const fs
     }
     const std::wstring env = VariablesOfAgent(spec.program, spec.id == "antigravity" ? "" : spec.envHomeVar, accountFolder);
     if (!PrepareProgramLaunch(program, args)) return false;
-    return process.StartInTerminal(program, args, env);
+    return process.StartInTerminal(program, args, env, HomeOfUser());
 }
 
 } // namespace next

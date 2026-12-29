@@ -18,6 +18,11 @@ class App;
 class AssistantView;
 struct Document;
 
+/// Agents of other makers show only when a test names their program, until their permissions are as safe as those of Claude Code. Until
+/// then the lists of settings leave their choice out.
+constexpr bool kOthersAreReady = false;
+constexpr std::string_view kProviderSetting = "agent.provider";
+
 /// Where the assistant finds what it needs. A check gives its own places and never sees those of the person.
 struct AssistantPlaces {
     /// Claude Code, or what stands for it. Empty looks for the one of this computer.
@@ -146,7 +151,8 @@ public:
     std::string Seen(App& app) const;
     /// The code that is selected in the open file, to go with the message.
     std::optional<Attachment> Selection(App& app) const;
-    /// The folder has settings of Claude Code that run programs, and the person did not say yet that it may.
+    /// The person did not say yet that they trust the folder, and it has settings of Claude Code that run programs, or the agent is of
+    /// another maker: what those run by themselves is not known, so they start in no folder before a yes.
     bool MustAskTrust(const Conversation& conversation) const;
     void Trust(const std::filesystem::path& folder);
 
@@ -217,6 +223,8 @@ private:
     std::vector<std::string> Untrusted(const OtherWindow& other) const;
     /// The person said it in another window after this one read the file.
     bool IsTrustedElsewhere(const std::string& key) const;
+    /// The folder of the person needs no yes.
+    bool IsTrusted(const std::filesystem::path& folder) const;
     Note& NoteOf(const std::string& session);
     void UseAccountOf(const Json& project, const Json& store);
     void ReadStore();

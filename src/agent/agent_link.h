@@ -45,6 +45,8 @@ struct LinkStart : ClaudeStart {
     std::string providerId;
     std::vector<std::string> args;
     std::string envHomeVar;
+    /// The screen already shows this conversation, so an agent that tells it again when it goes on is not heard.
+    bool hasLines = false;
 };
 
 /// If an agent in this mode does everything with no question. The protocols have no field that says so: it is a guess from the words of its id and name.

@@ -108,24 +108,13 @@ const AgentMode& ModeOf(const std::string& id) {
     return found == AgentModes().end() ? AgentModes().front() : *found;
 }
 
-std::vector<ProviderModeInfo> ProviderModesOf(const Assistant& assistant) {
-    const std::string& id = assistant.Active().ProviderId();
-    if (const auto it = assistant.shared.providerModes.find(id); it != assistant.shared.providerModes.end() && !it->second.empty()) return it->second;
-    if (id == "antigravity" && !assistant.shared.agyModes.empty()) return assistant.shared.agyModes;
-    return {{"default", "Default", "Ask before edits and commands, per your permission settings."},
-            {"acceptEdits", "Accept edits", "Approve file edits in the workspace without asking."},
-            {"auto", "Auto", "Approve edits and safe commands; ask before irreversible actions."},
-            {"plan", "Plan", "Plan carefully before executing a task."}};
-}
-
 std::string TitleOfMode(const Assistant& assistant, const std::string& id) {
-    if (assistant.Active().ProviderId() != "claude") {
-        if (id == "bypassPermissions") return "Bypass permissions";
-        const std::vector<ProviderModeInfo> modes = ProviderModesOf(assistant);
-        const auto found = std::ranges::find(modes, id, &ProviderModeInfo::id);
-        return found != modes.end() ? found->name : modes.front().name;
-    }
-    return ModeOf(id).title;
+    const std::string& provider = assistant.Active().ProviderId();
+    if (provider == "claude") return ModeOf(id).title;
+    const std::vector<ProviderModeInfo> modes = assistant.shared.ModesOf(provider);
+    if (const auto found = std::ranges::find(modes, id, &ProviderModeInfo::id); found != modes.end()) return found->name;
+    if (id.empty() || id == "default") return "Default";
+    return ModeOf(id).id == id ? ModeOf(id).title : id; // never the name of another one
 }
 
 /// A button of the footer: no plate until the mouse is over it, and 26 high.
@@ -400,10 +389,11 @@ Composer::Asked Composer::DrawField(App& app, Assistant& assistant, float width)
     if (m_isActive && !m_hasList && m_dropsTab) {
         if (ImGui::GetIO().KeyShift) {
             if (tab.ProviderId() != "claude") {
-                const std::vector<ProviderModeInfo> modes = ProviderModesOf(assistant);
-                const auto found = std::ranges::find(modes, tab.Mode(), &ProviderModeInfo::id);
-                const size_t now = found == modes.end() ? 0 : static_cast<size_t>(found - modes.begin());
-                tab.SetMode(modes[(now + 1) % modes.size()].id);
+                std::vector<ProviderModeInfo> modes = assistant.shared.ModesOf(tab.ProviderId());
+                std::erase_if(modes, [](const ProviderModeInfo& mode) { return NeverAsks(mode.id, mode.name); }); // only the menu chooses that
+                const auto found = std::ranges::find(modes, tab.ModeToCome(), &ProviderModeInfo::id);
+                const size_t next = found == modes.end() ? 0 : static_cast<size_t>(found - modes.begin()) + 1;
+                tab.SetMode(modes.empty() ? "default" : modes[next % modes.size()].id);
             } else {
                 const auto& modes = AgentModes();
                 const size_t now = static_cast<size_t>(&ModeOf(tab.Mode()) - modes.data()), count = 3; // the ones that are always there
@@ -481,7 +471,7 @@ void Composer::DrawModeMenu(Assistant& assistant) {
     if (!BeginMenuPopup("##mode")) return;
     Conversation& tab = assistant.Active();
     if (tab.ProviderId() != "claude") {
-        for (const ProviderModeInfo& mode : ProviderModesOf(assistant)) {
+        for (const ProviderModeInfo& mode : assistant.shared.ModesOf(tab.ProviderId())) {
             const bool isChosen = mode.id == tab.Mode() || (tab.Mode().empty() && mode.id == "default");
             if (MenuEntry(mode.name.c_str(), isChosen ? icon::kCheck : "", mode.id == "default" ? "Shift+Tab" : nullptr)) tab.SetMode(mode.id), m_wantsFocus = true;
             if (!mode.description.empty()) {
@@ -490,15 +480,6 @@ void Composer::DrawModeMenu(Assistant& assistant) {
                 Tinted(mode.description.c_str(), color::kFaint);
                 ImGui::PopFont();
             }
-            ImGui::Dummy({0, Px(2)});
-        }
-        if (GetSettings().On("agent.bypass")) {
-            const bool isChosen = tab.Mode() == "bypassPermissions";
-            if (MenuEntry("Bypass permissions", isChosen ? icon::kCheck : "")) tab.SetMode("bypassPermissions"), m_wantsFocus = true;
-            PushText(nullptr, metric::kTinyText);
-            ImGui::SetCursorPos({ImGui::GetCursorPosX() + Px(24), ImGui::GetCursorPosY() - Px(metric::kGap)});
-            Tinted("Auto-approve all tool permission requests without prompting", color::kFaint);
-            ImGui::PopFont();
             ImGui::Dummy({0, Px(2)});
         }
         ImGui::EndPopup();

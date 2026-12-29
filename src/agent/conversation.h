@@ -10,6 +10,7 @@
 #include "agent/transcripts.h"
 #include "platform/later.h"
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -70,6 +71,11 @@ struct AgentShared {
     bool hasChanged = false;
     /// Antigravity reported that authentication is required.
     bool agyNeedsLogin = false;
+    /// If the person trusts a folder. An agent of another maker starts only there: which files make it run programs is not known.
+    std::function<bool(const std::filesystem::path&)> isTrusted;
+
+    /// The modes of an agent of another maker that the person may choose now. One that never asks is there only with its setting.
+    std::vector<ProviderModeInfo> ModesOf(const std::string& providerId) const;
 
     const ProviderSpec* FindProvider(std::string_view id) const {
         for (const ProviderSpec& spec : providers)
@@ -225,6 +231,8 @@ public:
     void SetProvider(const std::string& providerId);
     /// Name of Claude Code, such as "acceptEdits".
     const std::string& Mode() const { return m_mode; }
+    /// The one that it goes to when its answer ends, or else the one of now.
+    const std::string& ModeToCome() const { return m_nextMode.empty() ? m_mode : m_nextMode; }
     void SetMode(const std::string& mode);
     /// Empty is what Claude Code chooses.
     const std::string& Model() const { return m_model; }
@@ -293,6 +301,10 @@ private:
     /// Starts the process if there is none. Returns if there is one.
     bool Start(App& app);
     void AskAbilities();
+    /// Agents of other makers tell the mode that they are truly in, and some change it only with a new process.
+    void SetModeOfOther(std::string mode);
+    /// If an agent of another maker asks nothing in this mode.
+    bool IsFree(const std::string& mode) const;
     void Send(App& app, std::vector<Queued> messages);
     void Take(App& app, const Json& message);
     void TakePast(const ReadConversation& read);
@@ -382,6 +394,8 @@ private:
     double m_stopBy = 0;
 
     std::string m_mode;
+    /// For an agent of another maker, when its answer ends.
+    std::string m_nextMode;
     std::string m_model;
     std::string m_modelInUse;
     std::string m_otherModel;

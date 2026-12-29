@@ -1,7 +1,7 @@
 // Runs the links of the other agents without a window, for test_links.py. Answers with one JSON line on stdout.
 //   link_probe never <id> [name]   {never}
 //   link_probe find <command>      {custom, codex}: the programs that would run, seen from the current folder
-//   link_probe run <program>       talks to an agent, as the JSON of stdin says: provider, arguments, mode, canBypass, session, answer, and
+//   link_probe run <program>       talks to an agent, as the JSON of stdin says: provider, arguments, mode, model, canBypass, session, hasLines, answer, and
 //                                  steps, each {"say"} or {"mode"}. Gives {problem, runs, mode, modes, told, session, needs, events}
 #include "agent/acp_link.h"
 #include "agent/codex_link.h"
@@ -23,9 +23,9 @@ Json RunAgent(const char* program, const Json& wanted) {
     start.providerId = TextOf(wanted, "provider");
     start.program = program;
     start.folder = std::filesystem::current_path();
-    start.mode = TextOf(wanted, "mode");
+    start.mode = TextOf(wanted, "mode"), start.model = TextOf(wanted, "model");
     start.canBypass = FlagOf(wanted, "canBypass");
-    start.session = TextOf(wanted, "session"), start.goesOn = !start.session.empty();
+    start.session = TextOf(wanted, "session"), start.goesOn = !start.session.empty(), start.hasLines = FlagOf(wanted, "hasLines");
     for (const Json& each : PartOf(wanted, "arguments")) start.args.push_back(each.get<std::string>());
 
     Json seen = {{"modes", Json::array()}, {"events", Json::array()}, {"needs", Json::object()}, {"session", ""}, {"told", ""}};

@@ -13,6 +13,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// Without a folder it runs in the one of the person, never in the one that the editor was started from.
 bool StartAgySubcommand(ChildProcess& process, const fs::path& program, std::vector<std::string> arguments, const fs::path& folder = {}) {
     if (program.empty()) return false;
     fs::path executable = program;
@@ -21,7 +22,7 @@ bool StartAgySubcommand(ChildProcess& process, const fs::path& program, std::vec
         if (executable.empty()) return false;
         arguments.insert(arguments.begin(), PathText(program));
     }
-    return process.Start(executable, arguments, folder, {}, [](void* started) { GetAgentCeiling().Hold(started); });
+    return process.Start(executable, arguments, folder.empty() ? HomeOfUser() : folder, {}, [](void* started) { GetAgentCeiling().Hold(started); });
 }
 
 /// Builds the ACP mcpServers entry for NextEditor's embedded MCP server.
@@ -453,7 +454,7 @@ bool AgyLink::AskTitle(ChildProcess& process, const fs::path& program, const fs:
 
 bool AgyLink::OpenLogin(ChildProcess& process, const fs::path& program, bool isLogin) {
     if (program.empty()) return false;
-    return process.StartInTerminal(program, {isLogin ? "login" : "logout"}, {});
+    return process.StartInTerminal(program, {isLogin ? "login" : "logout"}, {}, HomeOfUser());
 }
 
 bool AgyLink::AskUsage(ChildProcess& process, const fs::path& program) {

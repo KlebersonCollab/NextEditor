@@ -1,7 +1,8 @@
 """Fake Codex CLI (`codex app-server`) JSON-RPC 2.0 server for NextEditor tests.
 
 What it may do is what thread/start asked for. FAKE_CODEX_GIVES, a JSON object, puts other values in that answer, as the settings of a person can.
-FAKE_CODEX_FAILS names a method that answers with an error. The prompts show_rights, ask_perm and ask_edit have answers of their own.
+FAKE_CODEX_FAILS names a method that answers with an error. The prompts show_rights, ask_perm and ask_edit have answers of their own, and go_slow
+ends only when it is interrupted.
 """
 import json
 import os
@@ -111,6 +112,11 @@ def main():
                     "method": "item/fileChange/requestApproval",
                     "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "edit-1", "reason": "Change a file"},
                 })
+                continue
+
+            if "go_slow" in text:
+                waiting_approval_turn = turn_id  # until it is interrupted
+                notify("item/agentMessage/delta", {"delta": "Codex works on it"})
                 continue
 
             notify("item/reasoning/summaryTextDelta", {"delta": "Codex thinking..."})

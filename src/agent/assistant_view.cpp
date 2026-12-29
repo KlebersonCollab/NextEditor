@@ -609,7 +609,10 @@ void AssistantView::DrawTrustCard(Assistant& assistant) {
     const std::filesystem::path& folder = assistant.Active().Folder();
     const Card card("##trust", ImGui::GetContentRegionAvail().x, color::kGold);
     Wrapped("Do you trust the files of " + PathText(folder.filename()) + "?", color::kText);
-    Wrapped("It has settings of Claude Code, in .claude or .mcp.json, and those can start programs of this computer. Claude starts here only after your yes.", color::kMuted, metric::kSmallText);
+    const Conversation& tab = assistant.Active();
+    const std::string why = tab.ProviderId() == "claude" ? "It has settings of Claude Code, in .claude or .mcp.json, and those can start programs of this computer. Claude starts here only after your yes."
+                                                         : std::format("{0} reads the files of this folder, and those can start programs of this computer. {0} starts here only after your yes.", tab.ProviderName());
+    Wrapped(why, color::kMuted, metric::kSmallText);
     if (TextButton(icon::kCheck, "Yes, I trust it", true)) assistant.Trust(folder), assistant.wantsFocus = true;
 }
 

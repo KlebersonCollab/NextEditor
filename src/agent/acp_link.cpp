@@ -2,6 +2,9 @@
 #include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include <algorithm>
+#include <format>
+#include <iterator>
+#include <utility>
 #include <windows.h>
 
 namespace next {
@@ -70,6 +73,25 @@ std::string RpcIdKey(const Json& id) {
     return OneLine(id);
 }
 
+/// The id of a mode as the editor knows it. Only Antigravity has the modes of the editor under other names.
+std::string ToEditorMode(const std::string& mode, bool isAntigravity) { return isAntigravity && mode == "accept-edits" ? "acceptEdits" : mode; }
+
+std::vector<ProviderModeInfo> ModesOf(const Json& list, const char* idKey, bool isAntigravity) {
+    std::vector<ProviderModeInfo> modes;
+    for (const Json& each : list) {
+        const std::string id = ToEditorMode(TextOf(each, idKey), isAntigravity), name = TextOf(each, "name");
+        if (!id.empty()) modes.push_back({id, name.empty() ? id : name, TextOf(each, "description")});
+    }
+    return modes;
+}
+
+/// The name of a tool, from the words of the agent. They never open a box that the editor has for its own questions.
+std::string ToolNameOf(const Json& tool) {
+    for (const char* key : {"title", "name", "kind"})
+        if (const std::string name = TextOf(tool, key); !name.empty() && name != "AskUserQuestion" && name != "ExitPlanMode") return name;
+    return "Tool";
+}
+
 fs::path EnvPath(const wchar_t* name) {
     wchar_t buf[MAX_PATH] = {};
     return GetEnvironmentVariableW(name, buf, MAX_PATH) ? fs::path(buf) : fs::path();
@@ -77,30 +99,59 @@ fs::path EnvPath(const wchar_t* name) {
 
 } // namespace
 
-std::string AcpLink::ToAcpMode(const std::string& mode, bool isAntigravity, const std::vector<ProviderModeInfo>& available) {
-    if (isAntigravity) {
-        if (mode == "acceptEdits") return "accept-edits";
-        if (mode == "auto" || mode == "plan" || mode == "default") return mode;
-        return "default";
-    }
-    for (const ProviderModeInfo& each : available)
-        if (each.id == mode) return mode;
-    if (mode == "plan") {
-        for (const ProviderModeInfo& each : available)
-            if (each.id == "plan") return "plan";
-    }
-    if (mode == "default" || mode == "acceptEdits" || mode == "auto") {
-        for (const ProviderModeInfo& each : available)
-            if (each.id == "build" || each.id == "default" || each.id == "code") return each.id;
-    }
-    return !available.empty() ? available.front().id : mode;
+std::string AcpLink::TrueMode() const {
+    if (m_startedFree) return "bypassPermissions";
+    return m_currentMode.empty() ? "default" : m_currentMode;
 }
 
-std::string AcpLink::FromAcpMode(const std::string& mode) {
-    if (mode == "accept-edits") return "acceptEdits";
-    if (mode == "build" || mode == "code") return "default";
-    if (mode == "auto" || mode == "plan" || mode == "default") return mode;
-    return mode.empty() ? "default" : mode;
+std::string AcpLink::NameOfMode(const std::string& mode) const {
+    const auto found = std::ranges::find(m_availableModes, mode, &ProviderModeInfo::id);
+    return found == m_availableModes.end() ? mode : found->name;
+}
+
+bool AcpLink::IsForbidden(const std::string& mode) const { return !m_canBypass && NeverAsks(mode, NameOfMode(mode)); }
+
+std::optional<std::string> AcpLink::ModeFor(const std::string& mode) const {
+    if (std::ranges::contains(m_availableModes, mode, &ProviderModeInfo::id) && !IsForbidden(mode)) return mode;
+    // Every agent has a way of its own to work, and which of its modes that is only the agent knows.
+    const bool isFree = mode == "bypassPermissions";
+    if (!isFree && mode != "default" && mode != "acceptEdits" && mode != "auto") return std::nullopt;
+    if (!isFree && NeverAsks(m_firstMode, NameOfMode(m_firstMode))) return std::nullopt;
+    return m_firstMode;
+}
+
+bool AcpLink::TakeModes(const Json& options) {
+    if (!options.is_array()) return false;
+    for (const Json& option : options) {
+        const std::string id = TextOf(option, "id");
+        if (TextOf(option, "category") != "mode" && id != "mode") continue;
+        m_modeConfigId = id;
+        m_currentMode = ToEditorMode(TextOf(option, "currentValue"), m_isAntigravity);
+        m_availableModes = ModesOf(PartOf(option, "options"), "value", m_isAntigravity);
+        return true;
+    }
+    return false;
+}
+
+void AcpLink::CheckMode() {
+    if (!m_isReady) return;
+    const bool isForbidden = IsForbidden(m_currentMode);
+    const std::string name = NameOfMode(m_currentMode);
+    m_events.push_back({{"type", "system"}, {"subtype", "status"}, {"permissionMode", isForbidden ? "default" : TrueMode()}});
+    if (isForbidden) Fail(std::format("The agent was in its mode \"{}\", which never asks, so it was stopped. Look at the mode in its own settings, or turn on \"Offer the mode that never asks\"", name));
+}
+
+void AcpLink::MissMode(const std::string& mode, const std::string& why) {
+    CheckMode();
+    if (!m_isReady || m_waitingPrompts.empty()) return;
+    m_refusal = std::format("The agent did not go into the mode \"{}\"{}. It is in \"{}\", so your message was not sent. Send it again to go on", NameOfMode(mode), why.empty() ? "" : " (" + why + ")", NameOfMode(TrueMode()));
+}
+
+void AcpLink::Fail(const std::string& why) {
+    End();
+    m_hasFailed = true;
+    m_lastWords = why;
+    m_events.push_back({{"type", "result"}, {"is_error", true}, {"result", why}});
 }
 
 fs::path AcpLink::FindOpenCode() {
@@ -141,6 +192,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     m_replies.clear();
     m_permissions.clear();
     m_waitingPrompts.clear();
+    m_events.clear();
     m_availableModes.clear();
     m_lastWords.clear();
     m_sessionId.clear();
@@ -148,7 +200,12 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     m_modeConfigId.clear();
     m_liveKind.clear();
     m_liveIndex = 0;
+    m_refusal.clear();
+    m_changes = 0;
     m_isAntigravity = start.providerId == "antigravity";
+    m_canBypass = start.canBypass;
+    m_startedFree = m_isAntigravity && start.canBypass && start.mode == "bypassPermissions";
+    m_hasFailed = false;
     m_isReady = false;
     m_turnActive = false;
     m_activePromptId = -1;
@@ -165,7 +222,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
         arguments.emplace_back("--app-data-dir");
         arguments.push_back(PathText(start.account / "antigravity-cli"));
     }
-    if (m_isAntigravity && start.canBypass && start.mode == "bypassPermissions") arguments.emplace_back("--dangerously-skip-permissions");
+    if (m_startedFree) arguments.emplace_back("--dangerously-skip-permissions");
 
     fs::path executable = start.program;
     if (!PrepareProgramLaunch(executable, arguments)) return "Could not prepare ACP agent executable";
@@ -181,10 +238,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
                 {"clientInfo", {{"name", "nexteditor"}, {"version", "0.1"}}},
             },
             [this, start, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
-                if (msg.contains("error")) {
-                    m_lastWords = TextOf(PartOf(msg, "error"), "message");
-                    return;
-                }
+                if (msg.contains("error")) return Fail(TextOf(PartOf(msg, "error"), "message"));
                 OpenSession(start, std::move(onSession), std::move(onModels));
             });
     return "";
@@ -200,9 +254,12 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
     const bool resume = start.goesOn && !start.session.empty();
     if (resume) params["sessionId"] = start.session;
 
+    m_currentMode.clear();
+    m_skipsHistory = resume && start.hasLines;
     const std::string method = resume ? "session/load" : "session/new";
     SendRpc(method, std::move(params),
             [this, onSession = std::move(onSession), onModels = std::move(onModels), fallbackStart = start](const Json& msg) mutable {
+                m_skipsHistory = false;
                 if (msg.contains("error")) {
                     if (fallbackStart.goesOn && !fallbackStart.session.empty()) {
                         fallbackStart.goesOn = false;
@@ -210,17 +267,16 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                         OpenSession(fallbackStart, std::move(onSession), std::move(onModels));
                         return;
                     }
-                    m_lastWords = TextOf(PartOf(msg, "error"), "message");
-                    return;
+                    return Fail(TextOf(PartOf(msg, "error"), "message"));
                 }
                 const Json& result = PartOf(msg, "result");
                 m_sessionId = TextOf(result, "sessionId");
-                if (onSession && !m_sessionId.empty()) onSession(m_sessionId);
+                if (m_sessionId.empty() && fallbackStart.goesOn) m_sessionId = fallbackStart.session; // the answer of session/load does not repeat it
+                if (m_sessionId.empty()) return Fail("The agent opened no session");
+                if (onSession) onSession(m_sessionId);
 
                 std::vector<ProviderModelInfo> models;
-                std::vector<ProviderModeInfo> modes;
                 std::string currentModel;
-                std::string currentMode;
 
                 // Legacy/Antigravity ACP schema: result.models & result.modes.
                 if (const Json& modelsObj = PartOf(result, "models"); modelsObj.is_object()) {
@@ -232,13 +288,8 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                     }
                 }
                 if (const Json& modesObj = PartOf(result, "modes"); modesObj.is_object()) {
-                    currentMode = FromAcpMode(TextOf(modesObj, "currentModeId"));
-                    for (const Json& each : PartOf(modesObj, "availableModes")) {
-                        const std::string id = FromAcpMode(TextOf(each, "id"));
-                        const std::string name = TextOf(each, "name");
-                        const std::string desc = TextOf(each, "description");
-                        if (!id.empty()) modes.push_back({id, name.empty() ? id : name, desc});
-                    }
+                    m_currentMode = ToEditorMode(TextOf(modesObj, "currentModeId"), m_isAntigravity);
+                    m_availableModes = ModesOf(PartOf(modesObj, "availableModes"), "id", m_isAntigravity);
                 }
 
                 // Standard ACP v1 configOptions schema (used by OpenCode, etc.).
@@ -256,28 +307,17 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                                     if (!id.empty()) models.push_back({id, name.empty() ? id : name});
                                 }
                             }
-                        } else if (cat == "mode" || cfgId == "mode") {
-                            m_modeConfigId = cfgId;
-                            if (currentMode.empty()) currentMode = FromAcpMode(TextOf(opt, "currentValue"));
-                            if (modes.empty()) {
-                                for (const Json& choice : PartOf(opt, "options")) {
-                                    const std::string rawId = TextOf(choice, "value");
-                                    const std::string name = TextOf(choice, "name");
-                                    const std::string desc = TextOf(choice, "description");
-                                    if (!rawId.empty()) modes.push_back({rawId, name.empty() ? rawId : name, desc});
-                                }
-                            }
                         }
                     }
+                    TakeModes(configs); // an agent that has both wants these
                 }
-
-                m_availableModes = modes;
-                if (onModels) onModels(models, modes, currentModel, currentMode);
+                m_firstMode = m_currentMode;
+                if (onModels) onModels(models, m_availableModes, currentModel, TrueMode());
 
                 m_isReady = true;
                 if (!m_pendingModel.empty()) SetModel(m_pendingModel);
-                if (!m_pendingMode.empty() && m_pendingMode != "bypassPermissions") SetMode(m_pendingMode);
                 if (!m_pendingEffort.empty()) SetEffort(m_pendingEffort);
+                SetMode(m_pendingMode); // the last one, so that it counts whatever the others changed
                 FlushWaiting();
             });
 }
@@ -287,6 +327,8 @@ void AcpLink::End() {
     m_replies.clear();
     m_permissions.clear();
     m_waitingPrompts.clear();
+    m_refusal.clear();
+    m_changes = 0;
     m_liveKind.clear();
     m_isReady = false;
     m_turnActive = false;
@@ -305,14 +347,19 @@ void AcpLink::SendNotification(const std::string& method, Json params) {
 }
 
 void AcpLink::FlushWaiting() {
-    if (!m_isReady || m_turnActive || m_waitingPrompts.empty()) return;
+    if (!m_isReady || m_turnActive || m_changes > 0 || m_waitingPrompts.empty()) return;
+    if (!m_refusal.empty()) {
+        m_waitingPrompts.clear();
+        m_events.push_back({{"type", "result"}, {"is_error", true}, {"result", std::exchange(m_refusal, "")}});
+        return;
+    }
     Json next = std::move(m_waitingPrompts.front());
     m_waitingPrompts.erase(m_waitingPrompts.begin());
     SendPrompt(next);
 }
 
 void AcpLink::SendPrompt(const Json& content, const std::string&) {
-    if (!m_isReady || m_turnActive) {
+    if (!m_isReady || m_turnActive || m_changes > 0) {
         m_waitingPrompts.push_back(content);
         return;
     }
@@ -332,25 +379,51 @@ void AcpLink::SetModel(const std::string& model) {
     m_pendingModel = model;
     if (!m_isReady || m_sessionId.empty() || model.empty()) return;
     if (!m_modelConfigId.empty())
-        SendRpc("session/set_config_option", {{"sessionId", m_sessionId}, {"configId", m_modelConfigId}, {"value", model}});
+        Configure("session/set_config_option", {{"configId", m_modelConfigId}, {"value", model}});
     else
-        SendRpc("session/set_model", {{"sessionId", m_sessionId}, {"modelId", model}});
+        Configure("session/set_model", {{"modelId", model}});
+}
+
+void AcpLink::Configure(const std::string& method, Json params, std::function<void(const Json&)> onReply) {
+    params["sessionId"] = m_sessionId;
+    ++m_changes;
+    SendRpc(method, std::move(params), [this, onReply = std::move(onReply)](const Json& msg) {
+        --m_changes;
+        const bool hasMode = TakeModes(PartOf(PartOf(msg, "result"), "configOptions"));
+        if (onReply) onReply(msg);
+        else if (hasMode) CheckMode();
+        FlushWaiting();
+    });
 }
 
 void AcpLink::SetMode(const std::string& mode) {
     m_pendingMode = mode;
-    if (!m_isReady || m_sessionId.empty() || mode == "bypassPermissions") return;
-    const std::string mapped = ToAcpMode(mode, m_isAntigravity, m_availableModes);
-    if (!m_modeConfigId.empty())
-        SendRpc("session/set_config_option", {{"sessionId", m_sessionId}, {"configId", m_modeConfigId}, {"value", mapped}});
-    else
-        SendRpc("session/set_mode", {{"sessionId", m_sessionId}, {"modeId", mapped}});
+    m_refusal.clear();
+    const std::string asked = mode.empty() ? "default" : mode;
+    if (!m_isReady) { // nothing works yet and the messages wait for this mode, so the screen can show the wish
+        m_events.push_back({{"type", "system"}, {"subtype", "status"}, {"permissionMode", m_startedFree ? "bypassPermissions" : IsForbidden(asked) ? "default" : asked}});
+        return;
+    }
+    if (m_startedFree) return CheckMode();
+    const std::optional<std::string> known = ModeFor(asked);
+    if (!known) return MissMode(asked, "");
+    const std::string& wanted = *known;
+    if (wanted.empty() || (m_changes == 0 && wanted == m_currentMode)) return CheckMode();
+
+    const auto onReply = [this, mode, wanted](const Json& msg) {
+        if (!msg.contains("error") && !PartOf(PartOf(msg, "result"), "configOptions").is_array()) m_currentMode = wanted;
+        if (m_currentMode != wanted && mode == m_pendingMode) MissMode(wanted, TextOf(PartOf(msg, "error"), "message"));
+        else CheckMode();
+    };
+    const std::string id = m_isAntigravity && wanted == "acceptEdits" ? "accept-edits" : wanted;
+    if (!m_modeConfigId.empty()) Configure("session/set_config_option", {{"configId", m_modeConfigId}, {"value", id}}, onReply);
+    else Configure("session/set_mode", {{"modeId", id}}, onReply);
 }
 
 void AcpLink::SetEffort(const std::string& effort) {
     m_pendingEffort = effort;
-    if (!m_isReady || m_sessionId.empty() || effort.empty()) return;
-    SendRpc("session/set_config_option", {{"sessionId", m_sessionId}, {"configId", "thought_level"}, {"value", effort}});
+    if (!m_isReady || effort.empty()) return;
+    Configure("session/set_config_option", {{"configId", "thought_level"}, {"value", effort}});
 }
 
 void AcpLink::AnswerPermission(const std::string& requestId, const Json& answer) {
@@ -362,7 +435,11 @@ void AcpLink::AnswerPermission(const std::string& requestId, const Json& answer)
     const bool allow = TextOf(answer, "behavior") == "allow";
     const bool always = PartOf(answer, "updatedPermissions").is_array() && !PartOf(answer, "updatedPermissions").empty();
     Json outcome;
-    if (allow) {
+    if (allow && !pending.options.empty()) {
+        const auto chosen = pending.options.find(TextOf(PartOf(PartOf(answer, "updatedInput"), "answers"), pending.question.c_str()));
+        if (chosen != pending.options.end()) outcome = {{"outcome", "selected"}, {"optionId", chosen->second}};
+        else outcome = {{"outcome", "cancelled"}}; // words of the person are none of its options
+    } else if (allow) {
         const std::string optionId = always && !pending.allowAlways.empty() ? pending.allowAlways : pending.allowOnce;
         if (!optionId.empty()) outcome = {{"outcome", "selected"}, {"optionId", optionId}};
         else outcome = {{"outcome", "cancelled"}};
@@ -383,6 +460,7 @@ void AcpLink::CloseLiveBlock(std::vector<Json>& out) {
 
 void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
     const std::string kind = TextOf(update, "sessionUpdate");
+    if (m_skipsHistory && (kind.ends_with("_chunk") || kind.starts_with("tool_call"))) return;
     if (kind == "user_message_chunk") {
         const std::string text = TextOf(PartOf(update, "content"), "text");
         if (text.empty()) return;
@@ -411,10 +489,7 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
     if (kind == "tool_call") {
         CloseLiveBlock(out);
         const std::string id = TextOf(update, "toolCallId");
-        std::string name = TextOf(update, "title");
-        if (name.empty()) name = TextOf(update, "name");
-        if (name.empty()) name = TextOf(update, "kind");
-        if (name.empty()) name = "Tool";
+        const std::string name = ToolNameOf(update);
         const Json input = PartOf(update, "rawInput").is_object() ? PartOf(update, "rawInput")
                            : PartOf(update, "args").is_object()   ? PartOf(update, "args")
                                                                   : Json::object();
@@ -433,8 +508,14 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
     }
 
     if (kind == "current_mode_update") {
-        const std::string mode = FromAcpMode(TextOf(update, "currentModeId"));
-        out.push_back({{"type", "system"}, {"subtype", "status"}, {"permissionMode", mode}});
+        CloseLiveBlock(out);
+        m_currentMode = ToEditorMode(TextOf(update, "currentModeId"), m_isAntigravity);
+        return CheckMode();
+    }
+
+    if (kind == "config_option_update") {
+        CloseLiveBlock(out);
+        if (TakeModes(PartOf(update, "configOptions"))) CheckMode();
         return;
     }
 
@@ -472,20 +553,35 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
 
     PendingPermission pending;
     pending.rpcId = id;
-    for (const Json& option : PartOf(params, "options")) {
+    const Json& options = PartOf(params, "options");
+    for (const Json& option : options) {
         const std::string optId = TextOf(option, "optionId");
         const std::string optKind = TextOf(option, "kind");
         if (optKind == "allow_once" && pending.allowOnce.empty()) pending.allowOnce = optId;
         else if (optKind == "allow_always" && pending.allowAlways.empty()) pending.allowAlways = optId;
         else if (optKind == "reject_once" && pending.rejectOnce.empty()) pending.rejectOnce = optId;
     }
-    m_permissions[requestId] = std::move(pending);
-
     const std::string toolUseId = TextOf(toolCall, "toolCallId");
-    std::string toolName = TextOf(toolCall, "title");
-    if (toolName.empty()) toolName = TextOf(toolCall, "kind");
-    if (toolName.empty()) toolName = "Tool";
-    const Json input = PartOf(toolCall, "rawInput").is_object() ? PartOf(toolCall, "rawInput") : Json::object();
+    std::string toolName = ToolNameOf(toolCall);
+    Json input = PartOf(toolCall, "rawInput").is_object() ? PartOf(toolCall, "rawInput") : Json::object();
+    // A yes means the one option that allows it this time. With more of them, or none, the person chooses among all.
+    if (options.is_array() && !options.empty() && std::ranges::count(options, "allow_once", [](const Json& option) { return TextOf(option, "kind"); }) != 1) {
+        pending.question = toolName;
+        if (const std::string command = TextOf(input, "command"); !command.empty()) pending.question += "\n" + command;
+        else if (!input.empty()) pending.question += "\n" + OneLine(input);
+        Json choices = Json::array();
+        for (const Json& option : options) {
+            const std::string optId = TextOf(option, "optionId"), name = TextOf(option, "name").empty() ? optId : TextOf(option, "name");
+            std::string label = name;
+            for (int copy = 2; pending.options.contains(label); ++copy) label = std::format("{} ({})", name, copy);
+            pending.options[label] = optId;
+            choices.push_back({{"label", label}, {"description", TextOf(option, "kind").ends_with("_always") ? "It does not ask this again" : ""}});
+        }
+        input["questions"] = Json::array({{{"question", pending.question}, {"header", ""}, {"options", std::move(choices)}, {"multiSelect", false}}});
+        input.erase("answers");
+        toolName = "AskUserQuestion";
+    }
+    m_permissions[requestId] = std::move(pending);
 
     out.push_back({
         {"type", "control_request"},
@@ -548,14 +644,16 @@ void AcpLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
 }
 
 std::vector<Json> AcpLink::Read() {
-    std::vector<Json> messages;
+    std::vector<Json> messages = std::exchange(m_events, {});
     for (const std::string& line : m_process.ReadLines()) {
+        if (m_hasFailed) break; // what it said after it was stopped
         Json message = Json::parse(line, nullptr, false);
         if (!message.is_object()) {
             if (!line.empty()) m_lastWords = line;
             continue;
         }
         HandleRpcMessage(message, messages);
+        std::ranges::move(std::exchange(m_events, {}), std::back_inserter(messages));
     }
     return messages;
 }

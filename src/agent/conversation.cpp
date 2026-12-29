@@ -1,5 +1,6 @@
 #include "agent/conversation.h"
 #include "agent/agent_words.h"
+#include "agent/codex_link.h"
 #include "agent/mentions.h"
 #include "agent/relay.h"
 #include "app/app.h"
@@ -234,6 +235,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
     if (m_providerId != "claude") {
+        if (IsFree(m_mode) && !GetSettings().On("agent.bypass")) m_mode = "default";
         m_session = session;
         m_title = TextOf(saved, "title");
         if (m_providerId == "antigravity" && !m_session.empty()) m_needsAgyLoad = true;
@@ -364,6 +366,9 @@ bool Conversation::Start(App& app) {
         return true;
     }
 
+    if (!m_shared.isTrusted(m_folder)) return m_timeline.Add(Kind::Problem, ProviderName() + " starts only in a folder that you trust. Answer the question about it here, and send the message again"), false;
+    if (IsFree(m_mode) && !m_canBypass) start.mode = m_mode = "default";
+    start.hasLines = std::ranges::contains(m_timeline.Entries(), Kind::Text, &ChatEntry::kind);
     start.program = spec ? spec->program : (m_providerId == "antigravity" ? m_shared.agyProgram : std::filesystem::path());
     if (spec) start.args = spec->args, start.envHomeVar = spec->envHomeVar;
     start.account = m_shared.providerAccounts.ActiveFolder(m_providerId);
@@ -440,7 +445,8 @@ void Conversation::CloseProcess() {
 }
 
 void Conversation::Update(App& app) {
-    if (m_needsAgyLoad) {
+    if (m_providerId != "claude" && IsFree(m_mode) && !GetSettings().On("agent.bypass")) SetMode("default"); // the person took the setting back
+    if (m_needsAgyLoad && m_shared.isTrusted(m_folder)) {
         m_needsAgyLoad = false;
         CloseProcess();
         m_timeline.Clear();
@@ -480,6 +486,7 @@ void Conversation::Update(App& app) {
         m_isStuck = true;
         m_timeline.Add(Kind::Notice, "The agent did not stop yet. Press Esc again to end its process; its agents stop too");
     }
+    if (!m_isWorking && !m_nextMode.empty()) SetMode(std::exchange(m_nextMode, {}));
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
     if (m_leaves && !m_isWorking && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
     else if (!m_leaves && !m_isWorking && isHeld) SendHeld(app);
@@ -594,7 +601,7 @@ bool Conversation::Relay(App& app, const std::string& project, const std::string
     return m_leaves || m_isWorking;
 }
 
-void Conversation::AskTitle(const std::string& text) {
+void Conversation::AskTitle(const std::string& text) { // only with a process, so in a folder that is trusted
     m_title = ShortTitle(text); // until the provider gives a better one
     if (m_providerId == "antigravity") {
         Changed();
@@ -751,7 +758,8 @@ void Conversation::Take(App& app, const Json& message) {
     if (type == "system" && subtype == "session_title_changed" && !m_isNamed) m_title = TextOf(message, "title"), Changed();
     if (type == "system" && subtype == "status") {
         m_status = TextOf(message, "status");
-        if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty() && !(m_providerId != "claude" && m_mode == "bypassPermissions"))
+        // In this mode the editor says yes for an agent of another maker, which itself stays in one of its own.
+        if (const std::string mode = TextOf(message, "permissionMode"); !mode.empty() && (m_providerId == "claude" || m_mode != "bypassPermissions" || !m_canBypass))
             m_mode = mode;
     }
     if (type == "system" && subtype == "pre_tool_use") {
@@ -937,7 +945,9 @@ void Conversation::Allow(size_t index, const Json& rules, const Json& input) {
     }
     if (ChatEntry* entry = m_timeline.FindTool(question.id)) entry->tool.state = ToolUse::State::Working, ++entry->revision;
     for (const Json& rule : rules)
-        if (TextOf(rule, "type") == "setMode") m_mode = TextOf(rule, "mode");
+        if (TextOf(rule, "type") != "setMode") continue;
+        else if (m_providerId == "claude") m_mode = TextOf(rule, "mode");
+        else SetMode(TextOf(rule, "mode"));
 }
 
 void Conversation::Refuse(size_t index, const std::string& message) {
@@ -979,6 +989,8 @@ void Conversation::SetProvider(const std::string& providerId) {
     CloseProcess();
     if (hadWork) EndTurn();
     m_providerId = providerId;
+    if (m_mode != "plan") m_mode = "default"; // a mode of another maker can do more here than its name says
+    m_nextMode.clear();
     if (!m_timeline.Entries().empty()) {
         m_handoff = BuildHandoff(m_timeline, previousName);
         if (!m_handoff.empty())
@@ -993,17 +1005,71 @@ void Conversation::SetProvider(const std::string& providerId) {
 }
 
 void Conversation::SetMode(const std::string& mode) {
+    if (m_providerId != "claude") return SetModeOfOther(mode);
     m_mode = mode;
     Changed();
     if (!m_link || !m_link->IsRunning()) return;
-    if (mode == "bypassPermissions" && (!m_canBypass || m_providerId != "claude") && !m_isWorking) return CloseProcess();
-    if (m_providerId == "claude") {
-        m_link->AskControl({{"subtype", "set_permission_mode"}, {"mode", mode}}, [this](const Json&, const std::string& problem) {
-            if (!problem.empty()) m_timeline.Add(Kind::Problem, problem), m_mode = "default";
-        });
-    } else {
-        m_link->SetMode(mode);
+    if (mode == "bypassPermissions" && !m_canBypass && !m_isWorking) return CloseProcess();
+    m_link->AskControl({{"subtype", "set_permission_mode"}, {"mode", mode}}, [this](const Json&, const std::string& problem) {
+        if (!problem.empty()) m_timeline.Add(Kind::Problem, problem), m_mode = "default";
+    });
+}
+
+void Conversation::SetModeOfOther(std::string mode) {
+    const bool offersFree = GetSettings().On("agent.bypass");
+    const std::vector<ProviderModeInfo> modes = m_shared.ModesOf(m_providerId);
+    const auto found = std::ranges::find(modes, mode, &ProviderModeInfo::id);
+    // The modes of Codex are known before it starts. Those of others are not, and their link says what became of the wish.
+    if (mode.empty() || (IsFree(mode) && !offersFree) || (Provider() == AgentProvider::Codex && found == modes.end())) mode = "default";
+    const std::string waited = std::exchange(m_nextMode, {});
+    Changed();
+    if (!m_link || !m_link->IsRunning()) return void(m_mode = mode);
+
+    const bool wasFree = IsFree(m_mode), leavesFree = wasFree && !IsFree(mode);
+    const bool restarts = m_link->NeedsNewStart(mode) || (IsFree(mode) && !m_canBypass) || (wasFree && m_mode != "bypassPermissions" && !offersFree);
+    const std::string name = found != modes.end() && found->id == mode ? found->name : mode;
+    if (restarts && m_isWorking && !leavesFree) {
+        m_nextMode = mode;
+        if (waited != mode) m_timeline.Add(Kind::Notice, std::format("{} goes to the mode {} when this answer ends", ProviderName(), name));
+        return;
     }
+    if (restarts) {
+        const bool wasWorking = m_isWorking;
+        for (Queued& message : m_queue) message.isHeld = true;
+        CloseProcess();
+        m_mode = mode;
+        if (!wasWorking) return;
+        EndTurn();
+        m_timeline.Add(Kind::Notice, std::format("Interrupted: {} worked without asking, and stopped to go to the mode {}", ProviderName(), name));
+        return;
+    }
+    if (mode == "bypassPermissions") return void(m_mode = mode); // the editor says yes, and the agent stays in the mode that it is in
+    if (m_mode == "bypassPermissions") m_mode = m_link->Mode().empty() ? "default" : m_link->Mode();
+    m_link->SetMode(mode); // it tells the mode that it is in after that
+}
+
+bool Conversation::IsFree(const std::string& mode) const {
+    const auto known = m_shared.providerModes.find(m_providerId);
+    if (known == m_shared.providerModes.end()) return NeverAsks(mode);
+    const auto found = std::ranges::find(known->second, mode, &ProviderModeInfo::id);
+    return NeverAsks(mode, found == known->second.end() ? std::string_view() : found->name);
+}
+
+std::vector<ProviderModeInfo> AgentShared::ModesOf(const std::string& providerId) const {
+    const ProviderModeInfo first = {"default", "Default", "The mode that the agent starts in."};
+    const ProviderSpec* spec = FindProvider(providerId);
+    std::vector<ProviderModeInfo> modes;
+    if (const auto known = providerModes.find(providerId); known != providerModes.end()) modes = known->second;
+    else if (spec && spec->protocol == AgentProtocol::Codex) modes = CodexLink::Modes();
+    else if (providerId == "antigravity")
+        modes = {{"default", "Default", "Ask before edits and commands, per your permission settings."},
+                 {"acceptEdits", "Accept edits", "Approve file edits in the workspace without asking."},
+                 {"auto", "Auto", "Approve edits and safe commands; ask before irreversible actions."},
+                 {"plan", "Plan", "Plan carefully before executing a task."}};
+    if (!GetSettings().On("agent.bypass")) std::erase_if(modes, [](const ProviderModeInfo& mode) { return NeverAsks(mode.id, mode.name); });
+    if (modes.empty()) modes.push_back(first);
+    if (GetSettings().On("agent.bypass") && !std::ranges::contains(modes, "bypassPermissions", &ProviderModeInfo::id)) modes.push_back({"bypassPermissions", "Bypass permissions", "Auto-approve all tool permission requests without prompting"});
+    return modes;
 }
 
 void Conversation::SetModel(const std::string& model) {
@@ -1093,6 +1159,7 @@ void Conversation::AskAside(App& app, const std::string& text) {
             m_timeline.Add(Kind::Problem, "Antigravity CLI (agy.exe) was not found");
             return;
         }
+        if (!m_shared.isTrusted(m_folder)) return;
         if (m_isAskingAgyAside) {
             m_timeline.Add(Kind::Notice, "A side question is already running");
             return;
@@ -1176,7 +1243,7 @@ std::unique_ptr<Conversation> Conversation::ForkAt(size_t index) const {
 std::unique_ptr<Conversation> Conversation::HandOffAt(size_t index, const std::string& targetProviderId) const {
     auto next = std::make_unique<Conversation>(m_shared, m_folder);
     next->m_providerId = targetProviderId;
-    next->m_mode = m_mode;
+    next->m_mode = m_mode == "plan" ? m_mode : "default";
     next->m_title = m_title;
     next->m_isNamed = m_isNamed;
     next->m_timeline = m_timeline;

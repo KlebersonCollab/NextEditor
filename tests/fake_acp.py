@@ -3,9 +3,10 @@
 Speaks ACP v1 JSON-RPC 2.0 over stdio using `configOptions` (the schema used by OpenCode,
 Gemini, Kimi, and other standard ACP agents).
 
-FAKE_ACP_MODES, a JSON object, changes its modes: "now" is the one it starts in, "all" are their ids, "refuses" are those that it does not take.
-FAKE_ACP_FAILS names a method that answers with an error. The prompts show_mode, show_session, go_<mode>, ask_perm, ask_ways and ask_box have
-answers of their own.
+FAKE_ACP_MODES, a JSON object, changes its modes: "now" is the one it starts in, "all" are their ids, "refuses" are those that it does not take,
+"with_model" is the one that a change of the model brings, and "old" tells them as `modes` with session/set_mode, without an option.
+FAKE_ACP_FAILS names a method that answers with an error, FAKE_ACP_SESSION is the id of a new session, and FAKE_ACP_HISTORY an old answer that
+session/load says again. The prompts show_mode, show_session, go_<mode>, ask_perm, ask_ways, ask_always and ask_box have answers of their own.
 """
 import json
 import os
@@ -22,10 +23,10 @@ def notify_update(session_id, update):
 
 
 def main():
-    session_id = "acp-ses-1"
+    session_id = os.environ.get("FAKE_ACP_SESSION", "acp-ses-1")
     pending_prompt_id = None
     pending_text = ""
-    modes = {"now": "build", "all": ["build", "plan"], "refuses": [], **json.loads(os.environ.get("FAKE_ACP_MODES", "{}"))}
+    modes = {"now": "build", "all": ["build", "plan"], "refuses": [], "with_model": "", "old": False, **json.loads(os.environ.get("FAKE_ACP_MODES", "{}"))}
     about = {"build": "Default build mode", "plan": "Read-only planning mode"}
 
     def mode_option():
@@ -75,6 +76,11 @@ def main():
         elif method in ("session/new", "session/load"):
             if params.get("sessionId"):
                 session_id = params["sessionId"]
+            if method == "session/load" and os.environ.get("FAKE_ACP_HISTORY"):
+                notify_update(session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
+                notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "Read", "rawInput": {}})
+                notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "old-1", "status": "completed"})
+                notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": os.environ["FAKE_ACP_HISTORY"]}})
             send({
                 "jsonrpc": "2.0",
                 "id": msg_id,
@@ -92,8 +98,9 @@ def main():
                                 {"value": "acp/pro", "name": "ACP Pro"},
                             ],
                         },
-                        mode_option(),
+                        *([] if modes["old"] else [mode_option()]),
                     ],
+                    **({"modes": {"currentModeId": modes["now"], "availableModes": [{"id": each, "name": each.capitalize()} for each in modes["all"]]}} if modes["old"] else {}),
                 },
             })
             notify_update(session_id, {
@@ -106,7 +113,16 @@ def main():
                 send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option()]}})
             else:
                 send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Invalid value"}})
-        elif method in ("session/set_config_option", "session/set_model", "session/set_mode"):
+        elif method == "session/set_mode":
+            if params.get("modeId") in modes["all"] and params["modeId"] not in modes["refuses"]:
+                modes["now"] = params["modeId"]
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+            else:
+                send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Invalid value"}})
+        elif method == "session/set_config_option" and params.get("configId") == "model" and modes["with_model"]:
+            modes["now"] = modes["with_model"]
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option()]}})
+        elif method in ("session/set_config_option", "session/set_model"):
             send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
         elif method == "session/cancel":
             if pending_prompt_id is not None:
@@ -118,11 +134,13 @@ def main():
             if "go_" in pending_text:
                 modes["now"] = pending_text.split("go_")[1].split()[0]
                 notify_update(session_id, {"sessionUpdate": "config_option_update", "configOptions": [mode_option()]})
-            if "ask_ways" in pending_text or "ask_box" in pending_text:
+            if any(each in pending_text for each in ("ask_ways", "ask_always", "ask_box")):
                 pending_prompt_id = msg_id
                 is_box = "ask_box" in pending_text  # a tool with the name of a box of the editor
                 call = {"toolCallId": "acp-tc-1", "title": "ExitPlanMode" if is_box else "Which way?", "kind": "edit", "rawInput": {"path": "notes.txt"}}
-                ways = [("allow_once", "Yes")] if is_box else [("allow_once", "Fast"), ("allow_once", "Safe"), ("allow_once", "Safe")]
+                ways = [("allow_once", "Fast"), ("allow_once", "Safe"), ("allow_once", "Safe")]
+                if is_box or "ask_always" in pending_text:
+                    ways = [("allow_once" if is_box else "allow_always", "Yes")]
                 options = [{"optionId": f"way-{at}", "kind": kind, "name": name} for at, (kind, name) in enumerate([*ways, ("reject_once", "No")])]
                 notify_update(session_id, {"sessionUpdate": "tool_call", **call})
                 send({"jsonrpc": "2.0", "id": 9002, "method": "session/request_permission", "params": {"sessionId": session_id, "toolCall": call, "options": options}})

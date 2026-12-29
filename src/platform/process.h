@@ -27,6 +27,9 @@ struct WaitingProgram {
 };
 WaitingProgram CreateWaiting(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables);
 
+/// The folder of the person in Windows, for a program that must not run in the one of the project. Empty when Windows does not say it.
+std::filesystem::path HomeOfUser();
+
 /// A program started by the editor: an agent, a script or a plugin. It lives in a process of its own, so a crash or an
 /// endless loop there never reaches the editor. Windows ends it when the editor ends, however the editor ends.
 class ChildProcess {
@@ -42,7 +45,7 @@ public:
     /// The same, and what the program starts is ended together with it by Kill, such as the hooks of a git push.
     bool StartWithChildren(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder = {}, const std::wstring& variables = {});
     /// The program gets a window of a terminal, where the person types. Nothing of it can be read here.
-    bool StartInTerminal(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::wstring& variables = {});
+    bool StartInTerminal(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::wstring& variables = {}, const std::filesystem::path& folder = {});
     void Send(const std::vector<std::string>& fields);
     /// Sends one line of text as it is.
     void SendLine(const std::string& text);

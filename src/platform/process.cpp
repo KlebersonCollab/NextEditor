@@ -236,13 +236,18 @@ WaitingProgram CreateWaiting(const std::filesystem::path& program, const std::ve
     return made;
 }
 
-bool ChildProcess::StartInTerminal(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::wstring& variables) {
+std::filesystem::path HomeOfUser() {
+    const wchar_t* home = _wgetenv(L"USERPROFILE");
+    return home ? home : L"";
+}
+
+bool ChildProcess::StartInTerminal(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::wstring& variables, const std::filesystem::path& folder) {
     m_state = std::make_unique<State>();
     std::wstring command = CommandLineOf(program, arguments);
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION information{};
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, VariablesFor(variables), nullptr, &startup, &information)) {
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, VariablesFor(variables), folder.empty() ? nullptr : folder.c_str(), &startup, &information)) {
         m_state.reset();
         return false;
     }

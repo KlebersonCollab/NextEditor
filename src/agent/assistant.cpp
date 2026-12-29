@@ -37,11 +37,8 @@ constexpr int kMostInARow = 6;
 constexpr int64_t kUsageEvery = 300;
 /// Agents and commands that a line about the work names.
 constexpr size_t kNamedWorks = 3;
-/// Files of a folder with which Claude Code or Antigravity runs programs by itself.
-/// Agents of other makers show only when a test names their program, until their permissions are as safe as those of Claude Code.
-constexpr bool kOthersAreReady = false;
+/// Files of a folder with which Claude Code runs programs by itself.
 constexpr const char* kTrusted[] = {".claude/settings.json", ".claude/settings.local.json", ".mcp.json"};
-constexpr const char* kAgyTrusted[] = {".agents/hooks.json", ".agents/plugins"};
 
 std::string KeyOf(const fs::path& folder) {
     std::string key = PathText(folder.lexically_normal());
@@ -63,6 +60,7 @@ Assistant::~Assistant() {
 void Assistant::Open(const App& app, const AssistantPlaces& places) {
     m_places = places;
     m_folder = app.HasFolder() ? app.folder : places.home;
+    shared.isTrusted = [this](const fs::path& folder) { return IsTrusted(folder); };
     FindProgram();
     ReadStore();
     m_isOpen = true;
@@ -621,12 +619,15 @@ void Assistant::Send(App& app) {
 }
 
 bool Assistant::MustAskTrust(const Conversation& conversation) const {
-    // In the folder of the person those are their own settings, which the agent uses everywhere.
-    if (m_trusted.contains(KeyOf(conversation.Folder())) || KeyOf(conversation.Folder()) == KeyOf(m_places.home)) return false;
+    if (IsTrusted(conversation.Folder())) return false;
+    if (conversation.ProviderId() != "claude") return true;
     std::error_code problem;
-    if (conversation.Provider() == AgentProvider::Antigravity)
-        return std::ranges::any_of(kAgyTrusted, [&](const char* file) { return fs::exists(conversation.Folder() / file, problem); });
     return std::ranges::any_of(kTrusted, [&](const char* file) { return fs::exists(conversation.Folder() / file, problem); });
+}
+
+bool Assistant::IsTrusted(const fs::path& folder) const {
+    const std::string key = KeyOf(folder);
+    return m_trusted.contains(key) || key == KeyOf(m_places.home); // there those are the settings of the person, which the agent uses everywhere
 }
 
 void Assistant::Trust(const fs::path& folder) {

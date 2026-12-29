@@ -139,5 +139,142 @@ class CodexTest(unittest.TestCase):
                 self.assertEqual([(each["is_error"], each["result"]) for each in results(self.run_codex("hello", fails=method))], [(True, f"{method} does not work today")])
 
 
+class AcpTest(unittest.TestCase):
+    def run_acp(self, *steps, modes=None, fails="", variables=None, provider="opencode", **wanted):
+        steps = [step for each in steps for step in (say(each) if isinstance(each, str) else [each])]
+        return ask("run", ACP, wanted={"provider": provider, "steps": steps, **wanted}, FAKE_ACP_MODES=json.dumps(modes or {}), FAKE_ACP_FAILS=fails, **(variables or {}))
+
+    def assert_refused(self, seen, *words):
+        """The message did not go, and the person knows why."""
+        self.assertEqual([each["is_error"] for each in results(seen)], [True])
+        self.assertEqual(text_of(seen), "")
+        for word in (*words, "was not sent"):
+            self.assertIn(word, results(seen)[0]["result"])
+
+    def assert_stopped(self, seen):
+        self.assertFalse(seen["runs"])
+        self.assertEqual(told_modes(seen)[-1], "default")
+        self.assertEqual([each["is_error"] for each in results(seen)], [True])
+        self.assertIn('"Yolo", which never asks', results(seen)[0]["result"])
+
+    def test_the_mode_on_the_screen_is_the_one_of_the_agent(self):
+        asks = {"now": "ask", "all": ["code", "ask", "plan"]}
+        for mode, modes, true_mode in (("default", {}, "build"), ("", {}, "build"), ("acceptEdits", {}, "build"), ("auto", {}, "build"), ("bypassPermissions", {}, "build"), ("plan", {}, "plan"),
+                                       ("default", asks, "ask"), ("acceptEdits", asks, "ask"), ("plan", asks, "plan"), ("plan", {**asks, "old": True}, "plan"), ("code", asks, "code")):
+            with self.subTest(mode=mode, modes=modes):
+                seen = self.run_acp("show_mode", mode=mode, modes=modes)
+                self.assertEqual(text_of(seen), "MODE " + true_mode)
+                self.assertEqual([seen["mode"], *told_modes(seen)], [true_mode] * 2)
+                self.assertFalse(any(seen["needs"].values()))
+        none = self.run_acp("show_mode", mode="default", modes={"now": "", "all": []})
+        self.assertEqual([none["mode"], *told_modes(none), len(results(none))], ["default", "default", 1])
+
+    def test_a_message_waits_for_its_mode_and_does_not_go_in_another_one(self):
+        for modes, why in (({"all": ["build"]}, "plan"), ({"refuses": ["plan"]}, "Invalid value"), ({"refuses": ["plan"], "old": True}, "Invalid value")):
+            with self.subTest(modes=modes):
+                seen = self.run_acp("show_mode", mode="plan", modes=modes)
+                self.assert_refused(seen, why, '"Build"')
+                self.assertEqual([seen["mode"], *told_modes(seen)], ["build", "build"])
+        again = self.run_acp("show_mode", "show_mode", mode="plan", modes={"refuses": ["plan"]})
+        self.assertEqual(text_of(again), "MODE build")
+        changed = self.run_acp("show_mode", {"mode": "plan"}, "show_mode", {"mode": "default"}, "show_mode", mode="default")
+        self.assertEqual(text_of(changed), "MODE buildMODE planMODE build")
+        self.assertEqual(told_modes(changed), ["build", "plan", "build"])
+        late = self.run_acp("hello", {"mode": "plan"}, "show_mode", mode="default", modes={"refuses": ["plan"]})
+        self.assertNotIn("MODE", text_of(late))
+        self.assertEqual([each["is_error"] for each in results(late)], [False, True])
+
+    def test_a_mode_chosen_while_the_agent_starts_is_shown_and_counts(self):
+        seen = self.run_acp({"mode": "plan"}, "show_mode", mode="default")
+        self.assertEqual([text_of(seen), *told_modes(seen)], ["MODE plan", "plan", "plan"])
+        refused = self.run_acp({"mode": "plan"}, "show_mode", mode="default", modes={"refuses": ["plan"]})
+        self.assert_refused(refused, '"Build"')
+        self.assertEqual(told_modes(refused), ["plan", "build"])
+        self.assertEqual(told_modes(self.run_acp({"mode": "yolo"}, "hello", mode="default"))[0], "default")
+
+    def test_a_mode_that_never_asks_stops_the_agent(self):
+        free = {"now": "yolo", "all": ["build", "plan", "yolo"]}
+        by_itself = {**free, "now": "build"}
+        for modes in (free, {**free, "old": True}):
+            with self.subTest(modes=modes):
+                seen = self.run_acp("hello", mode="default", modes=modes)
+                self.assert_stopped(seen)
+                self.assertEqual(text_of(seen), "")
+        self.assert_stopped(self.run_acp("go_yolo", mode="default", modes=by_itself))
+        with_model = self.run_acp("hello", mode="default", model="acp/pro", modes={**by_itself, "with_model": "yolo"})
+        self.assert_stopped(with_model)
+        self.assertEqual(text_of(with_model), "")
+        self.assert_refused(self.run_acp("hello", mode="yolo", modes=by_itself), '"Yolo"', '"Build"')
+
+        allowed = self.run_acp("show_mode", mode="yolo", modes=by_itself, canBypass=True)
+        self.assertEqual([text_of(allowed), *told_modes(allowed)], ["MODE yolo", "yolo"])
+        # Chosen or not, the person sees it before the first message goes there.
+        seen = self.run_acp("hello", mode="default", modes=free, canBypass=True)
+        self.assert_refused(seen, '"Yolo"')
+        self.assertEqual(told_modes(seen), ["yolo"])
+
+    def test_a_mode_that_the_agent_takes_by_itself_is_told(self):
+        seen = self.run_acp("go_plan show_mode", mode="default")
+        self.assertEqual([seen["mode"], *told_modes(seen)], ["plan", "build", "plan"])
+
+    def test_antigravity_has_its_own_names_and_never_asks_only_from_the_start(self):
+        modes = {"now": "default", "all": ["default", "accept-edits", "plan"], "old": True}
+        seen = self.run_acp("show_mode", mode="acceptEdits", modes=modes, provider="antigravity")
+        self.assertEqual([text_of(seen), seen["mode"], *told_modes(seen)], ["MODE accept-edits", "acceptEdits", "acceptEdits"])
+        self.assertEqual(seen["modes"], ["default", "acceptEdits", "plan"])
+        others = dict.fromkeys(("default", "acceptEdits", "auto", "plan"), False)
+        self.assertEqual(seen["needs"], {**others, "bypassPermissions": True})
+        free = self.run_acp("hello", {"mode": "plan"}, "hello", mode="bypassPermissions", modes=modes, provider="antigravity", canBypass=True)
+        self.assertEqual([free["mode"], *told_modes(free)], ["bypassPermissions"] * 3)
+        self.assertEqual(free["needs"], {**dict.fromkeys(others, True), "bypassPermissions": False})
+        unallowed = self.run_acp("hello", mode="bypassPermissions", modes=modes, provider="antigravity")
+        self.assertEqual([unallowed["mode"], *told_modes(unallowed)], ["default", "default"])
+
+    def test_several_ways_to_allow_are_a_choice_of_the_person(self):
+        question = 'Which way?\n{"path":"notes.txt"}'
+        for answer, choice in (("Fast", "way-0"), ("Safe", "way-1"), ("Safe (2)", "way-2"), ("No", "way-3"), ("the best one", "cancelled"), ("", "cancelled")):
+            with self.subTest(answer=answer):
+                seen = self.run_acp("ask_ways", answer={"behavior": "allow", "updatedInput": {"answers": {question: answer}}})
+                asked = requests(seen)[0]
+                self.assertEqual([asked["tool_name"], asked["tool_use_id"], asked["input"]["path"]], ["AskUserQuestion", "acp-tc-1", "notes.txt"])
+                part = asked["input"]["questions"][0]
+                self.assertEqual([part["question"], [each["label"] for each in part["options"]], part["multiSelect"]], [question, ["Fast", "Safe", "Safe (2)", "No"], False])
+                self.assertIn(f"CHOICE {choice}.", text_of(seen))
+        self.assertIn("CHOICE way-3.", text_of(self.run_acp("ask_ways", answer={"behavior": "deny"})))
+        always = self.run_acp("ask_always", answer={"behavior": "allow"})
+        self.assertEqual(requests(always)[0]["input"]["questions"][0]["options"][0], {"label": "Yes", "description": "It does not ask this again"})
+        self.assertIn("CHOICE cancelled.", text_of(always))
+
+    def test_the_agent_does_not_open_a_box_of_the_editor_by_its_name(self):
+        seen = self.run_acp("ask_box", answer={"behavior": "allow"})
+        self.assertEqual(requests(seen)[0]["tool_name"], "edit")
+        self.assertNotIn("ExitPlanMode", json.dumps(seen["events"]))
+        self.assertIn("CHOICE way-0.", text_of(seen))
+
+    def test_the_session_goes_on(self):
+        seen = self.run_acp("show_session", session="old-7")
+        self.assertEqual([seen["session"], text_of(seen)], ["old-7", "SESSION old-7"])
+        new = self.run_acp("show_session")
+        self.assertEqual([new["session"], text_of(new)], ["acp-ses-1", "SESSION acp-ses-1"])
+
+    def test_lines_that_the_screen_has_do_not_come_again(self):
+        history = {"FAKE_ACP_HISTORY": "Old answer. "}
+        for has_lines, text in ((False, "Old answer. ACP reply: hello"), (True, "ACP reply: hello")):
+            with self.subTest(has_lines=has_lines):
+                seen = self.run_acp("hello", session="old-7", hasLines=has_lines, variables=history)
+                self.assertEqual(text_of(seen), text)
+                self.assertEqual("old question" in json.dumps(seen["events"]), not has_lines)
+                self.assertEqual("old-1" in json.dumps(seen["events"]), not has_lines)
+
+    def test_an_error_at_the_start_ends_the_turn(self):
+        for method in ("initialize", "session/new"):
+            with self.subTest(method=method):
+                seen = self.run_acp("hello", fails=method)
+                self.assertEqual([(each["is_error"], each["result"]) for each in results(seen)], [(True, f"{method} does not work today")])
+                self.assertFalse(seen["runs"])
+        nameless = self.run_acp("hello", mode="plan", variables={"FAKE_ACP_SESSION": ""})
+        self.assertEqual([each["result"] for each in results(nameless)], ["The agent opened no session"])
+
+
 if __name__ == "__main__":
     unittest.main()

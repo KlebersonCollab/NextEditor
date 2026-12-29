@@ -10,7 +10,8 @@ from editor import ROOT, FolderTest
 AGY = ROOT / "tests/fake_agy.py"
 CLAUDE = ROOT / "tests/fake_claude.py"
 NOTES = "notes.txt"
-OPEN = (f"open {NOTES}", "run agent.focus", "wait 5")
+LOOK = (f"open {NOTES}", "run agent.focus", "wait 5")
+OPEN = (*LOOK, 'click "Yes, I trust it"', "wait 5")
 SEND = "key enter"
 ASKS = 'until "agentHears":true'
 ENDS = 'until "agentAnswering":false'
@@ -36,6 +37,7 @@ class AgyUiTest(FolderTest):
             ASKS,
             "key enter",
             ENDS,
+            'until "agentTitle":"Fake Generated Title"',
         )
         self.assertFalse(state["agentAnswering"])
         self.assertFalse(state["agentHears"])
@@ -74,7 +76,7 @@ class AgyUiTest(FolderTest):
         self.assertNotIn("Bypass permissions", [each[1] for each in names])
 
         done = self.run_editor(
-            *OPEN,
+            *LOOK,
             *mode_menu,
             'click "Bypass permissions"',
             "wait 5",
@@ -104,11 +106,11 @@ class AgyUiTest(FolderTest):
         self.assertEqual(state["agentMode"], "acceptEdits")
 
         planned = self.run_editor(
-            *OPEN,
+            *LOOK,
             'click "What it can do by itself"',
             "wait 5",
             'click "Plan"',
-            "wait 5",
+            'until "agentMode":"plan"',
         )
         self.assertEqual(planned["agentMode"], "plan")
 
