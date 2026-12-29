@@ -516,8 +516,8 @@ class StopTest(BrowserTest):
             self.chrome.call("Input.dispatchMouseEvent", page, type=kind, x=width / 2, y=height - 35, button="left", clickCount=1)
         self.assertIn("pressed Stop", str(end(5)))
 
-class SafetyTest(BrowserTest):
-    """Ways around the limits that a review found, one test for each."""
+class GuardedTest(BrowserTest):
+    """What the two classes for the ways around the limits share."""
 
     def title(self, page):
         return self.chrome.run(self.chrome.page(page), "document.title")
@@ -534,6 +534,10 @@ class SafetyTest(BrowserTest):
         """What an expression gives with the functions of guard.js and kinds.js as g."""
         self.chrome.ask_page("state")
         return self.chrome.run(self.chrome.page("settings.html"), f"Promise.all(['guard.js', 'kinds.js'].map(name => import(chrome.runtime.getURL(name)))).then(all => Object.assign({{}}, ...all)).then(g => {code})")
+
+
+class SafetyTest(GuardedTest):
+    """Ways around the limits that a review found, one test for each."""
 
     def test_what_a_page_shows_right_before_the_click(self):
         self.go("/later")
@@ -837,6 +841,10 @@ class SafetyTest(BrowserTest):
         self.chrome.run(self.chrome.worker, f"chrome.tabs.update({self.tab}, {{url: '{self.address('/pay', 'pay.exemplo.b.br')}'}}).then(() => 1)")
         self.assertIn("closed for good", str(end()))
         self.assertEqual(self.chrome.run(self.chrome.worker, "sent"), [])
+
+
+class QuestionTest(GuardedTest):
+    """What asks the person and what does not, and what goes on around a question. Apart from SafetyTest, so that both run at once."""
 
     def test_only_what_buys_or_deletes_asks(self):
         """The rule against names of every day, in a file of their own."""

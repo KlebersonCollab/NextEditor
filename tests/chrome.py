@@ -48,7 +48,7 @@ class Chrome:
         self._start()
 
     def _start(self):
-        self.answers, self.sessions = {}, {}
+        self.answers, self.sessions, self.gone = {}, {}, set()
         to_chrome, self.to = os.pipe()
         self.back, from_chrome = os.pipe()
         handles = [msvcrt.get_osfhandle(each) for each in (to_chrome, from_chrome)]
@@ -84,6 +84,10 @@ class Chrome:
                     with self.arrived:
                         self.answers[message["id"]] = message
                         self.arrived.notify_all()
+                elif message["method"] == "Target.detachedFromTarget":
+                    with self.arrived:
+                        self.gone.add(message["params"]["sessionId"])
+                        self.arrived.notify_all()
                 elif message["method"] == "Runtime.bindingCalled":
                     self._to_bridge(message["params"]["payload"])
         with self.arrived:
@@ -96,7 +100,8 @@ class Chrome:
             number = self.last
             os.write(self.to, json.dumps({"id": number, "method": method, "params": parameters, **({"sessionId": session} if session else {})}).encode() + b"\0")
         with self.arrived:
-            if not self.arrived.wait_for(lambda: self.answers is None or number in self.answers, 40) or self.answers is None:
+            # A window that closed, as with the answer to its question, never answers.
+            if not self.arrived.wait_for(lambda: self.answers is None or number in self.answers or session in self.gone, 40) or number not in (self.answers or {}):
                 raise RuntimeError(f"Chrome did not answer {method}")
             answer = self.answers.pop(number)
         if "error" in answer:
@@ -180,7 +185,14 @@ class Chrome:
     def attach_new(self, address):
         target = self.call("Target.createTarget", url=address, background=True)["targetId"]
         page = self.attach(lambda each: each["targetId"] == target)
-        wait_until(lambda: self.run(page, "document.readyState === 'complete'"), 10, "the page did not open")
+
+        def is_open():
+            try:
+                return self.run(page, f"location.href === {json.dumps(address)} && document.readyState === 'complete'")
+            except RuntimeError:
+                return False  # the one page went and the other came while it was asked
+        # A new tab begins with an empty page, which is complete too and has nothing of the extensions.
+        wait_until(is_open, 10, "the page did not open")
         return page
 
     def _end_bridge(self):

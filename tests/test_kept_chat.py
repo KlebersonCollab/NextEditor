@@ -67,8 +67,13 @@ class KeptTest(AgentTest):
 
     def claudes(self):
         """The processes of the conversations that still run, in the order in which they began."""
-        steps = (self.home / ".claude/steps.txt").read_text(encoding="utf-8").splitlines()
+        file = self.home / ".claude/steps.txt"
+        steps = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []  # the first one makes it when it is asked to begin
         return [process for process in dict.fromkeys(int(line.split()[1]) for line in steps if line.endswith("was asked to begin")) if is_running(process)]
+
+    def parts(self, session, folder=".claude"):
+        """Claude makes the file with the first message, some time after it was asked to begin and its keeper is ready."""
+        return super().parts(session, folder) if any((self.home / folder).glob(f"projects/*/{session}.jsonl")) else []
 
     def as_program(self, session, window):
         """This process has what a program of that conversation has, whose window had this number."""
@@ -140,8 +145,9 @@ class KeptChatTest(KeptTest):
         self.settle({})
         sleeps = self.home / ".claude/sleeps"
         sleeps.touch()
-        self.end(self.begin("say first", is_saved=lambda saved: not saved["keeper"]["ready"]))
-        before, = self.claudes()
+        window = self.begin("say first", is_saved=lambda saved: not saved["keeper"]["ready"])
+        before, = wait_until(self.claudes, 20, "Claude was not asked to begin")  # the window saves its keeper before that
+        self.end(window)
         back = self.panel("wait 30", extra=self.kept)[-1]
         sleeps.unlink()
         wait_until(lambda: before not in self.claudes(), 10, "the process that got nothing goes on")

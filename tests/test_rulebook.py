@@ -200,6 +200,9 @@ class SettingTest(FolderTest):
     """What the editor does in a folder without the rulebook, by the setting. A stand-in is the program: the true one of this
     computer is in no folder that the editor looks at, so nothing is installed by it and nothing asks the network."""
 
+    # The end of the program, and not a number of frames: an editor that closes ends the program too, also one that has not begun.
+    INSTALLED = "until was installed in this folder"
+
     def setUp(self):
         super().setUp()
         subprocess.run(["git", "init", "-q", self.folder], check=True)  # or the repository of NextEditor above it has one
@@ -232,7 +235,7 @@ class SettingTest(FolderTest):
         return [name for _, name, _, _ in state["names"]]
 
     def test_always_installs_without_a_question(self):
-        state, = self.open_folder("Always", "wait 300", "names")
+        state, = self.open_folder("Always", self.INSTALLED, "names")
         self.assertEqual(self.installed(), (1, True))
         self.assertNotIn("Not now", self.shown(state))
 
@@ -241,7 +244,7 @@ class SettingTest(FolderTest):
         self.assertIn("Not now", self.shown(asked))
         self.assertEqual(self.installed(), (0, False), "it installed although the person said no")
         self.assertEqual(sorted(each.name for each in self.folder.iterdir()), [".git"])
-        self.open_folder("Ask", "see Install the rulebook/Install", 'click "Install the rulebook/Install"', "wait 300")
+        self.open_folder("Ask", "see Install the rulebook/Install", 'click "Install the rulebook/Install"', self.INSTALLED)
         self.assertEqual(self.installed(), (1, True))
 
     def test_never_neither_installs_nor_asks(self):
