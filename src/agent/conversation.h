@@ -184,6 +184,8 @@ public:
     const std::vector<std::string>& Earlier() const { return m_earlier; }
     /// Name of the account that has its file, empty for a new one.
     const std::string& AccountId() const { return m_account; }
+    /// This account has its file or its process, or the next message goes there.
+    bool Uses(const std::string& account) const { return (!m_file.empty() && m_account == account) || (m_link && m_processAccount == account) || m_goesWith == account; }
     bool IsNew() const { return m_timeline.Entries().empty() && m_session.empty() && m_relayed.empty() && !IsReading(); }
     Json Saved() const;
     /// What Saved gave is in the file now, so the keeper of its process does not have to keep the lines before it.

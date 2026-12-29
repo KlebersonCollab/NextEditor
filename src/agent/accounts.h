@@ -2,6 +2,7 @@
 #include "agent/claude_link.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +36,10 @@ struct Account {
     bool isOn = true;
     /// The person made it here and never logged in with it.
     bool isNew = false;
+    /// Another window took it out of the list, and it is here only until nothing uses it.
+    bool isTakenOut = false;
+    /// When a login or a logout of the editor last ended, in seconds since 1970, so that the other windows ask who it is.
+    int64_t loginEnded = 0;
 
     State state = State::Unknown;
     /// Who it is and with which plan, or what went wrong.
@@ -79,6 +84,11 @@ public:
     void Open(const std::filesystem::path& home, bool isOwnHome, const Json& saved);
     /// The list and its switch, which are the same for every project. The one in use belongs to the project.
     Json Saved() const;
+    /// Takes the list and its switch as another window saved them. The accounts that stay are the same objects. One that is not in it
+    /// any more stays until Drop, and one that is used here keeps its model.
+    void Follow(const Json& saved, const std::function<bool(const Account&)>& isUsed);
+    /// Lets go of those that another window took out and that nothing uses.
+    void Drop(const std::function<bool(const Account&)>& isUsed);
     /// Reads what the processes said. `program` is Claude Code.
     void Update(const std::filesystem::path& program);
     bool IsBusy() const;
@@ -135,6 +145,12 @@ public:
     bool isAutomatic = false;
 
 private:
+    /// What the file says of this account.
+    static void Take(Account& account, const Json& saved);
+    /// What was known of its limits and its login is of before.
+    void AskAfterLogin(Account& account);
+    /// Folder of an account as the list has it.
+    std::filesystem::path InList(const std::filesystem::path& folder) const;
     void ReadStatus(Account& account);
 
     std::filesystem::path m_home;

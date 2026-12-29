@@ -69,6 +69,45 @@ Json MergedProviders(const Json& there, const Json& before, const Json& now) {
     return all;
 }
 
+/// The list of the accounts for the file that all windows write: only what changed here goes over what is there.
+Json MergedAccounts(const Json& there, const Json& before, const Json& now) {
+    if (!there.is_array()) return now;
+    const auto find = [](const Json& list, const Json& account) -> const Json* {
+        const auto found = std::ranges::find_if(list, [&](const Json& each) { return TextOf(each, "folder") == TextOf(account, "folder"); });
+        return found == list.end() ? nullptr : &*found;
+    };
+    const auto both = [&](const Json& list, const Json& other) {
+        std::vector<std::string> folders;
+        for (const Json& each : list)
+            if (find(other, each)) folders.push_back(TextOf(each, "folder"));
+        return folders;
+    };
+    Json all = Json::array();
+    const auto add = [&](const Json& account) {
+        const Json *theirs = find(there, account), *old = find(before, account), *mine = find(now, account);
+        if (find(all, account) || (old && (!theirs || !mine))) return; // taken out, there or here
+        Json one = theirs ? *theirs : *mine;
+        for (const char* part : {"name", "on", "new", "login", "service", "model"}) {
+            const Json &value = mine ? PartOf(*mine, part) : Json(), &was = old ? PartOf(*old, part) : Json();
+            if (!mine || value == was) continue;
+            if (value.is_null()) one.erase(part);
+            else one[part] = value;
+        }
+        all.push_back(std::move(one));
+    };
+    const bool isMoved = both(now, before) != both(before, now);
+    for (const Json* list : {isMoved ? &now : &there, isMoved ? &there : &now})
+        for (const Json& account : *list) add(account);
+    return all.empty() ? there : all;
+}
+
+/// Time and size, which tell that somebody wrote the file.
+std::pair<fs::file_time_type, uintmax_t> StampOf(const fs::path& file) {
+    std::error_code problem;
+    const fs::file_time_type time = fs::last_write_time(file, problem);
+    return {time, fs::file_size(file, problem)};
+}
+
 } // namespace
 
 Assistant::Assistant() = default;
@@ -191,13 +230,7 @@ bool Assistant::Save(bool isLast) {
     if (std::error_code none; there.empty() && fs::exists(file, none) && fs::file_size(file, none) > 0) return false; // it could not be read, and what others keep is in it
     Json store = Json::parse(there, nullptr, false);
     if (!store.is_object()) store = Json::object();
-    if (accounts["accounts"] != PartOf(m_accounts, "accounts") || !store.contains("accounts")) {
-        const auto has = [](const Json& list, const Json& account) { return std::ranges::any_of(list, [&](const Json& each) { return TextOf(each, "folder") == TextOf(account, "folder"); }); };
-        Json list = accounts["accounts"];
-        for (const Json& each : PartOf(store, "accounts"))
-            if (!has(list, each) && !has(PartOf(m_accounts, "accounts"), each)) list.push_back(each); // another window added it
-        store["accounts"] = std::move(list);
-    }
+    if (accounts["accounts"] != PartOf(m_accounts, "accounts") || !store.contains("accounts")) store["accounts"] = MergedAccounts(PartOf(store, "accounts"), PartOf(m_accounts, "accounts"), accounts["accounts"]);
     if (accounts["automatic"] != PartOf(m_accounts, "automatic") || !store.contains("automatic")) store["automatic"] = accounts["automatic"];
     Json providers = shared.providerAccounts.Saved();
     if (providers != m_providers) store["providers"] = MergedProviders(PartOf(store, "providers"), m_providers, providers);
@@ -211,11 +244,28 @@ bool Assistant::Save(bool isLast) {
     }
     store["projects"][KeyOf(m_folder)] = kept;
     if (const std::string text = JsonText(store); text != there && !WriteWhole(file, text).empty()) return false; // it tries again later
+    if (store["accounts"] == accounts["accounts"] && store["automatic"] == accounts["automatic"]) m_storeSeen = StampOf(file); // else FollowAccounts takes what is new there
     m_kept = std::move(kept), m_accounts = std::move(accounts), m_providers = std::move(providers);
     m_noted.clear(), m_chosen.reset();
     shared.hasChanged = false;
     for (const auto& tab : m_tabs) tab->LinesAreSaved();
     return true;
+}
+
+void Assistant::FollowAccounts() {
+    if (m_places.store.empty() || shared.accounts.Saved() != m_accounts) return; // what the person changed here is written first
+    const auto isUsed = [&](const Account& account) { return std::ranges::any_of(m_tabs, [&](const auto& tab) { return tab->Uses(account.Id()); }); };
+    const fs::path file = m_places.store / kStoreFile;
+    if (StampOf(file) != m_storeSeen) {
+        const FileTurn turn(file, 0); // nobody puts another file in its place meanwhile
+        const auto seen = StampOf(file);
+        const std::string text = turn.IsMine() ? ReadFile(file) : "";
+        if (text.empty()) return; // it looks again in a second
+        shared.accounts.Follow(Json::parse(text, nullptr, false), isUsed);
+        m_storeSeen = seen;
+    }
+    shared.accounts.Drop(isUsed);
+    m_accounts = shared.accounts.Saved();
 }
 
 Assistant::Note& Assistant::NoteOf(const std::string& session) {
@@ -313,6 +363,7 @@ void Assistant::Update(App& app) {
     // The copy of the extension for VS Code goes away when the extension changes version.
     if (std::error_code problem; m_places.program.empty() && !shared.program.empty() && !fs::is_regular_file(shared.program, problem)) FindProgram();
     Save(); // it writes only when something is different, also a letter in a draft
+    FollowAccounts();
     std::erase_if(m_trustQuestions, [&](const TrustQuestion& each) { return m_trusted.contains(each.folder) || IsTrustedElsewhere(each.folder); });
 }
 

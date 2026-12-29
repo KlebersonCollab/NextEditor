@@ -38,6 +38,9 @@ One JSON file per folder in the user profile, written to a new file and then ren
 | `projects.<folder>.open[].goesWith` | Another account was chosen, and the conversation goes there with its next message |
 
 - A choice of the person, or the change at a limit or a lost login, is only for the folder of that window.
+- `accounts` and `automatic` count in every open window. Once a second a window that is drawn looks at the time and the size of the file, and reads it only when they changed. A window that rests is not woken for this: it follows when it wakes. A conversation that waits at a limit there goes on once the switch is on, as when the person turns it on in that window.
+- What the person changed in a window and that is not written yet goes over what another one saved, one part of an account at a time. An account that another window took out stays in a window until no conversation of it uses it, and is not written back.
+- `accounts[].login` is when a login or a logout of the editor last ended. A window that sees a later one asks Claude Code again who that account is.
 - A window reads the file again and changes only its part each time that it writes. `assistant.json.lock` gives the turn to one window at a time.
 - A file of before has no `projects.<folder>.account`. The folder takes the account of its open conversations, the active one first, and `account` when there is none.
 

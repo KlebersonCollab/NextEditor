@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 import zlib
 
+import editor
 from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove, wait_until
 from fake_claude import OTHER_LOGIN, project_name
 from test_workbench import pixels
@@ -1174,8 +1175,8 @@ class LostLoginTest(SeveralAccounts):
         self.assertEqual([line for line in done["agentLines"] if line in ("text: yes", "text: early")], ["text: yes", "text: early"])
 
 
-class ProjectAccountTest(SeveralAccounts):
-    """Each folder has its account. Two editors run at the same time here, each in its folder, with the same file for what they remember."""
+class ProjectWindows(SeveralAccounts):
+    """Base with two editors at the same time, each in its folder, with the same file for what they remember."""
     STUDIO = 'click "Account in use"', "see Studio", 'click "Studio"', 'until "agentAccount":"Studio"', "run agent.focus", "wait 5"
     WHERE = *say("remember | options"), 'until "agentLast":"model', ENDS
 
@@ -1201,6 +1202,9 @@ class ProjectAccountTest(SeveralAccounts):
     def project(self, folder):
         return next(project for key, project in self.stored()["projects"].items() if key.lower() == folder.as_posix().lower())
 
+
+class ProjectAccountTest(ProjectWindows):
+    """Each folder has its account."""
     def test_two_windows_come_back_with_their_accounts_and_conversations(self):
         red, blue = self.both((*say("say Red.|wait"), 'until "agentLast":"Red."', "wait 400"), (*say("say Blue."), ENDS, *self.STUDIO, *self.WHERE))
         self.assertEqual((red["agentAccount"], blue["agentAccount"]), ("Main", "Studio"))
@@ -1312,6 +1316,72 @@ class ProjectAccountTest(SeveralAccounts):
         self.assertEqual(self.project(self.folder)["account"], self.path(".claude-accounts/studio"))
         self.assertEqual(kept["projects"]["X:/elsewhere"], store["projects"]["X:/elsewhere"])
         self.assertEqual([each["name"] for each in kept["accounts"]], ["Main", "Studio", "House"])
+
+
+class FollowedAccountsTest(ProjectWindows):
+    """An open window takes what another one changes in the accounts."""
+    def stays(self, *steps):
+        """A window in the first folder that shows its state and goes on with the steps, while the test does something in another one."""
+        window = subprocess.Popen(editor.command("wait 20", *OPEN, "state", *steps, "state", folder=self.folder, extra=self.options()), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+        self.addCleanup(window.stdout.close)
+        self.addCleanup(window.wait)
+        self.addCleanup(window.kill)
+        return window, json.loads(window.stdout.readline())
+
+    def end_of(self, window):
+        """What it showed after the first state."""
+        states, lost = editor.read_states(window.communicate(timeout=120)[0])
+        self.assertEqual((lost, window.returncode), ([], 0))
+        return states
+
+    def page(self, *names):
+        return *say("/login"), f"until {json.dumps(names, separators=(',', ':'))}", 'until "agentLimits":2', "wait 10"
+
+    def test_open_window_follows_the_switch_of_another_and_keeps_it(self):
+        window, before = self.stays('until "agentAutomatic":true', *say("say Blue."), ENDS, "wait 100")
+        self.assertTrue(self.window(self.other(), *self.page("Main in", "Studio in"), f'click "{AUTOMATIC}"', "wait 100")["agentAutomatic"])
+        after = self.end_of(window)[-1]
+        self.assertEqual((before["agentAutomatic"], after["agentAutomatic"], after["agentLast"]), (False, True, "Blue."))
+        self.assertEqual(self.project(self.folder)["open"][0]["session"], after["agentSession"], "it saved")
+        self.assertTrue(self.stored()["automatic"])
+
+    def test_open_window_follows_the_list_of_another(self):
+        window, _ = self.stays('until "Spare', *say("/login"), 'until ["Main in","House in","Spare in"]', "wait 60", 'click "More about Main"', "wait 5", 'click "Do not go on with it when a limit ends"', "wait 100")
+        rename = 'click "More about Studio"', "wait 5", 'click "Rename"', "wait 5", "key ctrl+a", "type House", SEND, "wait 5"
+        self.window(self.other(), *self.page("Main in", "Studio in"), *rename, 'click "##new"', "type Spare", 'click "Add and log in"', 'until "Spare in"', "wait 100")
+        self.assertEqual([each.split()[0] for each in self.end_of(window)[-1]["agentAccounts"]], ["Main", "House", "Spare"])
+        self.assertEqual([(each["name"], each["on"]) for each in self.stored()["accounts"]], [("Main", False), ("House", True), ("Spare", True)])
+
+    def test_account_that_another_window_took_out_stays_while_it_is_used(self):
+        self.window(self.other(), "wait 80")  # with Main, before the choice of Studio is the last one
+        window, _ = self.stays(*self.STUDIO, *say("say Blue."), ENDS, "wait 100", "state", 'until "agentAutomatic":true', "wait 100", "state", *say("remember | options"), 'until "agentLast":"model', ENDS, 'click "Account in use"', "see Main", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5", *say("say Red."), 'until "agentLast":"Red."', ENDS, 'until "agentAccounts":["Main in"]')
+        json.loads(window.stdout.readline())
+        self.window(self.other(), *self.page("Main in", "Studio in"), 'click "More about Studio"', "wait 5", 'click "Take it out of this list"', "wait 5", f'click "{AUTOMATIC}"', "wait 100")
+        self.assertEqual([each["name"] for each in self.stored()["accounts"]], ["Main"])
+        used, after = self.end_of(window)
+        self.assertEqual((used["agentAccount"], len(used["agentAccounts"])), ("Studio", 2))
+        self.assertIn("text: Blue.", after["agentLines"])
+        self.assertTrue(any("account studio" in line for line in after["agentLines"]), after["agentLines"])
+        self.assertEqual([each["name"] for each in self.stored()["accounts"]], ["Main"], "it did not come back")
+
+    def test_what_changed_here_meanwhile_goes_over_what_another_window_saved(self):
+        window, _ = self.stays(*self.page("Main in", "Studio in"), "state", 'click "More about Studio"', "wait 5", 'click "Do not go on with it when a limit ends"', 'until "Studio in off"', "state", 'until "agentAutomatic":true', "wait 100")
+        window.stdout.readline()
+        with (self.store / "assistant.json.lock").open("w", encoding="utf-8"):  # so it can neither read nor write
+            window.stdout.readline()
+            store = self.stored()
+            main, studio = store["accounts"]
+            self.settle({**store, "automatic": True, "accounts": [main, {**studio, "name": "House"}, {"name": "Spare", "folder": self.path(".claude-accounts/spare"), "on": True}]})
+        self.assertEqual([each.split()[0] for each in self.end_of(window)[-1]["agentAccounts"]], ["Main", "House", "Spare"])
+        kept = self.stored()
+        self.assertEqual(([(each["name"], each["on"]) for each in kept["accounts"]], kept["automatic"]), ([("Main", True), ("House", False), ("Spare", True)], True))
+
+    def test_login_in_another_window_counts_here_too(self):
+        self.account(".claude-accounts/studio", **{"in": False})
+        window, _ = self.stays(*say("/login"), 'until ["Main in","Studio out"]', "state", 'until "Studio in"')
+        window.stdout.readline()
+        self.window(self.other(), *say("/login"), 'until ["Main in","Studio out"]', "see Log in", "wait 10", 'click "Log in"', 'until "Studio in"', "wait 100")
+        self.assertEqual(self.end_of(window)[-1]["agentAccounts"], ["Main in", "Studio in"])
 
 
 class PanelTest(AgentTest):

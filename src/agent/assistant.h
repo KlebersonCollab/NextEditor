@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace next {
@@ -245,6 +246,8 @@ private:
     Note& NoteOf(const std::string& session);
     void UseAccountOf(const Json& project, const Json& store);
     void ReadStore();
+    /// Takes what another window saved of the accounts, and reads the file only after somebody wrote it.
+    void FollowAccounts();
     /// Asks Antigravity for its models, once the store said which account is active.
     void AskAgyModels();
     /// A conversation that is not shown in the list of the tabs yet. New() is this one shown.
@@ -294,6 +297,8 @@ private:
     std::set<std::string> m_notNow;
     /// The list of the accounts as it was last read or written.
     Json m_accounts;
+    /// Time and size of the file when the accounts of it were those of here.
+    std::pair<std::filesystem::file_time_type, uintmax_t> m_storeSeen;
     Json m_providers; ///< the accounts of the other makers, as they were read or written the last time
     /// What the person chose here and is not written yet, for a project that never had a choice.
     std::optional<std::string> m_chosen;
