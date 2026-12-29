@@ -414,6 +414,23 @@ class RunningAgentsTest(AgentTest):
         stopped = self.talk(self.with_job(seconds=60, unheard=True), self.WAITS, ENDS, 'click "Stop this command"', 'until "agentBackground":["Long check: Stopped"]', 'until "agentRunning":[]')[-1]
         self.assertEqual((stopped["agentRunning"], stopped["agentAnswering"]), ([], False))
 
+    STOPPED = 'click "Stop this agent"', 'until "agentBackground":["Long check: Stopped"]', 'until "agentRunning":[]'
+
+    def test_stop_of_one_that_waits_stops_its_command(self):
+        """Claude Code knows nothing of an agent that waits: its turn ended, and only its command works."""
+        stopped = self.talk(self.with_job(seconds=60, unheard=True), self.WAITS, ENDS, *self.STOPPED)[-1]
+        self.assertFalse(stopped["agentAnswering"])
+        file, = (self.home / ".claude/tasks").glob("*.output")
+        self.assertEqual([each["task_id"] for each in self.asked("stop_task")], [file.stem])
+
+    def test_stop_of_one_that_waits_for_its_own_agent_stops_that_one(self):
+        nested = agent("castle", seconds=1, agent={"name": "farm", "seconds": 60}) + "|say begun"
+        waits, stopped = self.talk(nested, 'until "castle: Waits for its agent: farm"', ENDS, "state", 'click "castle"', "wait 10", 'click "Stop this agent"', 'until "agentRunning":[]')
+        self.assertEqual(len(waits["agentRunning"]), 2)
+        self.assertEqual(stopped["agentRunning"], [])
+        castle, farm = sorted(file.stem.removeprefix("agent-") for file in (self.home / ".claude").glob("projects/*/*/subagents/agent-*.jsonl"))  # by the time at which they began
+        self.assertEqual([each["task_id"] for each in self.asked("stop_task")], [farm], f"not {castle}, whose turn ended")
+
     def test_one_that_waits_does_not_hold_back_another_account(self):
         """A server that it left running would hold it back for ever."""
         self.two_accounts(small=False)
@@ -1134,6 +1151,16 @@ class ProjectAccountTest(SeveralAccounts):
         kept = self.stored()
         self.assertEqual((kept["accounts"], kept["account"], kept["projects"][key]["account"]), (store["accounts"], store["account"], self.path(".claude")))
         self.assertEqual([(each["session"], each["draft"]) for each in kept["projects"][key]["open"]], [(red["agentSession"], ""), ("", "not sent")])
+
+    def test_message_that_claude_did_not_take_is_in_the_box_again(self):
+        (self.home / ".claude").mkdir(parents=True, exist_ok=True)
+        holds = self.home / ".claude/holds"
+        holds.touch()
+        self.window(self.folder, *say("say Red."), "wait 80")
+        self.assertEqual(self.window(self.folder, "wait 80")["agentDraft"], "say Red.")
+        holds.unlink()
+        self.window(self.folder, "run agent.focus", SEND, ENDS, "wait 80")
+        self.assertEqual(self.window(self.folder, "wait 80")["agentDraft"], "")
 
     def test_window_waits_for_its_turn_and_keeps_what_another_wrote(self):
         self.window(self.folder, "wait 80")

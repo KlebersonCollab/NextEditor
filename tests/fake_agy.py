@@ -1,8 +1,9 @@
 """Fake Antigravity ACP stdio server for NextEditor E2E tests.
 
-Speaks the subset of ACP JSON-RPC 2.0 used by src/agent/agy_link.cpp.
+Speaks the subset of ACP JSON-RPC 2.0 used by src/agent/acp_link.cpp, and the subcommands used by src/agent/agy_link.cpp.
 Supports:
   fake_agy.py acp --stdio [--gemini-dir <dir>] [--app-data-dir <dir>] [--dangerously-skip-permissions]
+FAKE_AGY_SEEN names a file that gets the arguments of each run, one line of JSON each.
 
 Prompt text keywords select deterministic test scenarios:
   - "cancel_me"      : waits for session/cancel instead of completing immediately
@@ -15,12 +16,13 @@ Prompt text keywords select deterministic test scenarios:
                        tool_call_update, usage_update, text, and result
 
 Session load keywords:
-  - sessionId == "missing-session" : returns JSON-RPC error so AgyLink falls back to session/new
+  - sessionId == "missing-session" : returns JSON-RPC error so AcpLink falls back to session/new
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 
@@ -51,6 +53,11 @@ def prompt_text(params: dict) -> str:
 
 def main() -> int:
     cli_args = sys.argv[1:]
+    if seen := os.environ.get("FAKE_AGY_SEEN"):
+        with open(seen, "a", encoding="utf-8") as file:
+            file.write(json.dumps(cli_args) + "\n")
+    if cli_args and cli_args[0] in ("login", "logout"):
+        return 0
     if cli_args and cli_args[0] == "models":
         sys.stdout.write("fake-model-a\tFake Model A\nfake-model-b\tFake Model B\n")
         return 0
