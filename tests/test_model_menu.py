@@ -4,6 +4,10 @@ invented.
 
 Build first (zig build), then: python scripts/test.py model_menu
 """
+import json
+import os
+from unittest import mock
+
 from editor import wait_until
 from test_agent import ENDS, AgentTest, say
 from test_other_models import FakeOpenRouter, FakeRouter, done, text, write_key
@@ -135,6 +139,19 @@ class ModelMenuTest(AgentTest):
         self.assertEqual((chosen["agentProvider"], chosen["agentModel"]), ("kimi", "acp/pro"))
         self.assertEqual((claude["agentProvider"], claude["agentModel"]), ("claude", "opus"))
         self.assertNotIn("agent.provider", (self.store / "settings.json").read_text(encoding="utf-8") if (self.store / "settings.json").is_file() else "")
+
+    def test_kimi_offers_auto_and_not_the_mode_that_never_asks(self):
+        plans = use_plans(self, "kimi", logged_in=["kimi"])
+        modes = {"now": "default", "all": ["default", "plan", "auto", "yolo"], "about": {"yolo": "Routine work runs by itself. Sensitive actions can still ask", "auto": "Run unattended"}}
+        menu = 'click "What it can do by itself"', "wait 20"
+        with mock.patch.dict(os.environ, FAKE_ACP_MODES=json.dumps(modes)):
+            said = self.panel(*MENU, 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", 'click "Yes, I trust it"', "wait 5", *say("hello"), ENDS,
+                              *menu, "names", 'click "Auto"', "wait 5", *say("show_mode"), ENDS, "state", 'click "Account in use"', "wait 20", "names", extra=plans)[0]
+        self.assertIn("Add and log in", self.names[1], "the bar below leads to the accounts, and not to those of Claude")
+        self.assertIn("Auto", self.names[0])
+        self.assertNotIn("Never ask", self.names[0])
+        self.assertEqual(said["agentMode"], "auto")
+        self.assertTrue(any("MODE yolo" in line for line in said["agentLines"]), said["agentLines"])
 
     def test_without_its_program_a_plan_leads_to_the_accounts(self):
         said = self.panel(*MENU, 'click "Log in to Kimi..."', "wait 10", extra=use_plans(self))[-1]

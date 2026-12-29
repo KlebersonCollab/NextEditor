@@ -109,6 +109,7 @@ private:
     int m_nextRpcId = 1;
     int m_activePromptId = -1;
     int m_liveIndex = 0;
+    std::string m_provider;
     bool m_isAntigravity = false;
     bool m_isOpenCode = false;
     bool m_isKimi = false;

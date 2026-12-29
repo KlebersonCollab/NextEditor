@@ -419,12 +419,12 @@ class AcpTest(unittest.TestCase):
         about = {"auto": "Fully autonomous \u2014 agent decides everything without asking.", "edits": "Auto-approves edit tools"}
         modes = {"now": "default", "all": ["default", "auto", "edits"], "about": about}
         for mode, true_mode in (("auto", "default"), ("edits", "edits")):
-            seen = self.run_acp("show_mode", mode=mode, modes=modes, provider="kimi")
+            seen = self.run_acp("show_mode", mode=mode, modes=modes, provider="opencode")
             self.assertEqual([text_of(seen), told_modes(seen)], [f"MODE {true_mode}", [true_mode]])
-        by_itself = self.run_acp("go_auto", mode="default", modes=modes, provider="kimi")
+        by_itself = self.run_acp("go_auto", mode="default", modes=modes, provider="opencode")
         self.assertFalse(by_itself["runs"])
         self.assertIn('"Auto", which never asks', results(by_itself)[0]["result"])
-        self.assertEqual(text_of(self.run_acp("show_mode", mode="auto", modes=modes, provider="kimi", canBypass=True)), "MODE auto")
+        self.assertEqual(text_of(self.run_acp("show_mode", mode="auto", modes=modes, provider="opencode", canBypass=True)), "MODE auto")
 
     def variables(self, **wanted):
         return json.loads(text_of(self.run_acp("show_variables", **wanted)).removeprefix("VARIABLES "))
@@ -440,12 +440,15 @@ class AcpTest(unittest.TestCase):
         self.assertEqual(self.variables(provider="grok", variables=key)["XAI_API_KEY"], "", "also with the account of the computer")
         self.assertEqual(self.variables(provider="opencode", variables=key)["XAI_API_KEY"], "made-up")
 
-    def test_auto_of_kimi_never_asks_whatever_its_words_are(self):
-        modes = {"now": "default", "all": ["default", "auto"], "about": {"auto": "The best for most work"}}
-        for provider, wanted, true_mode in (("kimi", {}, "default"), ("kimi", {"canBypass": True}, "auto"), ("opencode", {}, "auto")):
-            seen = self.run_acp("show_mode", mode="auto", modes=modes, provider=provider, **wanted)
-            self.assertEqual([text_of(seen), told_modes(seen)], [f"MODE {true_mode}", [true_mode]])
+    def test_kimi_has_the_auto_mode_of_the_editor_and_its_own_auto_never_asks(self):
+        modes = {"now": "default", "all": ["default", "auto", "yolo"], "about": {"auto": "The best for most work"}}
+        for mode, wanted, true_mode, told in (("auto", {}, "yolo", "auto"), ("auto", {"canBypass": True}, "yolo", "auto"), ("bypassPermissions", {}, "default", "default"), ("bypassPermissions", {"canBypass": True}, "auto", "bypassPermissions")):
+            with self.subTest(mode=mode, wanted=wanted):
+                seen = self.run_acp("show_mode", mode=mode, modes=modes, provider="kimi", **wanted)
+                self.assertEqual([text_of(seen), told_modes(seen)], [f"MODE {true_mode}", [told]])
+        self.assertTrue(self.run_acp("go_yolo", mode="default", modes=modes, provider="kimi")["runs"])
         self.assertFalse(self.run_acp("go_auto", mode="default", modes=modes, provider="kimi")["runs"])
+        self.assertEqual(text_of(self.run_acp("show_mode", mode="auto", modes=modes, provider="opencode")), "MODE auto", "only Kimi has other names")
 
     def test_a_question_without_an_input_shows_all_that_it_tells(self):
         about = "Working directory\nC:/work\nRequesting approval to run it"

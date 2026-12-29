@@ -57,7 +57,7 @@ class PlanLoginTest(FolderTest):
     def test_an_installation_that_fails_can_be_tried_again(self):
         plans = use_plans(self, "grok")
         (self.place / "plans/no-npm").touch()
-        shown = self.shown('click "Install"', "wait 150", 'click "Install"', "wait 150", extra=plans)
+        shown = self.shown('click "Install"', "wait 5", "see Install", 'click "Install"', "wait 5", "see Install", extra=plans)
         self.assertEqual(len(self.asked("npm")), 2)
         self.assertIn("Install", shown)
 

@@ -499,9 +499,11 @@ class SharedKeysTest(AddressLine, ServicesTest):
                     written.result(30)
                 self.assert_kept(keys)
         self.says_yes()
-        wait_until(self.host_has)
-        self.call("ask_model", question="Why?")
-        self.assertEqual([key for key in self.fakes["openrouter"].keys() if key][-1], f"Bearer {keys['openrouter']}")
+
+        def uses_the_last():  # the host looks at the file once in a while, and had a key of an earlier round
+            self.call("ask_model", question="Why?")
+            return [key for key in self.fakes["openrouter"].keys() if key][-1] == f"Bearer {keys['openrouter']}"
+        wait_until(uses_the_last, 10, "the host goes on with an older key")
         self.assertEqual([file.name for file in self.services.glob("keys*")], ["keys.dat"])
 
     def test_a_file_that_cannot_be_read_now_is_not_lost(self):

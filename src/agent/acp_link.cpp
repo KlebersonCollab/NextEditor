@@ -94,13 +94,28 @@ std::string SettingsThatAsk() {
     return OneLine({{"permission", asks}, {"agent", {{"build", withHelpers(asks)}, {"general", withHelpers(asks)}, {"plan", withHelpers(looks)}, {"explore", {{"permission", looks}}}}}});
 }
 
-/// The id of a mode as the editor knows it. Only Antigravity has the modes of the editor under other names.
-std::string ToEditorMode(const std::string& mode, bool isAntigravity) { return isAntigravity && mode == "accept-edits" ? "acceptEdits" : mode; }
+/// A mode of the editor that an agent has under another name. An empty title keeps the name that the agent tells.
+struct ModeName {
+    std::string_view provider, ofAgent, ofEditor, title;
+};
+/// "yolo" of Kimi still asks before a dangerous command, a secret file and the inside of .git, as the auto mode of Claude Code does. Its "auto" never asks.
+constexpr ModeName kModeNames[] = {{"antigravity", "accept-edits", "acceptEdits", ""}, {"kimi", "yolo", "auto", "Auto"}, {"kimi", "auto", "bypassPermissions", "Never ask"}};
 
-std::vector<ProviderModeInfo> ModesOf(const std::vector<Json>& list, const char* idKey, bool isAntigravity) {
+const ModeName* FindModeName(std::string_view provider, std::string_view mode, std::string_view ModeName::* side) {
+    const auto found = std::ranges::find_if(kModeNames, [&](const ModeName& each) { return each.provider == provider && each.*side == mode; });
+    return found == std::end(kModeNames) ? nullptr : found;
+}
+
+std::string ToEditorMode(const std::string& mode, std::string_view provider) {
+    const ModeName* name = FindModeName(provider, mode, &ModeName::ofAgent);
+    return name ? std::string(name->ofEditor) : mode;
+}
+
+std::vector<ProviderModeInfo> ModesOf(const std::vector<Json>& list, const char* idKey, std::string_view provider) {
     std::vector<ProviderModeInfo> modes;
     for (const Json& each : list) {
-        const std::string id = ToEditorMode(TextOf(each, idKey), isAntigravity), name = TextOf(each, "name");
+        const ModeName* known = FindModeName(provider, TextOf(each, idKey), &ModeName::ofAgent);
+        const std::string id = ToEditorMode(TextOf(each, idKey), provider), name = known && !known->title.empty() ? std::string(known->title) : TextOf(each, "name");
         if (!id.empty()) modes.push_back({id, name.empty() ? id : name, TextOf(each, "description")});
     }
     return modes;
@@ -157,7 +172,6 @@ std::string AcpLink::NameOfMode(const std::string& mode) const {
 }
 
 bool AcpLink::IsFree(const std::string& mode) const {
-    if (m_isKimi && mode == "auto") return true; // whatever words a new version has for it
     const auto found = std::ranges::find(m_availableModes, mode, &ProviderModeInfo::id);
     return found == m_availableModes.end() ? NeverAsks(mode) : NeverAsks(mode, found->name, found->description);
 }
@@ -177,8 +191,8 @@ bool AcpLink::TakeModes(const Json& options) {
         const std::string id = TextOf(option, "id");
         if (TextOf(option, "category") != "mode" && id != "mode") continue;
         m_modeConfigId = id;
-        m_currentMode = ToEditorMode(TextOf(option, "currentValue"), m_isAntigravity);
-        m_availableModes = ModesOf(ChoicesOf(option), "value", m_isAntigravity);
+        m_currentMode = ToEditorMode(TextOf(option, "currentValue"), m_provider);
+        m_availableModes = ModesOf(ChoicesOf(option), "value", m_provider);
         return true;
     }
     return false;
@@ -282,7 +296,8 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     m_liveIndex = 0;
     m_refusal.clear();
     m_changes = 0;
-    m_isAntigravity = start.providerId == "antigravity";
+    m_provider = start.providerId;
+    m_isAntigravity = m_provider == "antigravity";
     m_isOpenCode = start.providerId == "opencode";
     m_isKimi = start.providerId == "kimi";
     m_isGrok = start.providerId == "grok";
@@ -373,8 +388,8 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                     }
                 }
                 if (const Json& modesObj = PartOf(result, "modes"); modesObj.is_object()) {
-                    m_currentMode = ToEditorMode(TextOf(modesObj, "currentModeId"), m_isAntigravity);
-                    m_availableModes = ModesOf({PartOf(modesObj, "availableModes").begin(), PartOf(modesObj, "availableModes").end()}, "id", m_isAntigravity);
+                    m_currentMode = ToEditorMode(TextOf(modesObj, "currentModeId"), m_provider);
+                    m_availableModes = ModesOf({PartOf(modesObj, "availableModes").begin(), PartOf(modesObj, "availableModes").end()}, "id", m_provider);
                 }
 
                 // Standard ACP v1 configOptions schema (used by OpenCode, etc.).
@@ -523,7 +538,8 @@ void AcpLink::SetMode(const std::string& mode) {
         if (m_currentMode != wanted && mode == m_pendingMode) MissMode(wanted, TextOf(PartOf(msg, "error"), "message"));
         else CheckMode();
     };
-    const std::string id = m_isAntigravity && wanted == "acceptEdits" ? "accept-edits" : wanted;
+    const ModeName* name = FindModeName(m_provider, wanted, &ModeName::ofEditor);
+    const std::string id = name ? std::string(name->ofAgent) : wanted;
     if (!m_modeConfigId.empty()) Configure("session/set_config_option", {{"configId", m_modeConfigId}, {"value", id}}, onReply);
     else Configure("session/set_mode", {{"modeId", id}}, onReply);
 }
@@ -617,7 +633,7 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
 
     if (kind == "current_mode_update") {
         CloseLiveBlock(out);
-        m_currentMode = ToEditorMode(TextOf(update, "currentModeId"), m_isAntigravity);
+        m_currentMode = ToEditorMode(TextOf(update, "currentModeId"), m_provider);
         return CheckMode();
     }
 

@@ -246,9 +246,15 @@ std::string AccountTip(const Account& account) {
     return tip + "\n\nClick to go on with another account";
 }
 
-/// The account of the project of this window, as "Claude: work · Team · 55%", and a menu to change it.
+/// The account of the conversation that is shown, as "Claude: work · Team · 55%", and a menu to change it.
 void DrawAccountStatus(App& app) {
     Assistant& assistant = app.chat;
+    if (const Conversation& shown = assistant.Active(); shown.ProviderId() != "claude") { // an account of Claude has nothing to do with this one
+        const ProviderAccount account = assistant.shared.providerAccounts.Active(shown.ProviderId());
+        const std::string text = shown.ProviderName() + (account.id.empty() ? "" : ": " + account.name);
+        if (StatusButton("account", Labeled(icon::kUser, text), "This conversation is with " + shown.ProviderName() + "\n\nClick to see the accounts")) assistant.ShowAccounts(app);
+        return NameItem("Account in use");
+    }
     if (assistant.shared.program.empty()) return;
     Accounts& accounts = assistant.shared.accounts;
     const Account& used = assistant.Shown();
