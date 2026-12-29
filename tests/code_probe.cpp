@@ -2,9 +2,12 @@
 //   code_probe colors NAME   the kinds of the words of the text at the input, by the name of its file: [[["int", 1], ...], ...]
 //   code_probe save          what is written to the disk after "// new" is typed at the start of the text
 //   code_probe symbols NAME  the names of its functions and types
+//   code_probe closing NAME  what is put after each typed sign of {"at": [["text before the cursor", "text after it", "sign"], ...]}
+//   code_probe guides        how many guides each line has, then the one of each line: [step, first line, last line]
 //   code_probe edit          the text and the first line that changed, after each of some changes and their undo
 //   code_probe run           what is there after each step of {"text": "...", "steps": [["join"], ...]}: the text, the selection, the matches, ...
 //   code_probe rounds        in how many of many random rounds the matches after a change are not the ones of a new search
+#include "code/blocks.h"
 #include "code/syntax.h"
 #include "code/text_buffer.h"
 #include "code/text_find.h"
@@ -43,6 +46,9 @@ void Do(TextBuffer& buffer, TextFind& find, const Json& step) {
     const std::string what = step[0];
     if (what == "select") buffer.MoveTo({step[1], step[2]}, false), buffer.MoveTo({step[3], step[4]}, true);
     else if (what == "type") buffer.Type(step[1].get<std::string>());
+    else if (what == "pair") buffer.TypePair(step[1].get<std::string>().front(), step[2].get<std::string>());
+    else if (what == "over") buffer.TypeOver(step[1].get<std::string>().front());
+    else if (what == "around") buffer.Surround(step[1].get<std::string>().front(), step[2].get<std::string>().front());
     else if (what == "copy") buffer.CopyLines(step[1]);
     else if (what == "move") buffer.MoveLines(step[1]);
     else if (what == "join") buffer.JoinLines();
@@ -144,6 +150,19 @@ int main(int count, char** given) {
             Json line = Json::array();
             for (const Token& token : tokens[i]) line.push_back({buffer.Lines()[i].substr(static_cast<size_t>(token.start), static_cast<size_t>(token.length)), static_cast<int>(token.kind)});
             answer.push_back(line);
+        }
+    } else if (what == "closing") {
+        for (const Json& at : Json::parse(text)["at"]) {
+            const TextBuffer whole(at[0].get<std::string>() + at[1].get<std::string>()), before(at[0].get<std::string>());
+            const size_t last = before.Lines().size() - 1;
+            LineState state;
+            for (size_t i = 0; i < last; ++i) TokenizeLine(language, before.Lines()[i], state);
+            answer.push_back(ClosingOf(language, whole.Lines()[last], before.Lines()[last].size(), state, at[2].get<std::string>().front()));
+        }
+    } else if (what == "guides") {
+        for (int line = 0; line < static_cast<int>(buffer.Lines().size()); ++line) {
+            const Guide guide = GuideAround(buffer.Lines(), line, 4);
+            answer.push_back({GuidesOf(buffer.Lines(), line, 4), {guide.step, guide.first, guide.last}});
         }
     } else if (what == "symbols") {
         for (const Symbol& symbol : FindSymbols(language, buffer.Lines())) answer.push_back(symbol.name);

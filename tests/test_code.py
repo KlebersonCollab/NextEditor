@@ -13,7 +13,7 @@ from test_rulebook import ROOT, zig
 
 PLACE = ROOT / f"zig-out/tests/code-{os.getpid()}"  # each class runs in a process of its own, at the same time as the others
 PROBE = PLACE / "probe.exe"
-SOURCES = ["tests/code_probe.cpp", "src/code/text_buffer.cpp", "src/code/text_find.cpp", "src/ui/find_text.cpp", "src/code/syntax.cpp", "src/code/languages.cpp", "src/settings/settings.cpp",
+SOURCES = ["tests/code_probe.cpp", "src/code/blocks.cpp", "src/code/text_buffer.cpp", "src/code/text_find.cpp", "src/ui/find_text.cpp", "src/code/syntax.cpp", "src/code/languages.cpp", "src/settings/settings.cpp",
            "src/platform/files.cpp", "src/platform/json_text.cpp"]
 KINDS = ["text", "keyword", "constant", "function", "number", "string", "comment", "directive", "control", "type", "variable", "attribute", "tag", "escape", "fixed", "mark"]
 
@@ -128,6 +128,64 @@ class TextTest(unittest.TestCase):
         self.assertEqual(ask("symbols", "a.go", text="func (a *B) Run() {"), ["Run"])
 
 
+class PairTest(unittest.TestCase):
+    """What closes a bracket or a quote is put in by itself."""
+
+    def closing(self, name, *places):
+        return ask("closing", name, text=json.dumps({"at": places}))
+
+    def test_what_is_after_the_cursor_decides(self):
+        self.assertEqual(self.closing("a.py", *[["f", rest, "("] for rest in ("", " a", ")", "]", ",", ";", "a", "1", "\"", "(")]), [")"] * 6 + [""] * 4)
+        self.assertEqual(self.closing("a.txt", ["", "", "["], ["", "", "{"], ["", "", "\""]), ["]", "}", ""])
+
+    def test_quotes_need_a_place_for_a_text(self):
+        self.assertEqual(self.closing("a.py", ["a = ", "", "'"], ["# ", "", "'"], ["a = 'b ", "", '"'], ['"""\n', "", "'"], ["# ", "", "("], ["don", "", "'"], ["f", "", "'"], ["'\\", "", "'"]),
+                         ["'", "", "", "", ")", "", "'", ""])
+        self.assertEqual(self.closing("a.cpp", ["/*\n", "", '"'], ["/*\n*/ ", "", '"'], ["1", "", "'"], ["", "", "`"]), ["", '"', "", ""])
+        self.assertEqual(self.closing("a.ts", ["a = ", "", "`"]) + self.closing("a.rs", ["a: &", "", "'"]) + self.closing("a.md", ["", "", "'"]), ["`", "", ""])
+        self.assertEqual(self.closing("a.html", ["<script>\na = ", "", "`"], ["<a b=", ">", '"'], ["", "", "`"]), ["`", '"', ""])
+
+    def test_three_quotes_are_closed_by_three(self):
+        self.assertEqual(self.closing("a.py", ['""', "", '"'], ['"', "", '"'], ['a = """b""', "", '"']) + self.closing("a.js", ['""', "", '"']), ['"""', "", "", ""])
+        steps = run("", ["type", '""'], ["pair", '"', '"""'], ["erase", False, False], ["undo"], ["redo"])
+        self.assertEqual([step["text"] for step in steps], ['""', '"' * 6, '"' * 4, '"' * 6, '"' * 4])
+        self.assertEqual(run("", ["type", '""'], ["pair", '"', '"""'], ["type", "a"], *[["over", '"']] * 4)[-1], run('"""a"""', ["select", 0, 7, 0, 7])[-1])
+
+    def test_closing_sign_goes_over_the_one_that_was_put_in(self):
+        steps = run(" x", ["pair", "(", ")"], ["type", "a"], ["pair", "[", "]"], ["over", ")"], ["over", "]"], ["over", ")"], ["over", ")"])
+        self.assertEqual([(step["text"], step["selection"][3]) for step in steps], [("() x", 1), ("(a) x", 2), ("(a[]) x", 3), ("(a[]) x", 3), ("(a[]) x", 4), ("(a[]) x", 5), ("(a[]) x", 5)])
+
+    def test_only_while_the_cursor_stays_between_them(self):
+        away = ["pair", "(", ")"], ["go by", CursorTest.LEFT, False], ["go by", CursorTest.RIGHT, False]
+        self.assertEqual(run("", *away, ["over", ")"])[-1]["selection"], [0, 1, 0, 1])
+        self.assertEqual(run("", *away, ["erase", False, False])[-1]["text"], ")")
+        self.assertEqual(run("()", ["select", 0, 1, 0, 1], ["erase", False, False])[-1]["text"], ")", "the person typed both")
+
+    def test_backspace_between_the_two_takes_both(self):
+        self.assertEqual(after("", ["pair", "(", ")"], ["pair", "[", "]"], ["erase", False, False]), "()")
+        self.assertEqual(after("", ["pair", "(", ")"], ["type", "a"], ["erase", False, False], ["erase", False, False]), "")
+        self.assertEqual(after("", ["pair", "(", ")"], ["type", "a"], ["erase", False, False], ["erase", True, False]), "(")
+
+    def test_selection_is_surrounded_and_stays(self):
+        steps = run("one\ntwo", ["select", 0, 1, 1, 1], ["around", "(", ")"], ["undo"], ["select", 0, 3, 0, 1], ["around", '"', '"'])
+        self.assertEqual([(step["text"], step["selection"]) for step in steps[1:]],
+                         [("o(ne\nt)wo", [0, 2, 1, 1]), ("one\ntwo", [0, 1, 1, 1]), ("one\ntwo", [0, 3, 0, 1]), ('o"ne"\ntwo', [0, 4, 0, 2])])
+
+
+class GuideTest(unittest.TestCase):
+    """The lines that show the steps of the indent."""
+
+    def guides(self, *lines):
+        return [list(each) for each in zip(*ask("guides", text="\n".join(lines)), strict=True)]
+
+    def test_each_step_has_one_and_empty_lines_go_on(self):
+        self.assertEqual(self.guides("a", "    b", "", "        c", "", "    d", "", "e", "  f", "")[0], [0, 1, 2, 2, 2, 1, 1, 0, 1, 0])
+
+    def test_the_one_of_the_block_of_each_line(self):
+        inside, inner, none = [0, 1, 5], [1, 2, 3], [-1, 0, -1]
+        self.assertEqual(self.guides("if a {", "    if b {", "        c", "", "    }", "    d", "}", "e")[1], [inside, inner, inner, inner, inner, inside, inside, none])
+
+
 class CursorTest(unittest.TestCase):
     """Where the cursor goes, what is selected, and what one key adds or takes away."""
     LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT, LINE_START, LINE_END, PAGE_UP, PAGE_DOWN, START, END = range(12)
@@ -162,6 +220,11 @@ class CursorTest(unittest.TestCase):
     def test_new_line_keeps_the_indent_and_goes_deeper_after_an_opening(self):
         self.assertEqual(after("  a", ["select", 0, 3, 0, 3], ["new line"]), "  a\n  ")
         self.assertEqual(after("  a {", ["select", 0, 5, 0, 5], ["new line"], ["type", "b"]), "  a {\n      b")
+
+    def test_new_line_between_two_brackets_puts_the_second_in_its_own_line(self):
+        steps = run("  a {}", ["select", 0, 5, 0, 5], ["new line"], ["undo"])
+        self.assertEqual((steps[1]["text"], steps[1]["selection"][2:], steps[2]["text"]), ("  a {\n      \n  }", [1, 6], "  a {}"))
+        self.assertEqual(after("(]", ["select", 0, 1, 0, 1], ["new line"]), "(\n    ]")
 
     def test_erase(self):
         start = ["select", 0, 4, 0, 4]

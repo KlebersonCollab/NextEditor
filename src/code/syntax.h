@@ -118,6 +118,8 @@ const Language& LanguageOf(std::string_view file);
 
 /// Splits one line. `state` is the one after the line before, and becomes the one after this line.
 std::vector<Token> TokenizeLine(const Language& language, std::string_view line, LineState& state);
+/// What the editor puts after a bracket or quote that is typed at `column`, empty for nothing. `state` is the one before the line.
+std::string_view ClosingOf(const Language& language, std::string_view line, size_t column, LineState state, char typed);
 std::vector<std::vector<Token>> Tokenize(const Language& language, const std::vector<std::string>& lines);
 
 /// A function or a type.

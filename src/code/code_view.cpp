@@ -36,6 +36,7 @@ constexpr ImU32 kBracket = IM_COL32(57, 148, 188, 85);
 constexpr ImU32 kLineNumber = IM_COL32(133, 136, 137, 255);
 constexpr ImU32 kCurrentNumber = IM_COL32(187, 190, 191, 255);
 constexpr ImU32 kGuide = IM_COL32(131, 132, 133, 77);
+constexpr ImU32 kCursorGuide = IM_COL32(131, 132, 133, 160);
 constexpr ImU32 kWidget = IM_COL32(32, 33, 34, 255);
 
 size_t Index(int value) { return static_cast<size_t>(value); }
@@ -169,6 +170,28 @@ void CodeView::HandleClipboard() {
     if (pressed(ImGuiKey_Space)) m_typed = true;
 }
 
+/// Types a letter. Brackets and quotes get what closes them, or go around the selection.
+void CodeView::TypeLetter(std::string_view letter) {
+    constexpr std::string_view kOpen = "([{\"'`", kClose = ")]}\"'`", kQuotes = "\"'`";
+    const size_t known = letter.size() == 1 ? kOpen.find(letter) : std::string_view::npos;
+    if (!GetSettings().On("code.auto-close")) return m_buffer.Type(letter);
+    if (letter.size() == 1 && m_buffer.TypeOver(letter.front())) return;
+    if (known == std::string_view::npos) return m_buffer.Type(letter);
+    if (m_buffer.HasSelection()) {
+        const std::string selected = m_buffer.SelectedText();
+        const bool isOtherQuote = selected.size() == 1 && kQuotes.contains(selected) && kQuotes.contains(letter);
+        if (isOtherQuote || selected.find_first_not_of(" \n") == std::string::npos) return m_buffer.Type(letter);
+        return m_buffer.Surround(letter.front(), kClose[known]);
+    }
+    Refresh(); // the letters before this one can be of the same frame
+    const Position at = m_buffer.cursor;
+    ReadUpTo(at.line);
+    const LineState state = Index(at.line) < m_states.size() ? m_states[Index(at.line)] : LineState();
+    const std::string_view closing = ClosingOf(m_language, m_buffer.Lines()[Index(at.line)], Index(at.column), state, letter.front());
+    if (closing.empty()) m_buffer.Type(letter);
+    else m_buffer.TypePair(letter.front(), closing);
+}
+
 void CodeView::HandleText() {
     ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl && !io.KeyAlt) return;
@@ -176,7 +199,7 @@ void CodeView::HandleText() {
         if (letter < 32 || letter == 127) continue;
         char text[5] = {};
         ImTextCharToUtf8(text, letter);
-        m_buffer.Type(text);
+        TypeLetter(text);
         m_typed = letter == '.' || letter == '_' || letter > 127 || std::isalnum(static_cast<int>(letter));
     }
     io.InputQueueCharacters.resize(0);
@@ -466,16 +489,29 @@ void CodeView::DrawSelection(const Layout& layout, Position from, Position to, I
     }
 }
 
+/// One line for each step of the indent. The one of the block of the cursor is lighter.
+void CodeView::DrawGuides(const Layout& layout) {
+    if (!GetSettings().On("code.indent-guides")) return;
+    const std::vector<std::string>& lines = m_buffer.Lines();
+    const int indent = IndentSize();
+    if (const std::array now{m_buffer.cursor.line, m_buffer.Revision(), indent}; std::exchange(m_guideOf, now) != now) m_guide = GuideAround(lines, m_buffer.cursor.line, indent);
+    const float width = std::max(1.0f, ImFloor(Px(1)));
+    for (int line = layout.firstLine; line <= layout.lastLine; ++line) {
+        const float top = layout.Top(line);
+        const int steps = std::min(GuidesOf(lines, line, indent), layout.lastColumn / indent + 1);
+        for (int step = layout.firstColumn / indent; step < steps; ++step) {
+            const float x = ImFloor(layout.origin.x + static_cast<float>(step * indent) * layout.cell.x);
+            const bool isOfCursor = step == m_guide.step && line >= m_guide.first && line <= m_guide.last;
+            ImGui::GetWindowDrawList()->AddRectFilled({x, top}, {x + width, top + layout.cell.y}, isOfCursor ? kCursorGuide : kGuide);
+        }
+    }
+}
+
 /// Only the letters between the two sides of the window: a line can have millions of them.
 void CodeView::DrawLine(const Layout& layout, int line) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const std::string& text = m_buffer.Lines()[Index(line)];
-    const float top = layout.Top(line), y = top + (layout.cell.y - ImGui::GetFontSize()) * 0.5f;
-    const int indent = static_cast<int>(std::min(text.find_first_not_of(' '), text.size()));
-    for (int column = IndentSize(); column < std::min(indent, layout.lastColumn); column += IndentSize()) {
-        const float guide = layout.origin.x + static_cast<float>(column) * layout.cell.x;
-        draw->AddLine({guide, top}, {guide, top + layout.cell.y}, kGuide);
-    }
+    const float y = layout.Top(line) + (layout.cell.y - ImGui::GetFontSize()) * 0.5f;
     int column = 0;
     for (const Token& token : TokensOf(line)) {
         size_t at = Index(token.start);
@@ -519,6 +555,7 @@ void CodeView::DrawText(const Layout& layout, const std::vector<CodeProblem>& pr
         DrawSelection(layout, match->at, match->End(), kMatch);
     if (m_buffer.HasSelection()) DrawSelection(layout, m_buffer.SelectionStart(), m_buffer.SelectionEnd(), kSelected);
     if (const Position pair = m_buffer.MatchingBracket(); pair != cursor) DrawSelection(layout, pair, {pair.line, pair.column + 1}, kBracket);
+    DrawGuides(layout);
     for (int line = layout.firstLine; line <= layout.lastLine; ++line) DrawLine(layout, line);
     for (const CodeProblem& problem : problems) DrawProblem(layout, problem);
     if (const bool isBlinkOn = std::fmod(ImGui::GetTime() - m_blinkStart, 1.0) < 0.55; ImGui::IsWindowFocused() && isBlinkOn) {

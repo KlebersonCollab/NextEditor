@@ -2,6 +2,7 @@
 #include "platform/files.h"
 #include "settings/settings.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <ranges>
 #include <unordered_map>
@@ -107,6 +108,7 @@ Position TextBuffer::Beside(Position position, int direction) const {
 void TextBuffer::MoveTo(Position position, bool extend) {
     cursor = Clamp(position);
     if (!extend) anchor = cursor;
+    std::erase_if(m_pairs, [&](const Part& pair) { return cursor <= pair.from || cursor > pair.to; });
     m_joinTyping = false;
     m_wantedColumn = -1;
 }
@@ -205,10 +207,17 @@ Position TextBuffer::Splice(Position from, Position to, std::string_view text) {
     added.back() += tail;
     m_lines.erase(m_lines.begin() + from.line, m_lines.begin() + to.line + 1);
     m_lines.insert(m_lines.begin() + from.line, added.begin(), added.end());
+    const auto after = [&](Position place) { return Position{place.line - to.line + end.line, place.line == to.line ? place.column - to.column + end.column : place.column}; };
+    std::erase_if(m_pairs, [&](Part& pair) {
+        for (Position* sign : {&pair.from, &pair.to})
+            if (*sign >= to) *sign = after(*sign);
+            else if (*sign >= from) return true; // it is gone
+        return pair.from.line != pair.to.line;
+    });
     if (!part) return end;
     const auto follow = [&](Position& place, Position inside) {
         if (place < from || (place == from && (from < to || &place == &part->from))) return;
-        place = place < to ? inside : Position{place.line - to.line + end.line, place.line == to.line ? place.column - to.column + end.column : place.column};
+        place = place < to ? inside : after(place);
     };
     follow(part->from, from);
     follow(part->to, end);
@@ -258,11 +267,39 @@ void TextBuffer::Type(std::string_view text) {
     m_joinTyping = text.size() < 5 && text.find('\n') == std::string_view::npos;
 }
 
+void TextBuffer::TypePair(char open, std::string_view closing) {
+    Replace(cursor, cursor, open + std::string(closing), "Typing");
+    const int size = static_cast<int>(closing.size());
+    cursor.column -= size;
+    anchor = cursor;
+    // The last of three quotes at the left goes with the first one at the right.
+    for (int i = size - 1; i >= 0; --i)
+        if (cursor.column > i) m_pairs.push_back({{cursor.line, cursor.column - 1 - i}, {cursor.line, cursor.column + i}});
+}
+
+bool TextBuffer::TypeOver(char closing) {
+    if (HasSelection() || !std::ranges::contains(m_pairs, cursor, &Part::to) || m_lines[Index(cursor.line)][Index(cursor.column)] != closing) return false;
+    MoveTo({cursor.line, cursor.column + 1}, false);
+    return true;
+}
+
+void TextBuffer::Surround(char open, char closing) {
+    Position from = SelectionStart(), to = SelectionEnd();
+    const bool isBackwards = cursor < anchor;
+    Replace(from, to, open + TextBetween(from, to) + closing, "Surround");
+    if (to.line == from.line) ++to.column;
+    ++from.column;
+    anchor = isBackwards ? to : from;
+    cursor = isBackwards ? from : to;
+}
+
 void TextBuffer::NewLine() {
-    const std::string before = m_lines[Index(SelectionStart().line)].substr(0, Index(SelectionStart().column));
-    std::string text = "\n" + before.substr(0, std::min(before.find_first_not_of(' '), before.size()));
-    if (OpensBlock(before)) text += OneIndent();
-    Replace(SelectionStart(), SelectionEnd(), text, "New line");
+    const Position from = SelectionStart(), to = SelectionEnd();
+    const std::string before = m_lines[Index(from.line)].substr(0, Index(from.column)), after = m_lines[Index(to.line)].substr(Index(to.column));
+    const std::string start = "\n" + before.substr(0, std::min(before.find_first_not_of(' '), before.size()));
+    const bool isInPair = !before.empty() && !after.empty() && std::ranges::contains(std::array{"()", "[]", "{}"}, std::string{before.back(), after.front()});
+    Replace(from, to, start + (OpensBlock(before) ? OneIndent() : "") + (isInPair ? start : ""), "New line");
+    if (isInPair) cursor = anchor = EndOf(cursor.line - 1);
 }
 
 void TextBuffer::Erase(bool forward, bool wholeWord) {
@@ -270,6 +307,8 @@ void TextBuffer::Erase(bool forward, bool wholeWord) {
         const Position start = cursor;
         const std::string& line = m_lines[Index(cursor.line)];
         const bool onlySpace = !forward && !wholeWord && cursor.column > 0 && line.find_first_not_of(' ') >= Index(cursor.column);
+        const auto pair = forward || wholeWord ? m_pairs.end() : std::ranges::find(m_pairs, cursor, &Part::to);
+        if (pair != m_pairs.end() && pair->from.column == cursor.column - 1) return Replace(pair->from, {cursor.line, cursor.column + 1}, "", "Delete");
         if (onlySpace) cursor.column = (cursor.column - 1) / IndentSize() * IndentSize();
         else Move(forward ? (wholeWord ? Movement::WordRight : Movement::Right) : (wholeWord ? Movement::WordLeft : Movement::Left), true);
         anchor = start;

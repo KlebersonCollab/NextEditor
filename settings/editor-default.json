@@ -18,6 +18,8 @@
                 {"id": "code.line-height", "title": "Line height", "detail": "Compared with the text size", "type": "number", "default": 135, "minimum": 100, "maximum": 220, "step": 5, "unit": "%"},
                 {"id": "code.indent", "title": "Indent", "detail": "Spaces that Tab and a new block put in", "type": "number", "default": 4, "minimum": 1, "maximum": 8, "step": 1, "unit": "spaces"},
                 {"id": "code.minimap", "title": "Map of the file", "detail": "The whole file in small, at the right", "type": "switch", "default": true},
+                {"id": "code.indent-guides", "title": "Guides of the indent", "detail": "A thin line for each step. The one of the block of the cursor is lighter", "type": "switch", "default": true},
+                {"id": "code.auto-close", "title": "Close brackets and quotes", "detail": "Typing one puts the other after it, or both around the selection", "type": "switch", "default": true},
                 {"id": "code.suggestions", "title": "Suggest words while typing", "detail": "", "type": "switch", "default": true},
                 {"id": "code.check", "title": "Look for errors while typing", "detail": "In Python. Off checks only when the file opens", "type": "switch", "default": true},
                 {"id": "code.check-delay", "title": "Wait before looking for errors", "detail": "After the last key", "type": "number", "default": 250, "minimum": 50, "maximum": 3000, "step": 50, "unit": "ms"}

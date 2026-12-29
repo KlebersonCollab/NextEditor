@@ -71,9 +71,15 @@ public:
     // ─── Changes, each one a step of undo ────────────────────────────────
     /// Replaces the selection. Letters typed one after the other join into one step.
     void Type(std::string_view text);
-    /// New line that keeps the indentation, one deeper after an opening word or bracket.
+    /// Types a sign that begins something, with what closes it after the cursor.
+    void TypePair(char open, std::string_view closing);
+    /// Goes over the closing sign at the cursor if TypePair put it in. Returns whether it did.
+    bool TypeOver(char closing);
+    /// Puts the signs around the selection, which stays.
+    void Surround(char open, char closing);
+    /// New line that keeps the indentation, one deeper after an opening word or bracket. What closes the bracket goes to a line of its own.
     void NewLine();
-    /// Removes the selection or one character. `forward` is Delete, otherwise Backspace.
+    /// Removes the selection or one character, and with it what TypePair put after it. `forward` is Delete, otherwise Backspace.
     void Erase(bool forward, bool wholeWord);
     void Indent(bool less);
     void ToggleComment(std::string_view mark);
@@ -122,6 +128,8 @@ private:
     Position Beside(Position position, int direction) const;
 
     std::vector<std::string> m_lines{""};
+    /// The two signs of what TypePair put in, until the cursor leaves them. They follow the changes of the text.
+    std::vector<Part> m_pairs;
     std::vector<Change> m_undo;
     std::vector<Change> m_redo;
     bool m_joinTyping = false;

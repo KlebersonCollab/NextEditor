@@ -1,7 +1,9 @@
 #pragma once
+#include "code/blocks.h"
 #include "code/syntax.h"
 #include "code/text_buffer.h"
 #include "code/text_find.h"
+#include <array>
 #include <imgui.h>
 #include <string>
 #include <unordered_map>
@@ -76,6 +78,7 @@ private:
     void HandleEditingKeys();
     void HandleClipboard();
     void HandleText();
+    void TypeLetter(std::string_view letter);
     void HandleMouse(const Layout& layout);
     Position At(const Layout& layout, ImVec2 mouse) const;
     // ─── Completion ──────────────────────────────────────────────────────
@@ -101,6 +104,7 @@ private:
     int ColumnOf(Position place) const;
     void DrawText(const Layout& layout, const std::vector<CodeProblem>& problems, const CodeDiffMarks* diff);
     void DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const;
+    void DrawGuides(const Layout& layout);
     void DrawLine(const Layout& layout, int line);
     void DrawProblem(const Layout& layout, const CodeProblem& problem) const;
     void DrawMinimap(ImVec2 from, ImVec2 size, const std::vector<CodeProblem>& problems);
@@ -112,6 +116,9 @@ private:
     /// The colors of the lines that were on the screen since the last change.
     std::unordered_map<int, std::vector<Token>> m_tokens;
     size_t m_longest = 0;
+    /// The guide of the cursor, for this line, revision and indent.
+    Guide m_guide;
+    std::array<int, 3> m_guideOf{-1, -1, -1};
 
     std::vector<std::string> m_suggestions;
     int m_suggestion = 0;

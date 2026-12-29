@@ -501,6 +501,28 @@ class LineCommandTest(FolderTest):
         self.assertEqual(state["unsaved"], [])
 
 
+class PairTest(FolderTest):
+    """Brackets and quotes that are typed into a file."""
+
+    def typed(self, *steps, text=""):
+        file = self.write("a.py", text)
+        self.play("open a.py", "wait 5", *steps, "wait 5", "key ctrl+s", "wait 5")
+        return file.read_text()
+
+    def test_typing_a_line_as_always(self):
+        self.assertEqual(self.typed('type print(f"a[{b}]", \'c\')  # don\'t "'), 'print(f"a[{b}]", \'c\')  # don\'t "')
+
+    def test_what_is_not_closed_yet_is_there_already(self):
+        self.assertEqual(self.typed("type a = {", "key enter", 'type "b'), 'a = {\n    "b"\n}')
+
+    def test_backspace_and_selection(self):
+        self.assertEqual(self.typed("type (", "key backspace", "key ctrl+a", "type [", 'type "', text="one"), '["one"]')
+
+    def test_turned_off_in_the_settings(self):
+        self.write(".nexteditor/settings.json", '{"code.auto-close": false}')
+        self.assertEqual(self.typed('type a("'), 'a("')
+
+
 class ReplaceTest(FolderTest):
     """The new text in the place of the old one, in the files of the folder."""
 

@@ -1,4 +1,4 @@
-# Find, replace and the commands for lines
+# Find, lines, brackets and guides
 
 ## Goal
 
@@ -36,6 +36,20 @@ They work on the lines of the selection, or on the one of the cursor. All are in
 - A line where the selection ends before its first letter does not count.
 - A language without a comment for one line has no Toggle Line Comment.
 
+## Brackets and quotes
+
+- **What closes a bracket or quote is put in with it**, before a space, the end of the line or one of `;:.,=}])>`. A quote only where the language has a text in it: not in a comment, in a text or after a letter (`don't`), but after a prefix such as `f`. Plain text and Markdown close only brackets. Three quotes are closed by three where the language has them.
+- **Typing the closing sign goes over the one that was put in**, and Backspace between the two takes both. Only until the cursor leaves them.
+- **A selection is surrounded** and stays selected. One of only spaces is replaced.
+- **Enter between two brackets** puts the second in a line of its own.
+- Off with `code.auto-close`.
+
+`ClosingOf` in `src/code/syntax.cpp` decides, and `TextBuffer` keeps the pairs that were put in.
+
+## Guides of the indent
+
+One line for each step of the indent, through empty lines too. The one of the block that the cursor is in, opens or closes is lighter. Off with `code.indent-guides`. `src/code/blocks.cpp` finds them.
+
 ## Checks
 
-`tests/test_code.py` checks the text without a window: `CursorTest`, `LineTest`, `FindInTextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`.
+`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `LineTest`, `FindInTextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`.
