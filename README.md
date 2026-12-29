@@ -85,7 +85,7 @@ editor.panel("High water today", draw)
 ## What is inside
 
 - **The VS Code look.** Activity bar, side bar, tabs, bottom panel, status bar and command palette, with familiar shortcuts.
-- **Files and chats side by side.** A conversation is a tab like a file. Editor groups split the window right or down.
+- **Files and chats side by side.** A conversation is a tab like a file. Editor groups split the window right or down. A tab can have a window of its own, also on another screen. [How it works](docs/specs/workbench-windows.md).
 - **Agents you can see.** Each one has a face, its steps and its tokens.
 - **A board for what waits for you.** Questions with ready answers, the agents at work and the queue, in one tab. Only you can answer there. [How it works](docs/specs/board.md).
 - **Accounts and limits.** Each project keeps its Claude account. The status bar shows the plan and how much of the limit is used.
@@ -152,7 +152,7 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | Area | Today |
 |---|---|
 | **Platform** | Windows 10/11 x64 with Direct3D 11. Linux and macOS are not started |
-| **Window and workbench** | Works: activity bar, side bar, tabs, editor groups, panels |
+| **Window and workbench** | Works: activity bar, side bar, tabs, editor groups, tabs in windows of their own, panels |
 | **Text editor** | A basic version works. Monaco-class features are planned |
 | **Terminal** (ConPTY, WSL): several with names, side by side, long lines that wrap at each width, search, links to files, programs with a mouse | Works |
 | **Explorer and search in files** | A basic version works |

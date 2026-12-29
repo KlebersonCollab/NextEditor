@@ -356,6 +356,21 @@ class PanelTest(ModTest):
         after = ed.window()["panels"]["Board"][0][1:]
         self.assertEqual((after[1], ed.read("a.txt").strip()), (before[1], "onetwo"))
 
+    def test_panel_in_a_window_of_its_own_works_there_and_comes_back(self):
+        file = self.mod("board.py", self.BOARD.replace("ui.button('Here')", "ui.button('Here') and print('pressed')"))
+        moved, = self.play_remembering("open a.txt", "see Board/Here", 'click "center2/Board"', "run view.move-new-window", "wait 10", 'click "Board/Here"', "until pressed", "state", "wait 90")
+        self.assertEqual(self.groups(moved), ("1", [["a.txt"], [self.TAB]], self.TAB))
+        ed = self.start()
+        wait_until(lambda: "Board/Here" in self.names(ed), 20, "the panel never came")
+        file.write_text(self.BOARD.replace("Here", "Newer"), encoding="utf-8")
+        wait_until(lambda: "Board/Newer" in self.names(ed), 20, "the new version never came")
+        ed.window_input(steps=["wait 90"])
+        ed.call("close")
+        again, closed, shown = self.play_remembering("see Board/Newer", "wait 5", "state", "run view.close-window", "wait 5", "state", "run board/panel/Board", "see Board/Newer", "state")
+        self.assertEqual((self.groups(again)[:2], again["tabWindows"]), (self.groups(moved)[:2], moved["tabWindows"]))
+        self.assertEqual((self.groups(closed), closed["tabWindows"]), (("1", [["a.txt"]], "a.txt"), []))
+        self.assertEqual((self.groups(shown), shown["tabWindows"]), (("row[1,2]", [["a.txt"], [self.TAB]], "a.txt"), []))
+
     def test_turned_off_leaves_no_column_and_comes_back_in_it(self):
         self.mod("board.py", self.BOARD)
         steps = ("open a.txt", "see Board/Here", "run tools.plugins", "see center/board", 'click "center/board"', "see Turn off", "state", "names", 'click "center/Turn off:2"', "until board turned off", "wait 5", "state", 'click "center/Turn on:2"', "see Board/Here", "state", "names")

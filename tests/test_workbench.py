@@ -1565,6 +1565,23 @@ class CrashTest(FolderTest):
         self.assertIsNone(closed["crashReport"])
 
 
+def windows_of(process, kind):
+    """The windows of Windows of this process with this class, also those that nobody sees."""
+    user, found = ctypes.WinDLL("user32"), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(window, _):
+        owner, name = wintypes.DWORD(), ctypes.create_unicode_buffer(100)
+        user.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+        user.GetClassNameW(wintypes.HWND(window), name, 100)
+        if (owner.value, name.value) == (process, kind):
+            found.append(wintypes.HWND(window))
+        return True
+
+    user.EnumWindows(look, 0)
+    return found
+
+
 class GroupTest(FolderTest):
     """Groups of tabs side by side and one under the other, as in VS Code, with the conversations of the agent as tabs."""
     OPEN = "open a.txt", "open b.txt", "open c.txt"
@@ -1622,6 +1639,88 @@ class GroupTest(FolderTest):
         real, lost = self.play(*self.OPEN, "run view.move-new-window", "wait 10", "state", "lose-card", "wait 20", "state", extra=("--windows",))
         self.assertEqual([window["isReal"] for window in real["tabWindows"] + lost["tabWindows"]], [True, True])
         self.assertEqual(self.groups(lost), self.groups(real))
+
+    def test_key_after_a_click_goes_to_the_tab_of_that_window(self):
+        there, here = self.play(*self.OPEN, "run view.move-new-window", "wait 10", 'click "center/b.txt"', "wait 5", 'click "center2/c.txt"', "wait 5", "type x", "wait 5", "state",
+                                'click "center/b.txt"', "wait 5", "type y", "wait 5", "state", extra=("--windows",))
+        self.assertEqual((there["activeGroup"], there["document"], there["unsaved"]), (1, "c.txt", ["c.txt"]))
+        self.assertEqual((here["activeGroup"], here["document"], here["unsaved"]), (0, "b.txt", ["b.txt", "c.txt"]))
+
+    def test_window_on_a_screen_that_is_gone_comes_back_on_one_that_is_there(self):
+        kept = "--settings", str(self.store), "--windows"
+        before, = self.play(*self.OPEN, "run view.move-new-window", "wait 90", "state", extra=kept)
+        file = next(file for file in (self.store / "sessions").iterdir() if '"windows"' in file.read_text(encoding="utf-8"))
+        session = json.loads(file.read_text(encoding="utf-8"))
+        session["windows"][0]["place"][:2] = [90000, 90000]
+        file.write_text(json.dumps(session), encoding="utf-8")
+        after, = self.play("wait 20", "state", extra=kept)
+        self.assertEqual(self.groups(after)[:2], self.groups(before)[:2])
+        left, top, width, height = after["tabWindows"][0]["place"]
+        main = after["window"]
+        self.assertAlmostEqual(left + width / 2, (main[0] + main[2]) / 2, delta=2)  # over the main window
+        self.assertAlmostEqual(top + height / 2, (main[1] + main[3]) / 2, delta=2)
+
+    def test_window_that_hangs_over_the_edge_of_the_screen_stays_there(self):
+        kept = "--settings", str(self.store), "--windows"
+        self.play(*self.OPEN, "run view.move-new-window", "wait 90", extra=kept)
+        file = next(file for file in (self.store / "sessions").iterdir() if '"windows"' in file.read_text(encoding="utf-8"))
+        session = json.loads(file.read_text(encoding="utf-8"))
+        session["windows"][0]["place"][:2] = place = [ctypes.WinDLL("user32").GetSystemMetrics(0) - 200, 300]
+        file.write_text(json.dumps(session), encoding="utf-8")
+        after, = self.play("wait 20", "state", extra=kept)
+        self.assertEqual(after["tabWindows"][0]["place"][:2], place)
+
+    def test_windows_closes_the_window_as_the_button_of_its_title_bar(self):
+        ed = self.start("--windows", remembers=False)
+        ed.window_input(steps=["wait 5"])
+        for unsaved in (False, True):
+            with self.subTest(unsaved=unsaved):
+                ed.open(path="a.txt")
+                ed.open(path="b.txt")
+                ed.command("view.move-new-window")
+                if unsaved:
+                    ed.change_code(path="b.txt", changes=[{"old": "b", "new": "x"}])
+                window, = wait_until(lambda: windows_of(ed.process, "ImGui Platform"), 10)
+                user = ctypes.WinDLL("user32")
+                user.GetWindow.restype = wintypes.HWND
+                self.assertIsNone(user.GetWindow(window, 4), "it belongs to no other window, or it would be minimized with that one")
+                self.assertTrue(user.PostMessageW(window, 0x10, 0, 0))
+                wait_until(lambda: not windows_of(ed.process, "ImGui Platform"), 10, "the window is still there")
+                self.assertEqual([(each["path"], each.get("unsaved", False)) for each in ed.documents()], [("a.txt", False), ("b.txt", True)] if unsaved else [("a.txt", False)])
+
+    def test_tabs_go_on_while_the_main_window_is_minimized(self):
+        for is_alone in (False, True):
+            with self.subTest(is_alone=is_alone):
+                steps = *self.OPEN, *([] if is_alone else ["run view.move-new-window"]), "wait 20", "state", "wait 2000", "state"
+                process = subprocess.Popen(command(*steps, folder=self.folder, extra=("--windows",)), stdout=subprocess.PIPE, encoding="utf-8")
+                self.addCleanup(process.stdout.close)
+                self.addCleanup(process.wait)
+                self.addCleanup(process.kill)
+                self.assertIn('"layout"', process.stdout.readline())
+                window, = windows_of(process.pid, "NextEditor")
+                user = ctypes.WinDLL("user32")
+                style = user.GetWindowLongW(window, -16)
+                user.SetWindowLongW(window, -16, style | 0x20000000)  # minimized for the editor, and never shown
+                self.assertTrue(user.IsIconic(window))
+                if is_alone:
+                    with self.assertRaises(subprocess.TimeoutExpired, msg="nobody sees anything of it, so it rests"):
+                        process.wait(10)
+                    user.SetWindowLongW(window, -16, style)
+                    user.PostMessageW(window, 0, 0, 0)
+                self.assertEqual(process.wait(60), 0)
+
+    def test_tab_goes_to_the_window_that_lies_over_the_main_one(self):
+        """The new window is in the middle of the main one, over the text of its group."""
+        moved, dragged, back = self.play(*self.OPEN, "run view.move-new-window", "wait 10", "state", 'drag "center/a.txt" "center2/c.txt"', "wait 10", "state",
+                                         'drag "center2/a.txt" "center/b.txt"', "wait 10", "state", extra=("--windows",))
+        self.assertEqual(self.groups(moved)[1], [["a.txt", "b.txt"], ["c.txt"]])
+        self.assertEqual(self.groups(dragged), ("1", [["b.txt"], ["a.txt", "c.txt"]], 1, "a.txt"))
+        self.assertEqual(self.groups(back), ("1", [["a.txt", "b.txt"], ["c.txt"]], 0, "a.txt"))
+
+    def test_keys_of_the_groups_go_from_window_to_window(self):
+        first, second = self.play(*self.OPEN, "run view.move-new-window", "wait 10", "key ctrl+1", "wait 10", "type x", "wait 5", "state", "key ctrl+2", "wait 10", "type y", "wait 5", "state", extra=("--windows",))
+        self.assertEqual((first["activeGroup"], first["document"], first["unsaved"]), (0, "b.txt", ["b.txt"]))
+        self.assertEqual((second["activeGroup"], second["document"], second["unsaved"]), (1, "c.txt", ["b.txt", "c.txt"]))
 
     def test_only_tab_leaves_the_main_window_with_a_group(self):
         moved, = self.play("open a.txt", "run view.move-new-window", "wait 5", "state")

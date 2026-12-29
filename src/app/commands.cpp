@@ -101,11 +101,11 @@ Command TabCommand(const char* id, const char* title, const char* image, ImGuiKe
             [](const App& app) { return app.HasDocument() && app.TabsOf(app.activeGroup).size() > 1; }, {}};
 }
 
-/// Takes the keyboard to the group at this place from the left, as Ctrl+1 in VS Code. The one after the last is made.
+/// Takes the keyboard to the group at this place, the ones of the main window first, as Ctrl+1 in VS Code. The one after the last is made.
 Command GroupCommand(const char* id, const char* title, ImGuiKeyChord keys, size_t place) {
     return {id, title, icon::kPanelsTopLeft, keys,
             [place](App& app) {
-                const std::vector<int> groups = GroupsOf(app.groups);
+                const std::vector<int> groups = app.AllGroups();
                 if (place < groups.size()) app.FocusGroup(groups[place]);
                 else if (place == groups.size()) app.FocusGroup(groups.back()), app.NewGroup(Side::Right);
             },

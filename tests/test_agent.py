@@ -487,6 +487,50 @@ class BackgroundTest(AgentTest):
         self.assertEqual(self.panel("wait 30")[-1]["agentBackground"], [], "none after a restart")
 
 
+class OwnWindowTest(AgentTest):
+    """A conversation in a window of its own. The Claude that works there is the same one, before and after each move."""
+    OUT, BACK, CLOSE = "run view.move-new-window", "run view.move-main-window", "run view.close-window"
+    BEGUN = 'until "agentLast":"begun"'
+
+    def test_conversation_at_work_moves_out_and_back_and_is_answered_there(self):
+        out, back, asks, done = self.talk("say begun|pause 3|" + BASH + "|say end", self.BEGUN, self.OUT, "wait 10", "state", self.BACK, "wait 10", "state", self.OUT, ASKS, "state", "key 1", ENDS)
+        self.assertEqual((out["groups"], out["agentAnswering"], back["groups"], back["tabWindows"]), ([[NOTES], ["agent:1"]], True, [[NOTES, "agent:1"]], []))
+        self.assertEqual((asks["groups"], asks["agentWaiting"]), ([[NOTES], ["agent:1"]], 1))
+        self.assertEqual((done["groups"], done["agentLines"]), (asks["groups"], ["person: do t", "text: begun", "text: It answered: \"done\"", "text: end"]))
+        self.assertEqual((self.processes(), self.texts(done["agentSession"])), (1, ["do t", "begun", "It answered: \"done\"", "end"]))
+
+    def test_closing_the_window_keeps_what_works_asks_or_has_a_command(self):
+        for name, script, before, after in (("works", "say begun|pause 3|say end", self.BEGUN, 'until "agentLast":"end"'), ("asks", "say begun|" + BASH + "|say end", ASKS, "key 1"),
+                                            ("command", BackgroundTest.LONG, BackgroundTest.WORKS, BackgroundTest.WORKS)):
+            with self.subTest(name):
+                started = self.processes()
+                kept, done = self.talk(script, before, *([ENDS] if name == "command" else []), self.OUT, "wait 10", self.CLOSE, "wait 10", "state", after, ENDS)
+                self.assertEqual((kept["groups"], kept["tabWindows"], kept["agentTabs"]), ([[NOTES, "agent:1"]], [], 1))
+                self.assertEqual((kept["agentAnswering"], kept["agentWaiting"], kept["agentBackground"]), (name != "command", int(name == "asks"), ["Long check: Working"] if name == "command" else []))
+                self.assertEqual((done["agentLast"], self.processes() - started), ("begun" if name == "command" else "end", 1))
+
+    def test_closing_the_window_closes_a_conversation_that_rests(self):
+        closed, listed = self.talk("say begun", ENDS, self.OUT, "wait 10", self.CLOSE, "wait 10", "state", "run agent.focus", "wait 5", HISTORY, 'until "agentHistory":["')
+        self.assertEqual((closed["groups"], closed["tabWindows"], listed["agentHistory"]), ([[NOTES]], [], ["About do t"]))
+
+    def test_three_windows_answer_at_once_each_its_own(self):
+        self.scripts(**{name: f"say {name} begins|pause 5|say {name} ends" for name in ("one", "two", "six")})
+        steps = [step for name in ("one", "two", "six") for step in (*([] if name == "one" else [NEW, "wait 5"]), self.OUT, "wait 10", *say(f"do {name}"), f'until "agentLast":"{name} begins"')]
+        all_work, *each = self.panel(*steps, "state", 'until "agentWorkingTabs":0', "key ctrl+2", "wait 5", "state", "key ctrl+3", "wait 5", "state", 'click "About do six"', "wait 5")
+        self.assertEqual((all_work["agentWorkingTabs"], all_work["groups"], len(all_work["tabWindows"])), (3, [[NOTES], ["agent:1"], ["agent:2"], ["agent:3"]], 3))
+        self.assertEqual([state["agentLines"] for state in each], [[f"person: do {name}", f"text: {name} begins", f"text: {name} ends"] for name in ("one", "two", "six")])
+        self.assertEqual(self.processes(), 3)
+
+    def test_windows_come_back_after_a_restart_and_the_work_goes_on(self):
+        before = self.talk("say begun|pause 30|say end", self.BEGUN, self.OUT, "wait 10", f"open {SPIN}", "wait 5", self.OUT, "wait 10", f"open {NOTES}", "wait 5", "key ctrl+2", "wait 90")[-1]
+        restarted = "--ready", "nexteditor-test-ready"
+        after, there = self.play("wait 20", "state", 'until "agentLast":"I know', ENDS, "state", extra=self.options(*restarted))
+        same = "layout", "groups", "activeGroup", "tabWindows"
+        self.assertEqual([after[name] for name in same], [before[name] for name in same])
+        self.assertEqual((after["groups"], len(after["tabWindows"]), after["agentTabs"]), ([[NOTES], ["agent:1"], [SPIN]], 2, 1))
+        self.assertIn("notice: The editor started again. Going on from where it stopped", there["agentLines"])
+
+
 def face(name):
     """The face that the editor makes for a name, made here the same way: FNV-1a, mixed, and cut into its parts."""
     whole = 0xFFFFFFFF

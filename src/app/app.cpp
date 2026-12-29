@@ -503,6 +503,8 @@ void App::SettleGroups() {
         const std::vector<size_t> tabs = TabsOf(group);
         if (!std::ranges::any_of(tabs, [&](size_t tab) { return documents[tab].Name() == node.active; })) node.active = tabs.empty() ? "" : documents[tabs.front()].Name();
     }
+    for (TabWindow& window : windows)
+        if (!FindGroup(window.groups, window.lastGroup)) window.lastGroup = GroupsOf(window.groups).front();
     const auto own = std::ranges::find_if(windows, [&](const TabWindow& window) { return FindGroup(window.groups, activeGroup) != nullptr; });
     (own == windows.end() ? mainGroup : own->lastGroup) = activeGroup;
     const std::string& active = NodeOf(activeGroup)->active;

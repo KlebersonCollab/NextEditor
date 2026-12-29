@@ -58,14 +58,17 @@ void Release(T*& object) {
     object = nullptr;
 }
 
-/// A window that ImGui made is on the screen.
-bool HasOtherWindow() {
+/// A window that ImGui made is on the screen. In a check none ever is, and one that was made counts.
+bool HasOtherWindow(bool isCheck) {
     const ImVector<ImGuiViewport*>& all = ImGui::GetPlatformIO().Viewports;
-    return std::any_of(all.begin() + std::min(all.Size, 1), all.end(), [](const ImGuiViewport* each) {
+    return std::any_of(all.begin() + std::min(all.Size, 1), all.end(), [&](const ImGuiViewport* each) {
         const HWND window = static_cast<HWND>(each->PlatformHandleRaw);
-        return window && IsWindowVisible(window) && !IsIconic(window);
+        return window && (isCheck || IsWindowVisible(window)) && !IsIconic(window);
     });
 }
+
+/// The window that has the keyboard in a check, where Windows gives it to none.
+ImGuiID g_checkedFocus = 0;
 
 /// The window in front is one that ImGui made.
 bool IsOtherInFront() {
@@ -318,7 +321,19 @@ void Host::State::BeginImGui() {
         DwmSetWindowAttribute(made, DWMWA_USE_IMMERSIVE_DARK_MODE, &isDark, sizeof isDark);
         DwmSetWindowAttribute(made, DWMWA_CAPTION_COLOR, &caption, sizeof caption); // Windows 10 does not know it and stays dark
     };
-    if (hidden) platform.Platform_ShowWindow = [](ImGuiViewport*) {}; // a check has them, and nobody sees them
+    static void (*focus)(ImGuiViewport*) = nullptr;
+    focus = platform.Platform_SetWindowFocus;
+    platform.Platform_SetWindowFocus = [](ImGuiViewport* viewport) {
+        if (const HWND window = static_cast<HWND>(viewport->PlatformHandleRaw); IsIconic(window)) ShowWindow(window, SW_RESTORE);
+        focus(viewport);
+    };
+    if (!hidden) return;
+    // A check has the windows, and nobody sees them. They take no keyboard from the person, and do not ask where the mouse of the person is.
+    if (!g_checkedFocus) g_checkedFocus = ImGui::GetMainViewport()->ID;
+    platform.Platform_ShowWindow = [](ImGuiViewport*) {};
+    platform.Platform_SetWindowFocus = [](ImGuiViewport* viewport) { g_checkedFocus = viewport->ID; };
+    platform.Platform_GetWindowFocus = [](ImGuiViewport* viewport) { return viewport->ID == g_checkedFocus; };
+    ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_HasMouseHoveredViewport;
 }
 
 /// Windows resets the card when any program hangs it, and all that was made on it is lost.
@@ -501,8 +516,8 @@ void Host::Run(const std::function<void()>& drawFrame) {
             DispatchMessageW(&message);
         }
         state.FollowShow();
-        const bool isMinimized = !state.hidden && IsIconic(state.window);
-        if (isMinimized && !HasOtherWindow() && GetTickCount64() > state.awakeUntil) {
+        const bool isMinimized = IsIconic(state.window); // a check can make a hidden one so too
+        if (isMinimized && !HasOtherWindow(state.hidden) && GetTickCount64() > state.awakeUntil) {
             WaitMessage();
             continue;
         }

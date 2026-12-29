@@ -141,9 +141,10 @@ struct GroupFrame {
 std::string g_dragged;
 int g_draggedFrom = 0;
 
-/// The window of the active group in this frame, and the window of Windows that had the keyboard before.
+/// The window of the active group in this frame, and the window of Windows that had the keyboard before, with the active group then.
 ImGuiViewport* g_front = nullptr;
 ImGuiID g_focused = 0;
+int g_activeBefore = 0;
 
 /// What a click on the tabs of a group asked for, done after all of them are drawn.
 struct TabRequest {
@@ -367,7 +368,10 @@ void DrawGroup(App& app, int group, const Editor*& begun, GroupFrame& frame) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild(("##document" + front->Name()).c_str());
     ImGui::PopStyleVar();
-    if (group == app.activeGroup && std::exchange(app.focusMovedTab, false)) front->IsChat() ? void(app.chat.wantsFocus = true) : ImGui::SetWindowFocus();
+    if (group == app.activeGroup && std::exchange(app.focusMovedTab, false)) {
+        ImGui::SetWindowFocus();
+        if (front->IsChat()) ImGui::SetNextWindowFocus(), app.chat.wantsFocus = true; // its panel too, where a question has no field for the text
+    }
     editor->Draw(app);
     ImGui::EndChild();
 }
@@ -448,13 +452,30 @@ bool IsOverWindow(const App& app, ImVec2 mouse) {
            std::ranges::any_of(app.windows, [&](const TabWindow& each) { return ImRect(each.left, each.top, each.left + each.width, each.top + each.height).Contains(mouse); });
 }
 
-/// When the person goes to another window of Windows, its group becomes the active one, so that keys and commands are for its tabs.
+/// When the person goes to another window of Windows, its group becomes the active one, so that keys and commands are for its tabs. When a
+/// command makes a group of another window the active one, that window comes to the front, but never over another program.
 void FollowFocus(App& app, const GroupFrame& frame) {
     const ImGuiID focused = ImGui::GetCurrentContext()->PlatformLastFocusedViewportId;
+    const bool isChanged = std::exchange(g_activeBefore, app.activeGroup) != app.activeGroup;
     const auto place = std::ranges::find_if(frame.groups, [&](const GroupPlace& each) { return each.root->Viewport && each.root->Viewport->ID == focused; });
-    if (place == frame.groups.end() || std::exchange(g_focused, focused) == focused || frame.focus) return;
-    const auto window = std::ranges::find_if(app.windows, [&](const TabWindow& each) { return FindGroup(each.groups, place->group) != nullptr; });
-    if (&app.TreeOf(app.activeGroup) != &app.TreeOf(place->group)) app.FocusGroup(window == app.windows.end() ? app.mainGroup : window->lastGroup);
+    if (place == frame.groups.end()) return;
+    const bool isNew = std::exchange(g_focused, focused) != focused;
+    if (&app.TreeOf(app.activeGroup) == &app.TreeOf(place->group)) return;
+    if (isNew && !frame.focus) {
+        const auto window = std::ranges::find_if(app.windows, [&](const TabWindow& each) { return FindGroup(each.groups, place->group) != nullptr; });
+        app.FocusGroup(window == app.windows.end() ? app.mainGroup : window->lastGroup);
+        g_activeBefore = app.activeGroup;
+    } else if (isChanged && (place->root->Viewport->Flags & ImGuiViewportFlags_IsFocused)) {
+        const auto active = std::ranges::find(frame.groups, app.activeGroup, &GroupPlace::group);
+        if (active != frame.groups.end() && active->root->Viewport->PlatformHandleRaw) ImGui::GetPlatformIO().Platform_SetWindowFocus(active->root->Viewport);
+    }
+}
+
+/// The window of Windows under the mouse while it drags, null over none of the editor and in a check without real windows.
+const ImGuiViewport* ViewportUnderMouse() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!(io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)) return nullptr;
+    return io.BackendFlags & ImGuiBackendFlags_HasMouseHoveredViewport ? ImGui::FindViewportByID(io.MouseHoveredViewport) : ImGui::FindHoveredViewportFromPlatformWindowStack(io.MousePos);
 }
 
 /// What the groups asked for in this frame: the focus that a click gives, and the tab that the mouse dragged and let go.
@@ -465,9 +486,10 @@ void FinishGroups(App& app, const GroupFrame& frame) {
     if (g_dragged.empty()) return;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const auto dragged = std::ranges::find(app.documents, g_dragged, &Document::Name);
-    // Windows can lie one over the other, and the tab goes to the one that is seen.
+    // Windows can lie one over the other, and the tab goes to the one that is seen. ImGui keeps the mouse in the window where the drag began.
     const ImGuiWindow* hovered = ImGui::GetCurrentContext()->HoveredWindow;
-    const auto seen = std::ranges::find(frame.groups, hovered ? hovered->RootWindow : nullptr, &GroupPlace::root);
+    const ImGuiViewport* under = ViewportUnderMouse();
+    const auto seen = std::ranges::find_if(frame.groups, [&](const GroupPlace& each) { return under ? each.root->Viewport == under : hovered && each.root == hovered->RootWindow; });
     const ImGuiWindow* top = seen == frame.groups.end() ? nullptr : seen->root;
     const auto over = std::ranges::find_if(frame.groups, [&](const GroupPlace& each) { return each.whole.Contains(mouse) && (!top || each.root == top); });
     const bool isDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -583,6 +605,22 @@ void DrawBlocks(App& app, const Editor*& begun, GroupFrame& frame) {
     ImGui::End();
 }
 
+/// A part of the title bar to grab stays on a screen, also when the tab was let go at an edge. A place on a screen that is not there any
+/// more becomes one over the main window.
+void BringToScreen(TabWindow& window) {
+    const float title = Px(30), grip = Px(120);
+    const ImRect bar(window.left, window.top, window.left + window.width, window.top + Px(metric::kTabs));
+    for (const ImGuiPlatformMonitor& screen : ImGui::GetPlatformIO().Monitors) {
+        const ImRect area(screen.WorkPos, {screen.WorkPos.x + screen.WorkSize.x, screen.WorkPos.y + screen.WorkSize.y});
+        if (!area.Overlaps(bar)) continue;
+        window.left = std::clamp(window.left, area.Min.x - window.width + grip, area.Max.x - grip);
+        window.top = std::clamp(window.top, area.Min.y + title, area.Max.y - title);
+        return;
+    }
+    const ImGuiViewport* main = ImGui::GetMainViewport();
+    window.left = main->Pos.x + (main->Size.x - window.width) / 2, window.top = main->Pos.y + (main->Size.y - window.height) / 2;
+}
+
 /// A window beside the main one: its groups, and nothing else. On the screen it is a window of Windows with the title bar of Windows; in a
 /// check without real windows it lies inside of the main one.
 void DrawTabWindow(App& app, int number, const Editor*& begun, GroupFrame& frame) {
@@ -596,6 +634,7 @@ void DrawTabWindow(App& app, int number, const Editor*& begun, GroupFrame& frame
         window->left = isPlaced ? window->left - Px(60) : main->Pos.x + (main->Size.x - window->width) / 2;
         window->top = isPlaced ? window->top - Px(metric::kTabs) / 2 : main->Pos.y + (main->Size.y - window->height) / 2;
     }
+    if (isReal && !window->handle) BringToScreen(*window);
     ImGui::SetNextWindowPos({window->left, window->top}, ImGuiCond_Appearing);
     ImGui::SetNextWindowSize({window->width, window->height}, ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints({Px(320), Px(240)}, {FLT_MAX, FLT_MAX});
