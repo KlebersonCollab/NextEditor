@@ -248,7 +248,7 @@ void ServicesPage::DrawModel(App& app, const std::string& kind, const std::strin
     const std::vector<RouterModel>& models = app.chat.shared.others.RouterModels();
     ImGui::SameLine();
     if (IconButton("models", icon::kChevronDown, models.empty() ? "Your router does not say now which models it has" : "The models of Grok and Kimi that your router has", false, !models.empty())) ImGui::OpenPopup("##models");
-    if (!ImGui::BeginPopup("##models")) return;
+    if (!BeginMenuPopup("##models")) return;
     for (const RouterModel& each : models)
         if (MenuEntry(each.id.c_str(), each.id == model ? icon::kCheck : icon::kSparkles) && each.id != model) Tell(app, "services.set", {{"service", service}, {"models", {{kind, each.id}}}});
     ImGui::EndPopup();
