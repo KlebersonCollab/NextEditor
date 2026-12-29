@@ -784,7 +784,7 @@ Json Assistant::Describe() const {
     Json list = Json::array();
     for (const auto& tab : m_tabs) {
         const std::string behind = BackgroundText(tab->Lines().Background().Working());
-        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsBlocked() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
+        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", shared.accounts.InUse().name}, {"state", state}};
         if (tab.get() == &Active()) each["active"] = true;
         list.push_back(std::move(each));
@@ -805,6 +805,7 @@ Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string
     Conversation& tab = **found;
     if (!HasProgram()) throw std::runtime_error("No agent CLI (Claude Code or Antigravity) is on this computer");
     if (!tab.Questions().empty()) throw std::runtime_error("That conversation has a question that only the person answers. Try again after it");
+    if (tab.IsLoggedOut()) throw std::runtime_error("That conversation stopped because its account is logged out, and the person chooses how it goes on");
     if (tab.IsBlocked()) throw std::runtime_error("That conversation stopped at the limit of its account, and the person chooses how it goes on");
     // Each window counts, and the smaller one is right: the person wrote in that window since then.
     int& count = InARow(from);

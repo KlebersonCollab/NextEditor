@@ -261,7 +261,8 @@ void Accounts::ReadStatus(Account& account) {
     account.isAskingStatus = false;
     const Json said = Json::parse(text, nullptr, false);
     if (!said.is_object()) return account.state = Account::State::Failed, void(account.detail = "Claude Code did not tell who this is");
-    account.state = FlagOf(said, "loggedIn") ? Account::State::In : Account::State::Out;
+    if (!FlagOf(said, "loggedIn")) account.isLoginLost = false; // it knows by itself now
+    account.state = FlagOf(said, "loggedIn") && !account.isLoginLost ? Account::State::In : Account::State::Out;
     if (account.state == Account::State::In) account.isNew = false;
     if (const std::string plan = TextOf(said, "subscriptionType"); !plan.empty() || account.state == Account::State::Out) account.plan = plan;
     account.detail = account.state == Account::State::Out ? "" : Joined({TextOf(said, "email"), TextOf(said, "orgName"), TextOf(said, "subscriptionType")});
@@ -316,6 +317,12 @@ void Accounts::TakeRefusal(Account& account) {
     ++m_refusals;
 }
 
+void Accounts::TakeLostLogin(Account& account) {
+    account.isLoginLost = true;
+    account.state = Account::State::Out;
+    ++m_refusals;
+}
+
 void Accounts::Login(Account& account, bool isLogin) {
     if (m_program.empty() || !account.service.empty()) return;
     account.login.Kill();
@@ -344,7 +351,7 @@ void Accounts::Update(const fs::path& program) {
         if ((account->isLoggingIn || account->isLoggingOut) && !account->login.IsRunning()) {
             account->isLoggingIn = account->isLoggingOut = false;
             account->limits.clear(), account->limitsRead = 0;
-            account->isSpent = false;
+            account->isSpent = account->isLoginLost = false;
             AskStatus(*account);
         }
         if (!account->isSpent) continue;

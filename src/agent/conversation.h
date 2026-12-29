@@ -230,8 +230,10 @@ public:
     bool IsStopping() const { return m_stopBy > 0; }
     /// Ends its answer before it goes on with the account in use.
     bool WillLeave() const { return m_leaves; }
-    /// The limit of the account ended in the middle of a request.
+    /// The limit of the account ended in the middle of a request, or its login was lost.
     bool IsBlocked() const { return m_isBlocked; }
+    /// It is the login that was lost.
+    bool IsLoggedOut() const { return m_isBlocked && m_isLoggedOut; }
     /// The last request ended with a problem and can be sent again.
     bool CanContinue() const { return !m_isWorking && !m_open.empty(); }
     /// The editor ended in the middle of its work, and nothing was sent since then.
@@ -442,6 +444,11 @@ private:
     bool m_isInterrupted = false;
     bool m_isBlocked = false;
     bool m_isLimited = false;
+    bool m_isLoggedOut = false;
+    /// Claude Code wants a yes of the person before it goes on, and takes the next message for that yes. So nothing goes there by itself.
+    bool m_asksPerson = false;
+    /// What Claude Code calls the problem of its last message, such as "rate_limit". Empty for an answer.
+    std::string m_error;
     bool m_leaves = false;
     bool m_goesOnThere = false;
     /// It was told to stop and did not in time, so only the person ends its process.

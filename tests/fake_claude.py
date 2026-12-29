@@ -3,7 +3,8 @@
 An account is a folder with the file fake.json: {"in": true, "email": ..., "used": 0.4, "returns": 1767000000}. With "used" at 1
 or more every request ends with the limit, and with "small" the step `limit` fills the account in the middle of an answer.
 With "refuses" every request ends with the limit too, but the account goes on saying that it has room. With "expired" it says
-that it is logged in, and every request asks for the login. With "untitled" Claude Code makes no title for a conversation.
+that it is logged in, and every request asks for the login. "lost" is the same with the name that Claude Code gives to that problem. With "asks" the first message is
+not taken: it asks if the conversation may go on with this login, and the next message is the yes. With "untitled" Claude Code makes no title for a conversation.
 With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
 What the program was asked is added to asked.jsonl there, the name of each request to requests.txt, and how far each process came to steps.txt.
 While there is a file "holds" there, it has a message and does not take it, for a minute at most. With "sleeps" it does not say that it is ready.
@@ -41,6 +42,8 @@ What the person writes is the script of the turn, with | between the steps:
     thrift                says if it was told to spend few tokens, and how long the cache of its agents lasts
     model <text>          asks the model at the address that its variables name, as Claude Code does, and answers with what came
     limit                 the limit of a small account ends here
+    logout                the login of the account is lost here, and its status goes on saying that it is good. With "later" the next request finds it
+    problem <name> <text> ends the turn with a problem that has this name, such as server_error
     fail <text>           ends the turn with a problem
     break                 ends the program
     context <tokens>      its next answers have read this much, until it makes a summary
@@ -73,6 +76,8 @@ CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("FAK
 # Those that were added before this process started, as the real program knows them.
 SERVERS = fake_mcp.states_of(CONFIG)
 GO_ON = "Continue from where you left off"
+LOST_LOGIN = "Failed to authenticate: OAuth session expired and could not be refreshed"
+OTHER_LOGIN = "Nothing was sent: The original session belongs to another sign-in. Send your message again to go on"
 MODELS = [{"value": "default", "displayName": "Default (recommended)", "description": "The best for most of the work", "supportedEffortLevels": ["low", "medium", "high"], "supportsAutoMode": True},
           {"value": "opus", "displayName": "Opus", "description": "For the hardest work", "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"], "supportsAutoMode": True},
           {"value": "haiku", "displayName": "Haiku", "description": "The fastest"}]
@@ -679,21 +684,27 @@ class Claude:
         """An agent ended while nothing was being answered, and Claude Code tells that to the model by itself."""
         names, self.ended = self.ended, []
         send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": []})
-        self.say(" and ".join(names) + " ended")
-        send({"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session})
+        result = {"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session}
+        try:
+            if account().get("lost"):
+                self.stop_with("authentication_failed", LOST_LOGIN)
+            self.say(" and ".join(names) + " ended")
+        except Ended as problem:
+            result = {**result, "is_error": True, "result": str(problem)}
+        send(result)
+
+    def stop_with(self, name, text):
+        self.answer([{"type": "text", "text": text}], error=name)
+        raise Ended(text)
 
     def stop_at_limit(self):
         who = account()
         if who.get("refuses"):
-            text = "You've hit your session limit"
-            self.answer([{"type": "text", "text": text}], error="rate_limit")
-            raise Ended(text)
+            self.stop_with("rate_limit", "You've hit your session limit")
         returns = who.get("returns", int(time.time()) + 7200)
         change_account(used=1, returns=returns)
         send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": returns, "rateLimitType": "five_hour"}})
-        text = "You've hit your session limit · resets 3:45pm"
-        self.answer([{"type": "text", "text": text}], error="rate_limit")
-        raise Ended(text)
+        self.stop_with("rate_limit", "You've hit your session limit · resets 3:45pm")
 
     def step(self, opened, line):
         word, _, rest = line.strip().partition(" ")
@@ -765,6 +776,12 @@ class Claude:
         elif word == "break":
             print("something broke", file=sys.stderr, flush=True)
             os._exit(3)
+        elif word == "logout":
+            change_account(lost=True)
+            if rest != "later":
+                self.stop_with("authentication_failed", LOST_LOGIN)
+        elif word == "problem":
+            self.stop_with(*rest.split(" ", 1))
         elif word == "fail":
             raise Ended(rest)
 
@@ -876,6 +893,11 @@ class Claude:
         try:
             if account().get("expired"):
                 raise Ended("OAuth token has expired · Please run /login")
+            if account().get("lost"):
+                self.stop_with("authentication_failed", LOST_LOGIN)
+            if account().get("asks"):
+                change_account(asks=False)
+                self.stop_with("invalid_request", OTHER_LOGIN)
             if account().get("used", 0) >= 1 or account().get("refuses"):
                 self.stop_at_limit()
             opened, script = self.script_of(messages)
@@ -910,7 +932,7 @@ def authenticate(action):
         with (CONFIG / "logins.txt").open("a", encoding="utf-8") as file:
             file.write(f"{os.getpid()} {time.time()}\n")
         time.sleep(0.05)
-    change_account(**{"in": action == "login"})
+    change_account(**{"in": action == "login", "lost": False})
 
 
 if __name__ == "__main__":

@@ -31,13 +31,13 @@ One JSON file per folder in the user profile, written to a new file and then ren
 
 | Part of the file | What it is |
 |------------------|------------|
-| `accounts`, `automatic` | The list, and the switch to another account at a limit. The same for every folder |
+| `accounts`, `automatic` | The list, and the switch to another account at a limit or a lost login. The same for every folder |
 | `account` | The last one that the person chose. Only a folder that was never open starts with it |
 | `projects.<folder>.account` | The account of the folder: new conversations and the status bar use it |
 | `projects.<folder>.open[].account` | The account that has the file of the conversation, which goes on there after a restart, with the same session |
 | `projects.<folder>.open[].goesWith` | Another account was chosen, and the conversation goes there with its next message |
 
-- A choice of the person, or the change at a limit, is only for the folder of that window.
+- A choice of the person, or the change at a limit or a lost login, is only for the folder of that window.
 - A window reads the file again and changes only its part each time that it writes. `assistant.json.lock` gives the turn to one window at a time.
 - A file of before has no `projects.<folder>.account`. The folder takes the account of its open conversations, the active one first, and `account` when there is none.
 

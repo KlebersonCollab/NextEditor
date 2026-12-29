@@ -87,7 +87,7 @@ The program draws them on the bar from the `report` of the window, with the word
 | Which | `assistant.model`, `haiku` to begin with: today Claude Haiku 5.5, at $0.10 and $0.50 for a million tokens read and written, up to 100 thousand in a request ([prices](https://platform.claude.com/docs/en/about-claude/pricing)) |
 | How | The `claude` program, as every conversation, and only with the tools below: `--tools ""`, `--strict-mcp-config`, a short `--system-prompt`, no settings of a project |
 | Account | `assistant.account`. To begin with, the one with the most room of those that are on |
-| Limit of the account | The next account, when the person turned on the change by itself. If not, or if there is none: the bar says it. Windows, questions and confirmations go on, because they need no model |
+| Limit of the account, or its login is lost | The next account, when the person turned on the change by itself. If not, or if there is none: the bar says it. Windows, questions and confirmations go on, because they need no model |
 | Later | Another model of the [services](ai-services.md) when no account of Claude has room |
 
 **Small and cheap.** Each request carries one line for each window, made by the program from the reports, at most 1 KB, so most questions need no tool. The talk starts afresh after 10 minutes without a word or 20 exchanges; the process ends with it. Then it knows only its notes: `assistant/notes.md`, at most 4 KB, written with `remember` when the person asks, and shown in the settings, where the person changes them.

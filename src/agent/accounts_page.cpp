@@ -210,7 +210,7 @@ void AccountsPage::DrawButtons(App& app, Assistant& assistant, Account& account,
     if (IconButton("more", icon::kEllipsis, ("More about " + account.name).c_str())) ImGui::OpenPopup("##more");
     if (!BeginMenuPopup("##more")) return;
     if (MenuEntry("Rename", icon::kPencil)) m_isRenaming = m_wantsName = true, m_renamed = account.Id(), m_name = account.name;
-    if (MenuEntry("Look again", icon::kRefreshCw)) accounts.AskStatus(account), accounts.AskUsage(account);
+    if (MenuEntry("Look again", icon::kRefreshCw)) account.isLoginLost = false, accounts.AskStatus(account), accounts.AskUsage(account); // a login made outside the editor counts
     if (account.service.empty() && MenuEntry(account.isOn ? "Do not go on with it when a limit ends" : "Go on with it when a limit ends", account.isOn ? icon::kEyeOff : icon::kEye)) account.isOn = !account.isOn, assistant.shared.hasChanged = true;
     if (MenuEntry("Move up", icon::kArrowUp, nullptr, false, index > 0)) accounts.Move(index, index - 1), assistant.shared.hasChanged = true;
     if (MenuEntry("Move down", icon::kArrowDown, nullptr, false, index + 1 < accounts.All().size())) accounts.Move(index, index + 1), assistant.shared.hasChanged = true;
@@ -381,7 +381,7 @@ void AccountsPage::Draw(App& app, Assistant& assistant) {
     ImGui::PopStyleVar();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(6), Px(6)));
     Wrapped("All the conversations use one account. When you choose another, they go on with it and keep what was said.", color::kMuted);
-    DrawAutomatic(assistant, "Go on with another account when this one reaches its limit");
+    DrawAutomatic(assistant, "Go on with another account when this one reaches its limit or is logged out");
     ImGui::Dummy({0, Px(2)});
     for (size_t i = 0; i < assistant.shared.accounts.All().size(); ++i) {
         ImGui::PushID(static_cast<int>(i));

@@ -24,7 +24,7 @@ ed.send_message(folder="G:/Projects/Other", text="Continue from where you left o
 | `idle` | Nothing is being done. Its Claude may be off |
 | `1 running in the background` | Its answer ended, and a command that it started still works. A message is read at once, as with `idle` |
 | `working` | In the middle of an answer. A message is read as soon as Claude can |
-| `interrupted` | The editor closed in the middle of the work, or the last request ended with a problem |
+| `interrupted` | The editor closed in the middle of the work, or the last request ended with a problem. When its account is logged out, no message goes in, because the person chooses how it goes on |
 | `waits for the person` | A question or a permission is open. No message goes in |
 | `stopped at the limit of the account` | The person chooses how it goes on. No message goes in |
 
@@ -40,7 +40,7 @@ Each message alone makes the conversation read all of itself again. So a message
 
 - What waits is on the screen, in the queue over the message box, with the project that it is from. The person cannot change its text.
 - When the person writes, it goes in at once with those words, but not with a command that begins with `/`.
-- While a question is open, or the account is at its limit, it waits longer.
+- While a question is open, or the account is at its limit or logged out, it waits longer. So it does while Claude Code asks if the conversation may go on with another login, because the next message is the yes to that.
 - When the editor closes meanwhile, it goes out at the next start, without the wait.
 
 ### The frame

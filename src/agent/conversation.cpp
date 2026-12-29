@@ -38,8 +38,10 @@ constexpr const char* kBeforeFile = "before-file";
 constexpr const char* kAfterCommand = "after-command";
 constexpr int kLongestHook = 10;
 constexpr const char* kBeforeCommand = "before-command";
-/// Claude Code says this in every problem that a login solves.
-constexpr const char* kAsksLogin = "/login";
+/// What Claude Code calls a login that is not good any more. One that only failed for now has another name, also when its text asks for a login.
+constexpr const char* kLostLogin = "authentication_failed";
+/// In the question of Claude Code whether a conversation may go on with another login.
+constexpr const char* kAsksForOtherLogin = "belongs to another sign-in";
 constexpr const char* kStop = "The user doesn't want to proceed with this tool use. The tool use was rejected. Stop what you are doing and wait for the user to tell you how to proceed.";
 
 /// The window that saved this of a kept process is another one, and it is still there.
@@ -77,6 +79,11 @@ Json ContentOf(const Draft& draft) {
 
 /// "You've hit your session limit, resets 3:45pm". Too many requests at once is another thing, and passes by itself.
 bool IsLimitText(const std::string& text) { return text.contains("limit") && (text.contains("You've hit your") || text.contains("You've reached your") || text.contains("usage limit reached")); }
+
+/// The words count only when the message has no name for its problem.
+bool IsLostLogin(const std::string& error, const std::string& text) {
+    return error == kLostLogin || (error.empty() && (text.contains("/login") || text.contains("OAuth session expired")));
+}
 
 /// What the other agents say then. For Claude Code "rate limit" is the thing that passes by itself.
 bool IsLimitOfOthers(const std::string& text) {
@@ -705,7 +712,7 @@ void Conversation::Update(App& app) {
     if (!m_isWorking && !m_nextMode.empty()) SetMode(std::exchange(m_nextMode, {}));
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
     if (m_leaves && !m_isWorking && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
-    else if (!m_leaves && !m_isWorking && isHeld) SendHeld(app);
+    else if (!m_leaves && !m_isWorking && isHeld && !m_asksPerson && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
     if (m_isAskingAgyServers) {
         const bool isAlive = m_agyServers.IsRunning();
         for (const std::string& line : m_agyServers.ReadLines()) m_agyServersBuffer += line + "\n";
@@ -773,7 +780,7 @@ void Conversation::Show(const Queued& message) {
 void Conversation::Send(App& app, std::vector<Queued> messages) {
     if (messages.empty()) return;
     const bool isInLine = m_isWorking;
-    if (!isInLine) m_open.clear(), m_toldAgents.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = m_isTaken = m_isToldToGoOn = false, m_workingSince = ImGui::GetTime();
+    if (!isInLine) m_open.clear(), m_toldAgents.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = m_isTaken = m_isToldToGoOn = m_asksPerson = false, m_error.clear(), m_workingSince = ImGui::GetTime();
     const bool isThere = Start(app);
     m_wasCutOff = m_wasAlone = false;
     bool sentTurn = false;
@@ -820,6 +827,7 @@ void Conversation::Deliver(App& app, Queued message) {
     if (m_comesBack) return message.isHeld = true, m_queue.push_back(std::move(message)); // it is shown after what was said before it
     Show(message);
     if (m_leaves) return m_queue.push_back(std::move(message)); // the next account gets it
+    if (m_isWorking && std::ranges::any_of(m_queue, &Queued::isHeld)) return message.isHeld = true, m_queue.push_back(std::move(message)); // after those that wait
     Send(app, {std::move(message)});
 }
 
@@ -835,8 +843,8 @@ bool Conversation::Relay(App& app, const std::string& project, const std::string
 
 bool Conversation::SendRelayed(App& app) {
     if (m_relayed.empty() || ImGui::GetTime() < m_relayedUntil) return false;
-    // At the limit of the account the request that hit it is still open, and a new one would take its place.
-    if (IsReading() || m_goesOnAfterStart || m_wasAlone || m_needsLoad || !m_questions.empty() || m_isBlocked || IsModelStarting()) return false;
+    // At the limit of the account, or without its login, the request that ended there is still open, and a new one would take its place.
+    if (IsReading() || m_goesOnAfterStart || m_wasAlone || m_needsLoad || !m_questions.empty() || m_isBlocked || m_asksPerson || IsModelStarting()) return false;
     Queued message{NewUuid(), Json::array(), {}, m_leaves, std::exchange(m_relayed, {})};
     for (const auto& [from, whole] : message.relayed) message.content.push_back(TextBlock(whole));
     const std::string first = SentText(message.relayed.front().second);
@@ -945,8 +953,11 @@ void Conversation::Leave(App& app) {
     const std::string& notice = m_shared.accountNews;
     m_leaves = m_isBlocked = false;
     CloseProcess();
-    if (goesOn) Repeat(app, notice);
-    else if (!m_timeline.Entries().empty()) m_timeline.Add(Kind::Notice, notice);
+    if (goesOn) { // the rest goes when that ended well, because Claude Code can ask the person first if the conversation may go on there
+        for (Queued& message : m_queue) message.isHeld = true;
+        return Repeat(app, notice);
+    }
+    if (!m_timeline.Entries().empty()) m_timeline.Add(Kind::Notice, notice);
     SendHeld(app);
 }
 
@@ -1063,6 +1074,7 @@ void Conversation::Take(App& app, const Json& message) {
         if (m_providerId == "antigravity") m_shared.agyCommands = std::move(cmds);
         return;
     }
+    if (type == "assistant" && TextOf(message, "parent_tool_use_id").empty()) m_error = TextOf(message, "error");
     if (type == "user" && !m_answered.empty()) // the lines show that these tools ended
         for (const Json& part : PartOf(PartOf(message, "message"), "content"))
             std::erase_if(m_answered, [&](const auto& each) { return !each.second.empty() && each.second == TextOf(part, "tool_use_id"); });
@@ -1074,7 +1086,8 @@ void Conversation::Take(App& app, const Json& message) {
 
 void Conversation::BeginTurn() {
     m_open.clear();
-    m_didSomething = false, m_isWorking = true, m_workingSince = ImGui::GetTime();
+    m_error.clear();
+    m_didSomething = m_isLimited = false, m_isWorking = true, m_workingSince = ImGui::GetTime();
 }
 
 void Conversation::SetTaken() { m_isTaken = true, m_isToldToGoOn = false; }
@@ -1110,7 +1123,9 @@ void Conversation::TakeResult(const Json& result) {
         if (failed && !news.problem.empty()) words = news.problem;
         account = nullptr; // what follows is about the limits and the login of Claude
     }
-    m_isBlocked = failed && !wasInterrupted && (m_providerId != "claude" ? IsLimitOfOthers(text) : account && (m_isLimited || IsLimitText(text)));
+    m_isLoggedOut = failed && !wasInterrupted && account && IsLostLogin(m_error, text);
+    m_isBlocked = m_isLoggedOut || (failed && !wasInterrupted && (m_providerId != "claude" ? IsLimitOfOthers(text) : account && (m_isLimited || IsLimitText(text))));
+    m_asksPerson = failed && account && text.contains(kAsksForOtherLogin);
     if (m_providerId != "claude") {
         if (m_providerId == "antigravity") {
             if (failed && !wasInterrupted && IsAgyLoginText(text)) m_shared.agyNeedsLogin = true;
@@ -1132,9 +1147,14 @@ void Conversation::TakeResult(const Json& result) {
         }
     }
     if (account) {
-        if (m_isBlocked) m_shared.accounts.TakeRefusal(*account);
-        else if (!failed && account == &GoesOnWith()) account->isSpent = false;
-        else if (failed && !wasInterrupted && text.contains(kAsksLogin)) account->state = Account::State::Out;
+        if (m_isLoggedOut) m_shared.accounts.TakeLostLogin(*account);
+        else if (m_isBlocked) m_shared.accounts.TakeRefusal(*account);
+        else if (!failed && account == &GoesOnWith()) {
+            account->isSpent = false;
+            if (std::exchange(account->isLoginLost, false)) account->state = Account::State::In;
+        }
+        // Claude went on by itself, as after an agent, so there is no message to send again. It is told to go on instead.
+        if (m_isBlocked && m_open.empty()) m_open.push_back({NewUuid(), Json::array({TextBlock(kGoOn)}), {}, false}), m_didSomething = true;
     }
     if (wasInterrupted && !endsWith(Kind::Notice, "Interrupted")) m_timeline.Add(Kind::Notice, "Interrupted");
     if (failed && !wasInterrupted && (!endsWith(Kind::Problem) || words != text)) m_timeline.Add(Kind::Problem, words);

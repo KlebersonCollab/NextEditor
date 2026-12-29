@@ -17,7 +17,7 @@ from unittest import mock
 import zlib
 
 from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove, wait_until
-from fake_claude import project_name
+from fake_claude import OTHER_LOGIN, project_name
 from test_workbench import pixels
 
 CLAUDE = ROOT / "tests/fake_claude.py"
@@ -946,7 +946,7 @@ class LimitTest(AgentTest):
         self.assertFalse([each for each in names if each[1].startswith("Go on with")])
 
 
-AUTOMATIC = "Go on with another account when this one reaches its limit"
+AUTOMATIC = "Go on with another account when this one reaches its limit or is logged out"
 
 
 class SeveralAccounts(AgentTest):
@@ -1055,9 +1055,79 @@ class LastAccountTest(SeveralAccounts):
         self.assertEqual(self.talk("say One.|limit", 'until I know', ENDS)[-1]["agentAccount"], "House")
         self.accounts(studio={"expired": True})
         names, stopped = self.talk("say One.|limit", 'until "Studio out"', "see Log in", "names")
-        self.assertEqual((stopped["agentAccount"], stopped["agentAnswering"], stopped["agentBlocked"]), ("Studio", False, False))
+        self.assertEqual((stopped["agentAccount"], stopped["agentAnswering"], stopped["agentBlocked"]), ("Studio", False, True))
         self.assertIn("Log in", [each[1] for each in names["names"]])
         self.assertIn("problem: OAuth token has expired · Please run /login", stopped["agentLines"])
+
+
+class LostLoginTest(SeveralAccounts):
+    """The status of an account goes on saying that it is logged in, so only a refused message tells that its login was lost."""
+    LOST = "problem: Failed to authenticate: OAuth session expired and could not be refreshed"
+
+    def names(self, *steps):
+        *_, names, state = self.talk(*steps, "names")
+        return [each[1] for each in names["names"]], state
+
+    def test_it_goes_on_from_the_middle_with_the_account_that_has_the_most_room(self):
+        self.accounts(studio={"used": 0.6}, house={"used": 0.3})
+        done = self.talk("say One.|logout|say Two.", "until I know", ENDS)[-1]
+        self.assertEqual((done["agentAccount"], done["agentBlocked"], self.sent("studio")), ("House", False, 0))
+        self.assertIn("notice: Main is logged out, so this goes on with House. Going on from where it stopped", done["agentLines"])
+        self.assertIn("One.", done["agentLast"])
+        self.assertIn("Main out", done["agentAccounts"])
+        self.assertEqual([line for line in done["agentLines"] if line.startswith("person")], ["person: do t"])
+        self.assertEqual(self.texts(done["agentSession"], ".claude-accounts/house").count("do t"), 1)
+
+    def test_with_the_switch_off_the_person_chooses(self):
+        self.accounts(is_automatic=False, studio={})
+        names, stopped = self.names("say One.|logout", 'until "agentBlocked":true', 'until "agentLimits":2', "see Go on with Studio, 20% used", "wait 60")
+        self.assertEqual((stopped["agentAccount"], stopped["agentAnswering"], self.sent("studio"), self.processes()), ("Main", False, 0, 1))
+        self.assertIn(self.LOST, stopped["agentLines"])
+        self.assertLessEqual({"Log in", "Go on with Studio, 20% used", "Try again with this one", "Always do this"}, set(names))
+
+    def test_a_new_login_goes_on_from_where_it_stopped(self):
+        self.accounts(is_automatic=False, studio={})
+        done = self.talk("say One.|logout", 'until "agentBlocked":true', "see Log in", 'click "Log in"', 'until "Main in"', "wait 5", 'click "Try again with this one"', "until I know", ENDS)[-1]
+        self.assertEqual((done["agentAccount"], done["agentBlocked"], self.sent("studio")), ("Main", False, 0))
+        self.assertIn("One.", done["agentLast"])
+
+    def test_with_every_login_lost_each_is_tried_once_and_it_stops(self):
+        self.accounts(main={"lost": True}, studio={"lost": True}, house={"lost": True, "used": 0.3})
+        stopped = self.talk("say One.", 'until "agentAccount":"House"', 'until "agentBlocked":true', "wait 400")[-1]
+        self.assertEqual((stopped["agentAccount"], stopped["agentAnswering"], stopped["agentAccounts"]), ("House", False, ["Main out", "Studio out", "House out"]))
+        self.assertEqual([self.processes(folder) for folder in (".claude", ".claude-accounts/studio", ".claude-accounts/house")], [1, 1, 1])
+        self.assertEqual([line for line in stopped["agentLines"] if line.startswith("person")], ["person: do t"])
+
+    def test_problem_that_passes_changes_nothing(self):
+        self.accounts(studio={})
+        problems = "server_error Another process is refreshing the login. Run /login if it stays", "overloaded API Error: 529 Overloaded"
+        states = self.panel(*(step for text in problems for step in (*say(f"say One.|problem {text}"), 'until "agentLast":"' + text.partition(" ")[2], ENDS, "wait 60", "state")))
+        for text, failed in zip(problems, states, strict=False):
+            with self.subTest(text=text):
+                self.assertEqual((failed["agentAccount"], failed["agentBlocked"], failed["agentAccounts"][0], self.sent("studio")), ("Main", False, "Main in", 0))
+
+    def test_lost_account_is_not_chosen_at_the_next_limit(self):
+        self.accounts(main={"used": 0}, studio={"used": 0.2}, house={"used": 0.7})
+        done = self.talk("say One.|logout", "until I know", ENDS, *say("say Two.|limit"), 'until "agentAccount":"House"', "until I know", ENDS, "wait 60")[-1]
+        self.assertEqual((done["agentAccount"], done["agentBlocked"], self.processes()), ("House", False, 1))
+        self.assertEqual(done["agentAccounts"], ["Main out", "Studio in full", "House in"])
+
+    def test_login_that_is_lost_behind_the_answer_goes_on_too(self):
+        self.accounts(studio={})
+        agent = json.dumps({"name": "Ann", "seconds": 1})
+        done = self.talk(f"agent {agent}|say One.|logout later", 'until "agentAccount":"Studio"', "until I know", ENDS)[-1]
+        self.assertEqual((done["agentAccount"], done["agentBlocked"]), ("Studio", False))
+        self.assertIn("notice: Main is logged out, so this goes on with Studio. Going on from where it stopped", done["agentLines"])
+
+    def test_question_about_another_login_is_only_for_the_person(self):
+        """The next message is the yes to it, so one that the person wrote before the question waits."""
+        self.accounts(is_automatic=False, studio={"asks": True})
+        change = ACCOUNT_ROW, "wait 20", 'click "Studio"', "wait 5"
+        asked, done = self.talk("say begun|wait", 'until "agentLast":"begun"', *change, "run agent.focus", "wait 3", *say("say early"), "wait 5", 'click "Change now"', "until Nothing was sent", ENDS, "wait 200", "state", "run agent.focus", "wait 3", *say("say yes"), 'until "agentLast":"early"', ENDS)
+        self.assertEqual((asked["agentAccount"], asked["agentBlocked"], asked["agentAnswering"]), ("Studio", False, False))
+        self.assertIn("problem: " + OTHER_LOGIN, asked["agentLines"])
+        self.assertNotIn("text: early", asked["agentLines"])
+        self.assertEqual([line for line in done["agentLines"] if line in ("text: yes", "text: early")], ["text: yes", "text: early"])
 
 
 class ProjectAccountTest(SeveralAccounts):

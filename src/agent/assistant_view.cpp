@@ -540,16 +540,22 @@ void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
         return;
     }
     Accounts& accounts = assistant.shared.accounts;
-    const Account& used = tab.GoesOnWith();
+    Account& used = tab.GoesOnWith();
     if (const double now = ImGui::GetTime(); now >= m_askOthersAt) { // to offer only those that have room
         m_askOthersAt = now + kAskOthersEvery;
         for (const auto& account : accounts.All())
             if (account->isOn && account.get() != &used) accounts.AskStatus(*account), accounts.AskUsage(*account);
     }
     const Card card("##limit", ImGui::GetContentRegionAvail().x, color::kGold);
+    const bool isOut = tab.IsLoggedOut();
+    if (isOut && used.isLoggingIn) {
+        Wrapped("Finish the login of " + used.name + " in the window that opened.", color::kText);
+        return void(DrawWaitingLogin(assistant, used));
+    }
     const int64_t until = used.FullUntil(Now());
-    const bool hasReturned = !until && used.limitsRead && !used.limits.empty();
-    Wrapped(used.name + (hasReturned ? " has room again." : " reached its limit" + (until ? " and starts again at " + ClockText(until) : "") + "."), color::kText);
+    const bool hasReturned = isOut ? used.state == Account::State::In : !until && used.limitsRead && !used.limits.empty();
+    if (isOut) Wrapped(used.name + (hasReturned ? " is logged in again." : " is logged out."), color::kText);
+    else Wrapped(used.name + (hasReturned ? " has room again." : " reached its limit" + (until ? " and starts again at " + ClockText(until) : "") + "."), color::kText);
     if (assistant.IsLookingForAccount()) return Wrapped("Looking for the account of yours with the most room...", color::kMuted, metric::kSmallText);
     const std::vector<Account*> rested = accounts.WithRoom(used);
     if (rested.empty()) {
@@ -561,11 +567,13 @@ void AssistantView::DrawLimitCard(App& app, Assistant& assistant) {
         Wrapped("Go on with another account of yours? The conversation goes with it, and your message is sent again.", color::kMuted, metric::kSmallText);
     }
     ImGui::Dummy({0, Px(2)});
+    const bool asksLogin = isOut && !hasReturned;
+    if (asksLogin && TextButton(icon::kLogIn, "Log in", true)) accounts.Login(used, true);
     const Account* chosen = nullptr;
     for (const Account* account : rested) {
         ImGui::PushID(account);
         const std::string room = RoomText(*account);
-        if (TextButton(icon::kUser, ("Go on with " + account->name + (room.empty() ? "" : ", " + room)).c_str(), account == rested.front())) chosen = account;
+        if (TextButton(icon::kUser, ("Go on with " + account->name + (room.empty() ? "" : ", " + room)).c_str(), !isOut && account == rested.front())) chosen = account;
         ImGui::PopID();
     }
     if (TextButton(icon::kRefreshCw, "Try again with this one", hasReturned)) tab.Continue(app);

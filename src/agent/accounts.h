@@ -50,6 +50,8 @@ struct Account {
     bool isSpent = false;
     /// When it returns, 0 while nobody said.
     int64_t spentUntil = 0;
+    /// Claude Code refused a message because this login is not good any more, whatever its status says.
+    bool isLoginLost = false;
 
     ChildProcess status;
     ChildProcess login;
@@ -116,7 +118,9 @@ public:
 
     /// Claude Code did not answer a message because a limit of this account ended.
     void TakeRefusal(Account& account);
-    /// How many times that happened since the editor started.
+    /// Claude Code did not answer a message because the login of this account is not good any more.
+    void TakeLostLogin(Account& account);
+    /// How many times one of the two happened since the editor started.
     int Refusals() const { return m_refusals; }
 
     /// The others that are on and are not full, in order.
@@ -127,7 +131,7 @@ public:
     /// When the first of all can be used again, 0 when one can now.
     int64_t FirstReturn() const;
 
-    /// The person wants the conversations to go on with another account by themselves when a limit ends.
+    /// The person wants the conversations to go on with another account by themselves when a limit ends or a login is lost.
     bool isAutomatic = false;
 
 private:
