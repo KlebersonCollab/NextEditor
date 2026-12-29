@@ -52,6 +52,9 @@ private:
     std::string m_pending;
 };
 
+/// Any bytes as a text without an end of line, for a message, and back.
+std::string InOneLine(std::string_view bytes);
+std::string FromOneLine(std::string_view line);
 /// The word of a message, which is taken off from it.
 std::string_view TakeWord(std::string_view& message);
 

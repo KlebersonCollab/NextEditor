@@ -331,8 +331,8 @@ void Paste(Shell& shell) {
         if (*letter == '\n' && (letter == clipboard || letter[-1] != '\r')) text += '\r';
         else if (*letter != '\n' && *letter != '\x1b') text += *letter; // an escape could end the marks of the paste
     }
-    if (shell.screen.MarksPaste()) return shell.console.Write("\x1b[200~" + text + "\x1b[201~");
-    if (text.find('\r') == std::string::npos) return shell.console.Write(text);
+    if (shell.screen.MarksPaste()) return void(shell.console.Write("\x1b[200~" + text + "\x1b[201~"));
+    if (text.find('\r') == std::string::npos) return void(shell.console.Write(text));
     All().paste = std::move(text), All().pastesTo = shell.id;
 }
 

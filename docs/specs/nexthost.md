@@ -186,6 +186,16 @@ Both sides send lines that begin with a word. A line of the program goes as it i
 - It runs from the copy of the host in `host/<build>/`, so an update never waits for it. `HostLink` takes an old build away only when no keeper runs from it.
 - `src/platform/kept_process.*` is the window's side, with the interface of `ChildProcess`. Its end is `Kill`, as there. A restart and a change of build call `Leave` (`Host::reopens`, `Assistant::Leave`), but only when the file has the conversation with its keeper, and a window that falls calls nothing: then the program goes on. When the person closes the window or the tab, its programs end.
 
+A terminal (`PseudoConsole` in the keeper, `KeptTerminal` in the window, with its interface). The terminal window does not use it yet:
+
+- `start` has `"terminal": {"columns": 80, "rows": 25}` too. The window says `type <bytes>` and `size 90 30` in the place of `send`, `last` and `have`, and the keeper says `bytes <bytes>` in the place of `line`. In these bytes `\n` stands for an end of line and `\\` for a `\`.
+- The keeper has the last 1 MB of the output as it came, only in memory and never in a file. `attach 0` gives all of it, then what comes. A window that is attached and does not read holds the program up, as a terminal does, and loses nothing. Without a window the program never waits.
+- When more than that was said, the first byte is not in the middle of a letter or of a sequence. `modes` in the answer turns on again what the program turned on before it, such as the screen of its own and the marks around a paste.
+- `columns` and `rows` in the answer are the size that it had. After each `size`, also the same one, the console of Windows draws the whole screen again (measured on Windows 11 26300, with a program of the whole screen).
+- `KeptTerminal::WasBefore` says that what was read is from before this window. The questions of the terminal in it are not answered again, because the program would take the answer as typed.
+- Without a window a terminal takes input until the end, because a shell has no answer to end after. It is ended after twice `keep.hours`, and leaves the same mark.
+- The program and its children end with the keeper. No ceiling holds them, as in the terminals of today. At most 64 MB of input wait for a program that does not read, and more is refused.
+
 The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 
 - The conversation is saved with its keeper and with the number of the last line when it was at rest: no answer, question, agent or message that waits. `have` is said only when that is in the file.
@@ -200,9 +210,8 @@ The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 
 Not built yet:
 
-- The terminals have no keeper yet.
+- The window of the terminals does not use `KeptTerminal` yet, so a shell ends with the editor.
 - A conversation with a model of another company has no keeper, because its way to the model goes through the window.
-- `size`, and a terminal that gives back its last 1 MB as it came, and then takes the size again, so that the program draws itself. **To be tried** with a program of the whole screen.
 - The passphrases of SSH are still asked for at the window that started the program, so git with one fails in a program that went on without it. They move to the host, at an address that names no window ([ssh-keys](ssh-keys.md)).
 - The person closes a window: its programs end, as today. The window restarts or crashes: they go on.
 

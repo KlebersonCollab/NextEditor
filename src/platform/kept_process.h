@@ -1,9 +1,11 @@
 #pragma once
 #include "platform/agent_ceiling.h"
+#include "platform/programs.h"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace next {
@@ -76,10 +78,54 @@ public:
     std::string Problem() const;
 
 private:
+    friend class KeptTerminal;
     struct State;
     void Open(std::string id, std::string first, const KeeperPlace* place);
 
     std::unique_ptr<State> m_state;
+};
+
+/// The same for a program in a terminal, used as a PseudoConsole. Its keeper has the last of what it said, 1 MB, and a window that comes
+/// back gets that and then what comes. The size that it gives then makes a program of the whole screen draw itself again.
+class KeptTerminal {
+public:
+    /// Returns what went wrong, empty when nothing did. What goes wrong later is in Problem. A terminal has no ceiling.
+    std::string Start(const KeeperPlace& place, const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, int columns, int rows, const std::wstring& variables = {});
+    /// Takes the terminal of this keeper. Returns false when that keeper is gone.
+    bool Attach(const std::string& keeper);
+
+    /// False when there is no room for it, and then the program gets nothing of it.
+    bool Write(std::string_view text);
+    /// What came since the last call. Never waits.
+    std::string Read();
+    /// What Read gave last was said before this window came. The questions of the terminal in it had their answers from the window of
+    /// then, and one more would be as if somebody typed it.
+    bool WasBefore() const { return m_wasBefore; }
+    void Resize(int columns, int rows);
+    struct Size {
+        int columns = 0, rows = 0;
+    };
+    /// The size that it had when this window came, for what was said before that. 0 until the first of it can be read.
+    Size SizeBefore() const;
+    /// Until its last output was read.
+    bool IsRunning() const { return m_process.IsRunning(); }
+    unsigned long ExitCode() const { return m_process.ExitCode(); }
+    /// 0 until the keeper started it.
+    unsigned long Id() const { return m_process.Id(); }
+    /// The folder where the program is now, as FolderOfShell gives it.
+    std::filesystem::path Folder(bool ofChild) { return m_folder.Read(Id(), ofChild); }
+
+    /// As those of KeptProcess, and so is the end of this object: it ends the program.
+    void Kill() { m_process.Kill(); }
+    void Leave() { m_process.Leave(); }
+    const std::string& Keeper() const { return m_process.Keeper(); }
+    bool IsTaken() const { return m_process.IsTaken(); }
+    std::string Problem() const { return m_process.Problem(); }
+
+private:
+    KeptProcess m_process;
+    FolderOfShell m_folder;
+    bool m_wasBefore = false;
 };
 
 } // namespace next
