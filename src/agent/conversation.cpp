@@ -481,7 +481,7 @@ void Conversation::Update(App& app) {
         m_timeline.Add(Kind::Notice, "The agent did not stop yet. Press Esc again to end its process; its agents stop too");
     }
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
-    if (m_leaves && !m_isWorking && (m_isBlocked || m_timeline.Agents().empty()) && (m_queue.empty() || isHeld)) Leave(app);
+    if (m_leaves && !m_isWorking && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
     else if (!m_leaves && !m_isWorking && isHeld) SendHeld(app);
     if (m_isAskingAgyServers) {
         const bool isAlive = m_agyServers.IsRunning();
@@ -673,7 +673,7 @@ void Conversation::FollowAccount(App& app, bool now) {
         m_leaves = m_goesOnThere = false;
         return m_isWorking ? void() : SendHeld(app);
     }
-    if (!m_isWorking && (now || m_isBlocked || m_timeline.Agents().empty())) return Leave(app);
+    if (!m_isWorking && (now || m_isBlocked || !m_timeline.HasAgentAtWork())) return Leave(app);
     m_leaves = true;
     for (const Queued& message : m_queue) {
         if (message.isHeld || !m_link || m_providerId != "claude") continue;
