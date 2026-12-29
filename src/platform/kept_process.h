@@ -101,6 +101,8 @@ public:
     /// What Read gave last was said before this window came. The questions of the terminal in it had their answers from the window of
     /// then, and one more would be as if somebody typed it.
     bool WasBefore() const { return m_wasBefore; }
+    /// All that was said before this window came was read.
+    bool HasAllBefore() const;
     void Resize(int columns, int rows);
     struct Size {
         int columns = 0, rows = 0;

@@ -18,6 +18,7 @@
 #include "remote/channel.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
+#include "terminal/terminal.h"
 #include "ui/item_names.h"
 #include "ui/theme.h"
 #include "update/update.h"
@@ -475,7 +476,10 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     host.asksFirst = nullptr, host.mayClose = nullptr, host.sessionEnds = nullptr;
     app.link.Close();
     app.board.Keep();
-    sessions.Follow(app, 0, true);
+    // A program that the file does not name would be found by nobody, so it ends then.
+    const bool goesOn = sessions.Follow(app, 0, true) && host.reopens;
+    next::EndTerminals(goesOn);
+    if (!goesOn) sessions.Follow(app, 0, true); // the next window looks for none of them
     if (host.reopens) app.chat.Leave();
     // The settings are written only while no field has the keyboard, so a change such as a zoom from the box of the agent may still wait.
     next::GetSettings().Update(0, true);

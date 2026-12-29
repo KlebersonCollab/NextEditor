@@ -11,9 +11,7 @@
 #include "platform/files.h"
 #include "platform/guard.h"
 #include "platform/host.h"
-#include "platform/programs.h"
-#include "remote/channel.h"
-#include "remote/host_copy.h"
+#include "remote/keepers.h"
 #include "settings/settings.h"
 #include <algorithm>
 #include <chrono>
@@ -47,25 +45,8 @@ constexpr const char* kBeforeCommand = "before-command";
 constexpr const char* kAsksLogin = "/login";
 constexpr const char* kStop = "The user doesn't want to proceed with this tool use. The tool use was rejected. Stop what you are doing and wait for the user to tell you how to proceed.";
 
-/// When this process started, as a text because the numbers of a file lose the end of it. Empty when there is none. Another process can get
-/// its number later, but not this too.
-std::string BornAt(unsigned long process) {
-    const std::vector<Program> programs = ReadPrograms();
-    const auto found = std::ranges::find(programs, process, &Program::id);
-    return found == programs.end() ? "" : std::to_string(found->born);
-}
-
-const std::string& OwnBirth() {
-    static const std::string birth = BornAt(OwnId());
-    return birth;
-}
-
 /// The window that saved this of a kept process is another one, and it is still there.
-bool IsInAnotherWindow(const Json& kept) {
-    const auto window = static_cast<unsigned long>(NumberOf(kept, "window"));
-    const std::string born = TextOf(kept, "born");
-    return !born.empty() && born != OwnBirth() && BornAt(window) == born;
-}
+bool IsInAnotherWindow(const Json& kept) { return IsAnotherWindow(static_cast<unsigned long>(NumberOf(kept, "window")), TextOf(kept, "born")); }
 
 Json TextBlock(const std::string& text) { return {{"type", "text"}, {"text", text}}; }
 
@@ -577,9 +558,9 @@ std::filesystem::path Conversation::NotesFor(App& app, const Account& account) c
 
 std::optional<KeeperPlace> Conversation::KeeperFor(App& app, const Account& account) const {
     // The way to the models of others goes through this window, so a process with one ends with it.
-    if (!GetSettings().On("keep.programs") || m_shared.store.empty() || !account.service.empty()) return {};
-    KeeperPlace place{.keeper = CopyOfHost(m_shared.store), .store = std::filesystem::absolute(m_shared.store), .ceiling = HostIdOf(m_shared.store), .limits = GetAgentCeiling().Given(), .hours = m_shared.keepersIdle > 0 ? m_shared.keepersIdle / 3600 : GetSettings().Number("keep.hours"), .owner = m_shared.keepersOwner};
-    if (!place.keeper.empty()) return place;
+    if (!account.service.empty()) return {};
+    std::optional<KeeperPlace> place = PlaceOfKeepers(m_shared.store, m_shared.keepersOwner, m_shared.keepersIdle);
+    if (!place || !place->keeper.empty()) return place;
     app.Log(LogLevel::Warning, "Agent", "The program that keeps Claude Code could not be copied, so this one ends with the window");
     return {};
 }

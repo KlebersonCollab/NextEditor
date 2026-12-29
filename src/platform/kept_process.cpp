@@ -178,6 +178,7 @@ struct KeptProcess::State {
                 output = said.value("modes", ""), outputFrom = said.value("first", uint64_t{1}) - output.size();
                 size = {said.value("columns", 0), said.value("rows", 0)};
             }
+            if (!keeper.empty()) before = 0; // this window started it, so the first questions of the terminal are for this one
             isAttached = true;
         } else if (word == "ended") {
             unsigned long value = 1;
@@ -418,6 +419,12 @@ std::string KeptTerminal::Read() {
     state.outputFrom += size;
     state.changed.notify_all();
     return text;
+}
+
+bool KeptTerminal::HasAllBefore() const {
+    if (!m_process.m_state) return true;
+    const std::scoped_lock lock(m_process.m_state->mutex);
+    return m_process.m_state->isAttached && m_process.m_state->outputFrom > m_process.m_state->before;
 }
 
 KeptTerminal::Size KeptTerminal::SizeBefore() const {

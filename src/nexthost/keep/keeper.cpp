@@ -283,7 +283,8 @@ private:
             windows = ceiling->at("name").get<std::string>();
             limits = {ceiling->at("processor").get<double>(), ceiling->at("memory").get<double>(), ceiling->at("programs").get<double>()};
         }
-        const std::filesystem::path program = PathFrom(start.at("program")), folder = PathFrom(start.at("folder"));
+        // The Command Prompt takes the / of its own path for switches, and ends.
+        const std::filesystem::path program = PathFrom(start.at("program")).make_preferred(), folder = PathFrom(start.at("folder")).make_preferred();
         const auto arguments = start.at("arguments").get<std::vector<std::string>>();
         if (const std::string refusal = RefusalOf(program, folder); !refusal.empty()) {
             WriteLog("warning", "Keeper", refusal);
