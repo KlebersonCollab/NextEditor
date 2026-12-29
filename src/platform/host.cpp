@@ -473,16 +473,17 @@ bool Host::UseKeyboard(unsigned long language) const {
 }
 
 void Host::PressWithCtrl(unsigned long place) const {
-    std::array<BYTE, 256> before{};
+    std::array<BYTE, 256> before{}, keys{}; // no key that the person holds just now
     GetKeyboardState(before.data());
-    std::array<BYTE, 256> keys = before;
     keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80;
     const WPARAM key = MapVirtualKeyW(place, MAPVK_VSC_TO_VK);
     const LPARAM where = static_cast<LPARAM>(place) << 16 | 1;
     SetKeyboardState(keys.data());
     SendMessageW(m_state->window, WM_KEYDOWN, key, where);
-    SetKeyboardState(before.data());
+    keys = {};
+    SetKeyboardState(keys.data());
     SendMessageW(m_state->window, WM_KEYUP, key, where | 0xC0000000);
+    SetKeyboardState(before.data());
 }
 
 void* Host::Device() const { return m_state->device; }

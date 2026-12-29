@@ -10,7 +10,7 @@
 - [x] 1.2 agent.compact-at given to Claude Code, the warning at agent.warn-at, and the cost of the next step beside the message box
 - [x] 1.3 Offer to begin afresh from the journal after the cache ended or when the task changes — proof: 6 tests of test_thrift.LongConversationTest fail on the build of 0b2b3a5 and pass now; the card and the note were looked at in scale 1 and 2
 - [x] 1.4 Long outputs of tools to a file, and messages of agents and windows together — proof: agent.longest-output for commands (bashOutputMaxChars), agent.join-messages for windows; the 5 tests of test_messages.JoinTest fail on the build of 0b2b3a5 and pass now. The notices of agents come from Claude Code and cannot be held
-- [ ] 1.5 Try which of the hook on Agent and agent.spawn changes the model in the way the editor runs Claude Code
+- [x] 1.5 Try which of the hook on Agent and agent.spawn changes the model in the way the editor runs Claude Code — proof: 8 runs of Claude Code 2.1.358 (zig-out/model-hook/r1 to r8): both change it, in the mode that asks and in auto mode; the hook is recommended, and the table with its limits is in docs/specs/model-by-task.md
 - [ ] 1.6 The table, with off, only count and on; one week with only count
 - [ ] 1.7 Going up to a stronger model after two failures, with the brief and the error
 - [ ] 1.8 Measure of accepted pieces of work, and the page before and after

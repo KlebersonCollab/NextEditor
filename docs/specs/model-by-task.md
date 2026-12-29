@@ -115,7 +115,30 @@ The person edits it. The first line that fits is used.
 
 Who decides: a model that the person named, always; then the table; then, for a task that fits two lines, one question to Jev. A small model never decides for a whole project, and no request waits more than 1 s for a choice: without an answer it is the line "the rest".
 
-The editor applies it with a hook on the tool `Agent` that changes its `model` (`updatedInput`), or with [`agent.spawn`](https://code.claude.com/docs/en/plugins/mods/overview), which also sees an agent that comes back. Which of the two works in the way the editor runs Claude Code is **to be tried**.
+The editor applies it with a hook on the tool `Agent` that changes its `model` (`updatedInput`), or with [`agent.spawn`](https://code.claude.com/docs/en/plugins/mods/overview), which also sees an agent that comes back. Both work in the way the editor runs Claude Code. **The hook is the one to build.**
+
+Tried with Claude Code 2.1.358 on 2026-12-29: 8 short runs, the conversation with Sonnet, the agents changed to Haiku. The proof is the model in the messages of the agents. The settings and hooks of the person were not loaded.
+
+| | Hook on `Agent` | `agent.spawn` of a mod |
+|---|---|---|
+| Changes the model, in the mode that asks and in auto mode | yes | yes |
+| The call names a model, or the type of the agent fixes one | the hook wins | the mod wins |
+| Question to the person | none | none |
+| Check of auto mode | runs again for each call that was changed: 2.8 to 4.2 s, and about 700 new tokens and 10 thousand from the cache. None for a call that stays as it is | does not run |
+| Own time, without that check | 1 ms | 16 to 30 ms |
+| Tokens added to the conversation | 0 | 0 |
+| Agent started by an agent | seen, with `agent_id` | seen, with `parentAgentId` |
+| Agent that comes back through `SendMessage` | not seen, and it keeps the changed model | seen with `resume`, but the model cannot be changed (documented) |
+| Effort | can be changed in the same answer | cannot. The event `tool.call` can, but then the check of auto mode runs as well |
+
+The hook needs no plugin beside the editor, the table stays in the editor, and auto mode sees the call that really runs. Its rules:
+
+- Answer with `updatedInput` only when the table chooses another model, because only a changed call is checked again.
+- A call that names a model stays as it is. The hook cannot tell whether the person or the conversation named it.
+- The input of the hook does not say that the type of the agent fixes a model. The editor has to read that from the definition of the type, or it overrules it.
+- The conversation file keeps the call as the model wrote it. What an agent really used is in its own messages.
+
+Not tried: the hook together with hooks of the person, a fork (it always inherits, by the documentation), agents of a workflow, and agents in the background.
 
 Three positions of `agent.model-table`: **off**, **only count** (says what it would have chosen, changes nothing) and **on**. It begins with "only count" for a week.
 
