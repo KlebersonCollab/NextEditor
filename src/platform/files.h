@@ -10,6 +10,8 @@ std::string ReadFile(const std::filesystem::path& file);
 bool IsText(std::string_view bytes);
 /// Every letter of it is whole UTF-8.
 bool IsUtf8(std::string_view bytes);
+/// Bytes that are in the order in which Windows sorts the texts for the person: a, á, B. Large and small letters come together.
+std::string SortKey(std::string_view text);
 /// Writes the file whole or not at all: a crash in the middle leaves the old one. Makes its folder when it is missing.
 /// Returns what went wrong, empty when nothing did.
 std::string WriteWhole(const std::filesystem::path& file, const std::string& text);

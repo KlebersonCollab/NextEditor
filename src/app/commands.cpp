@@ -2,6 +2,7 @@
 #include "app/app.h"
 #include "app/panels.h"
 #include "browser/browser.h"
+#include "code/editor_code.h"
 #include "code/editor_picture.h"
 #include "code/editor_preview.h"
 #include "platform/host.h"
@@ -60,6 +61,27 @@ void StartPush(App& app) {
 Command DocumentCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, void (Editor::*run)(App&), bool (*available)(const Editor&)) {
     return {id, title, image, keys, [run](App& app) { (app.ActiveEditor()->*run)(app); },
             [available](const App& app) { return app.CurrentEditor() && available(*app.CurrentEditor()); }, {}};
+}
+
+/// The file of text in front, null when there is none that can be changed.
+const CodeEditor* TextInFront(const App& app) {
+    const auto* code = dynamic_cast<const CodeEditor*>(app.CurrentEditor());
+    return code && code->CanSave() ? code : nullptr;
+}
+
+/// Command that changes lines of the text in front.
+Command LineCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, void (*run)(TextBuffer&)) {
+    return {id, title, image, keys, [run](App& app) { run(static_cast<CodeEditor*>(app.ActiveEditor())->Buffer()); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}, 0, true};
+}
+
+void ToggleComment(App& app) {
+    auto* code = static_cast<CodeEditor*>(app.ActiveEditor());
+    code->Buffer().ToggleComment(code->Speech().lineComment);
+}
+
+bool HasComments(const App& app) {
+    const CodeEditor* code = TextInFront(app);
+    return code && code->Speech().lineComment;
 }
 
 /// Shows the tab at this distance from the active one in its group, around the ends.
@@ -143,6 +165,14 @@ std::vector<Command> BuildCommands() {
         {"file.exit", "Exit", icon::kX, 0, [](App& app) { app.host.RequestClose(); }, {}, {}},
         DocumentCommand("edit.undo", "Undo", icon::kUndo2, kCtrl | ImGuiKey_Z, &Editor::Undo, [](const Editor& editor) { return editor.UndoLabel() != nullptr; }),
         DocumentCommand("edit.redo", "Redo", icon::kRedo2, kCtrl | ImGuiKey_Y, &Editor::Redo, [](const Editor& editor) { return editor.RedoLabel() != nullptr; }),
+        LineCommand("edit.copy-line-up", "Copy Line Up", icon::kCopy, kAlt | kShift | ImGuiKey_UpArrow, [](TextBuffer& text) { text.CopyLines(-1); }),
+        LineCommand("edit.copy-line-down", "Copy Line Down", icon::kCopy, kAlt | kShift | ImGuiKey_DownArrow, [](TextBuffer& text) { text.CopyLines(1); }),
+        LineCommand("edit.move-line-up", "Move Line Up", icon::kArrowUp, kAlt | ImGuiKey_UpArrow, [](TextBuffer& text) { text.MoveLines(-1); }),
+        LineCommand("edit.move-line-down", "Move Line Down", icon::kArrowDown, kAlt | ImGuiKey_DownArrow, [](TextBuffer& text) { text.MoveLines(1); }),
+        {"edit.comment", "Toggle Line Comment", icon::kMessageSquare, kCtrl | ImGuiKey_Slash, ToggleComment, HasComments, {}, 0, true},
+        LineCommand("edit.join-lines", "Join Lines", icon::kCornerDownRight, 0, [](TextBuffer& text) { text.JoinLines(); }),
+        LineCommand("edit.sort-ascending", "Sort Lines Ascending", icon::kArrowDownAZ, 0, [](TextBuffer& text) { text.SortLines(false); }),
+        LineCommand("edit.sort-descending", "Sort Lines Descending", icon::kArrowDownZA, 0, [](TextBuffer& text) { text.SortLines(true); }),
         {"view.files", "Go to File...", icon::kSearch, kCtrl | ImGuiKey_P, [](App& app) { app.openPalette = ""; }, {}, {}},
         {"view.commands", "Command Palette...", icon::kSquareTerminal, kCtrl | kShift | ImGuiKey_P, [](App& app) { app.openPalette = ">"; }, {}, {}},
         TabCommand("view.next-tab", "Next Editor", icon::kArrowDown, kCtrl | ImGuiKey_Tab, [](size_t) { return size_t{1}; }),
@@ -293,17 +323,20 @@ void HandleShortcuts(App& app) {
     if (app.isRecordingKeys) return void(app.isRecordingKeys = false); // the screen of settings asks again in each frame
     if (HandleSecondStep(app)) return;
     const std::vector<Command>& commands = Commands();
+    const CodeEditor* code = TextInFront(app);
+    const bool isInText = code && code->HasKeys();
     for (size_t i = 0; i < commands.size(); ++i) {
         const Command& command = commands[i];
         const auto [keys, then] = KeysInUse()[i];
-        if (!keys) continue;
+        if (!keys || (command.isOfText && !isInText)) continue;
         const bool isPlainKey = (keys & ImGuiMod_Mask_) == 0 && !(keys >= ImGuiKey_F1 && keys <= ImGuiKey_F12);
         if (TerminalHasKeys() && !PassesTerminal(command.id, keys)) continue; // the shell has its own
         if (isPlainKey && ImGui::GetIO().WantTextInput) continue;
         // ImGui takes Alt and a letter as writing while a field is open, and Ctrl+Alt too, as AltGr. Here they are keys of commands,
         // as in VS Code, so that Ctrl+Alt+B also works from the message of a conversation.
+        const ImGuiInputFlags repeat = command.isOfText ? ImGuiInputFlags_Repeat : ImGuiInputFlags_None;
         const bool isAltKey = (keys & ImGuiMod_Alt) && ImGui::GetIO().WantTextInput;
-        const bool isPressed = isAltKey ? ImGui::IsKeyChordPressed(keys) : ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal);
+        const bool isPressed = isAltKey ? ImGui::IsKeyChordPressed(keys, repeat) : ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal | repeat);
         if (!isPressed || !IsAvailable(app, command)) continue;
         if (then) g_firstStep = keys;
         else RunCommand(app, command.id);
@@ -351,7 +384,11 @@ std::string ShownKeys(const std::string& kept) {
 
 std::string KeysText(const Command& command) { return ShownKeys(GetSettings().Text(ShortcutId(command))); }
 
-bool IsShortcut(ImGuiKeyChord keys) { return std::ranges::contains(KeysInUse(), keys, &Steps::keys); }
+bool IsShortcut(ImGuiKeyChord keys) {
+    for (size_t i = 0; i < Commands().size(); ++i)
+        if (KeysInUse()[i].keys == keys && !Commands()[i].isOfText) return true;
+    return false;
+}
 
 std::string TitleWithKeys(std::string_view id) {
     const Command* command = FindCommand(id);

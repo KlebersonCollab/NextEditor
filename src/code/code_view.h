@@ -1,6 +1,7 @@
 #pragma once
 #include "code/syntax.h"
 #include "code/text_buffer.h"
+#include "code/text_find.h"
 #include <imgui.h>
 #include <string>
 #include <unordered_map>
@@ -38,10 +39,16 @@ public:
     void GoTo(int line);
     void OpenFind(bool replace);
     void Focus() { m_wantsFocus = true; }
+    /// The keys go to the text, and not to Find or to another part of the window.
+    bool HasKeys() const { return m_frameWithKeys >= ImGui::GetFrameCount() - 1; }
     size_t Suggestions() const { return m_suggestions.size(); }
+    /// Find is not ready yet, so another frame is needed.
+    bool IsSearching() const { return m_find.IsWorking(); }
     /// The first line on the screen, with the part of it that is above.
     float FirstLine() const;
     void ScrollTo(float line) { m_wantedLine = line; }
+    /// How far the text begins under the top of its place, because the box of Find is there.
+    float TextStart() const { return m_textStart; }
 
 private:
     struct Layout {
@@ -78,14 +85,17 @@ private:
     void DrawSuggestions(ImVec2 below);
     // ─── Find ────────────────────────────────────────────────────────────
     void DrawFind(ImVec2 corner, float width);
+    void DrawFindButtons(int perRow, bool hasCount);
+    /// The keys of the options, for the text and for the box.
+    void HandleFindKeys();
+    /// How many matches there are, or why there are none.
+    std::string FindStatus() const;
+    void ToggleInSelection();
     void DrawReplace(float width);
     void CloseFind();
     /// Selects the match after the selection, the one before it, or with 0 the first one from it on.
     void Step(int direction);
-    /// Number of the selected match, from 1, and 0 when none is.
-    size_t CurrentMatch() const;
     void ReplaceMatch();
-    void ReplaceAllMatches();
     // ─── Drawing ─────────────────────────────────────────────────────────
     void Scroll(const Layout& layout, float cursorX);
     int ColumnOf(Position place) const;
@@ -111,12 +121,14 @@ private:
     bool m_finding = false;
     bool m_replacing = false;
     bool m_focusFind = false;
-    bool m_findChanged = false;
-    std::string m_find;
+    /// Selects the first match as soon as the search is done.
+    bool m_wantsFirst = false;
+    TextQuery m_query;
+    TextFind m_find{m_buffer};
     std::string m_replace;
-    std::vector<Position> m_matches;
 
     bool m_wantsFocus = false;
+    int m_frameWithKeys = -2;
     bool m_dragging = false;
     int m_centerLine = -1;
     bool m_followCursor = false;
@@ -125,6 +137,9 @@ private:
     float m_scrollY = 0;
     float m_scrollMax = 0;
     float m_viewHeight = 1;
+    /// What the box of Find takes over the text, so that it hides no line, and what it took in the frame before.
+    float m_findRoom = 0;
+    float m_textStart = 0;
     float m_wantedLine = -1;
     /// Where the scroll was when the person took the slider of the minimap.
     float m_sliderStart = 0;

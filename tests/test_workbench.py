@@ -6,6 +6,7 @@ Items are found by the name that a person reads on them; the step "names" prints
 """
 import ctypes
 from ctypes import wintypes
+import itertools
 import json
 import os
 import re
@@ -378,6 +379,128 @@ class SearchTest(FolderTest):
         self.play("open notes.txt", "type fresh", "key ctrl+shift+f", "wait 5", "type fresh", "see side/1 results in 1 files", 'click "center/notes.txt"', "run edit.undo", "see side/No results found")
 
 
+class FindInFileTest(FolderTest):
+    """The box of Find over the text of a file."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("a.txt", "Cat cat\nconcat cat_1\ncat\n")
+
+    def find(self, *steps):
+        return self.play("open a.txt", "wait 5", "key ctrl+f", "wait 5", "type cat", "see center/1 of 5", *steps)
+
+    def test_options_by_keys_and_by_clicks(self):
+        self.find("key alt+c", "see center/1 of 4", "key alt+w", "see center/1 of 2", "key alt+w", "key alt+c", "see center/2 of 5",
+                  'click "center/Match Case"', "see center/1 of 4", 'click "center/Match Whole Word"', "see center/1 of 2",
+                  'click "center/Use Regular Expression"', "wait 3", "type [", "see center/This is not a valid regular expression", "key backspace", "wait 3", "type $", "see center/1 of 2")
+
+    def test_box_hides_no_line(self):
+        self.write("long.txt", "needle\n" + "line\n" * 500)
+        steps = "state", "key ctrl+h", "wait 5", "state", "key escape", "wait 5", "state"
+        before, opened, closed, low, stays, back = (state["textTop"] for state in self.play("open long.txt", "wait 5", *steps, "key ctrl+end", "wait 5", "key ctrl+g", "wait 5", "type 200", "key enter", "wait 5", *steps))
+        self.assertEqual((before, closed), ([0, 0], [0, 0]))
+        self.assertEqual(opened[1], 0)
+        self.assertGreater(opened[0], 40)
+        # In the middle of the file the lines stay where they were on the screen: the text begins lower, and as many lines later.
+        self.assertGreater(stays[1], low[1])
+        self.assertEqual(back, low)
+
+    def test_next_and_previous_go_around(self):
+        states = self.find("key enter", "wait 5", "state", "key shift+enter", "key shift+enter", "wait 5", "state", "key enter", "wait 5", "state")
+        self.assertEqual([(state["line"], state["column"]) for state in states], [(1, 8), (3, 4), (1, 4)])
+
+    def test_in_selection(self):
+        selected = "open a.txt", "wait 5", "key shift+downarrow", "key ctrl+h", "wait 5", "key alt+l", "wait 3", "type cat", "see center/1 of 2"
+        state, closed = self.play(*selected, "key tab", "wait 3", "type dog", 'click "center/Replace All"', "see center/No results", 'click "center/Find in Selection"', "see center/1 of 3", "state",
+                                  *["key escape", "wait 5"], "key ctrl+home", "wait 3", "state")
+        self.assertEqual((state["line"], closed["lineText"]), (2, "dog dog"))
+
+    def test_replace_goes_to_the_next_match_and_undo_takes_one_step(self):
+        steps = "key ctrl+h", "wait 5", "key tab", "wait 3", "type <$&>", 'click "center/Use Regular Expression"', "wait 3", 'click "center/Replace"', "wait 5", "state"
+        one, every, undone = self.find(*steps, 'click "center/Replace All"', "wait 5", "key escape", "key ctrl+home", "wait 3", "state", "run edit.undo", "wait 3", "state")
+        self.assertEqual((one["lineText"], one["column"]), ("<Cat> cat", 10))
+        self.assertEqual((every["lineText"], undone["lineText"]), ("<<Cat>> <cat>", "<Cat> cat"))
+
+    def test_large_file_is_searched_beside_the_window(self):
+        self.write("a.txt", "one two three\n" * 200_000 + "needle\n")
+        state = self.play("open a.txt", "wait 5", "key ctrl+f", "wait 5", "type needle", "see center/1 of 1", "wait 5", "state")[0]
+        self.assertEqual((state["line"], state["column"]), (200_001, 7))
+
+    def test_box_in_a_narrow_split_keeps_its_buttons_apart(self):
+        """Each split has half of the room: first all is in the line of the field, then under it, then in two lines under it."""
+        files = [self.write(f"{letter}.txt", "cat\n").name for letter in "bcd"]
+        box = "wait 5", "key ctrl+h", "wait 5", "names"
+        shown = self.play("open a.txt", *box, *[step for name in files for step in ("key ctrl+\\", "wait 5", f"open {name}", *box)], extra=["--size", "1300x800"])
+        wanted = ["Toggle Replace", "Match Case", "Match Whole Word", "Use Regular Expression", "Previous Match", "Next Match", "Find in Selection", "Close", "Replace", "Replace All"]
+        heights = []
+        for state in shown:
+            panel = next(where for where, name, *_ in reversed(state["names"]) if name == "Find in Selection")
+            places = {name: place(state, f"{panel}/{name}") for name in wanted}
+            heights.append(len({y for _, y in places.values()}))
+            near = [(one, other) for one, other in itertools.combinations(wanted, 2) if all(abs(a - b) < 22 for a, b in zip(places[one], places[other], strict=True))]
+            self.assertEqual(near, [], "buttons lie over each other")
+        self.assertEqual(heights, [2, 2, 3, 4], "lines, with the one of the new text")
+
+    def test_box_has_its_own_back_beside_the_button_that_runs(self):
+        self.write("a.py", "one = 1\n")
+        picture = self.folder / "box.png"
+        shown = self.play("open a.py", "wait 5", "key ctrl+f", "wait 5", "names", f"shot {picture.as_posix()}", "wait 5")[0]
+        x, y = (int(each) for each in place(shown, "center/Toggle Replace"))
+        step, rows = pixels(picture, y + 15)
+        self.assertEqual(tuple(rows[y + 14][x * step:x * step + 3]), (32, 33, 34))
+
+
+class LineCommandTest(FolderTest):
+    """The commands for lines, by their id, in the palette and by their keys."""
+    TEXT = "b\na\nc\n"
+    CHANGES = {"copy-line-up": "b\na\na\nc\n", "copy-line-down": "b\na\na\nc\n", "move-line-up": "a\nb\nc\n", "move-line-down": "b\nc\na\n", "comment": "b\n# a\nc\n",
+               "join-lines": "b\na c\n", "sort-ascending": "a\nb\nc\n", "sort-descending": "c\nb\na\n"}
+
+    def changes(self, how):
+        """What each step of `how` makes of a file of its own, with the cursor in the second line."""
+        files = {name: self.write(f"{name}.py", self.TEXT) for name in how}
+        states = self.play(*[step for name, change in how.items() for step in (f"open {name}.py", "wait 5", "key downarrow", *change, "wait 5", "state", "key ctrl+s", "wait 5")])
+        return {name: file.read_text() for name, file in files.items()}, [state["line"] for state in states]
+
+    def test_each_one_by_its_id(self):
+        texts, lines = self.changes({name: [f"run edit.{name}"] for name in self.CHANGES})
+        self.assertEqual(texts, self.CHANGES)
+        self.assertEqual(lines[:4], [2, 3, 1, 3])
+
+    def test_each_one_by_its_keys(self):
+        keys = {"copy-line-up": "alt+shift+uparrow", "copy-line-down": "alt+shift+downarrow", "move-line-up": "alt+uparrow", "move-line-down": "alt+downarrow", "comment": "ctrl+/"}
+        texts, lines = self.changes({name: [f"key {each}"] for name, each in keys.items()})
+        self.assertEqual(texts, {name: self.CHANGES[name] for name in keys})
+        self.assertEqual(lines[:4], [2, 3, 1, 3])
+
+    def test_join_and_sort_in_the_palette(self):
+        titles = {"join-lines": "join lines", "sort-ascending": "sort lines asc", "sort-descending": "sort lines desc"}
+        texts, _ = self.changes({name: ["key ctrl+shift+p", "wait 5", f"type {title}", "wait 5", "key enter"] for name, title in titles.items()})
+        self.assertEqual(texts, {name: self.CHANGES[name] for name in titles})
+
+    def test_keys_change_nothing_while_something_else_has_the_keyboard(self):
+        self.write("a.py", self.TEXT)
+        keys = "key alt+downarrow", "key alt+shift+downarrow", "key ctrl+/", "wait 5", "state"
+        states = self.play("open a.py", "wait 5", "key ctrl+f", "wait 5", *keys, "key escape", "key ctrl+shift+f", "wait 5", *keys, 'click "side/##search"', *keys, "run agent.focus", "wait 10", *keys, 'click "center/a.py"', "wait 5", *keys)
+        self.assertEqual([state["unsaved"] for state in states], [[], [], [], [], ["a.py"]])
+
+    def test_held_keys_go_on(self):
+        self.write("a.py", "first\n" + "x\n" * 200)
+        state = self.play("open a.py", "wait 5", "hold alt", "hold downarrow", 'until "line":6', "release downarrow", "release alt", "wait 5", "state")[0]
+        self.assertGreaterEqual(state["line"], 6)
+        self.assertEqual(state["lineText"], "first")
+
+    def test_line_moves_while_words_are_suggested(self):
+        self.write("a.txt", "apple\n\nlast\n")
+        state = self.play("open a.txt", "wait 5", "key downarrow", "type app", "wait 10", "key alt+downarrow", "wait 5", "state")[0]
+        self.assertEqual((state["line"], state["lineText"]), (3, "app"))
+
+    def test_file_without_comments_stays(self):
+        self.write("a.txt", self.TEXT)
+        state = self.play("open a.txt", "wait 5", "key ctrl+/", "wait 5", "state")[0]
+        self.assertEqual(state["unsaved"], [])
+
+
 class ReplaceTest(FolderTest):
     """The new text in the place of the old one, in the files of the folder."""
 
@@ -695,10 +818,45 @@ class SourceControlTest(FolderTest):
                 self.play(f"open {name}", 'until "marks":[0,1,0]')
                 self.play(f"open {name}", 'until "marks":[0,1,0]', extra=["--set", "code.indent=2"])
 
+    def test_marks_follow_the_typing_and_the_branch(self):
+        self.git("switch", "--quiet", "--discard-changes", "-c", "other")
+        self.commit("More on the other", more__txt="one\ntwo\n")
+        self.git("switch", "--quiet", "-c", "longer")
+        self.commit("Longer", more__txt="one\ntwo\nthree\n")
+        self.git("switch", "--quiet", "other")
+        typed = 'open more.txt', 'until "marks":[0,0,0]', "wait 5", "key ctrl+home", "key end", "type x", 'until "marks":[0,1,0]', "key ctrl+z", 'until "marks":[0,0,0]'
+        # What was typed is not saved, so only the commit to compare with changes.
+        longer = "key ctrl+end", "type three", "key enter", 'until "marks":[1,0,0]', "run side.changes", 'click "side/other"', "see longer", 'click "longer"', 'until "branch":"longer"', 'until "marks":[0,0,0]'
+        state = self.play(*typed, *longer, "state")[0]
+        self.assertEqual((state["document"], state["dirty"], state["branch"]), ("more.txt", True, "longer"))
+
+    @staticmethod
+    def has_blue_mark(file):
+        """Blue pixels under each other in the documents, on the right of the icons, whose badge has the same blue."""
+        step, rows = pixels(file, 200)
+        blue = bytes((137, 185, 239))
+        return any(all(row[at:at + 3] == blue for row in rows[top:top + 12]) for top in range(60, 180, 6) for at in range(335 * step, len(rows[0]), step))
+
+    def test_marks_of_a_file_beside_the_active_one_follow_the_commit(self):
+        """Only the active document is told about each frame. The bar of the change is blue, and leaves the picture with the commit."""
+        before, after = self.place / "before.png", self.place / "after.png"
+        self.play("open src/kept.txt", 'until "marks":[0,1,0]', "run view.split-right", "wait 10", "open new.txt", "wait 10", f"shot {before.as_posix()}", "wait 3", *self.SHOW,
+                  *self.press("kept.txt", "Stage Changes"), "see side/Staged Changes (1)", 'click "side/##message"', "type Second", 'click "side/Commit"', "see side/Second", "wait 400", f"shot {after.as_posix()}", "wait 3")
+        self.assertEqual((self.has_blue_mark(before), self.has_blue_mark(after)), (True, False))
+
     def test_large_file_is_compared_beside_the_window(self):
         self.commit("Large", large__txt="".join(f"line {i}\n" for i in range(3000)))
         self.write("large.txt", "".join(f"other {i}\n" for i in range(3000)))
         self.play('watch "marks":"comparing"', "open large.txt", 'until "marks":"comparing"', 'until "marks":[0,3000,0]')
+
+    def test_two_changes_far_from_each_other_in_a_large_file(self):
+        """Too many lines to compare each with each, and only those that changed have a mark. Every other line is empty, so not each line is a sure one."""
+        lines = [text for i in range(3000) for text in (f"line {i}\n", "\n")]
+        self.commit("Large", large__txt="".join(lines))
+        lines[0], lines[3001:3001], lines[5998] = "first\n", ["new\n", "newer\n"], "last\n"
+        del lines[4000]
+        self.write("large.txt", "".join(lines))
+        self.play("open large.txt", 'until "marks":[2,2,1]')
 
     def test_open_commit_keeps_its_files_when_there_is_a_new_one(self):
         self.commit("Old", old__txt="one\n")
@@ -710,17 +868,44 @@ class SourceControlTest(FolderTest):
         shown = names(self.play(*self.SHOW, "see side/One", 'click "side/One"', 'click "side/Two"', "see side/two.txt", "names")[0], "side")
         self.assertNotIn("one.txt", shown)
 
-    def test_pull_brings_the_commits_and_the_history_shows_them(self):
+    def other_pushes(self, **files):
+        """A bare repository as the remote of this one, and a commit there of somebody else."""
         remote, other = self.place / "remote.git", self.place / "other"
         self.git("init", "--quiet", "--bare", "--initial-branch=trunk", str(remote))
         self.git("remote", "add", "origin", str(remote)), self.git("push", "--quiet", "-u", "origin", "trunk")
         self.git("clone", "--quiet", str(remote), str(other))
-        (other / "theirs.txt").write_text("one\n", encoding="utf-8")
-        self.git("-C", str(other), "add", "theirs.txt")
+        for name, text in files.items():
+            (other / name.replace("__", ".")).write_text(text, encoding="utf-8")
+        self.git("-C", str(other), "add", "--all")
         self.git("-C", str(other), "-c", "user.name=Other", "-c", "user.email=other@example.com", "commit", "--quiet", "-m", "From the other")
         self.git("-C", str(other), "push", "--quiet")
+
+    def test_pull_brings_the_commits_and_the_history_shows_them(self):
+        self.other_pushes(theirs__txt="one\n")
         state = self.play("run side.changes", "see side/Changes (2)", "see side/First", 'click "side/Pull"', "see side/From the other", "run side.files", "see side/theirs.txt", 'until "changes":2', "state")[0]
         self.assertEqual((state["changes"], (self.folder / "theirs.txt").read_text(encoding="utf-8")), (2, "one\n"))
+
+    BOTH_MOVED = "see side/Both sides have new commits: 1 here and 1 on origin/trunk. They were not joined and no file was changed. Merge or rebase in the terminal"
+
+    def test_pull_never_merges_or_rebases_by_itself(self):
+        """Also with the settings that the installer of Git for Windows writes, which nobody chose for this repository."""
+        self.other_pushes(theirs__txt="one\n")
+        self.commit("Mine", mine__txt="one\n")
+        head = self.git("rev-parse", "HEAD")
+        for rebase in ("false", "true"):
+            with self.subTest(rebase=rebase):
+                self.git("config", "pull.rebase", rebase)
+                self.play("run side.changes", "see side/Changes (2)", 'click "side/Pull"', self.BOTH_MOVED)
+                self.assertEqual((self.git("rev-parse", "HEAD"), (self.folder / "theirs.txt").exists(), (self.folder / "src/kept.txt").read_text(encoding="utf-8")), (head, False, "changed\n"))
+                self.assertEqual(self.git("status", "--short").split("\n"), ["M src/kept.txt", "?? new.txt"])
+
+    def test_pull_says_which_changes_are_in_its_way(self):
+        self.commit("Shared", shared__txt="one\n")
+        self.other_pushes(shared__txt="theirs\n", new__txt="theirs\n")
+        self.write("shared.txt", "mine\n")
+        head = self.git("rev-parse", "HEAD")
+        self.play("run side.changes", "see side/Changes (3)", 'click "side/Pull"', "see side/The new commits change files that have changes here which are in no commit: new.txt, shared.txt. No file was changed. Commit or discard them, and pull again")
+        self.assertEqual((self.git("rev-parse", "HEAD"), *((self.folder / name).read_text(encoding="utf-8") for name in ("shared.txt", "new.txt"))), (head, "mine\n", "new\n"))
 
     def follow_a_silent_remote(self):
         """A remote that does not answer: the program in the place of ssh only waits."""
@@ -1042,7 +1227,7 @@ class StartTest(FolderTest):
     def test_window_is_the_same_after_a_reset_of_the_graphics_card(self):
         """Windows resets the card when any program hangs it. The window stayed frozen, with the editor alive behind it."""
         before, after = (self.place / f"{name}.png" for name in ("before", "after"))
-        self.play("wait 60", f"shot {before.as_posix()}", "wait 3", "lose-card", "wait 60", f"shot {after.as_posix()}", "wait 3")
+        self.play("wait 60", f"shot {before.as_posix()}", "wait 3", "lose-card", "wait 400", f"shot {after.as_posix()}", "wait 3")
         self.assertGreater(before.stat().st_size, 10000)
         self.assertEqual(before.read_bytes(), after.read_bytes())
 

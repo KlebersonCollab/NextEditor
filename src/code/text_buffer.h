@@ -1,6 +1,7 @@
 #pragma once
 #include <compare>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +24,12 @@ struct Position {
     int line = 0;
     int column = 0;
     auto operator<=>(const Position&) const = default;
+};
+
+/// The lines that a change touched: from `first` on, up to the last `after` lines of the text, which are as before.
+struct ChangedLines {
+    int first = std::numeric_limits<int>::max();
+    int after = std::numeric_limits<int>::max();
 };
 
 enum class Movement { Left, Right, Up, Down, WordLeft, WordRight, LineStart, LineEnd, PageUp, PageDown, Start, End };
@@ -55,6 +62,12 @@ public:
     /// The bracket that pairs with the one at the cursor, or the cursor when there is none.
     Position MatchingBracket() const;
 
+    struct Part {
+        Position from, to;
+    };
+    /// A part of the text that somebody works in, such as the one that Find looks at. It follows the changes of the text.
+    std::optional<Part> part;
+
     // ─── Changes, each one a step of undo ────────────────────────────────
     /// Replaces the selection. Letters typed one after the other join into one step.
     void Type(std::string_view text);
@@ -64,9 +77,14 @@ public:
     void Erase(bool forward, bool wholeWord);
     void Indent(bool less);
     void ToggleComment(std::string_view mark);
-    /// Copies the lines of the selection below themselves.
-    void DuplicateLines();
+    // The lines of the selection, or the one of the cursor.
+    /// The cursor goes with the copy that is above for -1 and below for 1.
+    void CopyLines(int direction);
     void MoveLines(int direction);
+    /// Makes one line of them, with one space between two. A line alone takes the one below it.
+    void JoinLines();
+    /// By the alphabet of the person, large and small letters together. Without a selection it sorts the whole text.
+    void SortLines(bool descending);
     void ReplaceAll(std::string_view text, std::string label);
     void Replace(Position from, Position to, std::string_view text, std::string label);
 
@@ -77,8 +95,8 @@ public:
     int Revision() const { return m_revision; }
     bool IsDirty() const { return m_revision != m_savedRevision; }
     void MarkSaved() { m_savedRevision = m_revision; }
-    /// The first line that changed since the last call, or a number after the last line when none did.
-    int TakeFirstChanged() { return std::exchange(m_firstChanged, std::numeric_limits<int>::max()); }
+    /// What changed since the last call. `first` is after the last line when nothing did.
+    ChangedLines TakeChanged() { return std::exchange(m_changed, {}); }
 
 private:
     struct Change {
@@ -90,6 +108,11 @@ private:
         int revisionBefore = 0;
     };
     void Load(std::string_view text);
+    /// The first and the last line of the selection. One where it ends before the first letter does not count.
+    std::pair<int, int> ChosenLines() const;
+    Position EndOf(int line) const { return {line, static_cast<int>(m_lines[static_cast<size_t>(line)].size())}; }
+    /// The place this many lines further down, or the end of the text.
+    Position Lower(Position place, int lines) const;
     Position EndOfText() const { return {static_cast<int>(m_lines.size()) - 1, static_cast<int>(m_lines.back().size())}; }
     /// Changes the lines without a step of undo. Returns the end of the inserted text.
     Position Splice(Position from, Position to, std::string_view text);
@@ -106,7 +129,7 @@ private:
     int m_revision = 0;
     int m_savedRevision = 0;
     int m_lastRevision = 0;
-    int m_firstChanged = 0;
+    ChangedLines m_changed{0, 0};
 };
 
 } // namespace next

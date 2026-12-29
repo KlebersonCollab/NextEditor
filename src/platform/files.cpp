@@ -24,6 +24,17 @@ bool IsText(std::string_view bytes) {
 
 bool IsUtf8(std::string_view bytes) { return bytes.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0) > 0; }
 
+std::string SortKey(std::string_view text) {
+    if (text.empty()) return "";
+    std::wstring wide(text.size(), 0);
+    wide.resize(static_cast<size_t>(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
+    constexpr DWORD kOrder = LCMAP_SORTKEY | SORT_STRINGSORT;
+    const auto keyOf = [&](wchar_t* key, int room) { return LCMapStringEx(LOCALE_NAME_USER_DEFAULT, kOrder, wide.data(), static_cast<int>(wide.size()), key, room, nullptr, nullptr, 0); };
+    std::string key(static_cast<size_t>(keyOf(nullptr, 0)), 0); // its size is in bytes
+    keyOf(reinterpret_cast<wchar_t*>(key.data()), static_cast<int>(key.size()));
+    return key;
+}
+
 std::string WriteWhole(const std::filesystem::path& file, const std::string& text) {
     std::error_code problem;
     std::filesystem::create_directories(file.parent_path(), problem);

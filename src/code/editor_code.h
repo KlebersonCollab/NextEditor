@@ -64,6 +64,7 @@ public:
     void GoToLine(int line) { m_view.GoTo(line); }
     /// Takes the keyboard.
     void Focus() { m_view.Focus(); }
+    bool HasKeys() const { return m_view.HasKeys(); }
     TextBuffer& Buffer() { return m_buffer; }
     const TextBuffer& Buffer() const { return m_buffer; }
     const std::vector<CodeProblem>& Problems() const { return m_problems; }
@@ -114,6 +115,10 @@ private:
     CodeDiffMarks m_diffMarks;
     Later<CodeDiffMarks> m_comparing;
     int m_diffRevision = -1;
+    double m_comparisonStart = 0;
+    double m_comparisonTook = 0;
+    int m_typedRevision = -1;
+    double m_typedAt = 0;
     /// Letters in the selection, counted when it changes.
     long long m_selected = 0;
     Position m_seenCursor;

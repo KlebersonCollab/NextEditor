@@ -1,6 +1,7 @@
 #include "code/code_view.h"
 #include "settings/settings.h"
 #include "ui/icons.h"
+#include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <chrono>
@@ -16,7 +17,9 @@ namespace {
 constexpr float kMinimapWidth = 84;
 constexpr float kMinimapLine = 3;
 constexpr float kMinimapLetter = 0.9f;
-constexpr float kFindWidth = 420;
+constexpr float kFindWidth = 524;
+constexpr float kFindCount = 90;
+constexpr int kFindMoved = 5; // buttons that go under the field in a narrow box: the options and the steps
 constexpr size_t kMaxSuggestions = 8;
 /// Lines above and below the cursor whose words are suggested.
 constexpr int kWordsAround = 10000;
@@ -28,6 +31,7 @@ constexpr std::chrono::milliseconds kReadTime{4};
 constexpr ImU32 kCurrentLine = IM_COL32(36, 37, 38, 255);
 constexpr ImU32 kSelected = IM_COL32(39, 103, 130, 221);
 constexpr ImU32 kMatch = IM_COL32(39, 103, 130, 128);
+constexpr ImU32 kPart = IM_COL32(58, 61, 65, 102);
 constexpr ImU32 kBracket = IM_COL32(57, 148, 188, 85);
 constexpr ImU32 kLineNumber = IM_COL32(133, 136, 137, 255);
 constexpr ImU32 kCurrentNumber = IM_COL32(187, 190, 191, 255);
@@ -79,21 +83,16 @@ float CodeView::FirstLine() const { return m_wantedLine >= 0 ? m_wantedLine : m_
 /// What is known about the text, made again only from the line that changed.
 void CodeView::Refresh() {
     const std::vector<std::string>& lines = m_buffer.Lines();
-    if (const size_t first = Index(m_buffer.TakeFirstChanged()); first < lines.size()) {
+    const ChangedLines changed = m_buffer.TakeChanged();
+    if (const size_t first = Index(changed.first); first < lines.size()) {
         m_states.resize(std::min(m_states.size(), first + 1));
         m_tokens.clear();
         m_longest = std::ranges::max(lines, {}, &std::string::size).size();
-        m_findChanged = true;
     }
     if (m_tokens.size() > kMostTokens) m_tokens.clear();
-    if (!std::exchange(m_findChanged, false)) return;
-    m_matches.clear();
-    if (!m_finding || m_find.empty()) return;
-    for (int line = 0; line < static_cast<int>(lines.size()); ++line) {
-        const std::string& text = lines[Index(line)];
-        for (auto from = text.begin(); (from = std::search(from, text.end(), m_find.begin(), m_find.end(), IsSameLetter)) != text.end(); from += static_cast<std::ptrdiff_t>(m_find.size()))
-            m_matches.push_back({line, static_cast<int>(from - text.begin())});
-    }
+    m_find.Ask(m_finding ? m_query : TextQuery{});
+    m_find.Follow(changed);
+    if (!m_find.IsWorking() && std::exchange(m_wantsFirst, false)) Step(0);
 }
 
 void CodeView::ReadUpTo(int line) {
@@ -124,17 +123,10 @@ const std::vector<Token>& CodeView::TokensOf(int line) {
 
 void CodeView::HandleKeys(int page) {
     const ImGuiIO& io = ImGui::GetIO();
-    if (HandleSuggestionKeys()) return;
     const bool ctrl = io.KeyCtrl, shift = io.KeyShift;
+    if (io.KeyAlt && !ctrl) return HandleFindKeys(); // the others are of commands
+    if (HandleSuggestionKeys()) return;
     const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key); };
-    if (io.KeyAlt && !ctrl) {
-        const Position before = m_buffer.cursor;
-        if (pressed(ImGuiKey_UpArrow) && shift) m_buffer.DuplicateLines(), m_buffer.MoveTo(before, false);
-        else if (pressed(ImGuiKey_UpArrow)) m_buffer.MoveLines(-1);
-        if (pressed(ImGuiKey_DownArrow) && shift) m_buffer.DuplicateLines();
-        else if (pressed(ImGuiKey_DownArrow)) m_buffer.MoveLines(1);
-        return;
-    }
     if (pressed(ImGuiKey_LeftArrow)) m_buffer.Move(ctrl ? Movement::WordLeft : Movement::Left, shift);
     if (pressed(ImGuiKey_RightArrow)) m_buffer.Move(ctrl ? Movement::WordRight : Movement::Right, shift);
     if (pressed(ImGuiKey_UpArrow) && !ctrl) m_buffer.Move(Movement::Up, shift);
@@ -174,7 +166,6 @@ void CodeView::HandleClipboard() {
     }
     if (pressed(ImGuiKey_V))
         if (const char* text = ImGui::GetClipboardText()) m_buffer.Replace(m_buffer.SelectionStart(), m_buffer.SelectionEnd(), text, "Paste");
-    if (pressed(ImGuiKey_Slash) && m_language.lineComment) m_buffer.ToggleComment(m_language.lineComment);
     if (pressed(ImGuiKey_Space)) m_typed = true;
 }
 
@@ -293,47 +284,88 @@ void CodeView::DrawSuggestions(ImVec2 below) {
 // ─── Find ───────────────────────────────────────────────────────────────────
 
 void CodeView::OpenFind(bool replace) {
-    m_finding = m_focusFind = m_findChanged = true;
+    m_finding = m_focusFind = true;
     m_replacing = replace;
-    if (const std::string selected = m_buffer.SelectedText(); !selected.empty() && !selected.contains('\n')) m_find = selected;
+    const std::string selected = m_buffer.SelectedText();
+    if (selected.empty() || selected.contains('\n')) return;
+    m_query.text.clear();
+    for (const char letter : selected) {
+        if (m_query.isRegex && std::string_view("\\^$.|?*+()[]{}").contains(letter)) m_query.text += '\\';
+        m_query.text += letter;
+    }
 }
 
 void CodeView::CloseFind() {
-    m_finding = false;
-    m_findChanged = m_wantsFocus = true;
+    m_finding = m_wantsFirst = false;
+    m_wantsFocus = true;
+    m_find.KeepInSelection(false);
 }
 
 void CodeView::Step(int direction) {
-    if (m_matches.empty()) return;
-    const Position from = m_buffer.SelectionStart();
-    const auto place = direction > 0 ? std::ranges::upper_bound(m_matches, from) : std::ranges::lower_bound(m_matches, from);
-    size_t next = static_cast<size_t>(place - m_matches.begin());
-    if (direction < 0) next = next ? next - 1 : m_matches.size() - 1;
-    const Position match = m_matches[next == m_matches.size() ? 0 : next];
-    m_buffer.MoveTo(match, false);
-    m_buffer.MoveTo({match.line, match.column + static_cast<int>(m_find.size())}, true);
-    m_centerLine = match.line;
-}
-
-size_t CodeView::CurrentMatch() const {
-    const Position from = m_buffer.SelectionStart(), to = m_buffer.SelectionEnd();
-    const auto found = std::ranges::lower_bound(m_matches, from);
-    const bool isSelected = found != m_matches.end() && *found == from && to == Position{from.line, from.column + static_cast<int>(m_find.size())};
-    return isSelected ? static_cast<size_t>(found - m_matches.begin()) + 1 : 0;
+    const TextFind::Match* match = m_find.Beside(direction);
+    if (!match) return;
+    m_centerLine = match->at.line;
+    const Position end = match->End();
+    m_buffer.MoveTo(match->at, false);
+    m_buffer.MoveTo(end, true);
 }
 
 void CodeView::ReplaceMatch() {
-    if (CurrentMatch()) m_buffer.Replace(m_buffer.SelectionStart(), m_buffer.SelectionEnd(), m_replace, "Replace " + m_find);
+    m_find.Replace(m_replace);
+    m_wantsFirst = true;
     Refresh();
-    Step(0);
 }
 
-void CodeView::ReplaceAllMatches() {
-    std::vector<std::string> lines = m_buffer.Lines();
-    for (auto match = m_matches.rbegin(); match != m_matches.rend(); ++match) lines[Index(match->line)].replace(Index(match->column), m_find.size(), m_replace);
-    std::string text;
-    for (size_t i = 0; i < lines.size(); ++i) text += (i ? "\n" : "") + lines[i];
-    m_buffer.ReplaceAll(text, "Replace " + m_find);
+void CodeView::ToggleInSelection() {
+    if (!m_find.IsInSelection() && !m_buffer.HasSelection()) return;
+    m_find.KeepInSelection(!m_find.IsInSelection());
+    m_wantsFirst = true;
+}
+
+void CodeView::HandleFindKeys() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!m_finding || !io.KeyAlt || io.KeyCtrl || io.KeyShift) return;
+    const auto toggle = [&](ImGuiKey key, bool& option) {
+        if (ImGui::IsKeyPressed(key, false)) option = !option, m_wantsFirst = true;
+    };
+    toggle(ImGuiKey_C, m_query.matchesCase);
+    toggle(ImGuiKey_W, m_query.wholeWord);
+    toggle(ImGuiKey_R, m_query.isRegex);
+    if (ImGui::IsKeyPressed(ImGuiKey_L, false)) ToggleInSelection();
+}
+
+std::string CodeView::FindStatus() const {
+    if (m_find.IsWorking()) return "Searching...";
+    if (m_find.Matches().empty()) return "No results";
+    const size_t selected = m_find.Selected();
+    return std::format("{} of {}", selected ? std::to_string(selected) : "?", m_find.Matches().size());
+}
+
+/// The options, the count and the steps. They go on in the line of the field, or in lines of their own with `perRow` of them in each.
+void CodeView::DrawFindButtons(int perRow, bool hasCount) {
+    int placed = 0;
+    const auto follow = [&] {
+        if (!perRow || placed++ % perRow) ImGui::SameLine();
+    };
+    const auto toggle = [&](const char* id, const char* image, const char* tooltip, bool& option) {
+        follow();
+        if (IconButton(id, image, tooltip, option)) option = !option, m_wantsFirst = m_focusFind = true;
+    };
+    toggle("case", "Aa", "Match Case  (Alt+C)", m_query.matchesCase);
+    toggle("word", icon::kWholeWord, "Match Whole Word  (Alt+W)", m_query.wholeWord);
+    toggle("regex", ".*", "Use Regular Expression  (Alt+R)", m_query.isRegex);
+    if (hasCount) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        const std::string status = FindStatus();
+        ClippedText(status.c_str(), Px(kFindCount), m_find.Matches().empty() && !m_query.text.empty() && !m_find.IsWorking() ? color::kRed : color::kMuted);
+        NameItem(status);
+    }
+    follow();
+    if (!perRow || perRow >= kFindMoved) AlignRight(Px(perRow ? 2 * metric::kAction + metric::kGap : 4 * metric::kAction + 3 * metric::kGap));
+    if (IconButton("previous", icon::kArrowUp, "Previous Match  (Shift+Enter)", false, !m_find.Matches().empty())) Step(-1);
+    follow();
+    if (IconButton("next", icon::kArrowDown, "Next Match  (Enter)", false, !m_find.Matches().empty())) Step(1);
 }
 
 void CodeView::DrawReplace(float width) {
@@ -343,17 +375,29 @@ void CodeView::DrawReplace(float width) {
     ImGui::InputTextWithHint("##replace", "Replace", &m_replace);
     ImGui::PopItemFlag();
     if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Enter)) ReplaceMatch(), ImGui::SetKeyboardFocusHere(-1);
+    const bool canReplace = !m_find.Matches().empty() && !m_find.IsWorking();
     ImGui::SameLine();
-    if (IconButton("replace-one", icon::kCornerDownRight, "Replace  (Enter)", false, !m_matches.empty())) ReplaceMatch();
+    if (IconButton("replace-one", icon::kCornerDownRight, "Replace  (Enter)", false, canReplace)) ReplaceMatch();
     ImGui::SameLine();
-    if (IconButton("replace-all", icon::kRepeat, "Replace All", false, !m_matches.empty())) ReplaceAllMatches();
+    if (IconButton("replace-all", icon::kRepeat, "Replace All", false, canReplace)) m_find.ReplaceAll(m_replace);
 }
 
 /// The box over the text, with its top right corner in `corner`.
 void CodeView::DrawFind(ImVec2 corner, float room) {
+    m_findRoom = 0;
     if (!m_finding) return;
+    constexpr int kButtons = 8; // of the first row: three options, the ones at the two sides
+    constexpr float kLeastField = 60;
+    const std::string problem = m_find.Problem();
     const float width = std::min(Px(kFindWidth), room), padding = Px(metric::kGap);
-    const float height = Px(metric::kField) * (m_replacing ? 2 : 1) + padding * (m_replacing ? 3 : 2);
+    const float inner = width - padding * 2, button = Px(metric::kAction + metric::kGap);
+    const float beside = inner - button * kButtons - padding - Px(kFindCount); // for the field, with all in one line
+    const bool isNarrow = beside < Px(kLeastField);
+    const float field = std::max(1.0f, isNarrow ? inner - button * 3 : beside);
+    const int perRow = std::max(1, static_cast<int>((inner + padding) / button)), moved = isNarrow ? (kFindMoved + perRow - 1) / perRow : 0;
+    const int rows = 1 + m_replacing + !problem.empty();
+    const float height = Px(metric::kField) * static_cast<float>(rows) + Px(metric::kAction) * static_cast<float>(moved) + padding * static_cast<float>(rows + moved + 1);
+    m_findRoom = height + padding * 2;
     ImGui::SetCursorScreenPos({corner.x - width, corner.y});
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kWidget);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padding, padding));
@@ -363,38 +407,39 @@ void CodeView::DrawFind(ImVec2 corner, float room) {
     {
         const FieldRow row;
         ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true); // Tab goes from one field to the other
-        const float field = std::max(Px(60), width - Px(4 * (metric::kAction + metric::kGap) + 90));
+        const ImVec2 start = ImGui::GetCursorPos();
+        ImGui::SetCursorPosY(start.y + Px(metric::kField - metric::kAction) * 0.5f); // in the middle of the field beside it
         if (IconButton("toggle-replace", m_replacing ? icon::kChevronDown : icon::kChevronRight, "Toggle Replace")) m_replacing = !m_replacing;
-        ImGui::SameLine();
+        ImGui::SetCursorPos({start.x + button, start.y});
         if (std::exchange(m_focusFind, false)) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(field);
-        const std::string before = m_find;
+        const std::string before = m_query.text;
         ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, false);
-        const bool hasChanged = ImGui::InputTextWithHint("##text", "Find", &m_find);
+        const bool hasChanged = ImGui::InputTextWithHint("##text", "Find", &m_query.text);
         ImGui::PopItemFlag();
         const bool isActive = ImGui::IsItemFocused() || ImGui::IsItemDeactivated();
         if (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            m_find = before; // Esc would bring back the text from when the field was entered
+            m_query.text = before; // Esc would bring back the text from when the field was entered
             CloseFind();
         } else if (hasChanged) {
-            m_findChanged = true;
-            Refresh();
-            Step(0);
+            m_wantsFirst = true;
         }
+        if (ImGui::IsWindowFocused()) HandleFindKeys();
+        Refresh();
         if (isActive && ImGui::IsKeyPressed(ImGuiKey_Enter)) Step(ImGui::GetIO().KeyShift ? -1 : 1), m_focusFind = true;
+        if (!isNarrow) DrawFindButtons(0, true);
         ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        const size_t current = CurrentMatch();
-        const std::string count = m_matches.empty() ? "No results" : std::format("{} of {}", current ? std::to_string(current) : "?", m_matches.size());
-        Tinted(count.c_str(), m_matches.empty() && !m_find.empty() ? color::kRed : color::kMuted);
-        ImGui::SameLine();
-        AlignRight(Px(3 * metric::kAction + 2 * metric::kGap));
-        if (IconButton("previous", icon::kArrowUp, "Previous Match  (Shift+Enter)", false, !m_matches.empty())) Step(-1);
-        ImGui::SameLine();
-        if (IconButton("next", icon::kArrowDown, "Next Match  (Enter)", false, !m_matches.empty())) Step(1);
+        if (IconButton("in-selection", icon::kTextSelect, "Find in Selection  (Alt+L)", m_find.IsInSelection(), m_find.IsInSelection() || m_buffer.HasSelection())) ToggleInSelection(), m_focusFind = true;
         ImGui::SameLine();
         if (IconButton("close", icon::kX, "Close  (Escape)")) CloseFind();
+        if (isNarrow) DrawFindButtons(perRow, inner >= button * kFindMoved + Px(kFindCount));
         if (m_replacing) DrawReplace(field);
+        if (!problem.empty()) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Px(metric::kAction + metric::kGap));
+            ImGui::AlignTextToFramePadding();
+            ClippedText(problem.c_str(), ImGui::GetContentRegionAvail().x, color::kRed);
+            NameItem(problem);
+        }
         ImGui::PopItemFlag();
     }
     ImGui::EndChild();
@@ -468,8 +513,10 @@ void CodeView::DrawText(const Layout& layout, const std::vector<CodeProblem>& pr
     const Position cursor = m_buffer.cursor;
     const float current = layout.Top(cursor.line);
     if (!m_buffer.HasSelection()) draw->AddRectFilled({window.x, current}, {window.x + ImGui::GetWindowWidth(), current + layout.cell.y}, kCurrentLine);
-    for (auto match = std::ranges::lower_bound(m_matches, Position{layout.firstLine, 0}); match != m_matches.end() && match->line <= layout.lastLine; ++match)
-        DrawSelection(layout, *match, {match->line, match->column + static_cast<int>(m_find.size())}, kMatch);
+    if (m_buffer.part) DrawSelection(layout, m_buffer.part->from, m_buffer.part->to, kPart);
+    const std::vector<TextFind::Match>& matches = m_find.Matches();
+    for (auto match = std::ranges::lower_bound(matches, Position{layout.firstLine, 0}, {}, &TextFind::Match::at); match != matches.end() && match->at.line <= layout.lastLine; ++match)
+        DrawSelection(layout, match->at, match->End(), kMatch);
     if (m_buffer.HasSelection()) DrawSelection(layout, m_buffer.SelectionStart(), m_buffer.SelectionEnd(), kSelected);
     if (const Position pair = m_buffer.MatchingBracket(); pair != cursor) DrawSelection(layout, pair, {pair.line, pair.column + 1}, kBracket);
     for (int line = layout.firstLine; line <= layout.lastLine; ++line) DrawLine(layout, line);
@@ -550,6 +597,7 @@ void CodeView::DrawMinimap(ImVec2 from, ImVec2 size, const std::vector<CodeProbl
 
 void CodeView::HandleInput(int page) {
     if (ImGui::IsWindowFocused()) {
+        m_frameWithKeys = ImGui::GetFrameCount();
         ImGui::GetCurrentContext()->WantTextInputNextFrame = 1; // plain letters are text here, not shortcuts
         ImGui::SetNextFrameWantCaptureKeyboard(true);
         const int before = m_buffer.Revision();
@@ -592,9 +640,12 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
     if (area.x < 1 || area.y < 1) return false;
     const float minimap = area.x > Px(500) && GetSettings().On("code.minimap") ? Px(kMinimapWidth) : 0;
     if (std::exchange(m_wantsFocus, false) || ImGui::IsWindowFocused()) ImGui::SetNextWindowFocus(); // a click beside the text leaves the keys to it
+    const float above = std::min(m_findRoom, area.y / 2), moved = above - std::exchange(m_textStart, above);
+    if (moved != 0 && m_scrollY > 0) ImGui::SetNextWindowScroll({-1, std::max(0.0f, m_scrollY + moved)}); // the lines stay where they are, but at the start of a file they make room
+    if (above > 0) ImGui::GetWindowDrawList()->AddRectFilled(corner, {corner.x + area.x - minimap, corner.y + above}, color::kBackground), ImGui::SetCursorScreenPos({corner.x, corner.y + above});
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kBackground);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::BeginChild("##code", {area.x - minimap, area.y}, 0,
+    ImGui::BeginChild("##code", {area.x - minimap, area.y - above}, 0,
                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysVerticalScrollbar);
     PushText(GetFonts().mono, GetSettings().Number("code.text-size") / ImGui::GetStyle().FontScaleMain); // its own size, whatever the size of the rest
     const int count = static_cast<int>(m_buffer.Lines().size());
@@ -612,8 +663,10 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
     layout.lastColumn = layout.firstColumn + static_cast<int>(area.x / layout.cell.x) + 2;
     const int page = std::max(1, static_cast<int>(m_viewHeight / layout.cell.y) - 1);
 
+    const Position before = m_buffer.cursor;
     HandleInput(page);
     HandleMouse(layout);
+    if (m_buffer.cursor != before) m_wantsFirst = false; // the person went on in the text while the search was going on
     Refresh();
     m_lastCursor = m_buffer.cursor;
 
@@ -633,16 +686,17 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
     if (minimap > 0) DrawMinimap({corner.x + area.x - minimap, corner.y}, {minimap, area.y}, problems);
 
     ImVec2 free(corner.x + area.x - minimap - ImGui::GetStyle().ScrollbarSize - Px(metric::kGap), corner.y + Px(metric::kGap));
+    const float side = Px(metric::kAction);
+    const ImVec2 button(free.x - side, free.y);
+    if (run) free.x = button.x - Px(metric::kGap);
+    DrawFind(free, free.x - corner.x); // right after the text: ImGui puts the back of a child under the text when another one that it does not touch is between them
     bool runs = false;
     if (run) {
-        const float side = Px(metric::kAction);
-        ImGui::SetCursorScreenPos({free.x - side, free.y});
+        ImGui::SetCursorScreenPos(button);
         ImGui::BeginChild("##run", {side, side}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
         runs = IconButton("run", icon::kPlay, run);
         ImGui::EndChild();
-        free.x -= side + Px(metric::kGap);
     }
-    DrawFind(free, free.x - corner.x);
     DrawSuggestions(below);
     return runs;
 }

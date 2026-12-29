@@ -1,4 +1,5 @@
 #include "code/text_buffer.h"
+#include "platform/files.h"
 #include "settings/settings.h"
 #include <algorithm>
 #include <cctype>
@@ -28,7 +29,7 @@ std::vector<std::string> SplitLines(std::string_view text, int tab = IndentSize(
     return lines;
 }
 
-std::string JoinLines(const std::vector<std::string>& lines) {
+std::string TextOf(const std::vector<std::string>& lines) {
     std::string text;
     for (size_t i = 0; i < lines.size(); ++i) text += (i ? "\n" : "") + lines[i];
     return text;
@@ -44,7 +45,7 @@ bool OpensBlock(std::string_view line) {
 
 } // namespace
 
-std::string AsShown(std::string_view text, int tab) { return JoinLines(SplitLines(text, tab)); }
+std::string AsShown(std::string_view text, int tab) { return TextOf(SplitLines(text, tab)); }
 
 std::string WithTabsOf(const std::string& text, const std::string& original, int tab) {
     if (!original.contains('\t')) return text;
@@ -65,7 +66,7 @@ std::string WithTabsOf(const std::string& text, const std::string& original, int
         const size_t spaces = std::min(line.find_first_not_of(' '), line.size()), tabs = indentsWithTabs ? spaces / Index(tab) : 0;
         line.replace(0, tabs * Index(tab), std::string(tabs, '\t'));
     }
-    return JoinLines(lines);
+    return TextOf(lines);
 }
 
 void TextBuffer::Load(std::string_view text) { m_lines = SplitLines(text); }
@@ -194,7 +195,8 @@ Position TextBuffer::MatchingBracket() const {
 // ─── Changes ────────────────────────────────────────────────────────────────
 
 Position TextBuffer::Splice(Position from, Position to, std::string_view text) {
-    m_firstChanged = std::min(m_firstChanged, from.line);
+    m_changed.first = std::min(m_changed.first, from.line);
+    m_changed.after = std::min(m_changed.after, static_cast<int>(m_lines.size()) - 1 - to.line);
     std::vector<std::string> added = SplitLines(text);
     const std::string head = m_lines[Index(from.line)].substr(0, Index(from.column));
     const std::string tail = m_lines[Index(to.line)].substr(Index(to.column));
@@ -203,6 +205,13 @@ Position TextBuffer::Splice(Position from, Position to, std::string_view text) {
     added.back() += tail;
     m_lines.erase(m_lines.begin() + from.line, m_lines.begin() + to.line + 1);
     m_lines.insert(m_lines.begin() + from.line, added.begin(), added.end());
+    if (!part) return end;
+    const auto follow = [&](Position& place, Position inside) {
+        if (place < from || (place == from && (from < to || &place == &part->from))) return;
+        place = place < to ? inside : Position{place.line - to.line + end.line, place.line == to.line ? place.column - to.column + end.column : place.column};
+    };
+    follow(part->from, from);
+    follow(part->to, end);
     return end;
 }
 
@@ -268,10 +277,15 @@ void TextBuffer::Erase(bool forward, bool wholeWord) {
     if (HasSelection()) Replace(SelectionStart(), SelectionEnd(), "", "Delete");
 }
 
+std::pair<int, int> TextBuffer::ChosenLines() const {
+    const Position from = SelectionStart(), to = SelectionEnd();
+    return {from.line, to.column == 0 && to.line > from.line ? to.line - 1 : to.line};
+}
+
 void TextBuffer::ReplaceLines(int first, int last, const std::vector<std::string>& lines, std::string label) {
     const bool hadSelection = HasSelection();
     const int fromEnd = Size(m_lines[Index(cursor.line)]) - cursor.column, line = cursor.line - first;
-    Replace({first, 0}, {last, Size(m_lines[Index(last)])}, JoinLines(lines), std::move(label));
+    Replace({first, 0}, EndOf(last), TextOf(lines), std::move(label));
     const int end = first + static_cast<int>(lines.size()) - 1;
     if (hadSelection) {
         anchor = {first, 0};
@@ -282,7 +296,7 @@ void TextBuffer::ReplaceLines(int first, int last, const std::vector<std::string
 }
 
 void TextBuffer::Indent(bool less) {
-    const int first = SelectionStart().line, last = SelectionEnd().line;
+    const auto [first, last] = ChosenLines();
     std::vector<std::string> lines(m_lines.begin() + first, m_lines.begin() + last + 1);
     for (std::string& line : lines) {
         if (less) line.erase(0, std::min({line.find_first_not_of(' '), OneIndent().size(), line.size()}));
@@ -292,7 +306,7 @@ void TextBuffer::Indent(bool less) {
 }
 
 void TextBuffer::ToggleComment(std::string_view mark) {
-    const int first = SelectionStart().line, last = SelectionEnd().line;
+    const auto [first, last] = ChosenLines();
     std::vector<std::string> lines(m_lines.begin() + first, m_lines.begin() + last + 1);
     size_t margin = std::string::npos;
     bool isCommented = true;
@@ -312,16 +326,21 @@ void TextBuffer::ToggleComment(std::string_view mark) {
     ReplaceLines(first, last, lines, "Comment");
 }
 
-void TextBuffer::DuplicateLines() {
-    const int first = SelectionStart().line, last = SelectionEnd().line;
-    const Position before = cursor;
-    const std::string text = TextBetween({first, 0}, {last, Size(m_lines[Index(last)])});
-    Replace({last, Size(m_lines[Index(last)])}, {last, Size(m_lines[Index(last)])}, "\n" + text, "Duplicate line");
-    MoveTo({before.line + last - first + 1, before.column}, false);
+Position TextBuffer::Lower(Position place, int lines) const {
+    return place.line + lines < static_cast<int>(m_lines.size()) ? Clamp({place.line + lines, place.column}) : EndOfText();
+}
+
+void TextBuffer::CopyLines(int direction) {
+    const auto [first, last] = ChosenLines();
+    const Position oldCursor = cursor, oldAnchor = anchor, end = EndOf(last);
+    Replace(end, end, "\n" + TextBetween({first, 0}, end), "Copy line");
+    const int lines = direction > 0 ? last - first + 1 : 0;
+    cursor = Lower(oldCursor, lines);
+    anchor = Lower(oldAnchor, lines);
 }
 
 void TextBuffer::MoveLines(int direction) {
-    const int first = SelectionStart().line, last = SelectionEnd().line;
+    const auto [first, last] = ChosenLines();
     if (first + direction < 0 || last + direction >= static_cast<int>(m_lines.size())) return;
     const Position oldCursor = cursor, oldAnchor = anchor;
     const int from = std::min(first, first + direction), to = std::max(last, last + direction);
@@ -329,8 +348,41 @@ void TextBuffer::MoveLines(int direction) {
     if (direction < 0) std::rotate(lines.begin(), lines.begin() + 1, lines.end());
     else std::rotate(lines.begin(), lines.end() - 1, lines.end());
     ReplaceLines(from, to, lines, "Move line");
-    cursor = Clamp({oldCursor.line + direction, oldCursor.column});
-    anchor = Clamp({oldAnchor.line + direction, oldAnchor.column});
+    cursor = Lower(oldCursor, direction);
+    anchor = Lower(oldAnchor, direction);
+}
+
+void TextBuffer::JoinLines() {
+    auto [first, last] = ChosenLines();
+    const bool hadSelection = HasSelection();
+    if (first == last) ++last;
+    if (last == static_cast<int>(m_lines.size())) return;
+    std::string joined = m_lines[Index(first)];
+    size_t seam = joined.size(); // where the last line begins
+    for (int line = first + 1; line <= last; ++line) {
+        const std::string_view next = m_lines[Index(line)];
+        const size_t text = next.find_first_not_of(' ');
+        if (text == std::string_view::npos) continue;
+        joined.erase(joined.find_last_not_of(' ') + 1);
+        seam = joined.size();
+        joined.append(joined.empty() ? "" : " ").append(next.substr(text));
+    }
+    Replace({first, 0}, EndOf(last), joined, "Join lines");
+    cursor = Clamp({first, static_cast<int>(hadSelection ? joined.size() : seam)});
+    anchor = hadSelection ? Position{first, 0} : cursor;
+}
+
+void TextBuffer::SortLines(bool descending) {
+    const auto [first, last] = HasSelection() ? ChosenLines() : std::pair(0, static_cast<int>(m_lines.size()) - (m_lines.back().empty() ? 2 : 1));
+    if (last <= first) return;
+    std::vector<std::pair<std::string, std::string>> keyed;
+    for (int line = first; line <= last; ++line) keyed.emplace_back(SortKey(m_lines[Index(line)]), m_lines[Index(line)]);
+    if (descending) std::ranges::stable_sort(keyed, std::greater{});
+    else std::ranges::stable_sort(keyed);
+    std::vector<std::string> lines;
+    for (auto& [key, line] : keyed) lines.push_back(std::move(line));
+    if (std::ranges::equal(lines, std::ranges::subrange(m_lines.begin() + first, m_lines.begin() + last + 1))) return;
+    ReplaceLines(first, last, lines, "Sort lines");
 }
 
 void TextBuffer::ReplaceAll(std::string_view text, std::string label) {

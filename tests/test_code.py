@@ -13,7 +13,7 @@ from test_rulebook import ROOT, zig
 
 PLACE = ROOT / f"zig-out/tests/code-{os.getpid()}"  # each class runs in a process of its own, at the same time as the others
 PROBE = PLACE / "probe.exe"
-SOURCES = ["tests/code_probe.cpp", "src/code/text_buffer.cpp", "src/code/syntax.cpp", "src/code/languages.cpp", "src/settings/settings.cpp",
+SOURCES = ["tests/code_probe.cpp", "src/code/text_buffer.cpp", "src/code/text_find.cpp", "src/ui/find_text.cpp", "src/code/syntax.cpp", "src/code/languages.cpp", "src/settings/settings.cpp",
            "src/platform/files.cpp", "src/platform/json_text.cpp"]
 KINDS = ["text", "keyword", "constant", "function", "number", "string", "comment", "directive", "control", "type", "variable", "attribute", "tag", "escape", "fixed", "mark"]
 
@@ -31,6 +31,16 @@ def tearDownModule():
 def ask(*arguments, text):
     done = subprocess.run([PROBE, *arguments], input=text.encode(), capture_output=True, check=True, timeout=60)
     return json.loads(done.stdout.decode())
+
+
+def run(text, *steps):
+    """What is there after each of the steps."""
+    return ask("run", text=json.dumps({"text": text, "steps": steps}))
+
+
+def after(text, *steps):
+    """The text after the last step."""
+    return run(text, *steps)[-1]["text"]
 
 
 def colors(name, text):
@@ -116,6 +126,136 @@ class TextTest(unittest.TestCase):
         self.assertEqual(ask("symbols", "a.py", text="class A:\n    def b(self):\n        pass"), ["A", "b(self)"])
         self.assertEqual(ask("symbols", "a.cpp", text="struct A {\nint b;\n};\nvoid Run(int a) {"), ["A", "Run(int a)"])
         self.assertEqual(ask("symbols", "a.go", text="func (a *B) Run() {"), ["Run"])
+
+
+class CursorTest(unittest.TestCase):
+    """Where the cursor goes, what is selected, and what one key adds or takes away."""
+    LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT, LINE_START, LINE_END, PAGE_UP, PAGE_DOWN, START, END = range(12)
+
+    def places(self, text, *steps):
+        return [step["selection"][2:] for step in run(text, *steps)]
+
+    def go(self, text, start, *movements):
+        return self.places(text, ["select", *start, *start], *[["go by", each, False] for each in movements])[1:]
+
+    def test_every_movement(self):
+        text = "  one two\n\u00e9\nlast line"
+        self.assertEqual(self.go(text, (0, 9), self.RIGHT, self.RIGHT, self.RIGHT, self.LEFT, self.LEFT, self.LEFT), [[1, 0], [1, 2], [2, 0], [1, 2], [1, 0], [0, 9]])
+        self.assertEqual(self.go(text, (0, 2), self.WORD_RIGHT, self.WORD_RIGHT, self.WORD_LEFT, self.WORD_LEFT), [[0, 6], [0, 9], [0, 6], [0, 2]])
+        self.assertEqual(self.go(text, (0, 7), self.DOWN, self.DOWN, self.UP, self.UP), [[1, 2], [2, 7], [1, 2], [0, 7]], "a short line does not take the column away")
+        self.assertEqual(self.go(text, (0, 5), self.LINE_START, self.LINE_START, self.LINE_START, self.LINE_END), [[0, 2], [0, 0], [0, 2], [0, 9]])
+        self.assertEqual(self.go(text, (0, 1), self.PAGE_DOWN, self.PAGE_UP, self.END, self.START), [[2, 1], [0, 1], [2, 9], [0, 0]])
+
+    def test_selection_grows_with_the_cursor_and_ends_at_its_side(self):
+        steps = run("one two", ["select", 0, 4, 0, 4], ["go by", self.RIGHT, True], ["go by", self.LINE_END, True], ["go by", self.LEFT, False])
+        self.assertEqual([step["selection"] for step in steps], [[0, 4, 0, 4], [0, 4, 0, 5], [0, 4, 0, 7], [0, 4, 0, 4]])
+
+    def test_all_a_word_and_a_line(self):
+        steps = run("one two_3!\nend", ["all"], ["word", 0, 6], ["line", 0], ["line", 1])
+        self.assertEqual([step["selection"] for step in steps], [[0, 0, 1, 3], [0, 4, 0, 9], [0, 0, 1, 0], [1, 0, 1, 3]])
+
+    def test_bracket_that_pairs(self):
+        text = "a(b[1]\n(c))"
+        self.assertEqual(self.places(text, ["select", 0, 1, 0, 1], ["bracket"], ["bracket"], ["select", 0, 4, 0, 4], ["bracket"], ["select", 0, 0, 0, 0], ["bracket"])[1:],
+                         [[1, 3], [0, 1], [0, 4], [0, 5], [0, 0], [0, 0]])
+
+    def test_new_line_keeps_the_indent_and_goes_deeper_after_an_opening(self):
+        self.assertEqual(after("  a", ["select", 0, 3, 0, 3], ["new line"]), "  a\n  ")
+        self.assertEqual(after("  a {", ["select", 0, 5, 0, 5], ["new line"], ["type", "b"]), "  a {\n      b")
+
+    def test_erase(self):
+        start = ["select", 0, 4, 0, 4]
+        self.assertEqual([after("one two", start, ["erase", forward, word]) for forward, word in ((False, False), (True, False), (False, True), (True, True))],
+                         ["onetwo", "one wo", "two", "one "])
+        self.assertEqual(after("one two", ["select", 0, 1, 0, 6], ["erase", True, True]), "oo", "a selection is all that goes")
+        self.assertEqual(after("      a", ["select", 0, 6, 0, 6], ["erase", False, False]), "    a", "back to the indent")
+
+    def test_indent_less(self):
+        self.assertEqual(after("      a\n  b\nc", ["all"], ["indent", True]), "  a\nb\nc")
+
+    def test_redo(self):
+        self.assertEqual(after("a", ["type", "b"], ["undo"], ["redo"]), "ba")
+
+
+class LineTest(unittest.TestCase):
+    """The commands that work on the lines of the selection."""
+
+    def test_copy_keeps_the_selection_on_the_copy(self):
+        down = run("a\nb\nc", ["select", 0, 0, 1, 1], ["copy", 1], ["copy", 1], ["undo"], ["undo"])
+        self.assertEqual([step["text"] for step in down[1:]], ["a\nb\na\nb\nc", "a\nb\na\nb\na\nb\nc", "a\nb\na\nb\nc", "a\nb\nc"])
+        self.assertEqual(down[1]["selection"], [2, 0, 3, 1])
+        up = run("a\nb\nc", ["select", 0, 0, 1, 1], ["copy", -1])[-1]
+        self.assertEqual((up["text"], up["selection"]), ("a\nb\na\nb\nc", [0, 0, 1, 1]))
+
+    def test_move(self):
+        steps = run("a\nb\nc", ["select", 2, 1, 2, 1], ["move", -1], ["move", -1], ["move", -1], ["move", 1], ["undo"])
+        self.assertEqual([step["text"] for step in steps[1:]], ["a\nc\nb", "c\na\nb", "c\na\nb", "a\nc\nb", "c\na\nb"])
+        self.assertEqual(steps[2]["selection"], [0, 1, 0, 1])
+
+    def test_line_where_the_selection_only_ends_does_not_count(self):
+        whole = ["select", 0, 0, 1, 0]
+        self.assertEqual(after("a\nb\nc", whole, ["move", 1]), "b\na\nc")
+        self.assertEqual(after("a\nb\nc", whole, ["copy", 1]), "a\na\nb\nc")
+        self.assertEqual(after("a\nb\nc", whole, ["comment"]), "// a\nb\nc")
+        self.assertEqual(after("a\nb\nc", whole, ["indent", False]), "    a\nb\nc")
+
+    def test_comment_and_back(self):
+        steps = run("  a\n\n    b", ["select", 0, 0, 2, 1], ["comment"], ["comment"])
+        self.assertEqual([step["text"] for step in steps[1:]], ["  // a\n\n  //   b", "  a\n\n    b"])
+
+    def test_join(self):
+        self.assertEqual(after("a  \n   b\n\n  c\nd", ["select", 0, 0, 3, 1], ["join"]), "a b c\nd")
+        steps = run("ab\n    c\nd", ["select", 0, 0, 0, 0], ["join"], ["join"], ["join"], ["undo"], ["undo"])
+        self.assertEqual([step["text"] for step in steps[1:]], ["ab c\nd", "ab c d", "ab c d", "ab c\nd", "ab\n    c\nd"])
+        self.assertEqual(steps[1]["selection"], [0, 2, 0, 2])
+
+    def test_sort(self):
+        text = "b\nA\n\u00e1z\nB\na\n"
+        steps = run(text, ["sort", False], ["sort", True], ["undo"], ["undo"])
+        self.assertEqual([step["text"] for step in steps], ["a\nA\n\u00e1z\nb\nB\n", "B\nb\n\u00e1z\nA\na\n", "a\nA\n\u00e1z\nb\nB\n", text])
+        self.assertEqual(after("d\nc\nb\na", ["select", 1, 0, 3, 0], ["sort", False]), "d\nb\nc\na")
+
+
+class FindInTextTest(unittest.TestCase):
+    TEXT = "Cat cat\nconcat cat_1\ncat"
+
+    def found(self, *asked, text=TEXT):
+        return [place[:2] for place in run(text, ["find", *asked])[-1]["matches"]]
+
+    def test_each_option(self):
+        self.assertEqual(self.found("cat", False, False, False), [[0, 0], [0, 4], [1, 3], [1, 7], [2, 0]])
+        self.assertEqual(self.found("cat", True, False, False), [[0, 4], [1, 3], [1, 7], [2, 0]])
+        self.assertEqual(self.found("cat", False, True, False), [[0, 0], [0, 4], [2, 0]])
+        self.assertEqual(self.found("cat", True, True, False), [[0, 4], [2, 0]])
+        self.assertEqual(self.found("^c.t", False, False, True), [[0, 0], [2, 0]])
+        self.assertEqual(self.found("c.t", False, False, False), [])
+
+    def test_wrong_and_slow_expressions_say_so(self):
+        wrong, right = run(self.TEXT, ["find", "(", False, False, True], ["find", "(ca)", False, False, True])
+        self.assertEqual((wrong["matches"], wrong["problem"]), ([], "This is not a valid regular expression"))
+        self.assertEqual((len(right["matches"]), right["problem"]), (5, ""))
+        slow = run("a" * 40 + "!", ["find", "(a+)+$", False, False, True])[-1]
+        self.assertEqual((slow["matches"], slow["problem"]), ([], "This regular expression takes too long"))
+
+    def test_steps_go_around(self):
+        steps = run(self.TEXT, ["select", 0, 5, 0, 5], ["find", "cat", True, False, False], ["go", 0], ["go", 1], ["go", 1], ["go", 1], ["go", -1])
+        self.assertEqual([step["selected"] for step in steps], [0, 0, 2, 3, 4, 1, 4])
+
+    def test_in_selection(self):
+        steps = run(self.TEXT, ["find", "cat", False, False, False], ["select", 0, 3, 1, 6], ["in selection", True], ["select", 0, 0, 0, 0], ["type", "cat\n"],
+                    ["replace all", "dog"], ["in selection", False])
+        self.assertEqual([place[:2] for place in steps[2]["matches"]], [[0, 4], [1, 3]])
+        self.assertEqual([place[:2] for place in steps[4]["matches"]], [[1, 4], [2, 3]], "the part goes with its text")
+        self.assertEqual(steps[5]["text"], "cat\nCat dog\ncondog cat_1\ncat")
+        self.assertEqual(len(steps[6]["matches"]), 4)
+
+    def test_replace(self):
+        steps = run(self.TEXT, ["find", "(c)(at)", True, False, True], ["go", 0], ["replace", "$2$1"], ["replace all", "<$&>"], ["undo"], ["undo"])
+        self.assertEqual([step["text"] for step in steps[2:]], ["Cat atc\nconcat cat_1\ncat", "Cat atc\ncon<cat> <cat>_1\n<cat>", "Cat atc\nconcat cat_1\ncat", self.TEXT])
+        self.assertEqual(after("a.b", ["find", ".", False, False, False], ["replace all", "$&"]), "a$&b")
+
+    def test_matches_follow_every_change(self):
+        self.assertEqual(ask("rounds", text=""), 0)
 
 
 if __name__ == "__main__":
