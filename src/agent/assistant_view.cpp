@@ -411,12 +411,12 @@ void AssistantView::DrawWorking(const Conversation& tab, float left) {
     const float line = ReadingLine();
     Spinner({from.x + left - ImGui::GetCursorPosX() + Px(12.5f), from.y + line / 2}, Px(5), brand::kCyan);
     const double seconds = tab.WorkingSeconds();
-    const std::string status = tab.IsStopping() ? "Stopping" : tab.Status() == "compacting" ? "Making the memory smaller" : kWords[static_cast<size_t>(seconds / 12) % std::size(kWords)];
+    const std::string status = tab.IsAwaited() ? "Waiting for Claude Code, which went on without this window" : tab.IsStopping() ? "Stopping" : tab.Status() == "compacting" ? "Making the memory smaller" : kWords[static_cast<size_t>(seconds / 12) % std::size(kWords)];
     ImGui::SetCursorPosX(left + Px(30));
     ImGui::AlignTextToFramePadding();
     Tinted((status + "...").c_str(), brand::kCyan);
     ImGui::SameLine(0, Px(metric::kMargin));
-    Tinted((TimeText(seconds) + (GetSettings().On("agent.escape-stops") ? "   Esc to stop" : "")).c_str(), color::kFaint);
+    Tinted((TimeText(seconds) + (!GetSettings().On("agent.escape-stops") ? "" : tab.IsAwaited() ? "   Esc ends its work" : "   Esc to stop")).c_str(), color::kFaint);
 }
 
 void AssistantView::DrawJump(Place& place, ImVec2 from, ImVec2 to) {
@@ -485,7 +485,7 @@ void AssistantView::DrawMessages(App& app, Assistant& assistant, Place& place, f
     EntryView view(app, place.page, m_pictures);
     view.show = EntryShow::Chat;
     const EntryAction action = view.Draw(entries, width, tab.IsWorking());
-    if (tab.IsWorking() && tab.Questions().empty()) DrawWorking(tab, left);
+    if ((tab.IsWorking() || tab.IsAwaited()) && tab.Questions().empty()) DrawWorking(tab, left);
     ImGui::Dummy({0, Px(20)});
     place.page.End();
     if (const std::string text = place.page.TakeQuote(); !text.empty()) {
@@ -1187,7 +1187,7 @@ void AssistantView::HandleKeys(App& app, Assistant& assistant, Place& place) {
     if (!m_hasKeys || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
     Conversation& tab = assistant.Active();
     const std::vector<ChatEntry>& entries = tab.Lines().Entries();
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && GetSettings().On("agent.escape-stops") && tab.IsWorking() && tab.Questions().empty() && !m_composer.HasList()) tab.Stop(), m_composer.Focus();
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && GetSettings().On("agent.escape-stops") && (tab.IsWorking() || tab.IsAwaited()) && tab.Questions().empty() && !m_composer.HasList()) tab.Stop(), m_composer.Focus();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C) && place.page.HasSelection()) place.page.Copy();
     else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C) && place.workPage.HasSelection()) place.workPage.Copy();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_T)) assistant.Reopen();

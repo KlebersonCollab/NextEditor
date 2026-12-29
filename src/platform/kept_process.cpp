@@ -25,7 +25,8 @@ namespace {
 constexpr size_t kMaxReadPerFrame = 1 << 18;
 constexpr size_t kMostUnread = 1 << 20; // bytes of a terminal that wait for the window, and then the program waits
 constexpr size_t kMostUnsent = 1 << 26; // bytes for a terminal, as in PseudoConsole
-constexpr ULONGLONG kOpensIn = 20000;                    // milliseconds
+constexpr ULONGLONG kOpensIn = 20000;                    // milliseconds, for a keeper that this window started
+constexpr std::chrono::milliseconds kAnswersIn(250);     // that Kill gives a keeper which said nothing yet
 constexpr std::chrono::milliseconds kGoodbye(5000);      // that Kill and Leave wait at most, on a computer that is too busy
 constexpr const wchar_t* kProgram = L"nexthost.exe";
 constexpr const char* kFell = "The program that holds it ended";
@@ -130,7 +131,8 @@ struct KeptProcess::State {
         if (!keeper.empty() && !started) return Fail("The program that holds it did not start");
         const DWORD own = started ? GetProcessId(started) : 0;
         std::unique_ptr<KeptPipe> opened;
-        for (const ULONGLONG giveUp = GetTickCount64() + kOpensIn; !opened && GetTickCount64() < giveUp;) {
+        // One that was there before has a program at work, so it is waited for as long as it is there.
+        for (const ULONGLONG giveUp = GetTickCount64() + kOpensIn; !opened && (!started || GetTickCount64() < giveUp);) {
             if (void* const end = KeptPipe::Connect(id)) {
                 opened = std::make_unique<KeptPipe>(end);
                 break;
@@ -146,7 +148,7 @@ struct KeptProcess::State {
         const bool isKeeper = at && (started ? at == own : _wcsicmp(ProgramOf(at).filename().c_str(), kProgram) == 0);
         const std::scoped_lock lock(mutex);
         const bool isWanted = isKeeper && !stops;
-        if (isWanted) pipe = std::move(opened);
+        if (isWanted) pipe = std::move(opened), changed.notify_all();
         if (started && !isWanted) TerminateProcess(started, EXIT_FAILURE); // it has no program yet
         if (started) CloseHandle(started);
         return isWanted;
@@ -327,6 +329,9 @@ void KeptProcess::Kill() {
             state.toSend.emplace_back("end\n");
             state.unsent += state.toSend.back().size();
             state.changed.notify_all();
+            // One that does not answer is ended itself, and its program with it, because nobody would have that any more.
+            if (state.keeper.empty() && !state.changed.wait_for(lock, kAnswersIn, [&] { return state.isClosed || state.isAttached; }) && state.pipe)
+                if (const HANDLE silent = OpenProcess(PROCESS_TERMINATE, FALSE, state.pipe->Keeper())) TerminateProcess(silent, EXIT_FAILURE), CloseHandle(silent);
             // The keeper ends at once, and that closes the pipe. Another window that has the program meanwhile keeps it.
             state.changed.wait_for(lock, kGoodbye, [&] { return state.isClosed; });
         }

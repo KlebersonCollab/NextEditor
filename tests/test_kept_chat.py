@@ -2,7 +2,10 @@
 
 Build first (zig build), then in this folder: python -m unittest test_kept_chat
 """
+import ctypes
+from ctypes import wintypes
 import json
+import msvcrt
 import os
 import subprocess
 import sys
@@ -14,7 +17,7 @@ from editor import command, connect, nexteditor, wait_until
 import nexteditor_mcp
 from test_agent import ASKS, BASH, ENDS, OPEN, PICTURE, SEND, AgentTest, say
 from test_ceiling import is_running
-from test_update import UNSIZED, InstalledTest
+from test_update import UNSIZED, InstalledTest, hold
 
 NOBODY = "No window of the editor has this conversation now"
 # The window that a script gets, by its process and its folder.
@@ -64,6 +67,16 @@ class KeptTest(AgentTest):
         """The same, and then the window is killed."""
         self.settle({})
         self.end(self.begin(script, *then, is_saved=lambda saved: saved["keeper"]["ready"] and is_saved(saved)))
+
+    def hold_keeper(self, seconds):
+        """Stops the keeper of the first conversation for a while, and not its program. Gives its process."""
+        process = wintypes.DWORD()
+        with open(f"{nexteditor.PIPES}\\NextKeep-{self.saved()['keeper']['id']}", "r+b", buffering=0) as pipe:
+            ctypes.windll.kernel32.GetNamedPipeServerProcessId(wintypes.HANDLE(msvcrt.get_osfhandle(pipe.fileno())), ctypes.byref(process))
+        holder = threading.Thread(target=hold, args=(process.value, seconds))
+        holder.start()
+        self.addCleanup(holder.join)
+        return process.value
 
     def claudes(self):
         """The processes of the conversations that still run, in the order in which they began."""
@@ -120,6 +133,43 @@ class KeptChatTest(KeptTest):
         back = self.panel('until "agentLast":"I know', ENDS, extra=(*self.kept[:-1], f"--owner {os.getpid()}"))[-1]
         self.assertIn("notice: The editor started again. Going on from where it stopped", back["agentLines"])
         self.assertEqual((self.people(back), self.processes()), (["person: do t"], 2))
+
+    def test_a_keeper_that_answers_late_is_waited_for(self):
+        self.fall("say first|pause 12|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
+        self.hold_keeper(9)
+        waits, done = self.panel('until "agentAwaited":true', "wait 60", "state", 'until "agentLast":"second"', ENDS, extra=self.kept)
+        self.assertTrue(waits["agentAwaited"], "the window did not draw while it waited, or waited no more")
+        self.assertEqual((done["agentLines"], self.processes()), (["person: do t", "text: first", "text: second"], 1))
+
+    def test_the_person_stops_the_wait_and_that_ends_the_program(self):
+        self.fall("say first|pause 60|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
+        before, = self.claudes()
+        self.hold_keeper(15)
+        stopped, done = self.panel('until "agentAwaited":true', "key escape", 'until "agentAwaited":false', "wait 30", "state", *say("say third"), 'until "agentLast":"third"', ENDS, extra=self.kept)
+        self.assertEqual((stopped["agentAnswering"], self.people(stopped)), (False, ["person: do t"]))
+        self.assertEqual((self.people(done), self.processes()), (["person: do t", "person: say third"], 2))
+        self.assertFalse(is_running(before))
+
+    def test_a_keeper_that_falls_while_it_is_awaited_leads_to_a_new_process(self):
+        self.fall("say first|pause 60|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
+        end = threading.Timer(8, os.kill, (self.hold_keeper(15), 9))
+        end.start()
+        self.addCleanup(end.join)
+        back = self.panel('until "agentAwaited":true', "type later", 'until "agentAwaited":false', 'until "agentLast":"I know', ENDS, extra=self.kept)[-1]
+        self.assertIn("notice: The editor started again. Going on from where it stopped", back["agentLines"])
+        self.assertEqual((self.people(back), back["agentDraft"], self.processes()), (["person: do t"], "later", 2))
+
+    def test_a_keeper_that_refuses_the_window_keeps_its_program(self):
+        self.settle({})
+        self.begin("say first|pause 60", 'until "agentLast":"first"', is_saved=lambda saved: saved["keeper"]["ready"] and saved.get("session"))
+        before, = self.claudes()
+        store = self.stored()
+        for project in store["projects"].values():
+            project["open"][0]["keeper"].update(window=1, line=9000)  # no window has that number, and no program said so much
+        self.settle(store)
+        back = self.panel("wait 60", "state", *say("say third"), 'until "agentLast":"third"', ENDS, extra=self.kept)[0]  # it does not go on by itself beside another window
+        self.assertFalse(back["agentAwaited"])
+        self.assertEqual((self.processes(), is_running(before)), (2, True))
 
     def test_agents_behind_the_answer_go_on(self):
         castle = json.dumps({"name": "castle", "seconds": 6})
@@ -184,7 +234,7 @@ class KeptChatTest(KeptTest):
 
     def test_a_second_window_leaves_the_conversation_to_the_first(self):
         self.settle({})
-        first = self.begin("say first|pause 12|say second", 'until "agentLast":"first"')
+        first = self.begin("say first|pause 12|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved["keeper"]["ready"] and not saved["keeper"]["queue"])  # Claude has the message
         kept = self.saved()["keeper"]
         second = self.panel("type later", "wait 80", extra=self.kept)[-1]
         self.assertEqual((second["agentAnswering"], self.processes()), (False, 1))

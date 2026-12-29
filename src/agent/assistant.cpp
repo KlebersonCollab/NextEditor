@@ -766,7 +766,7 @@ std::vector<std::string> Assistant::Works() const {
     std::vector<std::string> works;
     for (const auto& tab : m_tabs) {
         std::vector<std::string> parts, agents, commands;
-        if (GoesOn(*tab)) parts.emplace_back(tab->Questions().empty() ? "Claude is working" : "Claude waits for your answer");
+        if (GoesOn(*tab) || tab->IsAwaited()) parts.emplace_back(tab->Questions().empty() ? "Claude is working" : "Claude waits for your answer");
         for (const RunningAgent& agent : tab->Lines().Agents()) agents.push_back(agent.name.empty() ? agent.about : agent.name);
         for (const BackgroundTask* task : tab->Lines().Background().Shown())
             if (!task->ended) commands.push_back(task->about);
@@ -784,7 +784,7 @@ Json Assistant::Describe() const {
     Json list = Json::array();
     for (const auto& tab : m_tabs) {
         const std::string behind = BackgroundText(tab->Lines().Background().Working());
-        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
+        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsAwaited() ? "waits for its program" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", shared.accounts.InUse().name}, {"state", state}};
         if (tab.get() == &Active()) each["active"] = true;
         list.push_back(std::move(each));
@@ -869,6 +869,7 @@ std::string Assistant::State() const {
     constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem", "relayed"};
     std::string text = std::format("\"agentTabs\":{},\"agentActive\":{},\"agentMessages\":{},\"agentWaiting\":{},\"agentAnswering\":{},\"agentLast\":{},\"agentTitle\":{},\"agentSession\":{}", m_tabs.size(), m_active,
                                    entries.size(), tab.Questions().size(), tab.IsWorking(), Quoted(last == entries.rend() ? "" : last->text), Quoted(tab.Title()), Quoted(tab.Session()));
+    text += std::format(",\"agentAwaited\":{}", tab.IsAwaited());
     text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentProvider\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentRelayed\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
                         Quoted(tab.Model()), Quoted(tab.Effort()), Quoted(tab.ProviderId()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.CountRelayed(), tab.Context().Share() * 100, tab.Lines().Todos().size());
     text += ",\"agentProviders\":" + list(shared.InstalledProviders(), [](const ProviderSpec* spec) { return Quoted(spec->id); });

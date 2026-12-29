@@ -238,6 +238,8 @@ public:
     bool CanContinue() const { return !m_isWorking && !m_open.empty(); }
     /// The editor ended in the middle of its work, and nothing was sent since then.
     bool WasCutOff() const { return m_wasCutOff; }
+    /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
+    bool IsAwaited() const { return m_comesBack && m_link && m_link->IsRunning() && !m_link->Id(); }
     double WorkingSeconds() const;
     /// It changed while the person looked at another one.
     bool hasNews = false;
@@ -338,7 +340,9 @@ private:
     std::optional<KeeperPlace> KeeperFor(App& app, const Account& account) const;
     void AskAbilities();
     /// Takes the process that went on in its keeper without a window. False when there is none any more, and then a new one goes on.
-    bool TakeProcess(const Json& saved);
+    bool TakeProcess(const Json& saved, bool goesOn);
+    /// Gives up the process that is awaited. The conversation is then as if there was none when the window opened.
+    void GoOnWithout(bool goesOn);
     /// Reads what its process said since it was at rest the last time, and shows it when all of it is there.
     void ComeBack(App& app);
     /// Nothing works, waits or is asked, so the file of Claude Code has all that was said until now.
@@ -464,6 +468,9 @@ private:
     /// Its process is one of before, and what it said meanwhile is not on the screen yet.
     bool m_comesBack = false;
     std::vector<Json> m_back;
+    /// What the file said of its work, for a window that has to go on without that process, and if it goes on by itself then.
+    Json m_before;
+    bool m_goesOnWithout = false;
     /// What the file says of its process while another window with the same folder has it.
     Json m_elsewhere;
     double m_stopBy = 0;

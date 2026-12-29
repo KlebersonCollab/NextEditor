@@ -16,8 +16,6 @@ namespace fs = std::filesystem;
 
 /// The conversation of a program in a keeper. What it starts finds its window by this, because the number of the window changes with a restart.
 constexpr const char* kSession = "NEXTEDITOR_SESSION";
-/// Milliseconds that a window which comes back waits for the keeper to say that it has the process.
-constexpr unsigned long long kAttachesIn = 3000;
 
 constexpr const char* kRole =
     "You run inside NextEditor, a code editor, and the person reads you in a panel beside the code. Read and change files with your own tools. "
@@ -216,10 +214,7 @@ std::string ClaudeLink::Start(const ClaudeStart& start) {
 
 bool ClaudeLink::Attach(const std::string& keeper, uint64_t after) {
     m_replies.clear(), m_waiting.clear(), m_lastWords.clear();
-    KeptProcess& process = m_process.emplace<KeptProcess>();
-    if (!process.Attach(keeper, after)) return false;
-    for (const ULONGLONG giveUp = GetTickCount64() + kAttachesIn; !process.Id() && process.IsRunning() && GetTickCount64() < giveUp;) Sleep(1);
-    if (!process.Id()) return false;
+    if (!m_process.emplace<KeptProcess>().Attach(keeper, after)) return false;
     m_asker = "editor-" + NewUuid();
     return m_isReady = true;
 }

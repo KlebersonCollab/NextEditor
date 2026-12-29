@@ -84,7 +84,7 @@ public:
     /// Returns why it did not start, empty when it did.
     std::string Start(const ClaudeStart& start);
     /// Takes the process that this keeper has, with its lines after this one. It costs no tokens: nothing is said to it, not even who asks.
-    /// Waits a moment for the keeper. False when it is gone.
+    /// False when the keeper is gone. It has no Id until the keeper answers, which can take long on a computer that is too busy.
     bool Attach(const std::string& keeper, uint64_t after);
     /// The keeper of the process, null without one.
     KeptProcess* Kept() { return std::get_if<KeptProcess>(&m_process); }

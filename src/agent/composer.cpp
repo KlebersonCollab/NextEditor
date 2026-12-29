@@ -604,7 +604,7 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     DrawModeMenu(assistant);
 
     ImGui::SetCursorPos({left + width - send - pad, top});
-    const bool stops = tab.IsWorking() && tab.draft.IsEmpty(), canSend = !tab.draft.IsEmpty() && assistant.HasProgram();
+    const bool stops = (tab.IsWorking() || tab.IsAwaited()) && tab.draft.IsEmpty(), canSend = !tab.draft.IsEmpty() && assistant.HasProgram();
     const ImVec2 from = ImGui::GetCursorScreenPos();
     ImGui::BeginDisabled(!stops && !canSend);
     const bool pressed = ImGui::InvisibleButton("##send", {send, send});
@@ -614,7 +614,8 @@ Composer::Asked Composer::DrawFooter(App& app, Assistant& assistant, float width
     draw->AddRectFilled(from, {from.x + send, from.y + send}, !stops && !canSend ? color::kSelection : isOver ? kSendHover : kSend, Px(5));
     if (stops) draw->AddRectFilled({from.x + send * 0.33f, from.y + send * 0.33f}, {from.x + send * 0.67f, from.y + send * 0.67f}, IM_COL32_WHITE, Px(1));
     else draw->AddText({from.x + (send - ImGui::CalcTextSize(icon::kArrowUp).x) / 2, from.y + ImFloor((send - ImGui::GetFontSize()) / 2)}, canSend ? IM_COL32_WHITE : color::kFaint, icon::kArrowUp);
-    Tooltip(stops ? GetSettings().On("agent.escape-stops") ? "Stop  (Esc)" : "Stop" : "Send  (Enter)");
+    const std::string stop = tab.IsAwaited() ? "Stop waiting, which ends its work" : "Stop";
+    Tooltip(stops ? (stop + (GetSettings().On("agent.escape-stops") ? "  (Esc)" : "")).c_str() : "Send  (Enter)");
     if (pressed && stops) tab.Stop();
     else if (pressed) asked = Send(app, assistant), m_wantsFocus = true;
     ImGui::PopStyleVar();
