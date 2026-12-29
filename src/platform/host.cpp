@@ -42,6 +42,9 @@ constexpr DWORD kUnseenFrame = 15; // milliseconds: a window that is not on the 
 /// The least that a frame of a hidden window with steps takes, in parts of 100 nanoseconds. The steps count frames, and one that
 /// is not drawn is over in a tenth of a millisecond, before the programs and threads that they wait for did anything.
 constexpr LONGLONG kHurriedFrame = 20'000;
+/// Milliseconds between two pictures that a hidden window gives without drawing them: only then the card gives memory back, such as
+/// that of a large picture which was closed.
+constexpr ULONGLONG kUnseenPicture = 250;
 constexpr ULONGLONG kAwake = 1000;  // milliseconds
 constexpr ULONGLONG kTryCardAgain = 250; // milliseconds
 /// After this the processor draws the window, as on a computer without a card.
@@ -88,6 +91,8 @@ struct Host::State {
     /// The card was taken away since then, and when to ask for it again. 0 while the window has one.
     ULONGLONG lostSince = 0;
     ULONGLONG nextTry = 0;
+    /// When a hidden window gives a picture again.
+    ULONGLONG nextUnseen = 0;
     bool isLossAsked = false;
     bool closing = false;
     /// Files that came from the Explorer and nobody took yet.
@@ -333,7 +338,9 @@ void Host::State::Frame() {
 void Host::State::FollowTextures() {
     for (ImTextureData* texture : ImGui::GetPlatformIO().Textures)
         if (texture->Status != ImTextureStatus_OK) ImGui_ImplDX11_UpdateTexture(texture);
-    context->Flush(); // Present does it for a frame that is shown
+    if (const ULONGLONG now = GetTickCount64(); now < nextUnseen) return context->Flush(); // Present does it too
+    else nextUnseen = now + kUnseenPicture;
+    swapChain->Present(0, 0);
 }
 
 void Host::State::SaveCapture() {

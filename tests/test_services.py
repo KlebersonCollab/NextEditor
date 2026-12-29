@@ -619,7 +619,7 @@ class ServicesTest(HostTest):
         def look():
             try:
                 return {path: path.read_bytes() for path in self.place.rglob("*") if path.is_file()}
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):  # Windows refuses one that goes away
                 return None
 
         return wait_until(look, 30, "the files changed all the time")
