@@ -10,6 +10,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <ranges>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,7 +37,7 @@ constexpr double kShorter = 0.7;
 
 /// One request to the model.
 struct Request {
-    std::string time;
+    std::string time, model;
     double input = 0, read = 0, written = 0, writtenHour = 0, context = 0, output = 0, thinking = 0;
     /// Letters of the text, and of what each kind of tool was given.
     double text = 0;
@@ -47,6 +48,22 @@ struct Request {
 };
 
 std::string StampOf(int64_t seconds) { return std::format("{:%Y-%m-%dT%H:%M:%S}", std::chrono::sys_seconds(std::chrono::seconds(seconds))); }
+
+/// Dollars for a million tokens of new input, and the part of it that reading the cache costs.
+struct Listed {
+    std::string_view name;
+    double input, read;
+};
+constexpr double kOpusInput = 4;
+constexpr Listed kPrices[] = {
+    {"Fable 5.2", 8, 0.025}, {"Fable 5.1", 10, 0.025}, {"Fable 5", 10, 0.1},
+    {"Mythos 5.2", 8, 0.025}, {"Mythos 5.1", 10, 0.025}, {"Mythos 5", 10, 0.1},
+    {"Opus 5.6", kOpusInput, kRead}, {"Opus 5.5", 4, 0.05}, {"Opus 5", 5, 0.1}, {"Opus 4.8", 5, 0.1}, {"Opus 4.7", 5, 0.1}, {"Opus 4.6", 5, 0.1}, {"Opus 4.5", 5, 0.1},
+    {"Sonnet 5.6", 2, 0.05}, {"Sonnet 5.5", 2, 0.05}, {"Sonnet 5", 2, 0.1}, {"Sonnet 4.6", 3, 0.1}, {"Sonnet 4.5", 3, 0.1},
+    {"Haiku 5.5", 0.1, 0.1}, {"Haiku 4.5", 1, 0.1},
+};
+/// Haiku 5.5 costs 5 times as much for a request over this.
+constexpr double kLongForHaiku = 100'000, kLongHaiku = 5;
 
 std::string_view StampIn(std::string_view line) {
     constexpr std::string_view kStart = "\"timestamp\":\"";
@@ -94,7 +111,7 @@ public:
         const std::string id = TextOf(message, "id");
         if (time < since || id.empty()) return;
         const auto [found, isNew] = m_places.try_emplace(id, m_requests.size());
-        if (isNew) m_requests.emplace_back().time = time;
+        if (isNew) m_requests.emplace_back().time = time, m_requests.back().model = NameOfModelId(TextOf(message, "model"));
         TakeUse(m_requests[found->second], PartOf(message, "usage"));
         TakeContent(m_requests[found->second], PartOf(message, "content"));
     }
@@ -137,10 +154,15 @@ private:
     }
 
     static void Add(SpendingDays& days, const Request& request, const Request* before, bool isAgent) {
-        const double written = request.written * kWritten + request.writtenHour * kWrittenHour, wrote = request.written + request.writtenHour;
-        const double cost = request.input + written + request.read * kRead + request.output * kOutput;
+        const Model model = OfModel(request.model, request.context);
+        const double written = (request.written * kWritten + request.writtenHour * kWrittenHour) * model.input, wrote = request.written + request.writtenHour;
+        const double read = request.read * model.read * model.input, output = request.output * kOutput * model.input;
+        const double cost = request.input * model.input + written + read + output;
         ++days.requests;
-        days.cost += cost, days.written += written, days.read += request.read * kRead, days.output += request.output * kOutput;
+        days.cost += cost, days.written += written, days.read += read, days.output += output;
+        auto own = std::ranges::find(days.models, request.model, &SpendingModel::name);
+        if (own == days.models.end()) own = days.models.insert(own, {.name = request.model, .isKnown = model.isKnown});
+        own->cost += cost, own->input += request.input + wrote, own->read += request.read, own->output += request.output;
         days.bySize[request.context < 100'000 ? 0 : request.context < 200'000 ? 1 : 2] += cost;
         double lost = 0;
         if (before && request.context >= before->context * kShorter) {
@@ -149,8 +171,8 @@ private:
         }
         if (lost > 0) days.again += lost * written / wrote, ++days.lost;
         if (isAgent) {
-            days.agents += cost;
-            if (request.writtenHour <= 0) days.hourCache += (request.written - lost) * (kWrittenHour - kWritten) - lost * (kWritten - kRead);
+            days.agents += cost, own->agents += cost;
+            if (request.writtenHour <= 0) days.hourCache += ((request.written - lost) * (kWrittenHour - kWritten) - lost * (kWritten - model.read)) * model.input;
         }
         double letters = request.text;
         for (const double each : request.tools) letters += each;
@@ -236,6 +258,28 @@ std::vector<FileReader> ReadFiles(const std::vector<Found>& files, const std::st
 
 } // namespace
 
+price::Model price::OfModel(std::string_view name, double context) {
+    const auto found = std::ranges::find(kPrices, name, &Listed::name);
+    if (found == std::end(kPrices)) return {};
+    return {found->input / kOpusInput * (name == "Haiku 5.5" && context > kLongForHaiku ? kLongHaiku : 1), found->read, true};
+}
+
+std::string NameOfModelId(std::string_view id) {
+    constexpr std::string_view kCompany = "claude-";
+    if (!id.starts_with(kCompany)) return id.empty() ? "Not named" : std::string(id);
+    std::string family, version;
+    for (const auto each : id.substr(kCompany.size(), id.find('[') - kCompany.size()) | std::views::split('-')) {
+        const std::string_view part(each.begin(), each.end());
+        const bool isNumber = !part.empty() && std::ranges::all_of(part, [](unsigned char letter) { return std::isdigit(letter) != 0; });
+        if (isNumber && part.size() > 2) break; // the day it was made
+        std::string& text = isNumber ? version : family;
+        (text += text.empty() ? "" : isNumber ? "." : " ") += part;
+    }
+    if (family.empty()) return std::string(id);
+    family[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(family[0])));
+    return version.empty() ? family : family + " " + version;
+}
+
 Spending ReadSpending(const std::vector<fs::path>& accounts, const fs::path& project, int64_t now, SpendingProgress& progress) {
     Spending spending;
     const std::string since = StampOf(now - 2 * kWeek), middle = StampOf(now - kWeek);
@@ -249,6 +293,7 @@ Spending ReadSpending(const std::vector<fs::path>& accounts, const fs::path& pro
         readers[i].AddTo(places, files[i].isAgent, middle, known);
         ++spending.files;
     }
+    for (SpendingDays* days : {&spending.all.now, &spending.all.before, &spending.project.now, &spending.project.before}) std::ranges::sort(days->models, std::greater(), &SpendingModel::cost);
     return spending;
 }
 

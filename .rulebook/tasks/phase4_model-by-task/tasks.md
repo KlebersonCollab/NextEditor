@@ -6,7 +6,7 @@
 - [x] 0.5 Offer of the cache of 1 hour for agents in a project that waits much
 
 ## 1. Implementation
-- [ ] 1.1 Page Spending from the files of Claude Code: 7 days by model, kind and size of the context, with the price list (first thing to see) — open: the page is there with 7 days, agents, size of the conversation and kind of output (test_thrift.SpendingTest); missing the split by model
+- [x] 1.1 Page Spending from the files of Claude Code: 7 days by model, kind and size of the context, with the price list (first thing to see) — proof: test_thrift.SpendingTest.test_models_count_by_their_own_prices_and_the_largest_is_first fails on the build of 0b2b3a5 and passes now; the rows were looked at in scale 1 and 2 and in a panel of 300 pixels
 - [x] 1.2 agent.compact-at given to Claude Code, the warning at agent.warn-at, and the cost of the next step beside the message box
 - [x] 1.3 Offer to begin afresh from the journal after the cache ended or when the task changes — proof: 6 tests of test_thrift.LongConversationTest fail on the build of 0b2b3a5 and pass now; the card and the note were looked at in scale 1 and 2
 - [x] 1.4 Long outputs of tools to a file, and messages of agents and windows together — proof: agent.longest-output for commands (bashOutputMaxChars), agent.join-messages for windows; the 5 tests of test_messages.JoinTest fail on the build of 0b2b3a5 and pass now. The notices of agents come from Claude Code and cannot be held

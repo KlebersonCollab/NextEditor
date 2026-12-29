@@ -243,10 +243,10 @@ class LongConversationTest(AgentTokensTest):
 
 
 class SpendingTest(AgentTokensTest):
-    def request(self, id, days, read, written, output=100, thinking=0, content=()):
+    def request(self, id, days, read, written, output=100, thinking=0, content=(), model="claude-opus-5-6"):
         time = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         usage = {"input_tokens": 0, "cache_read_input_tokens": read, "cache_creation_input_tokens": written, "output_tokens": output, "output_tokens_details": {"thinking_tokens": thinking}}
-        return json.dumps({"type": "assistant", "timestamp": time, "message": {"id": id, "role": "assistant", "content": list(content), "usage": usage}})
+        return json.dumps({"type": "assistant", "timestamp": time, "message": {"id": id, "model": model, "role": "assistant", "content": list(content), "usage": usage}})
 
     def keep(self, name, *lines, account=".claude"):
         project = re.sub("[^A-Za-z0-9]", "-", str(self.folder))
@@ -268,6 +268,24 @@ class SpendingTest(AgentTokensTest):
         now = self.page()["agentSpending"]["project"]["now"]
         self.assertEqual((now["requests"], now["lost"]), (2, 0))
         self.assertAlmostEqual(now["cost"], 40000 * 1.25 + 40000 * 0.05 + 1000 * 1.25)
+
+    def test_models_count_by_their_own_prices_and_the_largest_is_first(self):
+        self.keep("<project>/one.jsonl", self.request("a1", 1, 0, 40000, 0), self.request("a2", 1, 40000, 0, 0, model="claude-opus-5-6[1m]"), self.request("a3", 9, 0, 50000, model="claude-fable-5-1"))
+        self.keep("<project>/one/subagents/agent-a.jsonl", self.request("b1", 1, 0, 20000, 2000))
+        self.keep("<project>/one/subagents/agent-b.jsonl", self.request("c1", 1, 10000, 20000, 1000, model="claude-haiku-4-5-20251001"), self.request("c2", 1, 90000, 20000, 0, model="claude-haiku-5-5"))
+        self.keep("<project>/two.jsonl", self.request("d1", 1, 100000, 80000, 2000, model="claude-fable-5-1"), self.request("d2", 1, 0, 1000, 0, model="maker/other-1"))
+        now = self.page()["agentSpending"]["project"]["now"]
+        opus, fable = 60000 * 1.25 + 40000 * 0.05 + 2000 * 5, 2.5 * (80000 * 1.25 + 100000 * 0.025 + 2000 * 5)
+        costs = {"Fable 5.1": fable, "Opus 5.6": opus, "Haiku 4.5": (20000 * 1.25 + 10000 * 0.1 + 1000 * 5) / 4, "Haiku 5.5": 0.125 * (20000 * 1.25 + 90000 * 0.1), "maker/other-1": 1250}
+        self.assertEqual([each["name"] for each in now["models"]], list(costs))
+        for each in now["models"]:
+            self.assertAlmostEqual(each["cost"], costs[each["name"]], msg=each["name"])
+            self.assertAlmostEqual(each["share"], each["cost"] / now["cost"])
+            self.assertEqual(each["isKnown"], each["name"] != "maker/other-1")
+        self.assertAlmostEqual(sum(costs.values()), now["cost"])
+        self.assertEqual([now["models"][1][part] for part in ("input", "read", "output")], [60000, 40000, 2000])
+        self.assertAlmostEqual(now["models"][1]["agents"], 20000 * 1.25 + 2000 * 5)
+        self.assertEqual([each["agents"] > 0 for each in now["models"]], [False, True, True, True, False])
 
     def test_page_tells_what_was_paid_again_and_offers_the_long_cache(self):
         command = {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "make"}}
