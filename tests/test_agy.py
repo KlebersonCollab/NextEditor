@@ -24,11 +24,14 @@ SOURCES = [
     "src/agent/diff.cpp",
     "src/platform/files.cpp",
     "src/platform/json_text.cpp",
+    "src/platform/kept_process.cpp",
     "src/platform/process.cpp",
     "src/platform/processors.cpp",
     "src/platform/agent_ceiling.cpp",
+    "src/remote/channel.cpp",
+    "src/remote/kept_pipe.cpp",
 ]
-LIBS = ["-ladvapi32", "-lshell32", "-lole32", "-luser32", "-lpsapi"]
+LIBS = ["-ladvapi32", "-lbcrypt", "-lshell32", "-lole32", "-luser32", "-lpsapi"]
 
 
 def setUpModule():
