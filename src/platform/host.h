@@ -44,6 +44,8 @@ public:
         int height = 1000;
         /// Runs without showing the window, for captures and checks.
         bool hidden = false;
+        /// A hidden one makes the windows beside it too, which nobody sees either.
+        bool hasWindows = false;
         /// 0 follows the scale of the monitor.
         float scale = 0;
         /// As SetPaced.
@@ -148,6 +150,9 @@ public:
     /// The button of the window blinks in the task bar until the person comes, when they work in another one.
     void CallPerson() const;
     float Scale() const;
+    /// The same for a window that ImGui made, by its handle.
+    void Maximize(void* window) const;
+    bool IsMaximized(void* window) const;
 
 private:
     struct State;

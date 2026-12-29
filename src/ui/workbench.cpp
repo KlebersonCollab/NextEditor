@@ -111,6 +111,8 @@ void DrawActivityBar(App& app) {
 /// Where a group was drawn in this frame, for a tab that is dropped on it.
 struct GroupPlace {
     int group = 0;
+    /// The window of ImGui that it is in, which is the workbench or one with tabs that left it.
+    ImGuiWindow* root = nullptr;
     ImRect whole;
     ImRect strip;
 };
@@ -139,12 +141,18 @@ struct GroupFrame {
 std::string g_dragged;
 int g_draggedFrom = 0;
 
+/// The window of the active group in this frame, and the window of Windows that had the keyboard before.
+ImGuiViewport* g_front = nullptr;
+ImGuiID g_focused = 0;
+
 /// What a click on the tabs of a group asked for, done after all of them are drawn.
 struct TabRequest {
     std::optional<size_t> close;
     std::optional<std::pair<size_t, size_t>> swap;
     bool closesOthers = false;
     std::optional<std::pair<size_t, Side>> split;
+    /// The tab goes to a window of its own, or from there to the main one.
+    std::optional<size_t> toNewWindow, toMainWindow;
 };
 
 void DrawTabMenu(App& app, size_t index, const std::vector<size_t>& tabs, TabRequest& request) {
@@ -157,6 +165,8 @@ void DrawTabMenu(App& app, size_t index, const std::vector<size_t>& tabs, TabReq
     ImGui::Separator();
     if (MenuEntry("Split Right", icon::kPanelRight)) request.split = {index, Side::Right};
     if (MenuEntry("Split Down", icon::kPanelBottom)) request.split = {index, Side::Down};
+    if (MenuEntry("Move into New Window")) request.toNewWindow = index;
+    if (!app.IsInMain(document.group) && MenuEntry("Move into Main Window")) request.toMainWindow = index;
     if (!document.path.empty()) {
         ImGui::Separator();
         const std::filesystem::path file = app.Resolve(document.path);
@@ -237,7 +247,7 @@ void DrawTab(App& app, const std::vector<size_t>& tabs, size_t place, bool isFro
 
 void DrawTabs(App& app, int group, float width, float height, GroupFrame& frame) {
     const std::vector<size_t> tabs = app.TabsOf(group);
-    const GroupNode* node = FindGroup(app.groups, group);
+    const GroupNode* node = app.NodeOf(group);
     const bool isFocused = group == app.activeGroup;
     const auto front = std::ranges::find_if(tabs, [&](size_t tab) { return node && app.documents[tab].Name() == node->active; });
     const bool isPreview = front != tabs.end() && app.documents[*front].IsPreview(), canPreview = isPreview || (front != tabs.end() && HasPreview(app.documents[*front].path));
@@ -281,6 +291,8 @@ void DrawTabs(App& app, int group, float width, float height, GroupFrame& frame)
     ImGui::SetCursorScreenPos({corner.x, corner.y + height});
     if (request.swap) std::swap(app.documents[request.swap->first], app.documents[request.swap->second]), app.SettleGroups();
     if (request.split) app.Activate(request.split->first), app.SplitActive(request.split->second);
+    if (request.toNewWindow) app.MoveTabToNewWindow(*request.toNewWindow);
+    if (request.toMainWindow) app.MoveTab(*request.toMainWindow, app.mainGroup);
     if (request.close && !request.closesOthers) app.CloseDocument(*request.close);
     if (request.close && request.closesOthers) {
         const std::string kept = app.documents[*request.close].Name();
@@ -340,7 +352,7 @@ void DrawGroup(App& app, int group, const Editor*& begun, GroupFrame& frame) {
     if (!app.TabsOf(group).empty()) DrawTabs(app, group, width, Px(metric::kTabs), frame);
     frame.groups.back().strip = {top, {top.x + width, top.y + Px(metric::kTabs)}};
     if (app.groupsVersion != version) return ImGui::PopStyleVar(); // a tab closed the group
-    const GroupNode* node = FindGroup(app.groups, group);
+    const GroupNode* node = app.NodeOf(group);
     const auto front = std::ranges::find_if(app.documents, [&](const Document& document) { return document.group == group && document.Name() == node->active; });
     if (front != app.documents.end() && !front->path.empty()) {
         const float y = ImGui::GetCursorPosY();
@@ -348,13 +360,14 @@ void DrawGroup(App& app, int group, const Editor*& begun, GroupFrame& frame) {
         ImGui::SetCursorPos({1, y + Px(metric::kPath)});
     }
     ImGui::PopStyleVar();
-    if (front == app.documents.end()) return std::ranges::all_of(app.documents, &Document::IsPanel) ? DrawStartPage(app) : DrawEmptyGroup(app, group);
+    if (front == app.documents.end()) return std::ranges::all_of(app.documents, &Document::IsPanel) || (app.groups.IsGroup() && app.IsInMain(group)) ? DrawStartPage(app) : DrawEmptyGroup(app, group);
     if (group == app.activeGroup) BeginDocument(app, begun);
     app.EditorOf(static_cast<size_t>(front - app.documents.begin()));
     const std::shared_ptr<Editor> editor = front->editor; // drawing can open or close a document
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::BeginChild(("##document" + front->Name()).c_str());
     ImGui::PopStyleVar();
+    if (group == app.activeGroup && std::exchange(app.focusMovedTab, false)) front->IsChat() ? void(app.chat.wantsFocus = true) : ImGui::SetWindowFocus();
     editor->Draw(app);
     ImGui::EndChild();
 }
@@ -383,7 +396,7 @@ void DrawGroups(App& app, GroupNode& node, ImVec2 place, ImVec2 size, const Edit
         // The window of ImGui has the number of the group, so that it keeps its keyboard and its scroll when another one comes before it.
         const std::string block = std::format("##group{}", node.group), name = ++frame.count == 1 ? "center" : std::format("center{}", frame.count);
         const ImVec2 corner = ImGui::GetWindowPos();
-        frame.groups.push_back({node.group, {{corner.x + place.x, corner.y + place.y}, {corner.x + place.x + size.x, corner.y + place.y + size.y}}, {}});
+        frame.groups.push_back({node.group, ImGui::GetCurrentWindow()->RootWindow, {{corner.x + place.x, corner.y + place.y}, {corner.x + place.x + size.x, corner.y + place.y + size.y}}, {}});
         const bool isVisible = BeginBlock(block.c_str(), place, size);
         NameBlock(name);
         if (isVisible) DrawGroup(app, node.group, begun, frame);
@@ -428,15 +441,41 @@ ImRect DropRect(const ImRect& body, std::optional<Side> side) {
     return body;
 }
 
+/// The mouse is over a window with groups, or over any part of the main one.
+bool IsOverWindow(const App& app, ImVec2 mouse) {
+    const ImGuiViewport* main = ImGui::GetMainViewport();
+    return ImRect(main->Pos, {main->Pos.x + main->Size.x, main->Pos.y + main->Size.y}).Contains(mouse) ||
+           std::ranges::any_of(app.windows, [&](const TabWindow& each) { return ImRect(each.left, each.top, each.left + each.width, each.top + each.height).Contains(mouse); });
+}
+
+/// When the person goes to another window of Windows, its group becomes the active one, so that keys and commands are for its tabs.
+void FollowFocus(App& app, const GroupFrame& frame) {
+    const ImGuiID focused = ImGui::GetCurrentContext()->PlatformLastFocusedViewportId;
+    const auto place = std::ranges::find_if(frame.groups, [&](const GroupPlace& each) { return each.root->Viewport && each.root->Viewport->ID == focused; });
+    if (place == frame.groups.end() || std::exchange(g_focused, focused) == focused || frame.focus) return;
+    const auto window = std::ranges::find_if(app.windows, [&](const TabWindow& each) { return FindGroup(each.groups, place->group) != nullptr; });
+    if (&app.TreeOf(app.activeGroup) != &app.TreeOf(place->group)) app.FocusGroup(window == app.windows.end() ? app.mainGroup : window->lastGroup);
+}
+
 /// What the groups asked for in this frame: the focus that a click gives, and the tab that the mouse dragged and let go.
 void FinishGroups(App& app, const GroupFrame& frame) {
     app.selectDocumentTab = false;
     if (frame.focus && frame.focus != app.activeGroup) app.FocusGroup(frame.focus);
+    FollowFocus(app, frame);
     if (g_dragged.empty()) return;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const auto dragged = std::ranges::find(app.documents, g_dragged, &Document::Name);
-    const auto over = std::ranges::find_if(frame.groups, [&](const GroupPlace& each) { return each.whole.Contains(mouse); });
+    // Windows can lie one over the other, and the tab goes to the one that is seen.
+    const ImGuiWindow* hovered = ImGui::GetCurrentContext()->HoveredWindow;
+    const auto seen = std::ranges::find(frame.groups, hovered ? hovered->RootWindow : nullptr, &GroupPlace::root);
+    const ImGuiWindow* top = seen == frame.groups.end() ? nullptr : seen->root;
+    const auto over = std::ranges::find_if(frame.groups, [&](const GroupPlace& each) { return each.whole.Contains(mouse) && (!top || each.root == top); });
     const bool isDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    if (dragged != app.documents.end() && ImGui::IsMousePosValid(&mouse) && !IsOverWindow(app, mouse)) {
+        if (isDown) return ImGui::SetTooltip("Move into New Window");
+        g_dragged.clear();
+        return app.MoveTabToNewWindow(static_cast<size_t>(dragged - app.documents.begin()), std::pair(mouse.x, mouse.y));
+    }
     if (dragged == app.documents.end() || over == frame.groups.end() || (over->group == g_draggedFrom && over->strip.Contains(mouse))) {
         if (!isDown) g_dragged.clear();
         return;
@@ -446,7 +485,7 @@ void FinishGroups(App& app, const GroupFrame& frame) {
     const std::optional<Side> side = isOnStrip ? std::nullopt : SideOf(body, mouse);
     const bool isSame = over->group == g_draggedFrom && !side;
     if (isDown) {
-        if (!isSame) ImGui::GetForegroundDrawList()->AddRectFilled(isOnStrip ? over->strip.Min : DropRect(body, side).Min, isOnStrip ? over->strip.Max : DropRect(body, side).Max, (color::kAccent & ~IM_COL32_A_MASK) | (0x40u << IM_COL32_A_SHIFT), Px(metric::kCorner));
+        if (!isSame) ImGui::GetForegroundDrawList(over->root->Viewport)->AddRectFilled(isOnStrip ? over->strip.Min : DropRect(body, side).Min, isOnStrip ? over->strip.Max : DropRect(body, side).Max, (color::kAccent & ~IM_COL32_A_MASK) | (0x40u << IM_COL32_A_SHIFT), Px(metric::kCorner));
         return;
     }
     const size_t index = static_cast<size_t>(dragged - app.documents.begin());
@@ -495,7 +534,7 @@ void DrawBottom(App& app) {
 }
 
 /// All the blocks between the two bars.
-void DrawBlocks(App& app, const Editor*& begun) {
+void DrawBlocks(App& app, const Editor*& begun, GroupFrame& frame) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -535,7 +574,6 @@ void DrawBlocks(App& app, const Editor*& begun) {
     }
     const float center = viewport->WorkSize.x - x - gap, documentHeight = height - (hasBottom ? Px(bottomHeight) + gap : 0);
     app.groupsWidth = center / unit;
-    GroupFrame frame;
     DrawGroups(app, app.groups, {x, 0}, {center, documentHeight}, begun, frame);
     if (hasBottom) {
         DrawSplitter("##bottom-edge", {x, documentHeight}, {center, gap}, panels.bottomHeight = bottomHeight, -1, kLowestPanel, bottomRoom);
@@ -543,14 +581,65 @@ void DrawBlocks(App& app, const Editor*& begun) {
         ImGui::EndChild();
     }
     ImGui::End();
-    FinishGroups(app, frame);
+}
+
+/// A window beside the main one: its groups, and nothing else. On the screen it is a window of Windows with the title bar of Windows; in a
+/// check without real windows it lies inside of the main one.
+void DrawTabWindow(App& app, int number, const Editor*& begun, GroupFrame& frame) {
+    TabWindow* window = app.WindowOf(number);
+    if (!window) return;
+    const bool isReal = ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable;
+    if (window->width <= 0) {
+        const ImGuiViewport* main = ImGui::GetMainViewport();
+        const bool isPlaced = isReal && (window->left != 0 || window->top != 0); // where the tab was let go
+        window->width = std::min(Px(900), main->Size.x * 0.8f), window->height = std::min(Px(650), main->Size.y * 0.8f);
+        window->left = isPlaced ? window->left - Px(60) : main->Pos.x + (main->Size.x - window->width) / 2;
+        window->top = isPlaced ? window->top - Px(metric::kTabs) / 2 : main->Pos.y + (main->Size.y - window->height) / 2;
+    }
+    ImGui::SetNextWindowPos({window->left, window->top}, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize({window->width, window->height}, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({Px(320), Px(240)}, {FLT_MAX, FLT_MAX});
+    ImGuiWindowClass kind;
+    kind.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+    kind.ViewportFlagsOverrideClear = ImGuiViewportFlags_NoDecoration | ImGuiViewportFlags_NoTaskBarIcon;
+    ImGui::SetNextWindowClass(&kind);
+    const auto front = std::ranges::find(app.documents, app.NodeOf(GroupsOf(window->groups).front())->active, &Document::Name);
+    const std::string title = std::format("{} - {}###tab-window{}", front == app.documents.end() ? "" : app.TitleOf(*front), app.ProjectName(), number);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color::kTitle);
+    bool isOpen = true;
+    ImGui::Begin(title.c_str(), &isOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                             (isReal ? ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove : 0));
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImGuiViewport* viewport = ImGui::GetWindowViewport();
+    if (isReal && viewport->PlatformHandleRaw && std::exchange(window->handle, viewport->PlatformHandleRaw) != viewport->PlatformHandleRaw && window->isMaximized) app.host.Maximize(window->handle);
+    else if (!isReal || (window->handle && !(viewport->Flags & ImGuiViewportFlags_IsMinimized))) {
+        window->isMaximized = isReal && app.host.IsMaximized(window->handle);
+        if (!window->isMaximized) window->left = ImGui::GetWindowPos().x, window->top = ImGui::GetWindowPos().y, window->width = ImGui::GetWindowSize().x, window->height = ImGui::GetWindowSize().y;
+    }
+    if (FindGroup(window->groups, app.activeGroup)) g_front = viewport;
+    const float gap = Px(kGap);
+    const ImVec2 from = ImGui::GetCursorPos(), room = ImGui::GetContentRegionAvail();
+    DrawGroups(app, window->groups, {from.x + gap, from.y}, {room.x - 2 * gap, room.y - gap}, begun, frame);
+    ImGui::End();
+    if (!isOpen) app.CloseWindow(number);
+}
+
+/// All of them in each frame, because Windows closes the window of one that is left out.
+void DrawTabWindows(App& app, const Editor*& begun, GroupFrame& frame) {
+    std::vector<int> numbers;
+    for (const TabWindow& each : app.windows) numbers.push_back(each.number);
+    for (const int number : numbers) DrawTabWindow(app, number, begun, frame);
 }
 
 // ─── Over everything ────────────────────────────────────────────────────────
 
 void DrawToasts(const App& app) {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    ImGuiViewport* viewport = FrontViewport();
+    ImDrawList* draw = ImGui::GetForegroundDrawList(viewport);
     float bottom = viewport->Pos.y + viewport->Size.y - Px(44);
     const float widest = std::min(Px(560), viewport->Size.x * 0.6f);
     for (auto toast = app.toasts.rbegin(); toast != app.toasts.rend(); ++toast) {
@@ -579,6 +668,7 @@ void LogActions() {
 
 } // namespace
 
+ImGuiViewport* FrontViewport() { return g_front; }
 bool IsInFront(const App& app, BottomTab tab) { return app.panels.bottom && app.panels.tab == tab; }
 
 void DrawWorkbench(App& app) {
@@ -589,7 +679,11 @@ void DrawWorkbench(App& app) {
     HandleShortcuts(app);
     DrawTitleBar(app);
     DrawStatusBar(app);
-    DrawBlocks(app, begun);
+    g_front = ImGui::GetMainViewport();
+    GroupFrame frame;
+    DrawBlocks(app, begun, frame);
+    DrawTabWindows(app, begun, frame);
+    FinishGroups(app, frame);
     app.plugins.DrawPanels(app);
     app.mods.Draw(app);
     DrawPalette(app);

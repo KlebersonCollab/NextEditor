@@ -1594,6 +1594,39 @@ class GroupTest(FolderTest):
         self.assertEqual(self.groups(closed), ("1", [["a.txt", "b.txt"]], 0, "b.txt"))
         self.assertEqual(self.groups(emptied), ("1", [["a.txt", "b.txt"]], 0, "b.txt"))
 
+    def test_tab_moves_to_a_window_of_its_own_and_back(self):
+        moved, back = self.play(*self.OPEN, "run view.move-new-window", "wait 5", "state", "run view.move-main-window", "wait 5", "state")
+        self.assertEqual(self.groups(moved), ("1", [["a.txt", "b.txt"], ["c.txt"]], 1, "c.txt"))
+        self.assertEqual([window["layout"] for window in moved["tabWindows"]], ["2"])
+        self.assertEqual(self.groups(back), ("1", [["a.txt", "b.txt", "c.txt"]], 0, "c.txt"))
+        self.assertEqual(back["tabWindows"], [])
+
+    def test_tab_let_go_outside_of_the_window_opens_one_and_dragged_back_closes_it(self):
+        out, back = self.play(*self.OPEN, 'drag "center/c.txt" 1000 -40', "wait 5", "state", 'drag "center2/c.txt" "center/a.txt"', "wait 5", "state")
+        self.assertEqual((self.groups(out), len(out["tabWindows"])), (("1", [["a.txt", "b.txt"], ["c.txt"]], 1, "c.txt"), 1))
+        self.assertEqual((self.groups(back), back["tabWindows"]), (("1", [["c.txt", "a.txt", "b.txt"]], 0, "c.txt"), []))
+
+    def test_window_with_tabs_comes_back_with_the_session_and_with_its_unsaved_text(self):
+        kept = "--settings", str(self.folder / "store")
+        before, = self.play(*self.OPEN, "run view.move-new-window", "wait 5", "type x", "wait 90", "state", extra=kept)
+        after, = self.play("wait 5", "state", extra=kept)
+        self.assertEqual(before["unsaved"], ["c.txt"])
+        self.assertEqual((self.groups(after), after["unsaved"], after["tabWindows"]), (self.groups(before), before["unsaved"], before["tabWindows"]))
+
+    def test_closing_a_window_closes_its_tabs_but_what_is_not_saved_goes_to_the_main_one(self):
+        moved, closed = self.play(*self.OPEN, "run view.move-new-window", "wait 5", "open b.txt", "run view.move-next-group", "wait 5", "type x", "wait 5", "state", "run view.close-window", "wait 5", "state")
+        self.assertEqual(self.groups(moved)[1], [["a.txt"], ["c.txt", "b.txt"]])
+        self.assertEqual((self.groups(closed), closed["unsaved"], closed["tabWindows"]), (("1", [["a.txt", "b.txt"]], 0, "b.txt"), ["b.txt"], []))
+
+    def test_tab_gets_a_real_window_of_windows(self):
+        real, lost = self.play(*self.OPEN, "run view.move-new-window", "wait 10", "state", "lose-card", "wait 20", "state", extra=("--windows",))
+        self.assertEqual([window["isReal"] for window in real["tabWindows"] + lost["tabWindows"]], [True, True])
+        self.assertEqual(self.groups(lost), self.groups(real))
+
+    def test_only_tab_leaves_the_main_window_with_a_group(self):
+        moved, = self.play("open a.txt", "run view.move-new-window", "wait 5", "state")
+        self.assertEqual(self.groups(moved), ("1", [[], ["a.txt"]], 1, "a.txt"))
+
     def test_tab_dragged_to_an_edge_makes_a_group_and_to_another_group_goes_there(self):
         edge, back = self.play(*self.OPEN, 'drag "center/c.txt" 1500 500', "wait 5", "state", 'drag "center2/c.txt" "center/a.txt"', "wait 5", "state")
         self.assertEqual(self.groups(edge), ("row[1,2]", [["a.txt", "b.txt"], ["c.txt"]], 1, "c.txt"))

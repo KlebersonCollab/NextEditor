@@ -29,6 +29,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace next {
@@ -85,6 +86,20 @@ struct PanelPlace {
     bool wasFront = false;
     /// The person closed it, so it waits for the person. The others wait only for their mod.
     bool isClosed = false;
+};
+
+/// A window beside the main one, with nothing but groups of tabs.
+struct TabWindow {
+    /// Tells it apart from the others, also after one of them closed.
+    int number = 0;
+    GroupNode groups;
+    /// The group that was the active one when the person was here last.
+    int lastGroup = 0;
+    /// The inside of the window on the screen. Without a width it was not on it yet.
+    float left = 0, top = 0, width = 0, height = 0;
+    bool isMaximized = false;
+    /// The window of Windows that was drawn last, which changes when the graphics card was lost.
+    void* handle = nullptr;
 };
 
 /// Message that shows for a moment over the window.
@@ -219,6 +234,21 @@ public:
     void MoveTab(size_t index, int group, std::optional<size_t> before = {});
     /// Moves a tab to a new group beside `beside`.
     void MoveTabToNewGroup(size_t index, int beside, Side side);
+    /// Moves a tab to a window of its own, with its corner here on the screen, or over the main window.
+    void MoveTabToNewWindow(size_t index, std::optional<std::pair<float, float>> corner = {});
+    /// Closes a window with its tabs. What would lose something goes to the main window: files that are not saved, and conversations
+    /// that work or ask.
+    void CloseWindow(int number);
+    /// Null when there is none with this number.
+    TabWindow* WindowOf(int number);
+    /// The group in the tree of any window, null when it is in none.
+    GroupNode* NodeOf(int group);
+    const GroupNode* NodeOf(int group) const { return const_cast<App*>(this)->NodeOf(group); }
+    /// The tree that has this group, the one of the main window when none has.
+    GroupNode& TreeOf(int group);
+    /// Numbers of the groups of all windows, the main one first.
+    std::vector<int> AllGroups() const;
+    bool IsInMain(int group) const { return FindGroup(groups, group) != nullptr; }
     /// Closes the tabs of a group, but not those that are not saved, and the group when it is empty.
     void CloseGroup(int group);
     /// Keeps the groups and the active tab in step after the tabs changed: every tab in a group that exists, and each group with a
@@ -289,8 +319,12 @@ public:
     std::vector<Document> documents;
     /// The tab in front of the active group, or the end of the list when that group is empty.
     size_t activeDocument = 0;
-    /// The groups of the window and their places.
+    /// The groups of the main window and their places. Numbers of groups are used once over all windows.
     GroupNode groups;
+    /// The windows beside the main one.
+    std::vector<TabWindow> windows;
+    /// The group of the main window that was the active one last.
+    int mainGroup = 1;
     int activeGroup = 1;
     /// Changes each time that a group comes or goes, so that a drawing of the groups knows that its tree is not the same.
     int groupsVersion = 0;
@@ -329,6 +363,8 @@ public:
     std::string settingSection;
     /// The active tab has to be brought into view.
     bool selectDocumentTab = false;
+    /// The active tab went to another group, and the keyboard goes along.
+    bool focusMovedTab = false;
     bool focusSearch = false;
 
 private:

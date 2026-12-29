@@ -14,6 +14,7 @@
 #include <cctype>
 #include <format>
 #include <imgui.h>
+#include <map>
 
 namespace next {
 namespace {
@@ -60,6 +61,17 @@ GroupNode TreeFrom(const Json& json) {
     return node;
 }
 Position PlaceFrom(const Json& json) { return {json.at(0).get<int>(), json.at(1).get<int>()}; }
+
+TabWindow WindowFrom(const Json& json, int number) {
+    TabWindow window;
+    window.number = number;
+    window.groups = TreeFrom(json.at("groups"));
+    SettleTree(window.groups);
+    const Json& place = json.at("place");
+    window.left = place.at(0).get<float>(), window.top = place.at(1).get<float>(), window.width = place.at(2).get<float>(), window.height = place.at(3).get<float>();
+    window.isMaximized = json.value("maximized", false);
+    return window;
+}
 
 /// Where a panel of a mod goes when it comes back.
 Json PlaceOf(const std::string& name, const PanelPlace& place) {
@@ -120,6 +132,8 @@ Json Describe(App& app, const std::optional<WindowPlace>& window) {
                          {"sideWidth", ShortNumber(panels.sideWidth)},
                          {"bottomHeight", ShortNumber(panels.bottomHeight)}};
     session["groups"] = TreeOf(app.groups);
+    for (const TabWindow& each : app.windows)
+        session["windows"].push_back({{"groups", TreeOf(each.groups)}, {"place", {ShortNumber(each.left), ShortNumber(each.top), ShortNumber(each.width), ShortNumber(each.height)}}, {"maximized", each.isMaximized}});
     session["activeGroup"] = app.activeGroup;
     session["openFolders"] = app.openFolders;
     session["active"] = app.activeDocument;
@@ -199,8 +213,12 @@ void SessionStore::Restore(App& app) const {
         // The groups come first, so that each tab goes back to its own. A session from before the groups has one.
         GroupNode tree;
         if (session.contains("groups")) tree = TreeFrom(session["groups"]), SettleTree(tree);
-        const std::vector<int> groups = GroupsOf(tree);
         app.groups = tree;
+        app.windows.clear();
+        for (const Json& each : session.value("windows", Json::array())) app.windows.push_back(WindowFrom(each, static_cast<int>(app.windows.size()) + 1));
+        const std::vector<int> groups = app.AllGroups();
+        std::map<int, std::string> fronts;
+        for (const int group : groups) fronts[group] = app.NodeOf(group)->active;
         ++app.groupsVersion;
         for (const Json& panel : session.value("panelsAway", Json::array())) app.panelPlaces[panel.at("name").get<std::string>()] = PanelPlaceFrom(panel);
         const size_t active = session.value("active", size_t{0});
@@ -217,10 +235,10 @@ void SessionStore::Restore(App& app) const {
             app.ActiveDocument()->kept = kept.dump();
             if (tab.contains("unsaved")) app.ActiveEditor(); // it has to be known as not saved
         }
-        if (!session.contains("groups")) tree.active = activeName; // a session from before the groups has only the place of its front tab
+        if (!session.contains("groups")) fronts[groups.front()] = activeName; // a session from before the groups has only the place of its front tab
         // Each group shows the tab that it showed, and the groups whose tabs are all gone go away.
         for (const int group : groups) {
-            if (GroupNode* node = FindGroup(app.groups, group)) node->active = FindGroup(tree, group)->active;
+            if (GroupNode* node = app.NodeOf(group)) node->active = fronts[group];
             app.DropEmptyGroup(group);
         }
         app.activeGroup = session.value("activeGroup", app.activeGroup);

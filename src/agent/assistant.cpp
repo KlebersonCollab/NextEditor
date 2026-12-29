@@ -417,7 +417,7 @@ void Assistant::Reveal(App& app, const Conversation& conversation) {
         const auto chat = std::ranges::find_if(app.documents, &Document::IsChat);
         app.LeavePanels();
         const bool isTaken = !app.TabsOf(app.activeGroup).empty();
-        if (isTaken && FindGroup(app.groups, m_chatGroup)) app.FocusGroup(m_chatGroup);
+        if (isTaken && app.NodeOf(m_chatGroup)) app.FocusGroup(m_chatGroup);
         else if (isTaken && chat != app.documents.end()) app.FocusGroup(chat->group);
         else if (isTaken) app.NewGroup(Side::Right);
     }

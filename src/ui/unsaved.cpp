@@ -61,7 +61,7 @@ void DrawUnsaved(App& app) {
     if (!app.leaving) return;
     const char* const title = app.leaving->isAboutWork ? "Claude is at work here. Close anyway?" : "Do you want to save the changes?";
     if (!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowPos(FrontViewport()->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
     ImGui::SetNextWindowSize({Px(560), 0});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kDialogMargin), Px(metric::kDialogMargin)));
     bool goes = false, stays = false;

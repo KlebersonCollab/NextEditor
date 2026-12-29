@@ -64,16 +64,19 @@ std::string LayoutOf(const GroupNode& node, const std::vector<int>& groups) {
     return (node.isRow ? "row[" : "column[") + text + "]";
 }
 
-/// The groups: their tree, the tabs of each one from the left and the top, and which one is active, counted from 0.
+/// The groups of all windows: the tree of each window, the tabs of each group from the left and the top, and which one is active,
+/// counted from 0.
 std::string GroupState(const App& app) {
-    const std::vector<int> groups = GroupsOf(app.groups);
-    std::string tabs;
+    const std::vector<int> groups = app.AllGroups();
+    std::string tabs, windows;
     for (const int group : groups) {
         std::vector<std::string> names;
         for (const size_t tab : app.TabsOf(group)) names.push_back(app.documents[tab].Name());
         tabs += (tabs.empty() ? "" : ",") + ListOf(names, [](const std::string& name) { return name; });
     }
-    return std::format("\"layout\":{},\"groups\":[{}],\"activeGroup\":{}", Quoted(LayoutOf(app.groups, groups)), tabs, std::ranges::find(groups, app.activeGroup) - groups.begin());
+    for (const TabWindow& each : app.windows)
+        windows += std::format("{}{{\"layout\":{},\"place\":[{:.0f},{:.0f},{:.0f},{:.0f}],\"maximized\":{},\"isReal\":{}}}", windows.empty() ? "" : ",", Quoted(LayoutOf(each.groups, groups)), each.left, each.top, each.width, each.height, each.isMaximized, each.handle != nullptr);
+    return std::format("\"layout\":{},\"groups\":[{}],\"tabWindows\":[{}],\"activeGroup\":{}", Quoted(LayoutOf(app.groups, groups)), tabs, windows, std::ranges::find(groups, app.activeGroup) - groups.begin());
 }
 
 /// The settings that differ from the default, with the value in use.

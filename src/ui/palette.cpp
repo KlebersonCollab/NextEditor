@@ -139,7 +139,7 @@ void DrawPalette(App& app) {
         isFresh = true;
         ImGui::OpenPopup("##palette");
     }
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiViewport* viewport = FrontViewport();
     ImGui::SetNextWindowPos({viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + Px(6)}, ImGuiCond_Always, {0.5f, 0});
     ImGui::SetNextWindowSize({std::min(Px(600), viewport->Size.x - Px(32)), Px(440)});
     if (!ImGui::BeginPopup("##palette", ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoMove)) return;

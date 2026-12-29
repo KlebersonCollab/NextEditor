@@ -58,6 +58,21 @@ void Release(T*& object) {
     object = nullptr;
 }
 
+/// A window that ImGui made is on the screen.
+bool HasOtherWindow() {
+    const ImVector<ImGuiViewport*>& all = ImGui::GetPlatformIO().Viewports;
+    return std::any_of(all.begin() + std::min(all.Size, 1), all.end(), [](const ImGuiViewport* each) {
+        const HWND window = static_cast<HWND>(each->PlatformHandleRaw);
+        return window && IsWindowVisible(window) && !IsIconic(window);
+    });
+}
+
+/// The window in front is one that ImGui made.
+bool IsOtherInFront() {
+    const ImGuiViewport* front = ImGui::FindViewportByPlatformHandle(GetForegroundWindow());
+    return front && front != ImGui::GetMainViewport();
+}
+
 } // namespace
 
 struct Host::State {
@@ -113,6 +128,7 @@ struct Host::State {
     void FollowShow();
     void FollowTextures();
     void SaveCapture();
+    void BeginImGui();
 };
 
 // ─── Window ─────────────────────────────────────────────────────────────────
@@ -283,6 +299,28 @@ void Host::State::ReleaseDevice() {
     Release(device);
 }
 
+/// Windows that ImGui makes with a title bar get the icon of the main one and its colour.
+void Host::State::BeginImGui() {
+    ImGui_ImplWin32_Init(window);
+    ImGui_ImplDX11_Init(device, context);
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    static void (*create)(ImGuiViewport*) = nullptr;
+    create = platform.Platform_CreateWindow;
+    if (!create) return;
+    platform.Platform_CreateWindow = [](ImGuiViewport* viewport) {
+        create(viewport);
+        if (viewport->Flags & ImGuiViewportFlags_NoDecoration) return;
+        const HWND made = static_cast<HWND>(viewport->PlatformHandleRaw), main = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+        SendMessageW(made, WM_SETICON, ICON_BIG, static_cast<LPARAM>(GetClassLongPtrW(main, GCLP_HICON)));
+        SendMessageW(made, WM_SETICON, ICON_SMALL, static_cast<LPARAM>(GetClassLongPtrW(main, GCLP_HICONSM)));
+        const BOOL isDark = TRUE;
+        const COLORREF caption = RGB(kBackground[0] * 255, kBackground[1] * 255, kBackground[2] * 255);
+        DwmSetWindowAttribute(made, DWMWA_USE_IMMERSIVE_DARK_MODE, &isDark, sizeof isDark);
+        DwmSetWindowAttribute(made, DWMWA_CAPTION_COLOR, &caption, sizeof caption); // Windows 10 does not know it and stays dark
+    };
+    if (hidden) platform.Platform_ShowWindow = [](ImGuiViewport*) {}; // a check has them, and nobody sees them
+}
+
 /// Windows resets the card when any program hangs it, and all that was made on it is lost.
 bool Host::State::HoldDevice() {
     const ULONGLONG now = GetTickCount64();
@@ -297,8 +335,7 @@ bool Host::State::HoldDevice() {
     if (now < nextTry) return false;
     nextTry = now + kTryCardAgain;
     if (!CreateDevice(now - lostSince > kWaitForCard)) return ReleaseDevice(), false;
-    ImGui_ImplWin32_Init(window);
-    ImGui_ImplDX11_Init(device, context);
+    BeginImGui();
     lostSince = 0;
     return true;
 }
@@ -319,12 +356,13 @@ void Host::State::Frame() {
     ImGui::NewFrame();
     drawFrame();
     ImGui::Render();
+    if (hidden && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)) ImGui::UpdatePlatformWindows();
     if (hidden && !capture) return FollowTextures(), void(drawing = false);
     context->OMSetRenderTargets(1, &target, nullptr);
     context->ClearRenderTargetView(target, kBackground);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     if (capture) SaveCapture();
-    if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+    if (!hidden && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)) {
         ImGui::UpdatePlatformWindows();
         ImGui::RenderPlatformWindowsDefault();
     }
@@ -393,7 +431,7 @@ bool Host::Open(const Options& options, const std::filesystem::path& icon) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    if (!options.hidden) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    if (!options.hidden || options.hasWindows) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     if (options.hidden) { // a check copies too, and what the person copied stays as it is
         static std::string copied;
@@ -401,8 +439,7 @@ bool Host::Open(const Options& options, const std::filesystem::path& icon) {
         ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) { return copied.c_str(); };
         KeepClipboardApart();
     }
-    ImGui_ImplWin32_Init(state.window);
-    ImGui_ImplDX11_Init(state.device, state.context);
+    state.BeginImGui();
     return true;
 }
 
@@ -465,7 +502,7 @@ void Host::Run(const std::function<void()>& drawFrame) {
         }
         state.FollowShow();
         const bool isMinimized = !state.hidden && IsIconic(state.window);
-        if (isMinimized && GetTickCount64() > state.awakeUntil) {
+        if (isMinimized && !HasOtherWindow() && GetTickCount64() > state.awakeUntil) {
             WaitMessage();
             continue;
         }
@@ -584,6 +621,8 @@ void Host::SetCaption(float height, std::vector<CaptionSpan> controls) {
 
 void Host::Minimize() { ShowWindow(m_state->window, SW_MINIMIZE); }
 void Host::ToggleMaximize() { ShowWindow(m_state->window, IsMaximized() ? SW_RESTORE : SW_MAXIMIZE); }
+void Host::Maximize(void* window) const { if (!m_state->hidden) ShowWindow(static_cast<HWND>(window), SW_MAXIMIZE); }
+bool Host::IsMaximized(void* window) const { return IsZoomed(static_cast<HWND>(window)); }
 bool Host::IsMaximized() const { return IsZoomed(m_state->window); }
 
 namespace {
@@ -692,7 +731,7 @@ void Host::CallPerson() const {
     FlashWindowEx(&call);
 }
 
-bool Host::IsFocused() const { return m_state->hidden || !m_state->isShown || GetForegroundWindow() == m_state->window; }
+bool Host::IsFocused() const { return m_state->hidden || !m_state->isShown || GetForegroundWindow() == m_state->window || IsOtherInFront(); }
 
 float Host::Scale() const { return m_state->scale; }
 

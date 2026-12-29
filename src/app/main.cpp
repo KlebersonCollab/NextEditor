@@ -73,6 +73,7 @@ For checks
   --accounts <folder>                  stands for the folder of the person, with the accounts of the agents
   --apart                              with --hidden: do what a window of the person does when it opens. It leaves the program
                                        that started it, and brings back the windows that were cut off
+  --windows                            with --hidden: a tab that leaves the window gets a real one, which nobody sees
   --forge <script>                     stands for gh and glab, for a check; "off" for none. A window that is hidden or has
                                        a --step has none without it
   --github <address>                   stands for GitHub; "off" for none
@@ -152,6 +153,7 @@ std::string Utf8(const wchar_t* text) { return next::PathText(fs::path(text)); }
 bool TakeSwitch(Arguments& arguments, std::wstring_view name) {
     if (name == L"--hidden") return arguments.window.hidden = true;
     if (name == L"--empty") return arguments.isEmpty = true;
+    if (name == L"--windows") return arguments.window.hasWindows = true;
     if (name == L"--apart") return arguments.isApart = true;
     for (const wchar_t* action : {L"--help", L"--register", L"--unregister", L"--operations"})
         if (name == action) return arguments.action = Utf8(action + 2), true;

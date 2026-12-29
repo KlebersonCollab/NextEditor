@@ -112,9 +112,9 @@ Command GroupCommand(const char* id, const char* title, ImGuiKeyChord keys, size
             {}, {}};
 }
 
-/// The groups for files and conversations, from the left and from the top.
+/// The groups for files and conversations of all windows, from the left and from the top.
 std::vector<int> GroupsForTabs(const App& app) {
-    std::vector<int> groups = GroupsOf(app.groups);
+    std::vector<int> groups = app.AllGroups();
     std::erase_if(groups, [&](int group) { return app.IsOfPanels(group); });
     return groups;
 }
@@ -203,7 +203,16 @@ std::vector<Command> BuildCommands() {
         {"view.split-right", "Split Editor Right", icon::kPanelRight, kCtrl | ImGuiKey_Backslash, [](App& app) { app.SplitActive(Side::Right); }, {}, {}},
         {"view.split-down", "Split Editor Down", icon::kPanelBottom, 0, [](App& app) { app.SplitActive(Side::Down); }, {}, {}},
         {"view.close-group", "Close Editor Group", icon::kX, 0, [](App& app) { app.CloseGroup(app.activeGroup); },
-         [](const App& app) { return GroupsOf(app.groups).size() > 1 || !app.TabsOf(app.activeGroup).empty(); }, {}},
+         [](const App& app) { return app.AllGroups().size() > 1 || !app.TabsOf(app.activeGroup).empty(); }, {}},
+        {"view.move-new-window", "Move Editor into New Window", icon::kPanelsTopLeft, 0, [](App& app) { app.MoveTabToNewWindow(app.activeDocument); }, [](const App& app) { return app.HasDocument(); }, {}},
+        {"view.close-window", "Close Window with These Tabs", icon::kX, 0,
+         [](App& app) {
+             const auto own = std::ranges::find_if(app.windows, [&](const TabWindow& window) { return FindGroup(window.groups, app.activeGroup) != nullptr; });
+             if (own != app.windows.end()) app.CloseWindow(own->number);
+         },
+         [](const App& app) { return !app.IsInMain(app.activeGroup); }, {}},
+        {"view.move-main-window", "Move Editor into Main Window", icon::kPanelsTopLeft, 0, [](App& app) { app.MoveTab(app.activeDocument, app.mainGroup); },
+         [](const App& app) { return app.HasDocument() && !app.IsInMain(app.activeGroup); }, {}},
         MoveTabCommand("view.move-next-group", "Move Editor into Next Group", icon::kPanelRight, [](size_t) { return size_t{1}; }),
         MoveTabCommand("view.move-previous-group", "Move Editor into Previous Group", icon::kPanelLeft, [](size_t count) { return count - 1; }),
         GroupCommand("view.group-1", "Focus First Editor Group", kCtrl | ImGuiKey_1, 0),

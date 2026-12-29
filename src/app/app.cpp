@@ -271,7 +271,7 @@ void App::MoveDocument(size_t index, const std::string& path) {
     Document moved = CodeDocument(path);
     moved.kept = documents[index].kept;
     moved.group = documents[index].group;
-    if (GroupNode* node = FindGroup(groups, moved.group); node && node->active == documents[index].Name()) node->active = moved.Name();
+    if (GroupNode* node = NodeOf(moved.group); node && node->active == documents[index].Name()) node->active = moved.Name();
     if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(documents[index].editor.get())) {
         const std::shared_ptr<CodeEditor> editor = std::make_shared<CodeEditor>(*this, path);
         editor->Restore(code->Keep());
@@ -286,7 +286,7 @@ void App::MoveDocument(size_t index, const std::string& path) {
     if (preview == documents.end()) return;
     Document other = *OwnDocument(*this, std::string(kPreviewDocument) + path);
     other.group = preview->group;
-    if (GroupNode* node = FindGroup(groups, other.group); node && node->active == before) node->active = other.Name();
+    if (GroupNode* node = NodeOf(other.group); node && node->active == before) node->active = other.Name();
     *preview = std::move(other);
 }
 
@@ -297,7 +297,7 @@ bool App::ShowInstead(const Editor& editor, const std::string& picture) {
     std::optional<Document> next = IsSvg(picture) ? OwnDocument(*this, name) : CodeDocument(picture);
     if (tab == documents.end() || !next) return false;
     next->group = tab->group, next->editor = tab->editor;
-    if (GroupNode* node = FindGroup(groups, tab->group); node && node->active == tab->Name()) node->active = name;
+    if (GroupNode* node = NodeOf(tab->group); node && node->active == tab->Name()) node->active = name;
     *tab = std::move(*next); // in its place, because the window can be at its drawing
     return selectDocumentTab = true;
 }
@@ -326,12 +326,12 @@ std::vector<size_t> App::TabsOf(int group) const {
 void App::Activate(size_t index) {
     if (index >= documents.size()) return;
     activeGroup = documents[index].group;
-    if (GroupNode* node = FindGroup(groups, activeGroup)) node->active = documents[index].Name();
+    if (GroupNode* node = NodeOf(activeGroup)) node->active = documents[index].Name();
     SettleGroups();
 }
 
 void App::FocusGroup(int group) {
-    if (!FindGroup(groups, group)) return;
+    if (!NodeOf(group)) return;
     activeGroup = group;
     SettleGroups();
 }
@@ -339,7 +339,7 @@ void App::FocusGroup(int group) {
 int App::NewGroup(Side side) {
     SettleGroups();
     const int added = FreeGroup();
-    SplitGroup(groups, activeGroup, added, side);
+    SplitGroup(TreeOf(activeGroup), activeGroup, added, side);
     ++groupsVersion;
     FocusGroup(added);
     return added;
@@ -354,7 +354,7 @@ void App::SplitActive(Side side) {
 }
 
 void App::MoveTab(size_t index, int group, std::optional<size_t> before) {
-    if (index >= documents.size() || !FindGroup(groups, group)) return;
+    if (index >= documents.size() || !NodeOf(group)) return;
     const int from = documents[index].group;
     if (from != group) ShowTabBeside(index);
     Document moved = std::move(documents[index]);
@@ -366,7 +366,7 @@ void App::MoveTab(size_t index, int group, std::optional<size_t> before) {
     documents.insert(documents.begin() + static_cast<std::ptrdiff_t>(place), std::move(moved));
     if (from != group) DropEmptyGroup(from);
     Activate(place);
-    selectDocumentTab = true;
+    selectDocumentTab = focusMovedTab = true;
 }
 
 void App::MoveTabToNewGroup(size_t index, int beside, Side side) {
@@ -379,7 +379,7 @@ void App::MoveTabToNewGroup(size_t index, int beside, Side side) {
 
 void App::ShowTabBeside(size_t index) {
     const int group = documents[index].group;
-    GroupNode* node = FindGroup(groups, group);
+    GroupNode* node = NodeOf(group);
     if (!node || node->active != documents[index].Name()) return;
     const std::vector<size_t> tabs = TabsOf(group);
     const size_t at = static_cast<size_t>(std::ranges::find(tabs, index) - tabs.begin());
@@ -395,7 +395,7 @@ void App::TakeTab(size_t index) {
 }
 
 int App::FreeGroup() const {
-    int last = std::ranges::max(GroupsOf(groups));
+    int last = std::ranges::max(AllGroups());
     for (const auto& [name, place] : panelPlaces) last = std::max(last, place.group);
     return last + 1;
 }
@@ -419,33 +419,93 @@ void App::CloseGroup(int group) {
 }
 
 void App::DropEmptyGroup(int group) {
+    if (!IsInMain(group)) return TabsOf(group).empty() ? DropGroup(group) : void();
     const std::vector<int> all = GroupsOf(groups);
     if (TabsOf(group).empty() && std::ranges::any_of(all, [&](int each) { return each != group && !IsOfPanels(each); })) DropGroup(group);
 }
 
 void App::DropGroup(int group) {
-    const std::vector<int> all = GroupsOf(groups);
+    GroupNode& tree = TreeOf(group);
+    const std::vector<int> all = GroupsOf(tree);
     const auto at = std::ranges::find(all, group);
-    if (all.size() < 2 || at == all.end()) return;
-    const int beside = at == all.begin() ? all[1] : *(at - 1);
-    RemoveGroup(groups, group);
+    const bool isWindow = &tree != &groups && all.size() == 1; // it goes away with its last group
+    if ((all.size() < 2 && !isWindow) || at == all.end()) return;
+    const int beside = isWindow ? mainGroup : at == all.begin() ? all[1] : *(at - 1);
+    if (isWindow) std::erase_if(windows, [&](const TabWindow& window) { return &window.groups == &tree; });
+    else RemoveGroup(tree, group);
     ++groupsVersion;
     for (Document& document : documents)
         if (document.group == group) document.group = beside;
     if (activeGroup == group) activeGroup = beside, LeavePanels();
 }
 
+GroupNode* App::NodeOf(int group) { return FindGroup(TreeOf(group), group); }
+
+GroupNode& App::TreeOf(int group) {
+    const auto found = std::ranges::find_if(windows, [&](const TabWindow& window) { return FindGroup(window.groups, group) != nullptr; });
+    return found == windows.end() ? groups : found->groups;
+}
+
+std::vector<int> App::AllGroups() const {
+    std::vector<int> all = GroupsOf(groups);
+    for (const TabWindow& window : windows) all.append_range(GroupsOf(window.groups));
+    return all;
+}
+
+TabWindow* App::WindowOf(int number) {
+    const auto found = std::ranges::find(windows, number, &TabWindow::number);
+    return found == windows.end() ? nullptr : &*found;
+}
+
+void App::MoveTabToNewWindow(size_t index, std::optional<std::pair<float, float>> corner) {
+    if (index >= documents.size()) return;
+    const int from = documents[index].group;
+    if (!IsInMain(from) && TreeOf(from).IsGroup() && TabsOf(from).size() == 1) return; // it has a window for itself already
+    TabWindow window;
+    for (const TabWindow& each : windows) window.number = std::max(window.number, each.number);
+    ++window.number;
+    window.groups.group = FreeGroup();
+    if (corner) window.left = corner->first, window.top = corner->second;
+    const int added = window.groups.group;
+    windows.push_back(std::move(window));
+    ++groupsVersion;
+    MoveTab(index, added);
+}
+
+void App::CloseWindow(int number) {
+    const TabWindow* window = WindowOf(number);
+    if (!window) return;
+    const std::vector<int> all = GroupsOf(window->groups);
+    std::vector<std::string> names;
+    for (const Document& document : documents)
+        if (std::ranges::contains(all, document.group)) names.push_back(document.Name());
+    for (const std::string& name : names) {
+        const auto tab = std::ranges::find(documents, name, &Document::Name);
+        if (tab == documents.end()) continue;
+        const size_t index = static_cast<size_t>(tab - documents.begin());
+        const Conversation* talk = tab->IsChat() ? chat.Find(name) : nullptr;
+        const bool isBusy = talk && (talk->IsWorking() || talk->IsBlocked() || !talk->Questions().empty() || talk->Lines().Background().Working() > 0);
+        if (isBusy || IsDirty(*tab)) MoveTab(index, mainGroup);
+        else CloseDocument(index);
+    }
+    for (const int group : all) DropEmptyGroup(group);
+    SettleGroups();
+}
+
 void App::SettleGroups() {
-    const std::vector<int> all = GroupsOf(groups);
+    const std::vector<int> all = AllGroups();
+    if (!IsInMain(mainGroup)) mainGroup = GroupsOf(groups).front();
     if (!std::ranges::contains(all, activeGroup)) activeGroup = all.front();
     for (Document& document : documents)
         if (!std::ranges::contains(all, document.group)) document.group = activeGroup;
     for (const int group : all) {
-        GroupNode& node = *FindGroup(groups, group);
+        GroupNode& node = *NodeOf(group);
         const std::vector<size_t> tabs = TabsOf(group);
         if (!std::ranges::any_of(tabs, [&](size_t tab) { return documents[tab].Name() == node.active; })) node.active = tabs.empty() ? "" : documents[tabs.front()].Name();
     }
-    const std::string& active = FindGroup(groups, activeGroup)->active;
+    const auto own = std::ranges::find_if(windows, [&](const TabWindow& window) { return FindGroup(window.groups, activeGroup) != nullptr; });
+    (own == windows.end() ? mainGroup : own->lastGroup) = activeGroup;
+    const std::string& active = NodeOf(activeGroup)->active;
     const auto found = std::ranges::find_if(documents, [&](const Document& document) { return document.group == activeGroup && document.Name() == active; });
     activeDocument = static_cast<size_t>(found - documents.begin());
 }
@@ -456,7 +516,7 @@ bool App::HasTab(std::string_view name) const { return std::ranges::contains(doc
 
 bool App::IsFront(std::string_view name) const {
     const auto found = std::ranges::find(documents, name, &Document::Name);
-    const GroupNode* node = found == documents.end() ? nullptr : FindGroup(groups, found->group);
+    const GroupNode* node = found == documents.end() ? nullptr : NodeOf(found->group);
     return node && node->active == name;
 }
 
@@ -464,7 +524,7 @@ void App::AddPanel(const std::string& name, int group, size_t place, bool isFron
     Document document = *OwnDocument(*this, name);
     document.group = group;
     documents.insert(documents.begin() + static_cast<std::ptrdiff_t>(place), std::move(document));
-    if (isFront) FindGroup(groups, group)->active = name;
+    if (isFront) NodeOf(group)->active = name;
     SettleGroups();
 }
 
@@ -477,7 +537,8 @@ void App::PlaceNewPanel(const std::string& name) {
     if (const auto panels = std::ranges::find_if(all, [&](int each) { return IsOfPanels(each); }); panels != all.end()) return putBehind(*panels);
     auto talk = std::ranges::find(documents, chat.TabName(chat.Active()), &Document::Name);
     if (talk == documents.end()) talk = std::ranges::find_if(documents, &Document::IsChat);
-    const int beside = talk == documents.end() ? activeGroup : talk->group, added = FreeGroup();
+    const int wanted = talk == documents.end() ? activeGroup : talk->group, added = FreeGroup();
+    const int beside = IsInMain(wanted) ? wanted : mainGroup;
     const float lowest = kNarrowestPanel * ImGui::GetStyle().FontScaleMain, width = std::max(groupsWidth * kPanelPart, lowest);
     GroupNode tree = groups;
     AddGroupAtRight(tree, beside, added, width / groupsWidth);
@@ -494,8 +555,10 @@ void App::PlacePanel(const std::string& name) {
     const auto known = panelPlaces.extract(name);
     if (!known || !known.mapped().group) return PlaceNewPanel(name);
     const PanelPlace& before = known.mapped();
-    if (!FindGroup(groups, before.group)) {
-        if (!PutGroupBack(groups, before.groups, before.group)) return PlaceNewPanel(name);
+    if (!NodeOf(before.group)) {
+        const std::vector<int> around = GroupsOf(before.groups);
+        const auto left = std::ranges::find_if(around, [&](int group) { return NodeOf(group) != nullptr; });
+        if (!PutGroupBack(TreeOf(left == around.end() ? mainGroup : *left), before.groups, before.group)) return PlaceNewPanel(name);
         ++groupsVersion;
     }
     // Among the tabs that are still there: before the first one that came after it, or else after the last one that came before it.
@@ -514,7 +577,7 @@ void App::PlacePanel(const std::string& name) {
 void App::RemovePanel(const std::string& name, bool isClosed) {
     const auto found = std::ranges::find(documents, name, &Document::Name);
     if (found == documents.end()) return void(panelPlaces[name].isClosed = isClosed);
-    PanelPlace place{groups, found->group, {}, IsFront(name), isClosed};
+    PanelPlace place{TreeOf(found->group), found->group, {}, IsFront(name), isClosed};
     for (const size_t tab : TabsOf(found->group)) place.tabs.push_back(documents[tab].Name());
     TakeTab(static_cast<size_t>(found - documents.begin()));
     panelPlaces[name] = std::move(place);
@@ -523,7 +586,7 @@ void App::RemovePanel(const std::string& name, bool isClosed) {
 void App::ShowPanel(const std::string& name) {
     PlacePanel(name);
     const auto found = std::ranges::find(documents, name, &Document::Name);
-    FindGroup(groups, found->group)->active = name;
+    NodeOf(found->group)->active = name;
     SettleGroups();
 }
 
