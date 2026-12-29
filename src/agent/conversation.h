@@ -223,8 +223,9 @@ public:
     void Continue(App& app) { Repeat(app, ""); }
     /// The account of its next message: the one that it was with when the editor closed, or else the one in use.
     Account& GoesOnWith() const;
-    /// The account in use is another one now. What is being answered ends first, unless it has to be `now`.
-    void FollowAccount(App& app, bool now);
+    /// The account in use is another one now. What is being answered ends first, unless it has to be `now`. What was not finished goes on there
+    /// with one request, and a conversation that was done sends nothing. `isByItself` when the editor chose the account.
+    void FollowAccount(App& app, bool now, bool isByItself = false);
     /// Ends the process. The next message starts another one.
     void Rest() { CloseProcess(); }
 
@@ -383,6 +384,8 @@ private:
     void Repeat(App& app, const std::string& notice);
     /// Leaves the process of the old account and does what waited for that.
     void Leave(App& app);
+    /// Makes what the editor says for the person the request that is open.
+    void TellToGoOn();
     void SendHeld(App& app);
     void AskMeters();
     void AskTitle(const std::string& text);
@@ -447,6 +450,12 @@ private:
     std::vector<Question> m_questions;
     bool m_isWorking = false;
     bool m_didSomething = false;
+    /// The turn of now brought something of Claude itself, and not of its agents.
+    bool m_hasAnswered = false;
+    /// The person ended the last turn, so nothing goes on by itself.
+    bool m_wasStopped = false;
+    /// The turn of now is about an agent that ended at the limit.
+    bool m_isBehindLimited = false;
     bool m_isInterrupted = false;
     bool m_isBlocked = false;
     bool m_isLimited = false;

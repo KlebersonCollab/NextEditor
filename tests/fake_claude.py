@@ -24,6 +24,9 @@ What the person writes is the script of the turn, with | between the steps:
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended". With "front" the answer waits for it,
                           and it ends at once. With "fails" it ends without having done its work. "context" is how many tokens it has read.
+                          With "limit" it ends because the account is full. Claude goes on for each such agent alone, and only the first time is
+                          the limit told: after that the turn ends with no word, well, or as a failure with "limit": "error".
+                          With "asks" it asks for a permission and works on without the answer
                           With "job", the same as after "background", it starts that command itself and ends its turn, and goes on when the
                           command ends, or never with "unheard" in the job. With "agent", the same as here, it starts that agent and ends its
                           turn, and nothing wakes it
@@ -304,6 +307,8 @@ class Agent(threading.Thread):
         self.message("assistant", [{"type": "tool_use", "id": inner, "name": order.get("tool", "Bash"), "input": order.get("input", {"command": "npm test", "description": "Runs the tests"})}], **first)
         if order.get("compacts"):
             self.compact()
+        if order.get("asks"):
+            send({"type": "control_request", "request_id": str(uuid.uuid4()), "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "npm test"}, "tool_use_id": inner, "agent_id": self.task, "permission_suggestions": []}})
         self.tell("task_progress", description="Running the tests", last_tool_name="Bash", usage={"total_tokens": 1200, "tool_uses": 1, "duration_ms": 10})
         is_stopped = self.is_stopped.wait(order.get("seconds", 1))
         if not is_stopped:
@@ -312,7 +317,7 @@ class Agent(threading.Thread):
         job = self.start_job(order["job"]) if "job" in order and not is_stopped else None
         if "agent" in order and not is_stopped:
             self.start_agent(order["agent"])
-        self.end("stopped" if is_stopped else "failed" if order.get("fails") else "completed")
+        self.end("stopped" if is_stopped else "failed" if order.get("fails") or order.get("limit") else "completed")
         if not job:
             return
         job.join()
@@ -412,6 +417,7 @@ class Claude:
         self.hooks = {}
         self.agents = {}
         self.ended = []
+        self.has_told_limit = False
         threading.Thread(target=self.listen, daemon=True).start()
 
     def listen(self):
@@ -440,7 +446,7 @@ class Claude:
             send({"type": "command_lifecycle", "command_uuid": line["command"], "state": "queued"})
         elif line["type"] == "ended":
             self.agents.pop(line["agent"].task)
-            self.ended.append(line["agent"].order["name"])
+            self.ended.append(line["agent"].order)
         elif line["type"] == "control_response":
             self.answers[line["response"]["request_id"]] = line["response"]["response"]
         elif line["type"] == "control_request":
@@ -682,13 +688,25 @@ class Claude:
 
     def go_on(self):
         """An agent ended while nothing was being answered, and Claude Code tells that to the model by itself."""
-        names, self.ended = self.ended, []
+        count = next((place for place, each in enumerate(self.ended) if each.get("limit")), len(self.ended)) or 1  # one at the limit has a turn of its own
+        ended, self.ended = self.ended[:count], self.ended[count:]
         send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": []})
         result = {"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session}
+        limit = ended[0].get("limit")
+        if limit:
+            told = [{"type": "text", "text": f"<task-notification>{ended[0]['name']} failed</task-notification>"}]
+            send({"type": "user", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": told},
+                  "origin": {"kind": "task-notification", "failure": {"message": "You've hit your 5-hour limit"}}})
+            if self.has_told_limit:
+                send({**result, "subtype": "error_during_execution", "is_error": True, "result": None} if limit == "error" else result)
+                return
+            self.has_told_limit = True
         try:
             if account().get("lost"):
                 self.stop_with("authentication_failed", LOST_LOGIN)
-            self.say(" and ".join(names) + " ended")
+            if limit:
+                self.stop_at_limit()
+            self.say(" and ".join(each["name"] for each in ended) + " ended")
         except Ended as problem:
             result = {**result, "is_error": True, "result": str(problem)}
         send(result)

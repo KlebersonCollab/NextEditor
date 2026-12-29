@@ -18,7 +18,7 @@ import zlib
 
 import editor
 from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove, wait_until
-from fake_claude import OTHER_LOGIN, project_name
+from fake_claude import GO_ON, OTHER_LOGIN, project_name
 from test_workbench import pixels
 
 CLAUDE = ROOT / "tests/fake_claude.py"
@@ -27,6 +27,7 @@ OPEN = (f"open {NOTES}", "run agent.focus", "wait 5")
 SEND, NEW, HISTORY = "key enter", "run agent.new", 'click "Conversations of before"'
 ASKS, ENDS = 'until "agentHears":true', 'until "agentAnswering":false'
 ACCOUNT_ROW = 'click "Account"'
+GOES_ON = 'until "agentLast":"I know'  # what the fake answers when the editor tells it to go on
 
 # Each use puts one more mark at the end of the first line of the notes, where the cursor is.
 MARK = "use change_code " + json.dumps({"path": NOTES, "label": "Add a mark", "changes": [{"old": "one", "new": "one!"}]})
@@ -121,6 +122,10 @@ class AgentTest(FolderTest):
     def texts(self, session, folder=".claude"):
         """What the person and the agent wrote in the file of a conversation."""
         return [part["text"] for part in self.parts(session, folder) if part["type"] == "text" and not part["text"].startswith("[Open")]
+
+    def told_to_go_on(self, folder=".claude-accounts/studio"):
+        """How often the editor said for the person that the work goes on, in all conversations of this account."""
+        return sum(text.startswith(GO_ON) for file in self.transcripts(folder) for text in self.texts(file.stem, folder))
 
     def processes(self, folder=".claude"):
         """How many processes the conversations started. The meters of the account start others, without hooks."""
@@ -369,14 +374,15 @@ class RunningAgentsTest(AgentTest):
     def test_another_account_waits_for_them(self):
         self.two_accounts(small=False)
         self.scripts(t=self.TWO)
-        waits, now = self.panel(*say("do t"), self.BOTH, ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', "wait 20", "state", 'click "Change now"', "wait 60", "run agent.focus", "wait 3", *say("told"), 'until "agentMessages":7', ENDS)
+        waits, now = self.panel(*say("do t"), self.BOTH, ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', "wait 20", "state", 'click "Change now"', GOES_ON, ENDS)
         self.assertEqual((waits["agentLeaving"], len(waits["agentRunning"])), (True, 2))
         self.assertEqual((now["agentLeaving"], now["agentRunning"], now["agentAccount"]), (False, [], "Studio"))
-        self.assertIn('"castle", "farm". They will not report, and their transcripts are kept', now["agentLast"])
+        self.assertIn('"castle", "farm". They will not report, and their transcripts are kept', " ".join(self.texts(now["agentSession"], ".claude-accounts/studio")))
+        self.assertEqual((self.told_to_go_on(), self.processes(".claude-accounts/studio")), (1, 1))
 
     def leave(self, account):
-        """Changes to this account while the agents work."""
-        return ACCOUNT_ROW, "wait 5", f'click "{account}"', "wait 20", 'click "Change now"', "wait 60", "run agent.focus", "wait 3"
+        """Changes to this account while the agents work, and Claude goes on there by itself."""
+        return ACCOUNT_ROW, "wait 5", f'click "{account}"', "wait 20", 'click "Change now"', GOES_ON, ENDS, "run agent.focus", "wait 3"
 
     def test_they_come_along_to_another_account_and_back(self):
         """As the person saw on 2026-12-28: after a change of account no agent was found, and each one began again."""
@@ -437,14 +443,14 @@ class RunningAgentsTest(AgentTest):
         """A server that it left running would hold it back for ever."""
         self.two_accounts(small=False)
         self.scripts(t=self.with_job(seconds=60))
-        now = self.panel(*say("do t"), self.WAITS, 'until "agentLast":"castle ended"', ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', "wait 60", "run agent.focus", "wait 3", *say("told"), 'until "agentMessages":7', ENDS)[-1]
+        now = self.panel(*say("do t"), self.WAITS, 'until "agentLast":"castle ended"', ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', GOES_ON, ENDS)[-1]
         self.assertEqual((now["agentLeaving"], now["agentRunning"], now["agentAccount"]), (False, [], "Studio"))
-        self.assertIn('"castle". They will not report, and their transcripts are kept', now["agentLast"])
+        self.assertIn('"castle". They will not report, and their transcripts are kept', " ".join(self.texts(now["agentSession"], ".claude-accounts/studio")))
 
     def test_an_agent_that_cannot_come_along_is_not_promised(self):
         self.two_accounts(small=False)
         self.scripts(t=agent("castle", seconds=60) + "|" + agent("farm", seconds=60, unwritten=True) + "|say begun")
-        told = self.panel(*say("do t"), self.BOTH, ENDS, *self.leave("Studio"), *say("told"), 'until "agentMessages":7', ENDS)[-1]["agentLast"]
+        told = " ".join(self.texts(self.panel(*say("do t"), self.BOTH, ENDS, *self.leave("Studio"))[-1]["agentSession"], ".claude-accounts/studio"))
         self.assertIn('ended: "castle". They will not report, and their transcripts are kept', told)
         self.assertIn('Also: "farm". They will not report and cannot be resumed', told)
 
@@ -1105,6 +1111,103 @@ class LastAccountTest(SeveralAccounts):
         self.assertIn("problem: OAuth token has expired · Please run /login", stopped["agentLines"])
 
 
+class GoesOnThereTest(SeveralAccounts):
+    """As the person saw on 2026-12-28: six agents ended at the limit, the account changed, and the conversation stood still until a message."""
+    NAMES = "castle", "farm", "inn", "mill", "well", "barn"
+    TO_STUDIO = ACCOUNT_ROW, "wait 20", 'click "Studio"', "wait 20"
+    WORK = agent("castle", seconds=60) + "|say begun"
+    AT_WORK = 'until "agentRunning":["castle: Running the tests"]'
+
+    def six(self, limit=True, gap=0.5):
+        """With no `gap` between their ends the last one is told before the editor looked for another account."""
+        return "|".join(agent(name, seconds=1.5 + place * gap, limit=limit) for place, name in enumerate(self.NAMES)) + "|say begun"
+
+    def went_on_once(self, done):
+        self.assertEqual((done["agentAccount"], done["agentBlocked"], done["agentAnswering"]), ("Studio", False, False))
+        self.assertEqual((self.told_to_go_on(), self.processes(), self.processes(".claude-accounts/studio")), (1, 1, 1))
+        self.assertEqual([line for line in done["agentLines"] if line.startswith("person")], ["person: do t"])
+
+    def stood_still(self, done):
+        self.assertEqual((done["agentAccount"], done["agentAnswering"], self.sent("studio"), self.processes(".claude-accounts/studio")), ("Studio", False, 0, 0))
+
+    def test_agents_that_end_at_the_limit_go_on_by_themselves(self):
+        self.accounts(studio={})
+        self.went_on_once(self.talk(self.six(gap=0), GOES_ON, ENDS, "wait 300")[-1])
+
+    def test_the_change_ends_those_that_still_work(self):
+        self.accounts(studio={})
+        self.went_on_once(self.talk(self.six(), GOES_ON, ENDS, "wait 300")[-1])
+
+    def test_the_same_when_the_turns_without_a_word_fail(self):
+        self.accounts(studio={})
+        self.went_on_once(self.talk(self.six("error", gap=0), GOES_ON, ENDS, "wait 300")[-1])
+
+    def by_a_click(self, limit):
+        self.accounts(is_automatic=False, studio={})
+        stopped, done = self.talk(self.six(limit), 'until "agentBlocked":true', 'until "agentRunning":[]', 'until "agentLimits":2', "wait 100", "state", 'click "Go on with Studio, 20% used"', GOES_ON, ENDS, "wait 300")
+        self.assertEqual((stopped["agentAccount"], stopped["agentBlocked"], stopped["agentAnswering"]), ("Main", True, False))
+        self.went_on_once(done)
+
+    def test_one_click_goes_on_after_all_of_them_ended(self):
+        self.by_a_click(True)
+
+    def test_one_click_goes_on_when_the_turns_without_a_word_fail(self):
+        self.by_a_click("error")
+
+    def test_a_finished_conversation_sends_nothing(self):
+        self.accounts(is_automatic=False, studio={})
+        self.stood_still(self.talk("say One.", 'until "agentLast":"One."', ENDS, *self.TO_STUDIO, "wait 300")[-1])
+
+    def test_a_command_behind_the_answer_goes_on_once(self):
+        self.accounts(is_automatic=False, studio={})
+        script = "background " + json.dumps({"description": "Long check", "seconds": 60}) + "|say begun"
+        self.went_on_once(self.talk(script, 'until "agentBackground":["Long check: Working"]', ENDS, *self.TO_STUDIO, GOES_ON, ENDS, "wait 300")[-1])
+
+    def test_what_the_person_stopped_stays_quiet(self):
+        self.accounts(is_automatic=False, studio={})
+        self.stood_still(self.talk("say begun|wait", 'until "agentLast":"begun"', "run agent.focus", "wait 3", "key escape", ENDS, *self.TO_STUDIO, "wait 300")[-1])
+
+    def test_what_the_person_stopped_stays_quiet_also_with_agents(self):
+        self.accounts(is_automatic=False, studio={})
+        self.stood_still(self.talk(self.WORK + "|wait", self.AT_WORK, 'until "agentLast":"begun"', "run agent.focus", "wait 3", "key escape", ENDS, *self.TO_STUDIO, 'click "Change now"', "wait 300")[-1])
+
+    def test_the_question_of_an_agent_does_not_hold_it_back(self):
+        """The agent that asked is gone, so nobody could take the answer."""
+        self.accounts(is_automatic=False, studio={})
+        asked, done = self.talk(agent("castle", seconds=60, asks=True) + "|say begun", 'until "agentWaiting":1', ENDS, "state", *self.TO_STUDIO, 'click "Change now"', GOES_ON, ENDS, "wait 300")
+        self.assertEqual((asked["agentWaiting"], done["agentWaiting"]), (1, 0))
+        self.went_on_once(done)
+
+    def test_each_account_is_tried_once_when_the_next_is_full_too(self):
+        self.accounts(studio={"refuses": True}, house={"refuses": True, "used": 0.3})
+        stopped = self.talk(self.six(), 'until "agentAccount":"House"', 'until "agentBlocked":true', "wait 400")[-1]
+        self.assertEqual((stopped["agentAccount"], stopped["agentBlocked"], stopped["agentAnswering"]), ("House", True, False))
+        self.assertEqual([self.processes(folder) for folder in (".claude", ".claude-accounts/studio", ".claude-accounts/house")], [1, 1, 1])
+
+    def cut_off(self):
+        """The editor ends in the middle of an answer."""
+        self.scripts(t="say begun|wait")
+        self.panel(*say("do t"), 'until "agentLast":"begun"')
+
+    def test_what_a_restart_cut_off_goes_on_when_the_person_changes(self):
+        self.accounts(is_automatic=False, studio={})
+        self.cut_off()
+        self.went_on_once(self.panel('until "agentLast":"begun"', *self.TO_STUDIO, GOES_ON, ENDS, "wait 300")[-1])
+
+    def test_what_a_restart_cut_off_stays_when_the_editor_changes(self):
+        self.accounts(studio={})
+        self.cut_off()
+        self.panel('until "agentLast":"begun"', NEW, "wait 5", *say("say One.|limit"), GOES_ON, ENDS, "wait 300")
+        self.assertEqual((self.told_to_go_on(), self.sent("studio")), (1, 1), "only the one that reached the limit")
+
+    def test_of_two_only_the_one_with_agents_goes_on(self):
+        self.accounts(is_automatic=False, studio={})
+        self.scripts(t=self.WORK)
+        done = self.panel(*say("say One."), 'until "agentLast":"One."', ENDS, NEW, "wait 5", *say("do t"), self.AT_WORK, ENDS, *self.TO_STUDIO, 'click "Change now"', GOES_ON, ENDS, "wait 300")[-1]
+        self.assertEqual((done["agentAccount"], done["agentTabs"], done["agentWorkingTabs"]), ("Studio", 2, 0))
+        self.assertEqual((self.told_to_go_on(), self.sent("studio"), self.processes(".claude-accounts/studio")), (1, 1, 1))
+
+
 class LostLoginTest(SeveralAccounts):
     """The status of an account goes on saying that it is logged in, so only a refused message tells that its login was lost."""
     LOST = "problem: Failed to authenticate: OAuth session expired and could not be refreshed"
@@ -1132,7 +1235,7 @@ class LostLoginTest(SeveralAccounts):
 
     def test_a_new_login_goes_on_from_where_it_stopped(self):
         self.accounts(is_automatic=False, studio={})
-        done = self.talk("say One.|logout", 'until "agentBlocked":true', "see Log in", 'click "Log in"', 'until "Main in"', "wait 5", 'click "Try again with this one"', "until I know", ENDS)[-1]
+        done = self.talk("say One.|logout", 'until "agentBlocked":true', "see Log in", 'click "Log in"', GOES_ON, ENDS)[-1]
         self.assertEqual((done["agentAccount"], done["agentBlocked"], self.sent("studio")), ("Main", False, 0))
         self.assertIn("One.", done["agentLast"])
 

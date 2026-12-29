@@ -16,7 +16,14 @@ constexpr double kLooksFor = 30;
 void AccountChange::Update(App& app, Assistant& assistant) {
     Accounts& accounts = assistant.shared.accounts;
     // One that leaves already goes on with the account in use when its answer ends, without a choice here.
-    const auto waiting = std::ranges::find_if(assistant.Tabs(), [](const auto& tab) { return tab->IsBlocked() && tab->CanContinue() && !tab->WillLeave(); });
+    const auto isStopped = [](const auto& tab) { return tab->IsBlocked() && !tab->WillLeave(); };
+    for (const auto& tab : assistant.Tabs()) { // the person logged in again. A login that does not hold is lost once more, and then it stops
+        const Account& account = tab->GoesOnWith();
+        if (isStopped(tab) && tab->IsLoggedOut() && account.state == Account::State::In && !account.isLoginLost && !account.isLoggingIn) tab->Continue(app);
+    }
+    const auto waiting = std::ranges::find_if(assistant.Tabs(), [&](const auto& tab) { return isStopped(tab) && tab->CanContinue(); });
+    // Claude Code tells of one more agent that ended at the limit, and the choice comes after that.
+    if (accounts.isAutomatic && waiting == assistant.Tabs().end() && std::ranges::any_of(assistant.Tabs(), isStopped)) return;
     if (!accounts.isAutomatic || waiting == assistant.Tabs().end()) {
         m_lookUntil = 0;
         m_answered = accounts.isAutomatic ? accounts.Refusals() : 0; // turned on over a refusal, it still deals with that one

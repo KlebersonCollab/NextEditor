@@ -744,7 +744,7 @@ void Assistant::UseAccount(App& app, const Account& account, bool now, const std
     shared.hasChanged = true;
     shared.accountNews = why.empty() ? "The account is " + account.name + " now" : why;
     app.Log(LogLevel::Info, "Agent", why.empty() ? "The person chose the account " + account.name : why);
-    for (Conversation* tab : follow) tab->FollowAccount(app, now);
+    for (Conversation* tab : follow) tab->FollowAccount(app, now, isByItself);
 }
 
 void Assistant::UseOtherModel(App& app, const std::string& service, const std::string& model) {
