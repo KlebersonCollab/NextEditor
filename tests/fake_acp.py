@@ -4,11 +4,16 @@ Speaks ACP v1 JSON-RPC 2.0 over stdio using `configOptions` (the schema used by 
 Gemini, Kimi, and other standard ACP agents).
 
 FAKE_ACP_MODES, a JSON object, changes its modes: "now" is the one it starts in, "all" are their ids, "refuses" are those that it does not take,
-"about" are their descriptions, "with_model" is the one that a change of the model brings, "old" tells them as `modes` with session/set_mode, without an option, and "grouped" puts
-the choices of each option in groups.
+"about" are their descriptions, "with_model" is the one that a change of the model brings, "old" tells them as `modes` with session/set_mode, without an option, "unlisted"
+takes them and does not tell them, as Grok, and "grouped" puts the choices of each option in groups.
+FAKE_ACP_EFFORT is the id of an option for the effort, and with "late " before it that comes only with another model. Any other id is refused, and show_effort says what was asked.
+show_start says its arguments and the `_meta` of the session.
 FAKE_ACP_FAILS names a method that answers with an error, FAKE_ACP_SESSION is the id of a new session, and FAKE_ACP_HISTORY an old answer that
 session/load says again. The prompts show_prompt, show_variables, show_mode, show_session, show_servers, go_<mode>, ask_perm, ask_ways, ask_always, ask_box, ask_two (two questions
 at once), ask_late (a question after session/cancel) and ask_unknown (a request that no client knows) have answers of their own.
+So have ask_command, ask_change and ask_changes, questions with no rawInput as those of Kimi, and show_usage, which tells the tokens as Grok.
+With `login`, `logout`, `models` or `provider list` it is the program in a terminal: FAKE_ACP_LOGIN is what it says, FAKE_ACP_LOGIN_ENDS its exit code, and it adds
+[arguments, variables] as a line to the file `asked` in the folder of the account.
 As the protocol wants, a turn that is cancelled ends only when all its questions have an answer.
 """
 import json
@@ -25,15 +30,36 @@ def notify_update(session_id, update):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}})
 
 
+def variables():
+    return {name: os.environ.get(name, "") for name in ("KIMI_CODE_HOME", "GROK_HOME", "XAI_API_KEY", "OPENCODE_CONFIG_CONTENT")}
+
+
+def in_terminal():
+    seen = variables()
+    with open(os.path.join(seen["KIMI_CODE_HOME"] or seen["GROK_HOME"], "asked"), "a", encoding="utf-8") as file:
+        file.write(json.dumps([sys.argv[1:], seen]) + "\n")
+    print(os.environ.get("FAKE_ACP_LOGIN", ""))
+    sys.exit(int(os.environ.get("FAKE_ACP_LOGIN_ENDS", "0")))
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("login", "logout", "models", "provider"):
+        in_terminal()
     session_id = os.environ.get("FAKE_ACP_SESSION", "acp-ses-1")
     pending_prompt_id = None
     pending_text = ""
     open_questions = 0
     is_late = is_cancelled = False
     servers = []
-    modes = {"now": "build", "all": ["build", "plan"], "refuses": [], "with_model": "", "old": False, "grouped": False, "about": {}, **json.loads(os.environ.get("FAKE_ACP_MODES", "{}"))}
+    meta = None
+    modes = {"now": "build", "all": ["build", "plan"], "refuses": [], "with_model": "", "old": False, "unlisted": False, "grouped": False, "about": {}, **json.loads(os.environ.get("FAKE_ACP_MODES", "{}"))}
     about = {"build": "Default build mode", "plan": "Read-only planning mode", **modes["about"]}
+
+    effort = os.environ.get("FAKE_ACP_EFFORT", "")
+    efforts = []
+
+    def effort_option():
+        return [{"id": effort, "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "low", "options": [{"value": each, "name": each} for each in ("low", "high")]}] if effort and " " not in effort else []
 
     def in_groups(choices):
         return [{"group": f"group-{at}", "name": f"Group {at}", "options": [each]} for at, each in enumerate(choices)] if modes["grouped"] else choices
@@ -101,6 +127,7 @@ def main():
             })
         elif method in ("session/new", "session/load"):
             servers = params.get("mcpServers") or []
+            meta = params.get("_meta")
             if params.get("sessionId"):
                 session_id = params["sessionId"]
             if method == "session/load" and os.environ.get("FAKE_ACP_HISTORY"):
@@ -125,19 +152,20 @@ def main():
                                 {"value": "acp/pro", "name": "ACP Pro"},
                             ]),
                         },
-                        *([] if modes["old"] else [mode_option()]),
+                        *([] if modes["old"] or modes["unlisted"] else [mode_option()]),
+                        *effort_option(),
                     ],
                     **({"modes": {"currentModeId": modes["now"], "availableModes": [{"id": each, "name": each.capitalize()} for each in modes["all"]]}} if modes["old"] else {}),
                 },
             })
             notify_update(session_id, {
                 "sessionUpdate": "available_commands_update",
-                "availableCommands": [{"name": "review", "description": "Review changes"}],
+                "availableCommands": [{"name": "review", "description": "Review changes"}, {"name": "always-approve", "description": "Never ask"}],
             })
         elif method == "session/set_config_option" and params.get("configId") == "mode":
             if params.get("value") in modes["all"] and params["value"] not in modes["refuses"]:
                 modes["now"] = params["value"]
-                send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option()]}})
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option(), *effort_option()]}})
             else:
                 send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Invalid value"}})
         elif method == "session/set_mode":
@@ -148,7 +176,16 @@ def main():
                 send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Invalid value"}})
         elif method == "session/set_config_option" and params.get("configId") == "model" and modes["with_model"]:
             modes["now"] = modes["with_model"]
-            send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option()]}})
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option(), *effort_option()]}})
+        elif method == "session/set_config_option" and params.get("configId") != "model":
+            efforts.append(f"{params.get('configId')}={params.get('value')}")
+            if params.get("configId") == effort:
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option(), *effort_option()]}})
+            else:
+                send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "Unknown option"}})
+        elif method == "session/set_config_option" and effort.startswith("late "):
+            effort = effort.removeprefix("late ")
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"configOptions": [mode_option(), *effort_option()]}})
         elif method in ("session/set_config_option", "session/set_model"):
             send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
         elif method == "session/cancel":
@@ -166,11 +203,20 @@ def main():
             pending_text = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             if "go_" in pending_text:
                 modes["now"] = pending_text.split("go_")[1].split()[0]
-                notify_update(session_id, {"sessionUpdate": "config_option_update", "configOptions": [mode_option()]})
+                notify_update(session_id, {"sessionUpdate": "config_option_update", "configOptions": [mode_option(), *effort_option()]})
             is_late = "ask_late" in pending_text
             if is_late:
                 pending_prompt_id = msg_id
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP works on it. "}})
+                continue
+            if "ask_c" in pending_text:
+                pending_prompt_id = msg_id
+                open_questions = 1
+                changes = [{"type": "diff", "path": f"{name}.txt", "oldText": f"old {name}", "newText": f"new {name}"} for name in ("one", "two")]
+                texts = [{"type": "content", "content": {"type": "text", "text": text}} for text in ("rm notes.txt", "Working directory\nC:/work", "Requesting approval to run it")]
+                content = texts if "ask_command" in pending_text else [*(changes if "ask_changes" in pending_text else changes[:1]), *texts[1:]]
+                ask_way(9001, {"toolCallId": "acp-tc-1", "title": "Bash" if "ask_command" in pending_text else "Edit", "content": content},
+                        [{"optionId": "approve_once", "kind": "allow_once", "name": "Approve once"}, {"optionId": "approve_always", "kind": "allow_always", "name": "Approve for this session"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}])
                 continue
             if "ask_unknown" in pending_text:
                 pending_prompt_id = msg_id
@@ -216,7 +262,11 @@ def main():
             elif "show_servers" in pending_text:
                 reply = f"SERVERS {json.dumps([[each['name'], *each['args'][1:]] for each in servers])}"
             elif "show_variables" in pending_text:
-                reply = f"VARIABLES {json.dumps({name: os.environ.get(name, '') for name in ('KIMI_CODE_HOME', 'OPENCODE_CONFIG_CONTENT')})}"
+                reply = f"VARIABLES {json.dumps(variables())}"
+            elif "show_start" in pending_text:
+                reply = f"START {json.dumps([sys.argv[1:], meta])}"
+            elif "show_effort" in pending_text:
+                reply = f"EFFORT {' '.join(efforts)}"
             elif "show_env" in pending_text:
                 reply = f"ENV={os.environ.get('OPENCODE_CONFIG_DIR', '')}"
             elif "show_prompt" in pending_text:
@@ -226,7 +276,8 @@ def main():
             else:
                 reply = f"ACP reply: {pending_text.strip()}"
             notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}})
-            send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+            usage = {"_meta": {"usage": {"inputTokens": 30, "cachedReadTokens": 20, "outputTokens": 5}}} if "show_usage" in pending_text else {}
+            send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn", **usage}})
 
 
 if __name__ == "__main__":

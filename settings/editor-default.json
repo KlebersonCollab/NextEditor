@@ -76,7 +76,7 @@
         {
             "title": "Agent",
             "settings": [
-                {"id": "agent.provider", "userOnly": true, "title": "Provider", "detail": "In a new conversation. You can switch at any time from the chat header or model menu", "type": "choice", "default": "Claude Code", "options": ["Claude Code", "Antigravity", "OpenCode", "Gemini", "Kimi", "Codex"]},
+                {"id": "agent.provider", "userOnly": true, "title": "Provider", "detail": "In a new conversation. You can switch at any time from the chat header or model menu", "type": "choice", "default": "Claude Code", "options": ["Claude Code", "Antigravity", "OpenCode", "Gemini", "Kimi", "Codex", "Grok"]},
                 {"id": "agent.acp-agents", "userOnly": true, "title": "Custom ACP agents", "detail": "Extra Agent Client Protocol agents, one per line as Name=command args, or a JSON array of {name, command, args}", "type": "text", "default": ""},
                 {"id": "agent.permission", "userOnly": true, "title": "What it can do by itself", "detail": "In a new conversation. The box of the message changes it at any time, and Shift+Tab too", "type": "choice", "default": "Ask before edits", "options": ["Ask before edits", "Edit automatically", "Plan mode", "Auto mode"]},
                 {"id": "agent.bypass", "userOnly": true, "title": "Offer the mode that never asks", "detail": "With it the agent runs any command and changes any file without a question. Only for a folder that you can lose", "type": "switch", "default": false},

@@ -1,6 +1,7 @@
 #include "agent/model_menu.h"
 #include "agent/assistant.h"
 #include "app/app.h"
+#include "platform/host.h"
 #include "services_page/services_page.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
@@ -79,6 +80,51 @@ void DrawRouterModels(App& app, Assistant& assistant, std::string& typed) {
     }
     ImGui::PopID();
     if (!chosen.empty()) assistant.UseOtherModel(app, kRouterAccount, chosen), assistant.wantsFocus = true;
+}
+
+bool IsOfPlan(std::string_view providerId) { return providerId == "kimi" || providerId == "grok"; }
+
+std::string TipOfChange(const Conversation& tab, std::string_view providerId) {
+    return tab.ProviderId() == providerId || tab.Lines().Entries().empty() ? "" : "\nWhat was said here is sent again with your next message, which takes tokens";
+}
+
+void DrawPlanModels(App& app, Assistant& assistant) {
+    Conversation& tab = assistant.Active();
+    for (const ProviderSpec& spec : assistant.shared.providers) {
+        if (!IsOfPlan(spec.id) || (spec.program.empty() && !IsReadyProvider(spec.name))) continue;
+        ImGui::PushID(spec.id.c_str());
+        ImGui::SeparatorText((spec.name + ", your plan").c_str());
+        using State = ProviderLogin::State;
+        State state = State::Out;
+        if (!spec.program.empty()) {
+            const ProviderAccount account = assistant.shared.providerAccounts.Active(spec.id);
+            ProviderLogin& login = assistant.shared.logins[spec.id + "/" + account.id];
+            login.Update(spec, account.folder, ImGui::IsWindowAppearing() && login.Now() != State::In); // each question starts a program
+            state = login.Now();
+            if (login.IsAsking() || login.IsWaiting()) app.host.Wake();
+        }
+        if (state == State::Out) {
+            if (MenuEntry(("Log in to " + spec.name + "...").c_str(), icon::kLogIn)) assistant.ShowAccounts(app);
+            Tooltip("Opens the page Accounts. With a plan you need no key");
+        } else if (state == State::Unknown) {
+            MenuEntry(("Asking " + spec.name + "...").c_str(), "", nullptr, false, false);
+        } else {
+            std::vector<ModelChoice> models = assistant.shared.ModelsOf(spec.id);
+            if (models.empty()) models = {{"", "Usual model", "The one that " + spec.name + " uses by itself. Its other models show here after the first answer", {}, false}};
+            for (const ModelChoice& model : models) {
+                const bool isUsed = tab.ProviderId() == spec.id && model.value == (tab.Model().empty() ? tab.ModelInUse() : tab.Model());
+                ImGui::PushID(model.value.c_str());
+                if (MenuEntry(model.name.empty() ? model.value.c_str() : model.name.c_str(), isUsed ? icon::kCheck : "") && !isUsed) {
+                    tab.SetProvider(spec.id); // first, because it forgets the model
+                    if (tab.ProviderId() == spec.id) tab.SetModel(model.value), assistant.wantsFocus = true;
+                }
+                const std::string tip = (model.detail.empty() ? spec.name + " answers, by your plan" : model.detail) + TipOfChange(tab, spec.id);
+                Tooltip(tip.c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::PopID();
+    }
 }
 
 std::string CostToShow(const Conversation& tab) { return IsOf(tab, kRouterAccount) ? "" : CostText(tab.Cost()); }

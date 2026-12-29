@@ -127,15 +127,23 @@ void Assistant::Open(const App& app, const AssistantPlaces& places) {
 }
 
 void Assistant::FindProgram() {
+    // The place that a check gives can be empty until its program is installed.
+    const auto found = [](bool hasNone, const char* name, const fs::path& given, fs::path (*find)()) {
+        std::error_code problem;
+        if (hasNone || (!IsReadyProvider(name) && given.empty())) return fs::path();
+        return given.empty() ? find() : fs::is_regular_file(given, problem) ? given : fs::path();
+    };
     shared.store = m_places.store, shared.keepersOwner = m_places.keepersOwner, shared.keepersIdle = m_places.keepersIdle;
     shared.program = m_places.hasNoClaude ? fs::path() : m_places.program.empty() ? ClaudeLink::Find() : m_places.program;
     shared.agyProgram = m_places.hasNoAgy || (!kOthersAreReady && m_places.agyProgram.empty()) ? fs::path() : m_places.agyProgram.empty() ? AgyLink::Find() : m_places.agyProgram;
     const fs::path opencodeProgram = m_places.hasNoAcp || (!kOthersAreReady && m_places.acpProgram.empty()) ? fs::path() : m_places.acpProgram.empty() ? AcpLink::FindOpenCode() : m_places.acpProgram;
     const fs::path geminiProgram = m_places.hasNoAcp || !kOthersAreReady ? fs::path() : AcpLink::FindGemini();
-    const fs::path kimiProgram = m_places.hasNoAcp || !kOthersAreReady ? fs::path() : AcpLink::FindKimi();
+    const fs::path kimiProgram = found(m_places.hasNoKimi, "Kimi", m_places.kimiProgram, AcpLink::FindKimi);
+    const fs::path grokProgram = found(m_places.hasNoGrok, "Grok", m_places.grokProgram, AcpLink::FindGrok);
+    shared.npmProgram = m_places.hasNoNpm ? fs::path() : m_places.npmProgram.empty() ? FindCliOnSystem({"npm.cmd"}) : m_places.npmProgram;
     const fs::path codexProgram = m_places.hasNoCodex || (!kOthersAreReady && !kIsCodexReady && m_places.codexProgram.empty()) ? fs::path() : m_places.codexProgram.empty() ? CodexLink::Find() : m_places.codexProgram;
 
-    const std::map<std::string_view, fs::path> programs = {{"claude", shared.program}, {"antigravity", shared.agyProgram}, {"opencode", opencodeProgram}, {"gemini", geminiProgram}, {"kimi", kimiProgram}, {"codex", codexProgram}};
+    const std::map<std::string_view, fs::path> programs = {{"claude", shared.program}, {"antigravity", shared.agyProgram}, {"opencode", opencodeProgram}, {"gemini", geminiProgram}, {"kimi", kimiProgram}, {"codex", codexProgram}, {"grok", grokProgram}};
     shared.providers = KnownProviders();
     for (ProviderSpec& spec : shared.providers) spec.program = programs.at(spec.id);
     if (kOthersAreReady || !m_places.isOwnHome)
@@ -925,6 +933,10 @@ std::string Assistant::State() const {
     text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentProvider\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentRelayed\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
                         Quoted(tab.Model()), Quoted(tab.Effort()), Quoted(tab.ProviderId()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.CountRelayed(), tab.Context().Share() * 100, tab.Lines().Todos().size());
     text += ",\"agentProviders\":" + list(shared.InstalledProviders(), [](const ProviderSpec* spec) { return Quoted(spec->id); });
+    std::vector<std::string> in;
+    for (const auto& [id, login] : shared.logins)
+        if (login.Now() == ProviderLogin::State::In) in.push_back(id);
+    text += ",\"agentPlansIn\":" + list(in, [](const std::string& id) { return Quoted(id); });
     text += ",\"agentRunningFaces\":{" + [&] {
         std::string faces;
         for (const RunningAgent& agent : tab.Lines().Agents()) faces += (faces.empty() ? "" : ",") + Quoted(agent.name) + ":" + Quoted(FaceOf(agent.name).Code());

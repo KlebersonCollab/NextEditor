@@ -174,6 +174,16 @@ The [router](#a-local-router-that-is-already-in-use) of the person, 9router on t
 
 **Not confirmed:** if the plans of xAI and Kimi allow a router, which the person has to look up in their terms; and that the real router answers as its source says, because only stand-ins were asked.
 
+### Kimi and Grok by the plan of the person
+
+Without the router and without a key: each has its own program, which logs in by the browser and answers a conversation over ACP.
+
+- **The person:** installs the program and logs in on the page Accounts, or with "Log in to Kimi..." and "Log in to Grok..." in the menu of the model. "Install" runs `npm install -g @moonshot-ai/kimi-code` or `npm install -g @xai-official/grok` in a window of its own. Kimi has no command to log out, so there is none on the page.
+- **The menu of the model** has "Kimi, your plan" and "Grok, your plan", apart from "Your router". A click changes that conversation alone; the setting `agent.provider` is for new ones. Until a first answer tells the models, there is only "Usual model".
+- **What it costs:** in the middle of a conversation, a change to another provider sends what was said once more, and the tooltip says so. To ask if the person is logged in starts the program for a moment and takes no tokens: once when the page opens, and when the menu opens while no login is known.
+- **What the editor reads:** the words of the program, and none of its files. `XAI_API_KEY` does not reach Grok, because it is paid apart from the plan.
+- **Not confirmed:** a login and an answer with real plans. Only stand-ins were asked.
+
 ### Import from .env files
 
 1. The person presses **Bring keys from .env files** in the page and chooses a folder. The host reads the files there, and no model takes part.

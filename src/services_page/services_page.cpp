@@ -59,6 +59,12 @@ void Wrapped(const std::string& text, ImU32 tint) {
     ImGui::PopStyleColor();
 }
 
+/// Beside what asks for a key of Kimi or of the router.
+void DrawWayOfPlans(App& app) {
+    Wrapped("With a plan of Kimi or Grok, a conversation needs no key: log in on the page Accounts.", color::kMuted);
+    if (TextButton(icon::kUsers, "Log in with a plan")) app.chat.ShowAccounts(app);
+}
+
 } // namespace
 
 void ServicesPage::Refresh(App& app) {
@@ -138,6 +144,7 @@ void ServicesPage::DrawOpenRouter(App& app) {
     ImGui::EndDisabled();
     others.LookAtRouter();
     if (others.IsRouterThere()) Wrapped(others.HasKey(kRouterAccount) ? "Grok and Kimi of your router are in the same list, by your plans there" : "Your router has Grok and Kimi for the same list, when its key is typed below, at Local router", color::kMuted);
+    DrawWayOfPlans(app);
     ImGui::Spacing();
 }
 
@@ -150,6 +157,7 @@ void ServicesPage::DrawKind(App& app, const Json& kind) {
     ImGui::TextUnformatted(title.c_str());
     ImGui::PopFont();
     for (size_t i = 0; i < services.size(); ++i) DrawService(app, id, services, i);
+    if (id == "chat") DrawWayOfPlans(app); // Kimi and the router are there
     ImGui::PopID();
 }
 

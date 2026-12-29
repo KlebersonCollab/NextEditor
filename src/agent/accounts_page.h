@@ -1,7 +1,8 @@
 #pragma once
 #include "agent/accounts.h"
 #include "agent/agy_link.h"
-#include "agent/provider_login.h"
+#include "agent/agent_link.h"
+#include "platform/process.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -28,6 +29,8 @@ private:
     void DrawNew(App& app, Assistant& assistant);
     void DrawAntigravity(App& app, Assistant& assistant);
     void DrawOtherProviders(App& app, Assistant& assistant);
+    /// Kimi or Grok without its program. Returns if the programs have to be looked for again.
+    bool DrawMissing(App& app, Assistant& assistant, const ProviderSpec& spec);
     void UpdateAntigravity(Assistant& assistant);
 
     /// Account whose name is being written, or whose login is about to end.
@@ -42,8 +45,13 @@ private:
 
     ChildProcess m_agyUsage;
     ChildProcess m_providerLogin;
-    /// By the id of the provider and of the account.
-    std::map<std::string, ProviderLogin, std::less<>> m_logins;
+    /// The installation of a provider, by its id, and how it ended.
+    struct Installation {
+        ChildProcess process;
+        bool isRunning = false;
+        std::string problem;
+    };
+    std::map<std::string, Installation, std::less<>> m_installs;
     std::string m_loginState = "{}";
     /// The last frame in which the page was there.
     int m_seen = -2;

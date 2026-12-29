@@ -93,9 +93,8 @@ std::string NameOfModel(const Assistant& assistant, const std::string& value) {
 }
 
 /// Before a provider tells its list, the names that it always takes.
-std::vector<ModelChoice> ModelsOf(const Assistant& assistant) {
+std::vector<ModelChoice> ModelsOf(const Assistant& assistant, const std::string& providerId) {
     const Conversation& tab = assistant.Active();
-    const std::string& providerId = tab.ProviderId();
     if (providerId != "claude") {
         const auto& cached = assistant.shared.ModelsOf(providerId);
         if (!cached.empty()) return cached;
@@ -459,7 +458,8 @@ Composer::Asked Composer::DrawField(App& app, Assistant& assistant, float width)
 void Composer::DrawModelMenu(App& app, Assistant& assistant) {
     if (!BeginMenuPopup("##model")) return;
     Conversation& tab = assistant.Active();
-    const auto installed = assistant.shared.InstalledProviders();
+    auto installed = assistant.shared.InstalledProviders();
+    std::erase_if(installed, [](const ProviderSpec* spec) { return IsOfPlan(spec->id); }); // they have their own part below
     if (installed.size() > 1) {
         ImGui::SeparatorText("Provider");
         for (const ProviderSpec* spec : installed)
@@ -468,13 +468,22 @@ void Composer::DrawModelMenu(App& app, Assistant& assistant) {
     const bool isOther = tab.HasOtherModel();
     const Account* claude = assistant.shared.accounts.OfClaude(); // the one that a model of Claude goes back to
     const bool canGoBack = !isOther || (claude && claude->state != Account::State::Out);
-    const std::vector<ModelChoice> models = ModelsOf(assistant);
-    ImGui::SeparatorText("Model");
-    for (const ModelChoice& model : models) {
-        const bool isChosen = !isOther && (model.value == tab.Model() || (tab.Model().empty() && model.value == "default"));
-        if (MenuEntry(model.name.c_str(), isChosen ? icon::kCheck : "", nullptr, false, canGoBack)) assistant.UseModel(app, model.value == "default" ? "" : model.value), m_wantsFocus = true;
-        if (!model.detail.empty()) Tooltip(model.detail.c_str());
+    const std::vector<ModelChoice> models = ModelsOf(assistant, tab.ProviderId());
+    const bool isOfPlan = IsOfPlan(tab.ProviderId());
+    const ProviderSpec* claudeCode = assistant.shared.FindProvider("claude");
+    if (!isOfPlan || (claudeCode && !claudeCode->program.empty())) {
+        ImGui::SeparatorText(isOfPlan ? "Claude" : "Model");
+        for (const ModelChoice& model : isOfPlan ? ModelsOf(assistant, "claude") : models) {
+            const bool isChosen = !isOther && !isOfPlan && (model.value == tab.Model() || (tab.Model().empty() && model.value == "default"));
+            if (MenuEntry(model.name.c_str(), isChosen ? icon::kCheck : "", nullptr, false, canGoBack)) {
+                if (isOfPlan) tab.SetProvider("claude");
+                if (!isOfPlan || tab.ProviderId() == "claude") assistant.UseModel(app, model.value == "default" ? "" : model.value), m_wantsFocus = true;
+            }
+            const std::string tip = model.detail + (isOfPlan ? TipOfChange(tab, "claude") : "");
+            if (!tip.empty()) Tooltip(tip.c_str() + (tip.front() == '\n'));
+        }
     }
+    DrawPlanModels(app, assistant);
     if (tab.ProviderId() == "claude") {
         ModelService& others = assistant.shared.others;
         others.Want(); // to know if there is a key

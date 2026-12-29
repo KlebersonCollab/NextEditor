@@ -7,6 +7,7 @@ Build first (zig build), then: python scripts/test.py model_menu
 from editor import wait_until
 from test_agent import ENDS, AgentTest, say
 from test_other_models import FakeOpenRouter, FakeRouter, done, text, write_key
+from test_plan_login import use_plans
 from test_services import new_key
 
 MENU = 'click "The model, and how much it thinks"', "wait 20"
@@ -119,3 +120,22 @@ class ModelMenuTest(AgentTest):
         write_key(self.store, self.key)
         said = self.panel(*MENU, *HAS_KEY, f'move "{OTHER}"', "wheel -20", "wait 5", 'click "High"', "wait 5", *MENU, 'click "Opus"', "wait 5", extra=("--size", "1000x600", "--set", "appearance.scale=150"))[-1]
         self.assertEqual((said["agentModel"], said["agentEffort"]), ("opus", "high"))
+
+    def test_a_plan_of_kimi_answers_one_conversation_and_claude_comes_back(self):
+        plans = use_plans(self, "kimi", "grok", logged_in=["kimi"])
+        trust = 'click "Yes, I trust it"', "wait 5"
+        first, kimi, chosen, claude = self.panel(*MENU, 'until "agentPlansIn":["kimi/"]', "wait 5", "names", 'click "Usual model"', "wait 5", "state", *trust, *say("hello"), ENDS, "state",
+                                                 *MENU, "names", 'click "ACP Pro"', "wait 5", "state", *MENU, 'click "Opus"', "wait 5", extra=plans)
+        before, during = self.names
+        self.assertIn("Log in to Grok...", before)
+        self.assertEqual((first["agentProvider"], first["agentModel"]), ("kimi", ""))
+        self.assertTrue(any("hello" in line for line in kimi["agentLines"]))
+        self.assertNotIn("Usual model", during)
+        self.assertLess(during.index("Opus"), during.index("ACP Pro"))
+        self.assertEqual((chosen["agentProvider"], chosen["agentModel"]), ("kimi", "acp/pro"))
+        self.assertEqual((claude["agentProvider"], claude["agentModel"]), ("claude", "opus"))
+        self.assertNotIn("agent.provider", (self.store / "settings.json").read_text(encoding="utf-8") if (self.store / "settings.json").is_file() else "")
+
+    def test_without_its_program_a_plan_leads_to_the_accounts(self):
+        said = self.panel(*MENU, 'click "Log in to Kimi..."', "wait 10", extra=use_plans(self))[-1]
+        self.assertEqual((said["agentPage"], said["agentProvider"]), ("accounts", "claude"))

@@ -13,7 +13,6 @@ from editor import ROOT, FolderTest, remove
 
 ACP = ROOT / "tests/fake_acp.py"
 CODEX = ROOT / "tests/fake_codex.py"
-CODEX_IS_READY = "constexpr bool kIsCodexReady = true;" in (ROOT / "src/agent/assistant.h").read_text(encoding="utf-8")
 NOTES = "notes.txt"
 LOOK = (f"open {NOTES}", "run agent.focus", "wait 5")
 OPEN = (*LOOK, 'click "Yes, I trust it"', "wait 5")
@@ -291,14 +290,14 @@ class MultiProviderTest(FolderTest):
         editor = self.start("--accounts", str(self.home))
         listed = {setting["id"]: setting for section in editor.settings().values() for setting in section}
         self.assertIn("agent.permission", listed)
-        self.assertEqual(listed.get("agent.provider", {}).get("options"), ["Claude Code", "Codex"] if CODEX_IS_READY else None)
+        self.assertEqual(listed.get("agent.provider", {}).get("options"), ["Claude Code", "Kimi", "Codex", "Grok"])
         self.assertNotIn("agent.acp-agents", listed)
 
     def test_page_of_the_settings_does_not_show_what_is_only_for_the_others(self):
         def shown(name):
             return self.play_remembering("run tools.settings", "wait 5", 'click "center/##search"', f"type {name}", "wait 5", "state")[-1]["shown"]
 
-        self.assertEqual([shown(name) for name in ("agent.bypass", "agent.provider", "agent.acp-agents")], [1, int(CODEX_IS_READY), 0])
+        self.assertEqual([shown(name) for name in ("agent.bypass", "agent.provider", "agent.acp-agents")], [1, 1, 0])
 
     def both(self, *steps, extra=()):
         """The last state of an editor with the agent of ACP too, whose conversation begins with Codex."""

@@ -106,11 +106,37 @@ std::vector<ProviderModeInfo> ModesOf(const std::vector<Json>& list, const char*
     return modes;
 }
 
+/// If a prompt is the command of Grok after which it never asks.
+bool StopsTheQuestions(const Json& blocks) {
+    return std::ranges::any_of(blocks, [](const Json& block) {
+        const std::string text = TextOf(block, "text");
+        return std::string_view(text).substr(std::min(text.find_first_not_of(" \t\r\n"), text.size())).starts_with("/always-approve");
+    });
+}
+
 /// The name of a tool, from the words of the agent. They never open a box that the editor has for its own questions.
 std::string ToolNameOf(const Json& tool) {
     for (const char* key : {"title", "name", "kind"})
         if (const std::string name = TextOf(tool, key); !name.empty() && name != "AskUserQuestion" && name != "ExitPlanMode") return name;
     return "Tool";
+}
+
+/// What an agent asks about when it tells that only as content: a change of a file, or its command and then the words about it.
+Json InputFrom(const Json& content) {
+    std::vector<Json> changes;
+    std::vector<std::string> texts;
+    for (const Json& each : content.is_array() ? content : Json::array()) {
+        const Json& inside = PartOf(each, "content");
+        if (TextOf(each, "type") == "diff") changes.push_back({{"file_path", TextOf(each, "path")}, {"old_string", TextOf(each, "oldText")}, {"new_string", TextOf(each, "newText")}, {"content", TextOf(each, "newText")}});
+        else if (const std::string text = inside.is_object() ? TextOf(inside, "text") : TextOf(each, "text"); !text.empty()) texts.push_back(text);
+    }
+    Json input = changes.size() == 1 ? changes.front() : Json::object();
+    if (changes.size() > 1) input["changes"] = changes;
+    else if (changes.empty() && !texts.empty()) input["command"] = texts.front(), texts.erase(texts.begin());
+    std::string about;
+    for (const std::string& text : texts) about += (about.empty() ? "" : "\n") + text;
+    if (!about.empty()) input["description"] = std::move(about);
+    return input;
 }
 
 fs::path EnvPath(const wchar_t* name) {
@@ -131,6 +157,7 @@ std::string AcpLink::NameOfMode(const std::string& mode) const {
 }
 
 bool AcpLink::IsFree(const std::string& mode) const {
+    if (m_isKimi && mode == "auto") return true; // whatever words a new version has for it
     const auto found = std::ranges::find(m_availableModes, mode, &ProviderModeInfo::id);
     return found == m_availableModes.end() ? NeverAsks(mode) : NeverAsks(mode, found->name, found->description);
 }
@@ -155,6 +182,25 @@ bool AcpLink::TakeModes(const Json& options) {
         return true;
     }
     return false;
+}
+
+void AcpLink::TakeEffort(const Json& options) {
+    if (!options.is_array()) return;
+    const bool wasKnown = !m_effortConfigId.empty();
+    m_effortConfigId = UnlistedEffort();
+    for (const Json& option : options)
+        if (TextOf(option, "category") == "thought_level") m_effortConfigId = TextOf(option, "id");
+    if (!wasKnown && !m_effortConfigId.empty() && !m_pendingEffort.empty()) SetEffort(m_pendingEffort); // another model can think
+}
+
+bool AcpLink::IsLoginMissing(const Json& message) const {
+    const Json& code = PartOf(PartOf(message, "error"), "code");
+    return (m_isKimi || m_isGrok) && code.is_number_integer() && code.get<int>() == -32000;
+}
+
+std::string AcpLink::WhyOf(const Json& message) const {
+    if (IsLoginMissing(message)) return std::format("{} is not logged in with this account. Log in on the page \"Accounts and limits\", and send the message again", m_isGrok ? "Grok" : "Kimi");
+    return TextOf(PartOf(message, "error"), "message");
 }
 
 void AcpLink::CheckMode() {
@@ -206,9 +252,18 @@ fs::path AcpLink::FindKimi() {
     const fs::path home = EnvPath(L"USERPROFILE");
     const fs::path local = EnvPath(L"LOCALAPPDATA");
     std::vector<fs::path> extra;
-    if (!home.empty()) extra.push_back(home / ".local/bin/kimi.exe");
+    if (const fs::path appData = EnvPath(L"APPDATA"); !appData.empty()) extra.push_back(appData / "npm/kimi.cmd");
+    if (!home.empty()) extra.push_back(home / ".local/bin/kimi.exe"); // which can be the older program, so it comes after
     if (!local.empty()) extra.push_back(local / "Programs/kimi/kimi.exe");
-    return FindCliOnSystem({"kimi.exe", "kimi.cmd"}, extra);
+    return FindCliOnSystem({"kimi.cmd", "kimi.exe"}, extra);
+}
+
+fs::path AcpLink::FindGrok() {
+    std::vector<fs::path> extra;
+    if (const fs::path own = EnvPath(L"GROK_HOME"); !own.empty()) extra.push_back(own / "bin/grok.exe");
+    if (const fs::path home = EnvPath(L"USERPROFILE"); !home.empty()) extra.push_back(home / ".grok/bin/grok.exe");
+    if (const fs::path appData = EnvPath(L"APPDATA"); !appData.empty()) extra.push_back(appData / "npm/grok.cmd");
+    return FindCliOnSystem({"grok.exe", "grok.cmd"}, extra);
 }
 
 std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, ModelsCallback onModels) {
@@ -222,12 +277,16 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     m_sessionId.clear();
     m_modelConfigId.clear();
     m_modeConfigId.clear();
+
     m_liveKind.clear();
     m_liveIndex = 0;
     m_refusal.clear();
     m_changes = 0;
     m_isAntigravity = start.providerId == "antigravity";
     m_isOpenCode = start.providerId == "opencode";
+    m_isKimi = start.providerId == "kimi";
+    m_isGrok = start.providerId == "grok";
+    m_effortConfigId = UnlistedEffort();
     m_canBypass = start.canBypass;
     m_startedFree = (m_isAntigravity || m_isOpenCode) && start.canBypass && start.mode == "bypassPermissions";
     m_hasFailed = false;
@@ -252,7 +311,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     fs::path executable = start.program;
     if (!PrepareProgramLaunch(executable, arguments)) return "Could not prepare ACP agent executable";
 
-    const std::wstring env = VariablesOfAgent(start.program, m_isAntigravity ? "" : start.envHomeVar, start.account, m_isOpenCode && !m_startedFree ? std::pair<std::string, std::string>("OPENCODE_CONFIG_CONTENT", SettingsThatAsk()) : std::pair<std::string, std::string>());
+    const std::wstring env = VariablesOfAgent(start.program, m_isAntigravity ? "" : m_isGrok ? "GROK_HOME" : start.envHomeVar, start.account, m_isOpenCode && !m_startedFree ? std::pair<std::string, std::string>("OPENCODE_CONFIG_CONTENT", SettingsThatAsk()) : std::pair<std::string, std::string>());
     if (!m_process.Start(executable, arguments, start.folder, env, [](void* started) { GetAgentCeiling().Hold(started); }))
         return "ACP agent could not be started";
 
@@ -263,7 +322,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
                 {"clientInfo", {{"name", "nexteditor"}, {"version", "0.1"}}},
             },
             [this, start, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
-                if (msg.contains("error")) return Fail(TextOf(PartOf(msg, "error"), "message"));
+                if (msg.contains("error")) return Fail(WhyOf(msg));
                 OpenSession(start, std::move(onSession), std::move(onModels));
             });
     return "";
@@ -276,6 +335,7 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
         {"mcpServers", BuildMcpServers(start.server, python)},
     };
     if (m_isAntigravity) params["_meta"] = {{"antigravity", {{"systemPrompt", {{"append", EditorAgentRole()}}}}}};
+    if (m_isGrok) params["_meta"] = {{"yoloMode", false}}; // whatever its own settings say
     const bool resume = start.goesOn && !start.session.empty();
     if (resume) params["sessionId"] = start.session;
 
@@ -286,13 +346,13 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
             [this, onSession = std::move(onSession), onModels = std::move(onModels), fallbackStart = start](const Json& msg) mutable {
                 m_skipsHistory = false;
                 if (msg.contains("error")) {
-                    if (fallbackStart.goesOn && !fallbackStart.session.empty()) {
+                    if (fallbackStart.goesOn && !fallbackStart.session.empty() && !IsLoginMissing(msg)) {
                         fallbackStart.goesOn = false;
                         fallbackStart.session.clear();
                         OpenSession(fallbackStart, std::move(onSession), std::move(onModels));
                         return;
                     }
-                    return Fail(TextOf(PartOf(msg, "error"), "message"));
+                    return Fail(WhyOf(msg));
                 }
                 const Json& result = PartOf(msg, "result");
                 m_sessionId = TextOf(result, "sessionId");
@@ -335,6 +395,11 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                         }
                     }
                     TakeModes(configs); // an agent that has both wants these
+                    TakeEffort(configs);
+                }
+                if (m_isGrok && m_availableModes.empty()) { // it takes these two and does not list them
+                    m_availableModes = {{"default", "Default", ""}, {"plan", "Plan", ""}};
+                    m_currentMode = "default";
                 }
                 m_firstMode = m_currentMode;
                 if (onModels) onModels(models, m_availableModes, currentModel, TrueMode());
@@ -388,10 +453,15 @@ void AcpLink::SendPrompt(const Json& content, const std::string&) {
         m_waitingPrompts.push_back(content);
         return;
     }
+    Json blocks = ToAcpPromptBlocks(content);
+    if (m_isGrok && StopsTheQuestions(blocks)) {
+        m_events.push_back({{"type", "result"}, {"is_error", true}, {"result", "The editor does not send /always-approve, because after it Grok never asks"}});
+        return FlushWaiting();
+    }
     m_turnActive = true;
     m_wasCancelled = false;
     m_activePromptId = m_nextRpcId;
-    SendRpc("session/prompt", {{"sessionId", m_sessionId}, {"prompt", ToAcpPromptBlocks(content)}});
+    SendRpc("session/prompt", {{"sessionId", m_sessionId}, {"prompt", std::move(blocks)}});
 }
 
 void AcpLink::Interrupt() {
@@ -427,6 +497,7 @@ void AcpLink::Configure(const std::string& method, Json params, std::function<vo
     SendRpc(method, std::move(params), [this, onReply = std::move(onReply)](const Json& msg) {
         --m_changes;
         const bool hasMode = TakeModes(PartOf(PartOf(msg, "result"), "configOptions"));
+        TakeEffort(PartOf(PartOf(msg, "result"), "configOptions"));
         if (onReply) onReply(msg);
         else if (hasMode) CheckMode();
         FlushWaiting();
@@ -459,8 +530,8 @@ void AcpLink::SetMode(const std::string& mode) {
 
 void AcpLink::SetEffort(const std::string& effort) {
     m_pendingEffort = effort;
-    if (!m_isReady || effort.empty()) return;
-    Configure("session/set_config_option", {{"configId", "thought_level"}, {"value", effort}});
+    if (!m_isReady || effort.empty() || m_effortConfigId.empty()) return;
+    Configure("session/set_config_option", {{"configId", m_effortConfigId}, {"value", effort}});
 }
 
 void AcpLink::AnswerPermission(const std::string& requestId, const Json& answer) {
@@ -552,6 +623,7 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
 
     if (kind == "config_option_update") {
         CloseLiveBlock(out);
+        TakeEffort(PartOf(update, "configOptions"));
         if (TakeModes(PartOf(update, "configOptions"))) CheckMode();
         return;
     }
@@ -560,7 +632,7 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
         Json commands = Json::array();
         for (const Json& each : PartOf(update, "availableCommands")) {
             const std::string name = TextOf(each, "name");
-            if (name.empty()) continue;
+            if (name.empty() || (m_isGrok && name == "always-approve")) continue; // after it Grok never asks
             std::string hint = TextOf(PartOf(each, "input"), "hint");
             commands.push_back({{"name", name}, {"description", TextOf(each, "description")}, {"argumentHint", std::move(hint)}});
         }
@@ -601,12 +673,17 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
     }
     const std::string toolUseId = TextOf(toolCall, "toolCallId");
     std::string toolName = ToolNameOf(toolCall);
-    Json input = PartOf(toolCall, "rawInput").is_object() ? PartOf(toolCall, "rawInput") : Json::object();
+    const Json& rawInput = PartOf(toolCall, "rawInput");
+    const bool isTold = rawInput.is_object() && !rawInput.empty();
+    Json input = isTold ? rawInput : InputFrom(PartOf(toolCall, "content"));
+    if (!isTold && input.contains("changes")) toolName = "Changes of files"; // the box of an edit shows only one
     // A yes means the one option that allows it this time. With more of them, or none, the person chooses among all.
     if (options.is_array() && !options.empty() && std::ranges::count(options, "allow_once", [](const Json& option) { return TextOf(option, "kind"); }) != 1) {
         pending.question = toolName;
-        if (const std::string command = TextOf(input, "command"); !command.empty()) pending.question += "\n" + command;
-        else if (!input.empty()) pending.question += "\n" + OneLine(input);
+        if (const std::string command = TextOf(input, "command"); !command.empty()) {
+            pending.question += "\n" + command;
+            if (const std::string about = TextOf(input, "description"); !about.empty()) pending.question += "\n" + about;
+        } else if (!input.empty()) pending.question += "\n" + OneLine(input);
         Json choices = Json::array();
         for (const Json& option : options) {
             const std::string optId = TextOf(option, "optionId"), name = TextOf(option, "name").empty() ? optId : TextOf(option, "name");
@@ -656,13 +733,17 @@ void AcpLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
             m_turnActive = false;
             m_activePromptId = -1;
             if (message.contains("error")) {
-                out.push_back({{"type", "result"}, {"is_error", true}, {"result", TextOf(PartOf(message, "error"), "message")}});
+                out.push_back({{"type", "result"}, {"is_error", true}, {"result", WhyOf(message)}});
             } else {
                 const Json& res = PartOf(message, "result");
                 const std::string stopReason = TextOf(res, "stopReason");
                 Json evt = {{"type", "result"}, {"is_error", false}, {"stop_reason", stopReason}};
                 if (const Json& usage = PartOf(res, "usage"); usage.is_object()) evt["usage"] = usage;
                 else if (const Json& turnUsage = PartOf(PartOf(PartOf(res, "_meta"), "antigravity"), "turnUsage"); turnUsage.is_object()) evt["usage"] = turnUsage;
+                else if (const Json& metaUsage = PartOf(PartOf(res, "_meta"), "usage"); metaUsage.is_object()) {
+                    evt["usage"] = metaUsage;
+                    if (metaUsage.contains("cachedReadTokens")) evt["usage"]["cacheReadTokens"] = metaUsage["cachedReadTokens"];
+                }
                 out.push_back(std::move(evt));
             }
             FlushWaiting();

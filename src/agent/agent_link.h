@@ -38,7 +38,7 @@ struct ProviderSpec {
     /// Arguments passed to the CLI to open an interactive login in a terminal.
     std::vector<std::string> loginArgs;
     std::vector<std::string> logoutArgs;
-    /// Arguments that make the CLI say if it is logged in, in the words of Codex: "Logged in using ..." or "Not logged in". Empty when it has no such command.
+    /// Arguments that make the CLI say if it is logged in. Each one says it in its own words, which ProviderLogin knows. Empty when it has no such command.
     std::vector<std::string> statusArgs;
     bool isCustom = false;
 };
@@ -58,6 +58,9 @@ bool NeverAsks(std::string_view id, std::string_view name = {}, std::string_view
 
 /// The agents that the editor knows by itself, still without the place of their program.
 std::vector<ProviderSpec> KnownProviders();
+
+/// Grok as that list has it.
+ProviderSpec GrokProvider();
 
 /// The answer to a request of an agent that the editor does not know, on one line. Without one the agent waits for ever, and its turn too.
 std::string AnswerToUnknown(const Json& request);

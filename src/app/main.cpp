@@ -70,6 +70,9 @@ For checks
   --agy <program>                      what the agent uses in the place of Antigravity CLI; "off" for none
   --acp <program>                      what the agent uses in the place of OpenCode ACP CLI; "off" for none
   --codex <program>                    what the agent uses in the place of Codex CLI; "off" for none
+  --kimi <program>                     what the agent uses in the place of Kimi Code; "off" for none
+  --grok <program>                     what the agent uses in the place of Grok; "off" for none
+  --npm <program>                      what installs those two in the place of npm; "off" for none
   --accounts <folder>                  stands for the folder of the person, with the accounts of the agents
   --apart                              with --hidden: do what a window of the person does when it opens. It leaves the program
                                        that started it, and brings back the windows that were cut off
@@ -111,6 +114,9 @@ struct Arguments {
     std::string agy;
     std::string acp;
     std::string codex;
+    std::string kimi;
+    std::string grok;
+    std::string npm;
     /// Stands for the folder of the person in the checks. A check without it has no accounts.
     fs::path accounts;
     /// Set when an editor that broke started this program to write its report.
@@ -181,6 +187,9 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
     else if (name == L"--agy") arguments.agy = PlainText(value);
     else if (name == L"--acp") arguments.acp = PlainText(value);
     else if (name == L"--codex") arguments.codex = PlainText(value);
+    else if (name == L"--kimi") arguments.kimi = PlainText(value);
+    else if (name == L"--grok") arguments.grok = PlainText(value);
+    else if (name == L"--npm") arguments.npm = PlainText(value);
     else if (name == L"--accounts") arguments.accounts = value;
     else if (name == L"--crash-report") arguments.crashReport = PlainText(value);
     else if (name == L"--hang-report") arguments.hangReport = PlainText(value);
@@ -325,11 +334,17 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     places.hasNoAgy = arguments.agy == "off" || (arguments.window.hidden && arguments.agy.empty());
     places.hasNoAcp = arguments.acp == "off" || (arguments.window.hidden && arguments.acp.empty());
     places.hasNoCodex = arguments.codex == "off" || (arguments.window.hidden && arguments.codex.empty());
-    places.hasNone = places.hasNoClaude && places.hasNoAgy && places.hasNoAcp && places.hasNoCodex;
+    places.hasNoKimi = arguments.kimi == "off" || (arguments.window.hidden && arguments.kimi.empty());
+    places.hasNoGrok = arguments.grok == "off" || (arguments.window.hidden && arguments.grok.empty());
+    places.hasNoNpm = arguments.npm == "off" || (arguments.window.hidden && arguments.npm.empty());
+    places.hasNone = places.hasNoClaude && places.hasNoAgy && places.hasNoAcp && places.hasNoCodex && places.hasNoKimi && places.hasNoGrok;
     if (!places.hasNoClaude) places.program = next::PathFrom(arguments.claude);
     if (!places.hasNoAgy) places.agyProgram = next::PathFrom(arguments.agy);
     if (!places.hasNoAcp) places.acpProgram = next::PathFrom(arguments.acp);
     if (!places.hasNoCodex) places.codexProgram = next::PathFrom(arguments.codex);
+    if (!places.hasNoKimi) places.kimiProgram = next::PathFrom(arguments.kimi);
+    if (!places.hasNoGrok) places.grokProgram = next::PathFrom(arguments.grok);
+    if (!places.hasNoNpm) places.npmProgram = next::PathFrom(arguments.npm);
     places.store = store;
     if (arguments.window.hidden) {
         const auto given = [&](const char* name) { // by the check, whose windows come and go

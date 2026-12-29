@@ -11,7 +11,7 @@ namespace next {
 
 /// Generic Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) link.
 /// Works with Antigravity (`agy acp --stdio`), OpenCode (`opencode acp`),
-/// Gemini (`gemini --acp`), Kimi (`kimi acp`), and user-configured ACP agents.
+/// Gemini (`gemini --acp`), Kimi (`kimi acp`), Grok (`grok agent stdio`), and user-configured ACP agents.
 class AcpLink : public AgentLink {
 public:
     AgentProtocol Protocol() const override { return AgentProtocol::Acp; }
@@ -41,6 +41,7 @@ public:
     static std::filesystem::path FindOpenCode();
     static std::filesystem::path FindGemini();
     static std::filesystem::path FindKimi();
+    static std::filesystem::path FindGrok();
 
 private:
     struct PendingPermission {
@@ -70,6 +71,14 @@ private:
     std::string NameOfMode(const std::string& mode) const;
     /// Takes the modes out of the options that the agent told. False when they are not there.
     bool TakeModes(const Json& options);
+    /// Takes the id of the option for the effort, which can come or go with another model.
+    void TakeEffort(const Json& options);
+    /// The id of that option for those that have it and may not list it.
+    const char* UnlistedEffort() const { return m_isGrok ? "reasoning_effort" : m_isAntigravity ? "thought_level" : ""; }
+    /// If Kimi or Grok says by this error that it is not logged in.
+    bool IsLoginMissing(const Json& message) const;
+    /// The reason in an error of the agent, for the person.
+    std::string WhyOf(const Json& message) const;
     /// Tells the mode, or stops the agent when it never asks and the person did not allow that.
     void CheckMode();
     void MissMode(const std::string& mode, const std::string& why);
@@ -91,6 +100,7 @@ private:
     std::string m_pendingEffort;
     std::string m_modelConfigId;
     std::string m_modeConfigId;
+    std::string m_effortConfigId; ///< empty when the agent, or its model, has no effort to choose
     std::string m_currentMode; ///< the true one
     std::string m_firstMode;   ///< the one that the session opened with
     std::string m_refusal;     ///< why the prompts that wait do not go
@@ -101,6 +111,8 @@ private:
     int m_liveIndex = 0;
     bool m_isAntigravity = false;
     bool m_isOpenCode = false;
+    bool m_isKimi = false;
+    bool m_isGrok = false;
     bool m_canBypass = false;
     bool m_startedFree = false;
     bool m_hasFailed = false;

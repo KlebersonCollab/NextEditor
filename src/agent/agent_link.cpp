@@ -89,7 +89,7 @@ bool HasOneOf(std::string_view letters, std::initializer_list<std::string_view> 
 /// If one part of a sentence says that there is no question, and not only about files.
 bool SaysNoQuestion(std::string_view part) {
     const std::string letters = LettersOf(part);
-    if (!HasOneOf(letters, {"withoutask", "withoutprompt", "withoutconfirm", "withoutapproval", "withoutpermission", "neverask", "dontask", "doesntask", "doesnotask", "noapproval", "noconfirmation", "approvesall", "approveall", "fullyautonomous"})) return false;
+    if (!HasOneOf(letters, {"withoutask", "withoutprompt", "withoutconfirm", "withoutapproval", "withoutpermission", "neverask", "dontask", "doesntask", "doesnotask", "noapproval", "noconfirmation", "approvesall", "approveall", "fullyautonomous", "unattended"})) return false;
     return !HasOneOf(letters, {"edit", "file", "read"}) || HasOneOf(letters, {"everything", "anything", "command", "shell", "alltools", "allactions"});
 }
 
@@ -112,9 +112,14 @@ std::vector<ProviderSpec> KnownProviders() {
         {"antigravity", "Antigravity", AgentProtocol::Acp, {}, {"acp", "--stdio"}, "", {"login"}, {"logout"}, {}, false},
         {"opencode", "OpenCode", AgentProtocol::Acp, {}, {"acp"}, "OPENCODE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, {}, false},
         {"gemini", "Gemini", AgentProtocol::Acp, {}, {"--acp"}, "GEMINI_CLI_HOME", {}, {}, {}, false},
-        {"kimi", "Kimi", AgentProtocol::Acp, {}, {"acp"}, "KIMI_CODE_HOME", {"login"}, {"logout"}, {}, false},
+        {"kimi", "Kimi", AgentProtocol::Acp, {}, {"acp"}, "KIMI_CODE_HOME", {"login"}, {}, {"provider", "list"}, false},
         {"codex", "Codex", AgentProtocol::Codex, {}, {"app-server"}, "CODEX_HOME", {"login"}, {"logout"}, {"login", "status"}, false},
+        GrokProvider(),
     };
+}
+
+ProviderSpec GrokProvider() { // its own settings can say that it never asks, and the mode given here wins over them
+    return {"grok", "Grok", AgentProtocol::Acp, {}, {"--permission-mode", "default", "agent", "--no-leader", "stdio"}, "GROK_HOME", {"login", "--oauth"}, {"logout"}, {"models"}, false};
 }
 
 std::string AnswerToUnknown(const Json& request) {
@@ -139,9 +144,10 @@ std::wstring VariablesOfAgent(const fs::path& program, const std::string& homeVa
     std::vector<std::wstring> without, more;
     const auto set = [&](const std::wstring& name, const std::wstring& value) { without.push_back(name), more.push_back(name + L"=" + value); };
     if (!homeVariable.empty() && !home.empty()) set(ToWide(homeVariable), fs::path(home).make_preferred().wstring());
+    if (homeVariable == "GROK_HOME") without.push_back(L"XAI_API_KEY"); // it is paid apart from the plan
     if (!settings.first.empty()) set(ToWide(settings.first), ToWide(settings.second));
     if (IsBatch(program)) set(L"NoDefaultCurrentDirectoryInExePath", L"1"); // cmd looks for `node` in the current folder first
-    return more.empty() ? std::wstring() : VariablesWith(without, more);
+    return more.empty() && without.empty() ? std::wstring() : VariablesWith(without, more);
 }
 
 bool PrepareProgramLaunch(fs::path& program, std::vector<std::string>& arguments) {
@@ -246,6 +252,7 @@ std::unique_ptr<AgentLink> MakeAgentLink(AgentProtocol protocol) {
 
 bool OpenProviderLogin(ChildProcess& process, const ProviderSpec& spec, const fs::path& accountFolder, bool isLogin) {
     if (spec.program.empty()) return false;
+    if (spec.id == "kimi" && !isLogin) return false; // it has no command for that
     fs::path program = spec.program;
     std::vector<std::string> args = isLogin ? spec.loginArgs : spec.logoutArgs;
     if (args.empty() && isLogin) args = {"login"};

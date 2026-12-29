@@ -288,11 +288,62 @@ void AccountsPage::DrawNew(App&, Assistant& assistant) {
     if (!m_problem.empty()) Wrapped(m_problem, color::kRed);
 }
 
+bool AccountsPage::DrawMissing(App& app, Assistant& assistant, const ProviderSpec& spec) {
+    const bool isKimi = spec.id == "kimi";
+    const std::string name = isKimi ? "Kimi Code" : spec.name;
+    const std::string package = isKimi ? "@moonshot-ai/kimi-code" : "@xai-official/grok";
+    const std::filesystem::path& npm = assistant.shared.npmProgram;
+    Installation& install = m_installs[spec.id];
+    bool looksAgain = false;
+    if (install.isRunning && !install.process.IsRunning()) {
+        install.isRunning = false, looksAgain = true;
+        install.problem = install.process.ExitCode() ? "npm could not install it. To see why, run this in a terminal: npm install -g " + package : name + " was not found after the installation";
+    }
+    ImGui::PushID(spec.id.c_str());
+    ImGui::SeparatorText(spec.name.c_str());
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(8)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, Px(metric::kCorner));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kSurface);
+    ImGui::BeginChild("##missing", {0, 0}, ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    PushText(GetFonts().bold, metric::kText);
+    Tinted(name.c_str(), color::kText);
+    ImGui::PopFont();
+    Wrapped(name + " is not installed", color::kMuted);
+    Wrapped("With it you log in with your plan of " + spec.name + ", without a key.", color::kFaint, metric::kTinyText);
+    if (install.isRunning) {
+        app.host.Wake();
+        Wrapped("The installation works in the window that opened", color::kBlue);
+    } else {
+        if (npm.empty()) Wrapped("To install it, this computer needs Node.js, from nodejs.org", color::kGold);
+        else if (!looksAgain && !install.problem.empty()) Wrapped(install.problem, color::kGold);
+        ImGui::BeginDisabled(npm.empty());
+        if (TextButton(icon::kDownload, "Install")) {
+            std::filesystem::path program = npm;
+            std::vector<std::string> arguments = {"install", "-g", package};
+            const bool isCheck = npm.extension() == ".py"; // which has nobody to read a window
+            const std::wstring variables = VariablesOfAgent(npm, "", {});
+            install.isRunning = PrepareProgramLaunch(program, arguments) && (isCheck ? install.process.Start(program, arguments, HomeOfUser(), variables) : install.process.StartInTerminal(program, arguments, variables, HomeOfUser()));
+            install.problem = install.isRunning ? "" : "npm could not be started";
+        }
+        ImGui::EndDisabled();
+        Tooltip(("Runs npm install -g " + package + " in a window of its own").c_str());
+        ImGui::SameLine();
+        looksAgain |= TextButton(icon::kRefreshCw, "Look again");
+    }
+    ImGui::EndChild();
+    ImGui::PopID();
+    return looksAgain;
+}
+
 void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
     // Also when it comes back after another tab was in its place, where the person can have logged in.
     const bool isOpening = ImGui::GetFrameCount() > std::exchange(m_seen, ImGui::GetFrameCount()) + 1;
     Json logins = Json::object();
+    bool looksAgain = false;
     for (const ProviderSpec& spec : assistant.shared.providers) {
+        if (spec.program.empty() && (spec.id == "kimi" || spec.id == "grok") && IsReadyProvider(spec.name)) looksAgain |= DrawMissing(app, assistant, spec);
         if (spec.id == "claude" || spec.program.empty()) continue;
         ImGui::PushID(spec.id.c_str());
         ImGui::SeparatorText(spec.name.c_str());
@@ -318,7 +369,7 @@ void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
             if (!acc.folder.empty()) Wrapped(PathText(acc.folder), color::kFaint, metric::kTinyText);
             else Wrapped("Default CLI folder", color::kFaint, metric::kTinyText);
             const std::string key = spec.id + "/" + acc.id;
-            ProviderLogin& login = m_logins[key];
+            ProviderLogin& login = assistant.shared.logins[key];
             login.Update(spec, acc.folder, isOpening);
             if (login.IsAsking() || login.IsWaiting()) app.host.Wake();
             const bool isTold = !spec.statusArgs.empty();
@@ -346,7 +397,7 @@ void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
                 ImGui::SameLine();
                 if (TextButton(icon::kTrash2, "Remove")) {
                     store.Forget(spec.id, acc.id);
-                    m_logins.erase(key);
+                    assistant.shared.logins.erase(key);
                     assistant.shared.hasChanged = true;
                 }
             }
@@ -363,7 +414,7 @@ void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
             std::string problem = store.AddNew(spec.id, draftName);
             m_providerProblem[spec.id] = problem;
             if (problem.empty()) {
-                m_logins[spec.id + "/" + store.Active(spec.id).id].Open(spec, store.ActiveFolder(spec.id));
+                assistant.shared.logins[spec.id + "/" + store.Active(spec.id).id].Open(spec, store.ActiveFolder(spec.id));
                 draftName.clear();
                 assistant.shared.hasChanged = true;
             }
@@ -373,6 +424,7 @@ void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
         ImGui::PopID();
     }
     m_loginState = logins.dump();
+    if (looksAgain) assistant.FindProgram(); // it makes the list of above anew
 }
 
 void AccountsPage::Draw(App& app, Assistant& assistant) {
@@ -380,7 +432,7 @@ void AccountsPage::Draw(App& app, Assistant& assistant) {
     ImGui::BeginChild("##accounts", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(6), Px(6)));
-    Wrapped("All the conversations use one account. When you choose another, they go on with it and keep what was said.", color::kMuted);
+    Wrapped("All the conversations with Claude use one account. When you choose another, they go on with it and keep what was said.", color::kMuted);
     DrawAutomatic(assistant, "Go on with another account when this one reaches its limit or is logged out");
     ImGui::Dummy({0, Px(2)});
     for (size_t i = 0; i < assistant.shared.accounts.All().size(); ++i) {

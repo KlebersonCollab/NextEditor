@@ -5,6 +5,7 @@
 #include "agent/claude_link.h"
 #include "agent/model_service.h"
 #include "agent/provider_accounts.h"
+#include "agent/provider_login.h"
 #include "agent/thrift.h"
 #include "agent/timeline.h"
 #include "agent/transcripts.h"
@@ -49,8 +50,12 @@ struct AgentShared {
     std::filesystem::path agyProgram;
     /// All built-in and custom configured providers (some may have empty `program` if not installed).
     std::vector<ProviderSpec> providers;
+    /// What installs the programs of Kimi and Grok, empty on a computer without it.
+    std::filesystem::path npmProgram;
     Accounts accounts;
     ProviderAccounts providerAccounts;
+    /// The logins of the other providers, by "provider/account". The page of the accounts and the menu of the models show the same.
+    std::map<std::string, ProviderLogin, std::less<>> logins;
     /// Where the editor keeps the notes of Claude Code for all accounts. Empty leaves each account with its own.
     std::filesystem::path store;
     /// The keepers of the processes end with this one, 0 for none.

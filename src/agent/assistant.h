@@ -22,10 +22,18 @@ struct Document;
 /// Agents of other makers show only when a test names their program, until their permissions are as safe as those of Claude Code. Until
 /// then the lists of settings leave out what is only for them.
 constexpr bool kOthersAreReady = false;
-/// Codex alone, before the others.
+/// These alone, before the others.
 constexpr bool kIsCodexReady = true;
-constexpr bool IsHiddenSetting(std::string_view id) { return !kOthersAreReady && (id == "agent.acp-agents" || (id == "agent.provider" && !kIsCodexReady)); }
-constexpr bool IsHiddenOption(std::string_view id, std::string_view option) { return !kOthersAreReady && id == "agent.provider" && option != "Claude Code" && (option != "Codex" || !kIsCodexReady); }
+constexpr bool kIsKimiReady = true;
+constexpr bool kIsGrokReady = true;
+/// By the name of the provider, which is its option too.
+constexpr bool IsReadyProvider(std::string_view name) {
+    return kOthersAreReady || name == "Claude Code" || (name == "Codex" && kIsCodexReady) || (name == "Kimi" && kIsKimiReady) || (name == "Grok" && kIsGrokReady);
+}
+constexpr bool IsHiddenSetting(std::string_view id) {
+    return (id == "agent.acp-agents" && !kOthersAreReady) || (id == "agent.provider" && !IsReadyProvider("Codex") && !IsReadyProvider("Kimi") && !IsReadyProvider("Grok"));
+}
+constexpr bool IsHiddenOption(std::string_view id, std::string_view option) { return id == "agent.provider" && !IsReadyProvider(option); }
 
 /// Where the assistant finds what it needs. A check gives its own places and never sees those of the person.
 struct AssistantPlaces {
@@ -37,12 +45,20 @@ struct AssistantPlaces {
     std::filesystem::path acpProgram;
     /// Codex CLI, or what stands for it. Empty looks for the one of this computer.
     std::filesystem::path codexProgram;
+    /// Kimi Code and Grok, or what stands for them. Empty looks for the ones of this computer.
+    std::filesystem::path kimiProgram;
+    std::filesystem::path grokProgram;
+    /// What installs them. Empty looks for the npm of this computer.
+    std::filesystem::path npmProgram;
     /// There is none, whatever this computer has.
     bool hasNone = false;
     bool hasNoClaude = false;
     bool hasNoAgy = false;
     bool hasNoAcp = false;
     bool hasNoCodex = false;
+    bool hasNoKimi = false;
+    bool hasNoGrok = false;
+    bool hasNoNpm = false;
     /// Folder with the accounts. Empty is none.
     std::filesystem::path home;
     /// It is the real one of the person.

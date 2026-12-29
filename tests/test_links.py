@@ -15,7 +15,7 @@ from test_rulebook import ROOT, zig
 
 PLACE = ROOT / f"zig-out/tests/links-{os.getpid()}"
 PROBE = PLACE / "probe.exe"
-SOURCES = ["tests/link_probe.cpp", *(f"src/agent/{name}.cpp" for name in ("acp_link", "agent_link", "claude_link", "codex_link", "diff")),
+SOURCES = ["tests/link_probe.cpp", *(f"src/agent/{name}.cpp" for name in ("acp_link", "agent_link", "claude_link", "codex_link", "diff", "provider_login")),
            *(f"src/platform/{name}.cpp" for name in ("agent_ceiling", "files", "json_text", "kept_process", "process", "processors", "programs")),
            *(f"src/remote/{name}.cpp" for name in ("channel", "kept_pipe"))]
 FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++23", "-O1", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-Isrc", "-isystem", "thirdparty/nlohmann"]
@@ -81,12 +81,20 @@ class ProgramTest(unittest.TestCase):
 
     def test_an_agent_in_the_folder_of_the_project_is_not_found(self):
         (self.project / "codex.cmd").write_text("@echo off\n", encoding="utf-8")
-        nothing = {"APPDATA": str(self.place), "USERPROFILE": str(self.place)}
+        nothing = {"APPDATA": str(self.place), "USERPROFILE": str(self.place), "LOCALAPPDATA": str(self.place), "GROK_HOME": ""}
         path = os.pathsep.join([".", "", str(Path(os.environ["SYSTEMROOT"]) / "System32")])
         for command in ("codex.cmd", "codex", "./codex.cmd"):
-            self.assertEqual(ask("find", command, folder=self.project, PATH=path, **nothing), {"custom": "", "codex": ""}, command)
+            self.assertEqual(ask("find", command, folder=self.project, PATH=path, **nothing), {"custom": "", "codex": "", "kimi": "", "grok": ""}, command)
         found = ask("find", "codex", folder=self.place, PATH=str(self.project), **nothing)
-        self.assertEqual([Path(each) for each in found.values()], [self.project / "codex.cmd"] * 2)
+        self.assertEqual([Path(found[name]) for name in ("custom", "codex")], [self.project / "codex.cmd"] * 2)
+
+    def test_kimi_and_grok_are_found_where_their_installers_put_them(self):
+        nothing = {"APPDATA": str(self.place / "data"), "USERPROFILE": str(self.place), "LOCALAPPDATA": str(self.place), "GROK_HOME": str(self.place / "own"), "PATH": str(Path(os.environ["SYSTEMROOT"]) / "System32")}
+        for name, places in (("kimi", (".local/bin/kimi.exe", "data/npm/kimi.cmd")), ("grok", ("data/npm/grok.cmd", ".grok/bin/grok.exe", "own/bin/grok.exe"))):
+            for place in places:  # each one goes before those that are there already
+                (self.place / place).parent.mkdir(parents=True, exist_ok=True)
+                (self.place / place).touch()
+                self.assertEqual(Path(ask("find", "codex", folder=self.project, **nothing)[name]), self.place / place)
 
     def test_the_batch_file_of_an_agent_takes_no_program_of_the_project(self):
         tools = self.place / "tools"
@@ -108,11 +116,52 @@ class NeverAsksTest(unittest.TestCase):
 
 
     def test_the_description_says_that_nothing_is_asked(self):
-        for words in ("Fully autonomous \u2014 agent decides everything without asking.", "Edits files and runs commands without asking", "Auto-approves all tools", "Never asks", "Works in the folder. Does not ask."):
+        for words in ("Runs unattended", "Fully autonomous \u2014 agent decides everything without asking.", "Edits files and runs commands without asking", "Auto-approves all tools", "Never asks", "Works in the folder. Does not ask."):
             self.assertTrue(ask("never", "auto", "Auto", words)["never"], words)
         for words in ("Auto-approves edit tools", "Approve file edits in the workspace without asking.", "Changes files without asking, but asks before commands", "Edits without asking but asks for commands",
                       "Manual approvals; tools execute normally.", "Read-only planning; no tool execution.", "Prompts for approval", "Prompts for dangerous operations", ""):
             self.assertFalse(ask("never", "auto", "Auto", words)["never"], words)
+
+
+class LoginTest(unittest.TestCase):
+    """What Kimi and Grok say of their login, each in its own words."""
+
+    def setUp(self):
+        self.folder = PLACE / self._testMethodName
+        self.folder.mkdir()
+
+    def login(self, provider, says="", ends=0, what="status", **variables):
+        return ask(what, ACP, provider, self.folder, FAKE_ACP_LOGIN=says, FAKE_ACP_LOGIN_ENDS=str(ends), **variables)
+
+    def asked(self):
+        return [json.loads(line) for line in (self.folder / "asked").read_text(encoding="utf-8").splitlines()]
+
+    def test_each_one_says_it_in_its_own_words(self):
+        no_words = "did not say if it is logged in"
+        for provider, says, ends, state, text in (
+                ("grok", "You are not authenticated.\ngrok-4.6", 0, "out", "Not logged in"),
+                ("grok", "You are using XAI_API_KEY.", 0, "out", "Grok uses a key of the API, not a plan"),
+                ("grok", "a warning\nYou are logged in with someone@example.com", 0, "in", "Logged in"),
+                ("grok", "You are logged in with someone@example.com", 1, "failed", f"Grok {no_words}"),
+                ("grok", "something new", 0, "failed", f"Grok {no_words}"),
+                ("kimi", "No providers configured.", 0, "out", "Not logged in"),
+                ("kimi", "other:key\nmanaged:kimi-code  2 models", 0, "in", "Logged in"),
+                ("kimi", "", 0, "out", "Not logged in"),
+                ("kimi", "it broke", 1, "failed", f"Kimi {no_words}")):
+            with self.subTest(provider=provider, says=says, ends=ends):
+                self.assertEqual(self.login(provider, says, ends), {"state": state, "text": text})
+
+    def test_the_login_and_the_question_get_the_account_and_no_key(self):
+        self.assertEqual(self.login("grok", "You are logged in with grok.com", what="login", XAI_API_KEY="made-up")["state"], "in")
+        self.assertEqual([arguments for arguments, _ in self.asked()], [["login", "--oauth"], ["models"]])
+        for _, seen in self.asked():
+            self.assertEqual([Path(seen["GROK_HOME"]), seen["XAI_API_KEY"]], [self.folder, ""])
+
+    def test_kimi_has_no_logout_to_open(self):
+        self.assertFalse(self.login("kimi", what="logout")["opens"])
+        self.assertFalse((self.folder / "asked").exists())
+        self.assertTrue(self.login("grok", what="logout")["opens"])
+        self.assertEqual(self.asked()[0][0], ["logout"])
 
 
 class CodexTest(unittest.TestCase):
@@ -383,6 +432,69 @@ class AcpTest(unittest.TestCase):
     def test_the_account_of_kimi_is_in_the_folder_that_it_looks_at(self):
         folder = str(PLACE / "account")
         self.assertEqual(Path(self.variables(provider="kimi", account=folder)["KIMI_CODE_HOME"]), Path(folder))
+
+    def test_the_account_of_grok_is_apart_and_gets_no_key_of_the_api(self):
+        folder, key = str(PLACE / "account"), {"XAI_API_KEY": "made-up"}
+        seen = self.variables(provider="grok", account=folder, variables=key)
+        self.assertEqual([Path(seen["GROK_HOME"]), seen["XAI_API_KEY"]], [Path(folder), ""])
+        self.assertEqual(self.variables(provider="grok", variables=key)["XAI_API_KEY"], "", "also with the account of the computer")
+        self.assertEqual(self.variables(provider="opencode", variables=key)["XAI_API_KEY"], "made-up")
+
+    def test_auto_of_kimi_never_asks_whatever_its_words_are(self):
+        modes = {"now": "default", "all": ["default", "auto"], "about": {"auto": "The best for most work"}}
+        for provider, wanted, true_mode in (("kimi", {}, "default"), ("kimi", {"canBypass": True}, "auto"), ("opencode", {}, "auto")):
+            seen = self.run_acp("show_mode", mode="auto", modes=modes, provider=provider, **wanted)
+            self.assertEqual([text_of(seen), told_modes(seen)], [f"MODE {true_mode}", [true_mode]])
+        self.assertFalse(self.run_acp("go_auto", mode="default", modes=modes, provider="kimi")["runs"])
+
+    def test_a_question_without_an_input_shows_all_that_it_tells(self):
+        about = "Working directory\nC:/work\nRequesting approval to run it"
+        one, two = ({"file_path": f"{name}.txt", "old_string": f"old {name}", "new_string": f"new {name}", "content": f"new {name}"} for name in ("one", "two"))
+        for prompt, tool, given in (("ask_command", "Bash", {"command": "rm notes.txt"}), ("ask_change", "Edit", one), ("ask_changes", "Changes of files", {"changes": [one, two]})):
+            with self.subTest(prompt=prompt):
+                seen = self.run_acp(prompt, provider="kimi", answer={"behavior": "allow"})
+                self.assertEqual([(each["tool_name"], each["input"]) for each in requests(seen)], [(tool, {**given, "description": about})])
+                self.assertIn("CHOICE approve_once.", text_of(seen))
+
+    def test_the_effort_goes_to_the_option_that_the_agent_has(self):
+        for provider, option, wanted, asked in (("kimi", "thinking", {}, "thinking=high"), ("kimi", "", {}, ""), ("kimi", "late thinking", {}, ""), ("kimi", "late thinking", {"model": "acp/pro"}, "thinking=high"),
+                                                ("grok", "", {}, "reasoning_effort=high"), ("antigravity", "", {}, "thought_level=high"), ("opencode", "", {}, "")):
+            with self.subTest(provider=provider, option=option, wanted=wanted):
+                seen = self.run_acp("show_effort", provider=provider, effort="high", variables={"FAKE_ACP_EFFORT": option}, **wanted)
+                self.assertEqual(text_of(seen).strip(), f"EFFORT {asked}".strip())
+
+    def test_grok_has_two_modes_that_it_does_not_list(self):
+        modes = {"now": "default", "all": ["default", "plan"], "unlisted": True}
+        for mode, true_mode in (("plan", "plan"), ("default", "default"), ("acceptEdits", "default"), ("bypassPermissions", "default")):
+            with self.subTest(mode=mode):
+                seen = self.run_acp("show_mode", mode=mode, modes=modes, provider="grok", canBypass=True)
+                self.assertEqual([text_of(seen), seen["mode"], seen["modes"]], [f"MODE {true_mode}", true_mode, ["default", "plan"]])
+
+    def test_grok_asks_also_when_its_own_settings_say_that_it_never_does(self):
+        for session in ("", "old-7"):
+            with self.subTest(session=session):
+                started = json.loads(text_of(self.run_acp("show_start", provider="grok", session=session)).removeprefix("START "))
+                self.assertEqual(started, [["--permission-mode", "default", "agent", "--no-leader", "stdio"], {"yoloMode": False}])
+        self.assertEqual(text_of(self.run_acp("show_start", provider="kimi")), 'START [["acp"], null]')
+
+    def test_grok_does_not_get_the_command_after_which_it_never_asks(self):
+        seen = self.run_acp("/always-approve on", "  /always-approve", "hello", provider="grok")
+        self.assertEqual([text_of(seen), [each["is_error"] for each in results(seen)]], ["ACP reply: hello", [True, True, False]])
+        for provider, names in (("grok", ["review"]), ("opencode", ["review", "always-approve"])):
+            told = next(each for each in self.run_acp("hello", provider=provider)["events"] if each.get("subtype") == "commands")
+            self.assertEqual([each["name"] for each in told["commands"]], names)
+
+    def test_the_tokens_of_grok_are_told(self):
+        usage = results(self.run_acp("show_usage", provider="grok"))[0]["usage"]
+        self.assertEqual([usage["inputTokens"], usage["cacheReadTokens"], usage["outputTokens"]], [30, 20, 5])
+
+    def test_a_login_that_is_missing_is_said_with_the_page_for_it(self):
+        for provider, name in (("kimi", "Kimi"), ("grok", "Grok")):
+            for method, wanted in (("initialize", {}), ("session/new", {}), ("session/load", {"session": "old-7"}), ("session/prompt", {})):
+                with self.subTest(provider=provider, method=method):
+                    seen = self.run_acp("hello", provider=provider, fails=method, **wanted)
+                    self.assertEqual([each["result"] for each in results(seen)], [f'{name} is not logged in with this account. Log in on the page "Accounts and limits", and send the message again'])
+        self.assertEqual(text_of(self.run_acp("hello", fails="session/load", session="old-7")), "ACP reply: hello", "the others begin a new session")
 
     def test_opencode_asks_before_edits_and_commands(self):
         for wanted in ({}, {"mode": "plan"}, {"mode": "bypassPermissions"}, {"canBypass": True}):

@@ -1,5 +1,6 @@
 #include "agent/provider_login.h"
 #include <chrono>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -11,6 +12,21 @@ namespace fs = std::filesystem;
 /// Codex answers in less than a second. A program that says nothing for so long is ended.
 constexpr std::chrono::seconds kLongestAnswer{15};
 constexpr std::chrono::milliseconds kLookEvery{10};
+
+/// What a line of the program says of the login. Nothing for the other lines. The rest of a line can name the account, so it is not shown.
+std::optional<ProviderLogin::Answer> AnswerOf(const std::string& id, const std::string& line) {
+    using State = ProviderLogin::State;
+    if (id == "grok") {
+        if (line.contains("You are not authenticated")) return ProviderLogin::Answer{State::Out, ""};
+        if (line.contains("You are using XAI_API_KEY")) return ProviderLogin::Answer{State::Out, "Grok uses a key of the API, not a plan"};
+        if (line.contains("You are logged in with")) return ProviderLogin::Answer{State::In, "Logged in"};
+        return std::nullopt;
+    }
+    if (id == "kimi") return line.starts_with("managed:kimi-code") ? std::optional(ProviderLogin::Answer{State::In, "Logged in"}) : std::nullopt;
+    if (line.starts_with("Not logged in")) return ProviderLogin::Answer{State::Out, ""};
+    if (line.starts_with("Logged in")) return ProviderLogin::Answer{State::In, line.substr(0, line.find(" - "))}; // then comes a part of the key
+    return std::nullopt;
+}
 
 } // namespace
 
@@ -30,10 +46,9 @@ ProviderLogin::Answer ProviderLogin::Ask(const ProviderSpec& spec, const fs::pat
         std::this_thread::sleep_for(kLookEvery);
     }
     // Warnings can come before the answer.
-    for (const std::string& line : said) {
-        if (line.starts_with("Not logged in")) return {State::Out, ""};
-        if (line.starts_with("Logged in") && !process.ExitCode()) return {State::In, line.substr(0, line.find(" - "))}; // then comes a part of the key
-    }
+    for (const std::string& line : said)
+        if (const std::optional<Answer> answer = AnswerOf(spec.id, line); answer && (answer->state == State::Out || !process.ExitCode())) return *answer;
+    if (spec.id == "kimi" && !said.empty() && !process.ExitCode()) return {State::Out, ""}; // it tells its providers, and the one of the plan is not there
     return {State::Failed, spec.name + " did not say if it is logged in"};
 }
 
@@ -58,7 +73,7 @@ std::string ProviderLogin::Text(const ProviderSpec& spec) const {
     if (m_isWaiting) return "Finish the login in the window that opened";
     switch (m_answer.state) {
     case State::Unknown: return "Asking " + spec.name + "...";
-    case State::Out: return "Not logged in";
+    case State::Out: return m_answer.detail.empty() ? "Not logged in" : m_answer.detail;
     case State::In:
     case State::Failed: break;
     }
