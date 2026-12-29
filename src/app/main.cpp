@@ -420,6 +420,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     next::Later<std::vector<next::CrashSummary>> past;
     if (!store.empty()) past.Start([reports = app.reports, log = arguments.window.hidden || !arguments.windowsLog.empty() ? std::optional(arguments.windowsLog) : std::nullopt] { return next::LookBack(reports, log); });
     app.chat.shared.others.Open({store, arguments.host, arguments.window.hidden});
+    app.rulebook.Open(app, store); // before the agents, which would start with the permissions of an install that was cut off
     app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
     if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts)); // a step never answers for the person
     sessions.Restore(app);
