@@ -1,6 +1,6 @@
 # AI services: one place for the keys, the credit and the order
 
-Built in part: the page, the keys, the order, the change when a credit ends, the jobs, the question before something is paid, the tools `generate_image`, `generate_3d`, `generate_speech` and `generate_sound` with OpenAI, Meshy, Tripo, ElevenLabs and the local router, and `ask_model` and `judge` with OpenRouter, Kimi and Jev. The services with a key were only tried with stand-ins on the same computer, never with a real one. The checklist of the task `phase4_ai-services` has what is missing, and the parts below that are not built say so. It is a part of the [host](nexthost.md), which has the messages and says who writes which files. Choosing the model for a task is in [model-by-task](model-by-task.md).
+Built in part: the page, the keys, their import from .env files, the order, the change when a credit ends, the jobs, the question before something is paid, the tools `generate_image`, `generate_3d`, `generate_speech` and `generate_sound` with OpenAI, Meshy, Tripo, ElevenLabs and the local router, and `ask_model` and `judge` with OpenRouter, Kimi and Jev. The services with a key were only tried with stand-ins on the same computer, never with a real one. The checklist of the task `phase4_ai-services` has what is missing, and the parts below that are not built say so. It is a part of the [host](nexthost.md), which has the messages and says who writes which files. Choosing the model for a task is in [model-by-task](model-by-task.md).
 
 ## Goal
 
@@ -128,6 +128,8 @@ The limits of an hour are for each project: 20 pictures, 5 models, 30 recordings
 | | |
 |---|---|
 | Where | `services/keys.dat` in the user profile, encrypted by Windows for this user (`CryptProtectData`), readable only by them |
+| Who writes it | The host, and `nexthost.exe --models` of a window when the person types the key of OpenRouter for conversations there. Each change reads the file again, changes one key and writes it, in one turn between the processes, so neither takes away what the other wrote. Both look at the time of the file once a second and use a key that the other wrote, without a restart |
+| When it cannot be read | While another program holds it, the keys in memory stay, a change is refused with the reason, and the next look tries again. One that Windows does not open for this user stays as it is until a key is typed; then it goes aside to `keys.old.dat` |
 | In memory | Encrypted with `CryptProtectMemory`, open only while a request goes out |
 | Who sees a value | The code that sends a request. An adapter writes `{key}` in the header, and the sender puts the value there, only for the addresses of that service |
 | What comes back | Any value of a key in an answer, an error or a log becomes `[key]` |
@@ -153,12 +155,27 @@ A second choice is the address of MiniMax itself, which speaks the same protocol
 
 ### Import from .env files
 
-Not built.
+1. The person presses **Bring keys from .env files** in the page and chooses a folder. The host reads the files there, and no model takes part.
+2. The page lists **names**: variable, file, service, and "the same key as" when two of a service are equal. Only variables that the catalogue knows (`variables` of an adapter) are listed. Of the rest it says how many there are.
+3. One key for each service can be ticked. It is ticked beforehand only when the service has no key, all that was found for it is the same key, and no name of a file, a folder or a variable says production, server or deploy.
+4. The person presses **Bring**. The host reads those files again, seals each key as a window does with a typed one, and keeps it in `keys.dat`. The files stay as they are, and the page says that the keys are still in them.
 
-1. The person chooses folders in the page. The host reads the files `.env*` there, and no model takes part.
-2. The page lists **names**: variable, file, service, and "the same key as" when two are equal. Only variables that the catalogue knows are listed. Of the rest it says how many there are.
-3. Nothing is chosen where the name or the folder says production, server or deploy, or where files of a server use the variable.
-4. The person chooses, and the host copies those. The files stay as they are, and the page says which projects can now do without them.
+| What is read | |
+|---|---|
+| Files | `.env` and `.env.*`, up to 256 KB each and 200 together. No `example`, `sample`, `template` or `dist`, and no link |
+| Folders | The chosen one and three levels below it, up to 5000 in 10 seconds. No link, no name that begins with a point, no packages, vendor or builds (`node_modules`, `vendor`, `venv`, `build`, `bin` and the like), no submodule |
+| Lines | `NAME=value`, with `export`, quotes and a note after ` #`. The last one of a name counts. A value that is empty, shorter than 8, has a space, or is a placeholder or the name of another variable is no key |
+
+**A value** is only in memory that is cleared after use, and Windows encrypted it before it leaves the code that read it. It never goes to the window. An error, the log and the page have names only.
+
+**Who can start it:** only a click of the person in the page.
+
+- The host takes `services.look` and `services.import` from a window and from nobody else: not from a session, the bar or the voice. `describe` does not show them, and there is no command for them.
+- `window_input` is refused on this page, and its buttons are off while an agent has the mouse.
+- A [mod](mods.md) runs inside of the window, so the host cannot tell it from the window. Each press makes a random number in the window, which goes with the request, and the host asks that window (`service_press`) if this is the number of the button that was pressed just now. It counts once. No operation shows it, so a mod that calls the host itself is refused.
+- **What this does not stop:** a mod that reads the memory of the window, or that opens the `.env` files itself, which every program of the person can do; and a program that moves the real mouse of Windows. With `remote.enabled` off the host cannot ask the window, so nothing is brought. The page says so before the look, with a button that turns the setting on.
+
+It costs a session nothing: nothing is written to a conversation, and none is woken.
 
 **What never enters:** keys that a server or a product in use needs, passwords of databases, tokens of git, of clouds and of clients. The catalogue does not know them, so there is no place for them.
 
@@ -221,7 +238,7 @@ A line that says "not confirmed" is tried by hand with the person before its ada
 
 ## The page
 
-Command **AI Services**, a tab of the editor. A service is moved by dragging its row or with its arrow, and the model of each one can be typed. "Asks first" is beside a service that asks each time. Import, limits, cancel and the status bar are not there yet:
+Command **AI Services**, a tab of the editor. A service is moved by dragging its row or with its arrow, and the model of each one can be typed. "Asks first" is beside a service that asks each time. **Bring keys from .env files** opens the [import](#import-from-env-files) in the place of the lists. Limits, cancel and the status bar are not there yet:
 
 ```
 AI Services                                             [Import keys...]
@@ -237,7 +254,7 @@ Being made
 
 A word with every mark, never only a colour. The status bar shows something only when it matters: a job in progress, or a kind of work without any service.
 
-Messages of the page, only for a window: `services.list {"after", "seconds"}`, which waits for news, `services.order {"kind", "services"}`, `services.set {"service", "isOn", "models"}`, `services.key {"service", "sealed"}`, which forgets it without `sealed`, `services.retry {"service"}`, `services.asks {"after", "seconds"}`, which waits for news, and `services.allow {"id", "answer", "most"}` with `once`, `today` or `no`. To come: `services.look {"folders"}` → names, `services.import {"ids"}`.
+Messages of the page, only for a window: `services.list {"after", "seconds"}`, which waits for news, `services.order {"kind", "services"}`, `services.set {"service", "isOn", "models"}`, `services.key {"service", "sealed"}`, which forgets it without `sealed`, `services.retry {"service"}`, `services.asks {"after", "seconds"}`, which waits for news, and `services.allow {"id", "answer", "most"}` with `once`, `today` or `no`. After a press in the page, and only for the window with it: `services.look {"folder", "press"}` → `{"keys": [{"file", "variable", "service", "name", "hasKey", "same", "isOfServer"}], "files", "others", "withoutKey", "isCut"}`, and `services.import {"folder", "press", "keys": [{"service", "file", "variable"}]}` → `{"kept", "problems"}`.
 
 ## Done when
 

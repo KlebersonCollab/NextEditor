@@ -20,8 +20,6 @@
 namespace next::models {
 namespace {
 
-namespace fs = std::filesystem;
-
 constexpr size_t kLargestHead = 1 << 16, kLargestBody = 64u << 20, kBlock = 1 << 16;
 constexpr int kMostAtOnce = 64;
 constexpr DWORD kPatience = 60000; // milliseconds that a program on this computer may be silent in the middle of its request
@@ -30,6 +28,7 @@ constexpr ULONGLONG kLongestEnd = 2000;   // milliseconds until who asked closes
 constexpr std::chrono::seconds kWaitsForToken{5}; // that a request waits for the order of the window which opens its conversation
 constexpr double kSilence = 600;   // seconds that a model may think without a word
 constexpr DWORD kLooksAtKey = 1000;
+constexpr DWORD kFirstLook = 500; // milliseconds that the start waits for who is writing the keys
 /// Of a request, only these go on. Those with a login do not.
 constexpr std::string_view kPassed[] = {"content-type", "accept", "anthropic-version", "anthropic-beta"};
 /// Of the body, these would let another model or a service with its own price answer. Claude Code sends none of them.
@@ -143,12 +142,12 @@ void Refuse(SOCKET socket, int status, const char* type, const std::string& mess
 
 class Address {
 public:
-    explicit Address(AddressOptions options) : m_options(std::move(options)), m_service{.id = "openrouter", .name = "OpenRouter", .kinds = {}, .addresses = {m_options.service}} {}
+    explicit Address(AddressOptions options) : m_options(std::move(options)), m_service{.id = "openrouter", .name = "OpenRouter", .kinds = {}, .addresses = {m_options.service}} { m_keys.Open(m_options.keys); }
 
     int Run() {
         WSADATA data;
         if (WSAStartup(MAKEWORD(2, 2), &data) || !Listen()) return EXIT_FAILURE;
-        LookAtKey();
+        LookAtKey(kFirstLook);
         Say({{"is", "ready"}, {"port", m_port}, {"hasKey", HasKey()}});
         std::thread([this] { Accept(); }).detach();
         std::thread([this] {
@@ -190,27 +189,17 @@ private:
     }
 
     /// Reads the file again when somebody wrote it. Returns true when that changed if there is a key.
-    bool LookAtKey() {
+    bool LookAtKey(DWORD wait = 0) {
         const std::scoped_lock lock(m_guard);
-        std::error_code problem;
-        const fs::file_time_type written = fs::last_write_time(m_options.keys, problem);
-        const auto now = problem ? std::optional<fs::file_time_type>() : std::optional(written);
-        if (now == m_written) return false;
-        m_written = now;
         const bool had = m_keys.Has(m_service.id);
-        m_keys = {};
-        m_keys.Read(m_options.keys);
+        m_keys.Look(wait);
         return m_keys.Has(m_service.id) != had;
     }
 
     void TakeKey(const Json& order) {
         std::string problem;
         try {
-            LookAtKey(); // the keys of the other services in the file stay
             const std::scoped_lock lock(m_guard);
-            std::error_code ignored;
-            fs::create_directories(m_options.keys.parent_path(), ignored);
-            m_keys.Read(m_options.keys); // it also learns there where to write
             if (order.contains("sealed")) m_keys.Set(m_service.id, order["sealed"].get<std::string>());
             else m_keys.Forget(m_service.id);
         } catch (const std::exception& wrong) { problem = wrong.what(); }
@@ -348,7 +337,6 @@ private:
     /// For what is below.
     std::mutex m_guard;
     services::KeyBook m_keys;
-    std::optional<fs::file_time_type> m_written;
     /// By token.
     std::map<std::string, Line> m_lines;
     /// A conversation was opened.

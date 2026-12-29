@@ -7,7 +7,7 @@
 - [x] 1.6 Jobs that go on after the session, the window and the host
 - [x] 1.7 Adapters of OpenAI, Meshy, Tripo, ElevenLabs, OpenRouter, Kimi and Jev — tests/test_services.py AdapterTest, MadeTest and QuestionTest, with stand-ins, never with a real service
 - [x] 1.8 generate_3d, generate_speech, generate_sound, ask_model and judge — tests/test_services.py MadeTest and QuestionTest; the local router does not answer questions yet
-- [ ] 1.9 Import of keys from .env files: names only, the operator chooses
+- [x] 1.9 Import of keys from .env files: names only, the operator chooses — tests/test_services.py EnvLookTest and PageTest; a mod that asks the host itself is refused (test_a_mod_does_not_bring_keys)
 - [x] 1.10 Questions about the cost and the change to a service paid by use — tests/test_services.py AskTest and PaidTest; to confirm by the owner: credit bought before asks each time too (kCreditAsksFirst), and the limits of an hour
 - [ ] 1.11 Try Higgsfield, its Rodin and the image of Codex by hand with the operator, then their adapters
 - [ ] 1.12 Local address for the programs of the developer, with a token for each project

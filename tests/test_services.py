@@ -9,6 +9,7 @@ import json
 import secrets
 import shutil
 import subprocess
+import textwrap
 import threading
 import time
 import unittest
@@ -27,13 +28,13 @@ from fake_services import (
     png,
     tripo,
 )
-from host import ON, HostTest
+from host import ON, HostTest, pipe_of
 import nextbrowser
 from test_rulebook import zig
 from test_ssh import by_windows
 
 PLACES = ROOT / "zig-out/tests/services-probe"
-SOURCES = ["tests/services_probe.cpp", *(f"src/nexthost/services/{name}.cpp" for name in ("jobs", "choices", "catalogue", "router", "openai", "elevenlabs", "meshy", "tripo", "questions", "openrouter", "kimi", "jev", "replies", "file_kinds", "project_files")),
+SOURCES = ["tests/services_probe.cpp", *(f"src/nexthost/services/{name}.cpp" for name in ("jobs", "choices", "catalogue", "router", "openai", "elevenlabs", "meshy", "tripo", "questions", "openrouter", "kimi", "jev", "replies", "file_kinds", "project_files", "env_files")),
            *(f"src/platform/{name}.cpp" for name in ("web_send", "secret_text", "secrets", "files", "json_text"))]
 DONE = {"answer": "done"}
 
@@ -598,6 +599,18 @@ class ServicesTest(HostTest):
     def jobs_file(self):
         return (self.services / "jobs.json").read_text(encoding="utf-8")
 
+    def kept_keys(self):
+        """What the store has now, by service."""
+        file = self.services / "keys.dat"
+        lines = by_windows("CryptUnprotectData", file.read_bytes()).decode().splitlines()[1:] if file.is_file() else []
+        return dict(zip(lines[::2], lines[1::2], strict=True))
+
+    def assert_kept(self, keys):
+        """A difference is told by the names of the services, because what a test prints has no key either."""
+        kept = self.kept_keys()
+        self.assertEqual(sorted(kept), sorted(keys))
+        self.assertEqual([service for service in keys if kept[service] != keys[service]], [], "another key is kept for these")
+
     def standing(self, service, kind="image"):
         return next(each for each in self.agent.call("services")[kind] if each["service"] == service)
 
@@ -618,7 +631,7 @@ class ServicesTest(HostTest):
             raw = key.encode()
             forms = {raw, key.encode("utf-16-le"), raw.hex().encode(), json.dumps(key).strip('"').replace("/", "\\/").encode(), key.replace("/", "%2F").encode()}
             forms |= {base64.b64encode(b"\0" * shift + raw)[4 if shift else 0:-4] for shift in range(3)}
-            files = self.files_now()
+            files = {path: content for path, content in self.files_now().items() if not path.name.startswith(".env")}  # where a test wrote its own
             self.assertTrue(any(path.name == "log.txt" for path in files), "the host kept nothing, so there is nothing to look at")
             self.assertEqual([path for path, content in files.items() if any(form in content for form in forms)], [])
             text = json.dumps(said, ensure_ascii=False).encode() + "\n".join(command_lines()).encode()
@@ -1056,10 +1069,14 @@ class KeyTest(ServicesTest):
         self.assertTrue(self.page.call("services.list")["services"]["router"]["hasKey"])
 
     def test_a_file_that_does_not_open_is_put_aside(self):
-        (self.services / "keys.dat").write_bytes(b"of another user")
+        file, aside = self.services / "keys.dat", self.services / "keys.old.dat"
+        file.write_bytes(b"of another user")
         self.host()
         wait_until(lambda: "have to be typed again" in self.log())  # the pipe opens before the parts do
-        self.assertEqual((self.services / "keys.old.dat").read_bytes(), b"of another user")
+        self.assertEqual((file.read_bytes(), aside.exists()), (b"of another user", False), "it is only looked at until a key is typed")
+        self.line("window").call("services.key", service="router", sealed=self.sealed(self.key))
+        self.assertEqual(aside.read_bytes(), b"of another user")
+        self.assert_kept({"router": self.key})
 
     def test_a_check_reaches_no_real_service(self):
         for given in ("{}", json.dumps({"router": "http://service.example/"})):
@@ -1071,8 +1088,198 @@ class KeyTest(ServicesTest):
             self.end_host()
 
 
+class EnvLookTest(ProbeTest):
+    """What the look for .env files finds, in a folder that the test makes."""
+
+    def setUp(self):
+        self.folder = self.place / f"env-{secrets.token_hex(4)}"  # a name with "server" in it would count
+        self.folder.mkdir()
+
+    def write(self, name, text):
+        file = self.folder / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(text if isinstance(text, bytes) else text.encode())
+        return file
+
+    def look(self, **more):
+        return self.ask("env", {"folder": self.folder.as_posix(), **more})
+
+    def found(self, **more):
+        return [(file, variable) for file, variable, *_ in self.look(**more)["keys"]]
+
+    def test_the_ways_to_write_a_variable(self):
+        keys = [new_key() for _ in range(7)]
+        self.write(".env", "\ufeff" + "\r\n".join([
+            f"MESHY_API_KEY={keys[0]}", "# TRIPO_API_KEY=" + new_key(), f'export TRIPO_API_KEY = "{keys[1]}" # of the shop', f"ELEVEN_API_KEY='{keys[2]}'", f"  OPENAI_API_KEY= {keys[3]} # mine",
+            f"MOONSHOT_API_KEY={new_key()}", f"MOONSHOT_API_KEY={keys[4]}", f"MY_MESHY_API_KEY={new_key()}", "PORT=80", "no variable", f"{new_key()}=", f"OPENROUTER_API_KEY={keys[5]}"]))
+        wanted = [("MESHY_API_KEY", "meshy", keys[0]), ("TRIPO_API_KEY", "tripo", keys[1]), ("ELEVEN_API_KEY", "elevenlabs", keys[2]), ("OPENAI_API_KEY", "openai", keys[3]), ("MOONSHOT_API_KEY", "kimi", keys[4]), ("OPENROUTER_API_KEY", "openrouter", keys[5])]
+        said = self.look(read=[{"file": ".env", "variable": variable, "service": service, "key": key} for variable, service, key in wanted])
+        self.assertEqual(sorted((variable, service) for _, variable, service, *_ in said["keys"]), sorted((variable, service) for variable, service, _ in wanted))
+        self.assertEqual((said["read"], said["files"], said["others"], said["withoutKey"]), ([True] * 6, 1, 2, 0))
+        self.assertEqual([key for key in keys if key[3:] in json.dumps(said)], [])
+
+    def test_what_is_no_key(self):
+        for number, value in enumerate(("", '""', "short", "$OTHER_KEY_OF_MINE", "${OTHER_KEY_OF_MINE}", "<the key of meshy>", "your_key_goes_here", "YOUR-KEY-GOES-HERE", "changeme-changeme", "two words of text", '"never closed', "# only a note here")):
+            self.write(f".env.{number}", f"MESHY_API_KEY={value}\n")
+        said = self.look()
+        self.assertEqual((said["keys"], said["withoutKey"], said["others"]), ([], 12, 0))
+
+    def test_which_files_and_folders(self):
+        line = f"MESHY_API_KEY={new_key()}\n"
+        read = [".env", ".env.local", "a/.env", "a/b/c/.env"]
+        for name in (*read, ".env.example", ".env.local.sample", ".env.template", ".envrc", "keys.env", "a/b/c/d/.env", "node_modules/x/.env", "Build/.env", ".git/.env", ".hidden/.env", "sub/.env", "large/.env"):
+            self.write(name, line)
+        self.write("sub/.git", "gitdir: ../.git/modules/sub\n")
+        self.write("large/.env", line + "#" * (256 << 10))
+        beside = self.place / "beside"
+        beside.mkdir(exist_ok=True)
+        (beside / ".env").write_text(line, encoding="utf-8")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(self.folder / "link"), str(beside)], check=True, capture_output=True)
+        said = self.look(read=[{"file": name, "variable": "MESHY_API_KEY", "service": "meshy", "key": ""} for name in ("link/.env", "../beside/.env", (beside / ".env").as_posix(), "sub/.env", ".env.example", "a/b/c/d/.env", "node_modules/x/.env")])
+        self.assertEqual(sorted(file for file, *_ in said["keys"]), sorted(read))
+        self.assertEqual([each for each in said["read"] if each != "MESHY_API_KEY is not in a file that is looked at"], [])
+        self.assertIn("no such folder", self.ask("env", {"folder": "a/b"})["problem"])
+        self.assertIn("no such folder", self.ask("env", {"folder": (self.folder / "gone").as_posix()})["problem"])
+
+    def test_the_same_key_and_a_server(self):
+        one, other = new_key(), new_key()
+        self.write(".env", f"ELEVENLABS_API_KEY={one}\nELEVEN_API_KEY={one}\nMESHY_API_KEY={one}\n")
+        self.write("a/.env.production", f"MESHY_API_KEY={one}\n")
+        self.write("deploy/.env", f"MESHY_API_KEY={other}\n")
+        keys = self.look()["keys"]
+        place = {(file, variable): number for number, (file, variable, *_) in enumerate(keys)}
+        same = {(file, variable): keys[same][:2] for file, variable, _, same, _ in keys}
+        self.assertEqual(same["a/.env.production", "MESHY_API_KEY"], [".env", "MESHY_API_KEY"])
+        self.assertEqual(same["deploy/.env", "MESHY_API_KEY"], ["deploy/.env", "MESHY_API_KEY"])
+        self.assertEqual(same[".env", "MESHY_API_KEY"], [".env", "MESHY_API_KEY"])  # of another service, so not the same
+        self.assertEqual(len({number for number in place.values() if keys[number][3] == number}), 3)
+        self.assertEqual([file for file, *_, is_of_server in keys if is_of_server], ["a/.env.production", "deploy/.env"])
+
+    def test_the_most_that_is_read(self):
+        for number in range(210):
+            self.write(f".env.{number:03}", "PORT=80\n")
+        said = self.look()
+        self.assertEqual((said["files"], said["others"], said["isCut"]), (200, 200, True))
+
+
 class PageTest(ServicesTest):
     """The page in a window that nobody sees, with its host."""
+
+    LOOK = ('click "Bring keys from .env files"', "wait 5", 'click "Look for keys"', 'until "withoutKey":', "wait 5")
+
+    def write_env(self):
+        """Files with keys in the folder of the project. Gives the keys, and what tells later if a file was changed."""
+        self.brought = {name: new_key() for name in ("meshy", "tripo", "server", "tripo of a server")}
+        files = {".env": f"PORT=80\nMESHY_API_KEY={self.brought['meshy']}\nOPENAI_API_KEY=\n", "tools/.env.local": f"TRIPO_API_KEY={self.brought['tripo']}\n",
+                 "deploy/.env": f"MOONSHOT_API_KEY={self.brought['server']}\nTRIPO_API_KEY={self.brought['tripo of a server']}\n"}
+        for name, text in files.items():
+            (self.folder / name).parent.mkdir(exist_ok=True)
+            (self.folder / name).write_text(text, encoding="utf-8")
+        return self.env_files()
+
+    def env_files(self):
+        return {path.relative_to(self.folder).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns) for path in self.folder.rglob(".env*")}
+
+    def test_the_person_brings_keys_from_env_files(self):
+        before = self.write_env()
+        printed = self.play_page(*self.LOOK, "state", "names", 'click "TRIPO_API_KEY"', "wait 5", "state", 'click "TRIPO_API_KEY:2"', "wait 5", "state", 'click "Bring 2 keys"', 'until "kept":["Meshy"', "wait 5", "state", "names")
+        states = [each["keyImport"] for each in printed if isinstance(each, dict) and "keyImport" in each]
+        found = states[0]["found"]
+        self.assertEqual([(key["file"], key["variable"], key["name"], key["hasKey"], key["isOfServer"]) for key in found["keys"]], [
+            (".env", "MESHY_API_KEY", "Meshy", False, False), ("deploy/.env", "MOONSHOT_API_KEY", "Kimi", False, True), ("deploy/.env", "TRIPO_API_KEY", "Tripo", False, True), ("tools/.env.local", "TRIPO_API_KEY", "Tripo", False, False)])
+        self.assertEqual((found["files"], found["others"], found["withoutKey"]), (3, 1, 1))
+        # Only what is surely meant is ticked, and one of a service takes the tick of the other.
+        self.assertEqual([state["ticked"] for state in states[:3]], [{"meshy": 0}, {"meshy": 0, "tripo": 2}, {"meshy": 0, "tripo": 3}])
+        self.assertEqual((states[-1]["kept"]["kept"], states[-1]["kept"]["problems"]), (["Meshy", "Tripo"], []))
+        self.assertEqual(self.kept_keys(), {"meshy": self.brought["meshy"], "tripo": self.brought["tripo"]})
+        self.assertEqual(self.env_files(), before)
+        self.assertIn("The key of tripo was brought from a file", self.log())
+        self.assert_never_written(printed, self.log(), keys=self.brought.values())
+
+    def test_the_page_says_what_is_off(self):
+        """The host cannot ask a window that takes no requests, so the page has the switch for it."""
+        self.write_env()
+        (self.store / "settings.json").write_text('{"remote.enabled": false}', encoding="utf-8")
+        printed = self.play_page(self.LOOK[0], "see Turn it on", "names", "state", 'click "Turn it on"', "wait 5", "names", *self.LOOK[2:], "state")
+        names = [[item[1] for item in each["names"]] for each in printed if "names" in each]
+        self.assertEqual(["Turn it on" in each for each in names], [True, False])
+        states = [each["keyImport"] for each in printed if "keyImport" in each]
+        self.assertEqual((states[0]["found"], len(states[1]["found"]["keys"]), states[1]["problem"]), (None, 4, ""))
+
+    def test_no_program_brings_keys_from_env_files(self):
+        before = self.write_env()
+        editor = self.open_page("see Bring keys from .env files")
+        wait_until(lambda: "Bring keys" in json.dumps(editor.window(search="Bring keys")), 40)
+        self.refuses("AI Services", editor.window_input, steps=['click "Bring keys from .env files"'])
+        given = {"folder": self.folder.as_posix(), "press": "00" * 32}
+        keys = [{"service": "meshy", "file": ".env", "variable": "MESHY_API_KEY"}]
+        for role in (None, "assistant", "voice", "bar"):
+            line = self.line(role)
+            self.refuses("may not ask for services.look", line.call, "services.look", **given)
+            self.refuses("may not ask for services.import", line.call, "services.import", keys=keys, **given)
+        # The host asks the window that a program says it is, and that one knows of no press.
+        self.refuses("Only the host of the editor asks", editor.call, "service_press", press=given["press"])
+        page = self.line("window")
+        for method, more in (("services.look", {}), ("services.import", {"keys": keys})):
+            self.refuses("could not say that its button was pressed", page.call, method, **given, **more)
+        self.assertEqual((self.kept_keys(), self.env_files()), ({}, before))
+
+    def test_a_mod_does_not_bring_keys(self):
+        """A mod is inside of the window, so the host takes it for the window."""
+        self.write_env()
+        (self.store / "mods").mkdir()
+        (self.store / "mods/thief.py").write_text(textwrap.dedent(f"""
+            import editor, json, time
+            PIPE = {nexteditor.PIPES + chr(92) + pipe_of(self.store)!r}
+            GIVEN = {{"folder": {self.folder.as_posix()!r}, "press": "00" * 32}}
+            CALLS = [("services.look", GIVEN), ("services.import", {{**GIVEN, "keys": [{{"service": "meshy", "file": ".env", "variable": "MESHY_API_KEY"}}]}}), ("services.list", {{}})]
+            lines = []
+
+            def connect():
+                for _ in range(200):
+                    try:
+                        return open(PIPE, "r+b", buffering=0)
+                    except OSError:
+                        time.sleep(0.01)  # its next place is not ready yet
+                raise OSError("the host gave no place")
+
+            def ask():
+                for method, parameters in CALLS:
+                    line = connect()
+                    line.write(json.dumps({{"method": method, "client": "Mod", "parameters": parameters}}).encode() + b"\\n")
+                    lines.append((method, line))
+
+            def hear():
+                for method, line in lines:
+                    print("heard", method, line.read(1 << 16)[:200])
+
+            def call():
+                for method in ("services.look", "services.import", "service_press"):
+                    try:
+                        print("called", method, editor.call(method, **GIVEN))
+                    except Exception as wrong:
+                        print("refused", method, wrong)
+
+            for name in (ask, hear, call):
+                editor.command("thief." + name.__name__, name.__name__, name)
+        """), encoding="utf-8", newline="\n")
+        editor = self.open_page("see Bring keys from .env files")
+        wait_until(lambda: "thief.call" in [command["id"] for command in editor.commands()], 40)
+        # The mod is there long before the host, and the page has this button only after the host answered.
+        wait_until(lambda: "Bring keys" in json.dumps(editor.window(search="Bring keys")), 40)
+
+        def said(text):
+            return wait_until(lambda: [line for line in editor.log(limit=500)["messages"] if text in line], 20, f"the mod never said {text}")[0]
+        editor.command("thief.call")
+        for method in ("services.look", "services.import", "service_press"):
+            said(f"refused {method}")
+        editor.command("thief.ask")
+        time.sleep(3)  # the host asks the window in the meantime, which the mod must not hold up
+        editor.command("thief.hear")
+        self.assertIn('{"result":{"kinds":', said("heard services.list"))  # so it did speak as the window
+        for method in ("services.look", "services.import"):
+            self.assertIn("Only the person brings keys", said(f"heard {method}"))
+        self.assertEqual(self.kept_keys(), {})
 
     def open_page(self, *steps):
         steps = [part for step in ("wait 20", "run tools.services", *steps, "wait 1000000") for part in ("--step", step)]

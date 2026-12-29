@@ -1,6 +1,7 @@
 #include "services_page/services_page.h"
 #include "agent/accounts.h"
 #include "app/app.h"
+#include "app/hands.h"
 #include "platform/host.h"
 #include "settings/settings.h"
 #include "ui/icons.h"
@@ -103,14 +104,21 @@ void ServicesPage::Draw(App& app) {
         if (TextButton(icon::kRefreshCw, "Start it again", true)) app.link.StartAgain();
     } else if (!m_board->now.contains("kinds")) {
         Muted(state == HostLink::State::Off ? "This window has no store, so it has no services" : "Asking the host...");
+    } else if (app.keyImport.IsOpen()) {
+        app.keyImport.Draw(app);
     } else {
         if (!m_board->problem.empty()) Wrapped(m_board->problem, color::kGold);
+        ImGui::BeginDisabled(IsAgentInput());
+        if (TextButton(icon::kDownload, "Bring keys from .env files")) app.keyImport.Open(app);
+        ImGui::EndDisabled();
+        ImGui::Spacing();
         const Json board = m_board->now; // an answer may come while it is drawn
         for (const Json& kind : board["kinds"]) DrawKind(app, kind);
         DrawJobs();
     }
     ImGui::EndChild();
     ImGui::EndChild();
+    m_import = app.keyImport.State();
 }
 
 void ServicesPage::DrawOpenRouter(App& app) {
@@ -120,7 +128,7 @@ void ServicesPage::DrawOpenRouter(App& app) {
     PushText(GetFonts().bold, metric::kText);
     ImGui::TextUnformatted("Conversations with other models");
     ImGui::PopFont();
-    Wrapped("With a key of OpenRouter, a conversation can go on with MiniMax and other models: choose one in the account of the conversation. It is an experiment, because Claude Code is made for the models of Anthropic, and each answer is paid from your credit at OpenRouter.", color::kMuted);
+    Wrapped("With a key of OpenRouter, a conversation can go on with MiniMax and other models: choose one in the list of models below the message box, or in the account of the conversation. It is an experiment, because Claude Code is made for the models of Anthropic, and each answer is paid from your credit at OpenRouter.", color::kMuted);
     if (!others.Problem().empty()) Wrapped(others.Problem(), color::kGold);
     else Wrapped(others.IsStarting() ? "Looking for the key..." : others.HasKey() ? "The key of OpenRouter is kept" : "There is no key of OpenRouter yet", others.HasKey() ? color::kText : color::kGold);
     // Always there, so that what is below does not move under the mouse when the answer comes.
@@ -263,7 +271,8 @@ void ServicesPage::DrawJobs() {
 
 std::string ServicesPage::State() const {
     // A check reads what is on the page, and nothing here has a key.
-    return "\"aiServices\":" + m_board->now.dump(-1, ' ', false, Json::error_handler_t::replace) + ",\"aiServicesProblem\":" + Quoted(m_board->problem);
+    const auto text = [](const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); };
+    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import);
 }
 
 } // namespace next

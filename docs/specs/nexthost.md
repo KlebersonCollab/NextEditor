@@ -111,6 +111,7 @@ Through the pipe that each window already has, `NextEditor-<process>`, with inte
 | `answer_question` | `{"session": "0c1f…", "id": "toolu_01…", "choice": 0}` → `{}`. An error when that question is not the open one any more |
 | `last_answer` | `{"session": "0c1f…", "letters": 4000}` → `{"text": "…", "time": 1798394122}` |
 | `come_forward` | `{"session": "0c1f…"}` → `{}` |
+| `service_press` | `{"press": "9f3a…"}` → `{"isPressed": true}`, once for each press of the person. See [the import of keys](ai-services.md#import-from-env-files) |
 
 ## A part of the host
 

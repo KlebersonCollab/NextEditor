@@ -3,6 +3,10 @@ shows of it, and that no value of the key is ever written. A server on this comp
 
 Build first (zig build), then: python scripts/test.py other_models
 """
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,9 +16,10 @@ import subprocess
 import threading
 
 from editor import wait_until
+from fake_services import FakeService, chat, error, meshy
 from host import HOST, HostTest
 from test_agent import ACCOUNT_ROW, ENDS, NEW, AgentTest, say
-from test_services import command_lines, new_key
+from test_services import ServicesTest, command_lines, new_key
 from test_ssh import by_windows
 
 MODEL = "minimax/minimax-m3"
@@ -90,7 +95,22 @@ def write_key(store, key, **others):
     file.write_bytes(by_windows("CryptProtectData", ("\n".join(lines) + "\n").encode()))
 
 
-class AddressTest(HostTest):
+@contextmanager
+def held(file):
+    """The file while another program, such as a backup, lets nobody else open it."""
+    system = ctypes.WinDLL("kernel32", use_last_error=True)
+    system.CreateFileW.argtypes = wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
+    system.CreateFileW.restype, system.CloseHandle.argtypes = wintypes.HANDLE, (wintypes.HANDLE,)
+    handle = system.CreateFileW(str(file), 0x80000000, 0, None, 3, 0, None)  # to read, shared with nobody, only one that exists
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        system.CloseHandle(handle)
+
+
+class AddressLine(HostTest):
     """The program that has the key, without an editor."""
 
     def setUp(self):
@@ -127,6 +147,8 @@ class AddressTest(HostTest):
         line.request(method, path, self.body if method == "POST" else None, {"Content-Type": "application/json", "Authorization": f"Bearer {token or self.token}", "anthropic-version": "2023-06-01", **(headers or {})})
         return line.getresponse()
 
+
+class AddressTest(AddressLine):
     def test_a_stream_goes_through_at_once_with_the_key(self):
         ready = self.begin()
         self.assertTrue(ready["hasKey"])
@@ -267,6 +289,115 @@ class AddressTest(HostTest):
         for options in (["--hidden", "--openrouter", "https://service.example/"], ["--openrouter", self.service.address]):
             with self.subTest(options=options):
                 self.assertEqual(subprocess.run([str(HOST), "--store", str(self.store), "--models", "0", *options], stdin=subprocess.DEVNULL, timeout=20, check=False).returncode, 2)
+
+
+class SharedKeysTest(AddressLine, ServicesTest):
+    """The file of the keys has two writers, the host and the address of a window. Both run here, each in its own process."""
+
+    def open_host(self):
+        self.fakes = {"openrouter": FakeService(self), "meshy": FakeService(self), "tripo": FakeService(self)}
+        self.fakes["openrouter"].answers, self.fakes["meshy"].answers = [chat("Yes.")], [meshy(self.fakes["meshy"])]
+        (self.services / "stand-ins.json").write_text(json.dumps({name: fake.address for name, fake in self.fakes.items()}), encoding="utf-8")
+        self.agent, self.page = self.host(), self.line("window")
+        self.page.call("services.list")
+
+    def by_host(self, service, key=None):
+        self.page.call("services.key", service=service, **({"sealed": sealed(key)} if key else {}))
+
+    def by_window(self, key=None):
+        self.tell(do="key", **({"sealed": sealed(key)} if key else {}))
+        said = self.said()
+        while said["is"] != "key":
+            said = self.said()
+        self.assertEqual((said["hasKey"], said["problem"]), (bool(key), ""))
+
+    def host_has(self, service="openrouter"):
+        return self.page.call("services.list")["services"][service]["hasKey"]
+
+    def test_the_host_uses_the_key_that_a_window_wrote(self):
+        self.open_host()
+        self.says_yes()
+        self.begin(key=False)
+        first, second = new_key(), new_key()
+        self.fakes["openrouter"].answers = [error(401, "no user")]
+        self.by_window(first)
+        wait_until(self.host_has, 10, "the page does not show the key of the window")
+        self.refuses("", self.call, "ask_model", question="Why?")
+        self.assertEqual(self.standing("openrouter", "chat")["state"], "key refused")
+        self.fakes["openrouter"].answers = [chat("Yes.")]
+        self.by_window(second)
+        wait_until(lambda: self.standing("openrouter", "chat")["state"] == "ready", 10, "the host does not try the new key")
+        self.call("ask_model", question="Why?")
+        asked = [key for key in self.fakes["openrouter"].keys() if key]
+        self.assertEqual((asked[0], asked[-1]), (f"Bearer {first}", f"Bearer {second}"))
+        self.by_window()
+        wait_until(lambda: not self.host_has(), 10, "the page shows a key that was forgotten")
+        self.assert_never_written(self.page.call("services.list"), keys=(first, second))
+
+    def test_neither_takes_away_what_the_other_wrote(self):
+        self.open_host()
+        self.begin(key=False)
+        window, host, another = new_key(), new_key(), new_key()
+        self.by_window(window)
+        self.by_host("meshy", host)
+        self.assert_kept({"openrouter": window, "meshy": host})
+        self.by_window(another)
+        self.by_host("meshy")
+        self.assert_kept({"openrouter": another})
+        self.by_window()
+        self.by_host("tripo", host)
+        self.assert_kept({"tripo": host})
+        self.by_host("openrouter", window)
+        wait_until(lambda: self.said()["hasKey"])
+        self.post().read()
+        self.assertEqual(self.service.asked[-1]["headers"]["authorization"], f"Bearer {window}")
+
+    def test_both_write_at_once(self):
+        self.open_host()
+        self.begin(key=False)
+        with ThreadPoolExecutor(2) as pool:
+            for _ in range(25):
+                keys = {"openrouter": new_key(), "meshy": new_key()}
+                for written in [pool.submit(self.by_window, keys["openrouter"]), pool.submit(self.by_host, "meshy", keys["meshy"])]:
+                    written.result(30)
+                self.assert_kept(keys)
+        self.says_yes()
+        wait_until(self.host_has)
+        self.call("ask_model", question="Why?")
+        self.assertEqual([key for key in self.fakes["openrouter"].keys() if key][-1], f"Bearer {keys['openrouter']}")
+        self.assertEqual([file.name for file in self.services.glob("keys*")], ["keys.dat"])
+
+    def test_a_file_that_cannot_be_read_now_is_not_lost(self):
+        write_key(self.store, self.key, meshy="one-of-meshy")
+        file = self.services / "keys.dat"
+        before = file.read_bytes()
+        with held(file):
+            self.open_host()
+            self.assertFalse(self.begin(key=False)["hasKey"])
+            self.refuses("cannot be read at this moment", self.by_host, "tripo", new_key())
+            self.tell(do="key")
+            self.assertIn("cannot be read at this moment", self.said()["problem"])
+        self.assertEqual(file.read_bytes(), before)
+        wait_until(self.host_has, 10, "the host does not look again")
+        self.assertTrue(self.said()["hasKey"])
+        self.by_host("tripo", another := new_key())
+        self.assert_kept({"openrouter": self.key, "meshy": "one-of-meshy", "tripo": another})
+        self.assertEqual([each.name for each in self.services.glob("keys*")], ["keys.dat"])
+
+    def test_a_file_that_is_half_written_stays(self):
+        write_key(self.store, self.key)
+        file = self.services / "keys.dat"
+        whole = file.read_bytes()
+        file.write_bytes(whole[:len(whole) // 2])
+        self.open_host()
+        self.assertFalse(self.begin(key=False)["hasKey"])
+        wait_until(lambda: "have to be typed again" in self.log())
+        file.write_bytes(whole)
+        wait_until(self.host_has, 10, "the host does not look again")
+        self.assertTrue(self.said()["hasKey"])
+        file.write_bytes(whole[:len(whole) // 2])  # while both have the key in memory, which goes on
+        self.by_host("meshy", another := new_key())
+        self.assert_kept({"openrouter": self.key, "meshy": another})
 
 
 class ConversationTest(AgentTest):

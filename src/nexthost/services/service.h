@@ -126,6 +126,8 @@ struct Service {
     std::vector<Kind> ready = {};
     /// "https://api.example.com/": where its key may go, and the first one is where its requests go.
     std::vector<std::string> addresses = {};
+    /// The names that programs give to its key, for the import from .env files.
+    std::vector<const char*> variables = {};
     /// It works without a key too.
     bool isKeyOptional = false;
     /// The model of each kind, until the person says another one.

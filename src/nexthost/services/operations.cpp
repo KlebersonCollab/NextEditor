@@ -272,10 +272,23 @@ Json Services::Questions() const {
     return all;
 }
 
-std::vector<HostOperation> Services::OfPage() {
+void Services::KeyChanged(HostBase& host, const Service& service, const char* how) {
+    m_choices.TakeMark(service.id);
+    m_left.erase(service.id); // so the page asks at once, and says if the key is good
+    host.Log(LogLevel::Info, "services", std::format("The key of {} was {}", service.id, how));
+}
+
+Json Services::Changed(HostBase& host) {
     // What the person did is on the disk before they are told that it was done. A page that waits for news gets it now, and not at
     // the next turn of the host, which can be a second later.
-    const auto done = [this](HostBase& host) -> std::optional<Json> { return Write(host), m_board = Board(), host.Wake(), Json{{"version", ++m_version}}; };
+    Write(host);
+    m_board = Board();
+    host.Wake();
+    return {{"version", ++m_version}};
+}
+
+std::vector<HostOperation> Services::OfPage() {
+    const auto done = [this](HostBase& host) -> std::optional<Json> { return Changed(host); };
     return {
         {"services.list", "What the page shows. With the number of the last one it waits until something changes.", R"({"after": {"type": "integer"}, "seconds": {"type": "number"}})", {}, RemoteEffect::Reads, kPersonRoles,
          [this](HostBase&, HostCall& call) -> std::optional<Json> {
@@ -303,9 +316,7 @@ std::vector<HostOperation> Services::OfPage() {
              if (!service.begin && service.addresses.empty()) throw std::runtime_error(std::format("{} is not here yet, so its key has no use", service.name));
              if (call.Has("sealed")) m_keys.Set(service.id, call.Get<std::string>("sealed", ""));
              else m_keys.Forget(service.id);
-             m_choices.TakeMark(service.id);
-             m_left.erase(service.id); // so the page asks at once, and says if the key is good
-             host.Log(LogLevel::Info, "services", std::format("The key of {} was {}", service.id, call.Has("sealed") ? "typed" : "forgotten"));
+             KeyChanged(host, service, call.Has("sealed") ? "typed" : "forgotten");
              return done(host);
          }, true},
         {"services.asks", "What the person is asked before a service is paid. With the number of the last one it waits until something changes.", R"({"after": {"type": "integer"}, "seconds": {"type": "number"}})", {}, RemoteEffect::Reads, kPersonRoles,
@@ -332,6 +343,7 @@ std::vector<HostOperation> Services::OfPage() {
 std::vector<HostOperation> Services::Operations() {
     std::vector<HostOperation> all = Tools();
     std::ranges::move(OfPage(), std::back_inserter(all));
+    std::ranges::move(OfImport(), std::back_inserter(all));
     return all;
 }
 

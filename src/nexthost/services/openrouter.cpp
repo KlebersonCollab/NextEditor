@@ -73,7 +73,7 @@ std::optional<Credit> ReadCredit(const WebReply& reply) {
 } // namespace
 
 Service OpenRouter() {
-    return {.id = "openrouter", .name = "OpenRouter", .kinds = {Kind::Chat}, .ready = {Kind::Chat}, .addresses = {"https://openrouter.ai/api/"}, .models = {{Kind::Chat, kUsualModel.data()}},
+    return {.id = "openrouter", .name = "OpenRouter", .kinds = {Kind::Chat}, .ready = {Kind::Chat}, .addresses = {"https://openrouter.ai/api/"}, .variables = {"OPENROUTER_API_KEY"}, .models = {{Kind::Chat, kUsualModel.data()}},
             .isPaidByUse = true, .price = PriceOf, .begin = BeginQuestion, .read = ReadAnswer, .balance = AskBalance, .credit = ReadCredit};
 }
 
