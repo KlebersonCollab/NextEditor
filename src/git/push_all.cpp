@@ -13,6 +13,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <windows.h>
 
 namespace next {
 namespace {
@@ -189,6 +190,7 @@ private:
             const std::string name = "remote." + repository.remote + ".pushurl=";
             arguments = {"-c", name, "-c", name + address};
         }
+        if (const std::string ssh = AwakeSsh(repository); !ssh.empty()) arguments.insert(arguments.end(), {"-c", "core.sshCommand=" + ssh});
         // Another revision of a submodule than one of its remote is refused. A rehearsal sent none of them before.
         arguments.insert(arguments.end(), {"push", "--porcelain", m_isRehearsal ? "--recurse-submodules=no" : "--recurse-submodules=check"});
         if (m_isRehearsal) arguments.emplace_back("--dry-run");
@@ -210,6 +212,20 @@ private:
         }
         end.code = git.ExitCode();
         return end;
+    }
+
+    /// The ssh of the person, told to say something every half minute. Git connects before the hooks run, and a server
+    /// closes a connection that is quiet for the minutes that they take. Empty when it is another program than ssh.
+    std::string AwakeSsh(const Repository& repository) const {
+        for (const wchar_t* name : {L"GIT_SSH_COMMAND", L"GIT_SSH"})
+            if (GetEnvironmentVariableW(name, nullptr, 0)) return "";
+        const ProgramResult said = RunProgram(m_git, {"config", "--get", "core.sshCommand"}, repository.root, {}, QuietGit());
+        std::string command = said.started && !said.code ? said.output.substr(0, said.output.find_first_of("\r\n")) : "";
+        if (command.empty()) command = "ssh";
+        const bool isQuoted = command.front() == '"' || command.front() == '\'';
+        const std::string program = isQuoted ? command.substr(1, command.find(command.front(), 1) - 1) : command.substr(0, command.find(' '));
+        const std::string file = program.substr(program.find_last_of("/\\") + 1);
+        return file == "ssh" || file == "ssh.exe" ? command + " -o ServerAliveInterval=30" : "";
     }
 
     std::string AddressOf(const Repository& repository) const {
