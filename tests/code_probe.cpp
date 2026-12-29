@@ -5,8 +5,8 @@
 //   code_probe symbols NAME  the names of its functions and types
 //   code_probe closing NAME  what is put after each typed sign of {"at": [["text before the cursor", "text after it", "sign"], ...]}
 //   code_probe guides        how many guides each line has, then the one of each line: [step, first line, last line]
-//   code_probe folds FILE     {"text": "...", "steps": [["close", line], ["open", line], ["close-all"], ["open-all"], ["show", line], ["around", line], ["leads", rows above the screen, most], ["replace", [line, column], [line, column], "text"]]}, and "type" to change it before anybody looks again
-//                             what can be closed at first, [[first line, last line], ...], then after each step the lines that are left to see, or for "around" the smallest open and closed one, and for "leads" [[line, row], ...]
+//   code_probe folds FILE     {"text": "...", "steps": [["close", line], ["open", line], ["close-all"], ["open-all"], ["show", line], ["around", line], ["leads", rows above the screen, most], ["wrap", columns], ["unwrap"], ["replace", [line, column], [line, column], "text"]]}, and "type" to change it before anybody looks again
+//                             what can be closed at first, [[first line, last line], ...], then after each step the lines that are left to see, with wrap [[line, letters of a row], ...], or for "around" the smallest open and closed one, and for "leads" [[line, row], ...]
 //   code_probe pace           milliseconds: the guide of the cursor, the folds, and their rows, in a block of 120 thousand lines
 //   code_probe edit          the text and the first line that changed, after each of some changes and their undo
 //   code_probe run           what is there after each step of {"text": "...", "steps": [["join"], ...]}: the text, the selection, the matches, ...
@@ -43,6 +43,22 @@ void Settle(TextBuffer& buffer, TextFind& find) {
         std::this_thread::sleep_for(std::chrono::milliseconds(find.IsWorking()));
     } while (find.IsWorking());
 }
+
+/// The rows of wrapped lines, each as [line, its letters], or null when a place does not lead to its row and back.
+Json PartsOf(const Folds& folds, const std::vector<std::string>& lines) {
+    Json parts = Json::array();
+    for (int row = 0; row < folds.Rows(); ++row) {
+        const int line = folds.LineAt(row), part = row - folds.RowOf(line), start = folds.StartOf(line, part);
+        if (part >= folds.RowsOf(line) || folds.PartOf({line, start}) != part) return {};
+        const std::string& text = lines[static_cast<size_t>(line)];
+        const size_t end = part + 1 < folds.RowsOf(line) ? static_cast<size_t>(folds.StartOf(line, part + 1)) : text.size();
+        parts.push_back({line, text.substr(static_cast<size_t>(start), end - static_cast<size_t>(start))});
+    }
+    return parts;
+}
+
+/// Two for an emoji, as on the screen, and none for what joins two of them.
+int ColumnsOf(std::string_view text, size_t at) { return text.substr(at).starts_with("\xE2\x80\x8D") ? 0 : static_cast<unsigned char>(text[at]) < 0xF0 ? 1 : 2; }
 
 /// The lines that are left to see, or null when the rows do not lead to the same ones.
 Json RowsOf(const Folds& folds, int count) {
@@ -206,9 +222,11 @@ int main(int count, char** given) {
             if (does == "close" || does == "open") folds.Set(step[1], does == "close");
             if (does == "close-all" || does == "open-all") folds.SetAll(does == "close-all");
             if (does == "show") folds.Show(step[1]);
+            if (does == "wrap") folds.Wrap([&, columns = step[1].get<int>()](int line) { return BreaksOf(changing.Lines()[static_cast<size_t>(line)], columns, ColumnsOf); });
+            if (does == "unwrap") folds.Wrap(nullptr);
             if (does == "type") changing.Replace({step[1][0], step[1][1]}, {step[2][0], step[2][1]}, step[3].get<std::string>(), "Change"), folds.Follow(changing.TakeChanged(), static_cast<int>(changing.Lines().size()));
             if (does == "replace") changing.Replace({step[1][0], step[1][1]}, {step[2][0], step[2][1]}, step[3].get<std::string>(), "Change"), look();
-            answer.push_back(RowsOf(folds, static_cast<int>(changing.Lines().size())));
+            answer.push_back(folds.IsWrapped() ? PartsOf(folds, changing.Lines()) : RowsOf(folds, static_cast<int>(changing.Lines().size())));
         }
     } else if (what == "pace") {
         std::string code = "void F() {\n";
@@ -230,6 +248,23 @@ int main(int count, char** given) {
         folds.SetAll(false);
         measure([&] { for (int i = 0; i < 10; ++i) (void)folds.Leads(119000, 5); });
         measure([&] { folds.Follow({60000, 60000}, static_cast<int>(large.Lines().size()) + 1); });
+    } else if (what == "wrap pace") {
+        const auto measure = [&](const auto& work) {
+            const auto start = std::chrono::steady_clock::now();
+            work();
+            answer.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        };
+        for (const std::string line : {"    int short = 1;", "    a line of words that is longer than the window is wide, so that it needs three rows in all of them, and none is a word that has to be cut"}) {
+            const std::vector<std::string> lines(100000, line);
+            Folds folds;
+            folds.Follow({0, 0}, static_cast<int>(lines.size()));
+            measure([&] { folds.Wrap([&](int at) { return BreaksOf(lines[static_cast<size_t>(at)], 60, ColumnsOf); }); });
+            measure([&] { folds.Follow({50000, 49999}, static_cast<int>(lines.size())); });
+        }
+        std::string words, emoji;
+        while (words.size() < 1000000) words += "word ";
+        while (emoji.size() < 1000000) emoji += "\xF0\x9F\x98\x80";
+        for (const std::string& line : {words, std::string(1000000, 'x'), emoji}) measure([&] { (void)BreaksOf(line, 60, ColumnsOf); });
     } else if (what == "symbols") {
         for (const Symbol& symbol : FindSymbols(language, buffer.Lines())) answer.push_back(symbol.name);
     } else if (what == "save") {

@@ -4,7 +4,7 @@
 - [x] 1.3 Find and replace: case, word, regular expression, in selection (test_code.FindInTextTest, test_workbench.FindInFileTest)
 - [x] 1.4 Folding, bracket matching, auto close, indent guides (test_code.FoldTest, PairTest, GuideTest, test_workbench.FoldTest, PairTest)
 - [x] 1.5 Highlighting for the languages in use: C++, Python, TypeScript, Rust, Zig, JSON, Markdown, HTML, CSS, YAML, shell, SQL (test_code.ColorTest, a test for each language)
-- [ ] 1.6 Minimap, word wrap, sticky scroll, line numbers, whitespace — open: minimap, line numbers, sticky scroll and whitespace are there (test_code.FoldTest, test_code.TextTest, test_workbench.LeadTest, test_workbench.SpaceTest); missing word wrap, with its plan in zig-out/code-lines/state.md
+- [x] 1.6 Minimap, word wrap, sticky scroll, line numbers, whitespace (test_code.FoldTest, test_code.TextTest, test_workbench.LeadTest, test_workbench.SpaceTest, test_workbench.WrapTest)
 - [x] 1.7 Line commands: move, copy, comment, join, sort, in the palette and with their keys (test_code.LineTest, test_workbench.LineCommandTest)
 - [ ] 1.8 Every option in the settings with the VS Code name — open: only code.text-size, line-height, indent, minimap, suggestions and check, with names of our own
 - [x] 1.9 Tests for the buffer and for each command (test_code: TextTest, CursorTest, LineTest, FindInTextTest; test_workbench.LineCommandTest)

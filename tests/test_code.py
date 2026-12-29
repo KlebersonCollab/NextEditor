@@ -249,6 +249,52 @@ class FoldTest(unittest.TestCase):
         self.assertEqual(leads(1.5, ["close", 1]), [[0, 0], [4, 1]], "a closed one has nothing below")
         self.assertEqual(leads(0.5, ["close-all"]), [])
 
+    def wrapped(self, columns, *steps, text):
+        """The letters of each row after each step, "~" before the ones that go on with the line of the row above."""
+        answers = self.seen(["wrap", columns], *steps, text=text)
+        return [[letters if at == 0 or answer[at - 1][0] != line else "~" + letters for at, (line, letters) in enumerate(answer)] for answer in answers]
+
+    def test_long_lines_break_at_words_and_signs(self):
+        for text, rows in {
+            "": [""],
+            "0123456789": ["0123456789"],
+            "one two three four": ["one two ", "~three four"],
+            "one two th four": ["one two th ", "~four"],
+            "one two th  four": ["one two ", "~th  four"],
+            "a.b(c, d).ef[g]": ["a.b(c, d).", "~ef[g]"],
+            "abc sum(one, two)": ["abc sum", "~(one, two)"],
+            "0123456789abcdefghijkl": ["0123456789", "~abcdefghij", "~kl"],
+            "ab 0123456789abc": ["ab ", "~0123456789", "~abc"],
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(self.wrapped(10, text=text), [rows])
+
+    def test_the_rows_of_an_indented_line_have_less_room(self):
+        self.assertEqual(self.wrapped(12, text="    one two three x"), [["    one two ", "~three x"]])
+        self.assertEqual(self.wrapped(10, text=" " * 8 + "one two three"), [[" " * 8 + "on", "~e two ", "~three"]], "at most half of it is left empty")
+        self.assertEqual(self.wrapped(10, text=" " * 12 + "one"), [[" " * 10, "~  one"]])
+
+    def test_letters_of_more_bytes_are_never_cut(self):
+        self.assertEqual(self.wrapped(10, text="ação não é"), [["ação não é"]])
+        self.assertEqual(self.wrapped(5, text="😀" * 5), [["😀😀", "~😀😀", "~😀"]])
+        self.assertEqual(self.wrapped(1, text="😀é"), [["😀", "~é"]], "a letter that has no room goes over the end")
+        self.assertEqual(self.wrapped(7, text="abc 👨\u200d👩 x"), [["abc ", "~👨\u200d👩 x"]])
+
+    def test_wrapped_lines_follow_changes_and_folds(self):
+        text = "a b c {\n    d e f\n}\nx"
+        self.assertEqual(self.wrapped(4, ["close", 0], ["open", 0], ["type", [2, 0], [2, 1], "1 2 3\n4 5 6"], ["type", [0, 0], [3, 0], ""], ["wrap", 20], text=text),
+                         [["a b ", "~c {", "    ", "~d ", "~e ", "~f", "}", "x"], ["a b ", "~c {", "}", "x"], ["a b ", "~c {", "    ", "~d ", "~e ", "~f", "}", "x"],
+                             ["a b ", "~c {", "    ", "~d ", "~e ", "~f", "1 2 ", "~3", "4 5 ", "~6", "x"], ["4 5 ", "~6", "x"], ["4 5 6", "x"]])
+        self.assertEqual(self.seen(["wrap", 4], ["unwrap"], text=text)[1], [0, 1, 2, 3])
+
+    def test_the_first_lines_at_the_top_count_rows(self):
+        self.assertEqual(self.seen(["wrap", 4], ["leads", 1, 5], ["leads", 5.5, 5], text="a b c {\n    d e f\n}\nx")[1:], [[[0, 0]], [[0, -0.5]]])
+
+    def test_wrap_of_a_long_text_costs_little(self):
+        took = ask("wrap pace", text="")
+        print("\nwrap, ms: 100 thousand short lines {:.1f}, one of them {:.2f}; long ones {:.1f}, one {:.2f}; 1 million letters of words {:.1f}, of one word {:.1f}, of emoji {:.1f}".format(*took))
+        self.assertLess(took[1], 5)
+
     def test_a_long_block_costs_little(self):
         guide, find, take, rows, leads, follow = ask("pace", text="")
         print(f"\n120 thousand lines: guide {guide:.2f} ms, folds {find:.1f}, take {take:.2f}, 100 rows {rows:.4f}, follow {follow:.3f}")

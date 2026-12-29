@@ -194,9 +194,9 @@ std::string CodeEditor::Status() const {
 std::string CodeEditor::State() const {
     const Position cursor = m_buffer.cursor;
     const std::string marks = m_comparing.IsWorking() || (m_headText && m_diffRevision != m_buffer.Revision()) ? "\"comparing\"" : !m_headText ? "null" : std::format("[{},{},{}]", std::ranges::count(m_diffMarks.lines, LineChange::Added), std::ranges::count(m_diffMarks.lines, LineChange::Modified), m_diffMarks.deletedAfter.size());
-    return std::format("\"line\":{},\"column\":{},\"lines\":{},\"textTop\":[{:.0f},{:.1f}],\"lineText\":{},\"problems\":{},\"firstProblem\":{},\"hiddenLines\":{},\"suggestions\":{},\"symbols\":{},\"refusal\":{},\"marks\":{},{}", cursor.line + 1, cursor.column + 1,
+    return std::format("\"line\":{},\"column\":{},\"lines\":{},\"textTop\":[{:.0f},{:.1f}],\"lineText\":{},\"problems\":{},\"firstProblem\":{},\"hiddenLines\":{},\"row\":{},\"rows\":{},\"suggestions\":{},\"symbols\":{},\"refusal\":{},\"marks\":{},{}", cursor.line + 1, cursor.column + 1,
                        m_buffer.Lines().size(), m_view.TextStart(), m_view.FirstLine(), Quoted(m_buffer.Lines()[static_cast<size_t>(cursor.line)]), m_problems.size(), Quoted(m_problems.empty() ? "" : m_problems.front().text),
-                       m_view.HiddenLines(), m_view.Suggestions(), Symbols().size(), Quoted(m_refusal), marks, ScriptState());
+                       m_view.HiddenLines(), m_view.CursorRow() + 1, m_view.Rows(), m_view.Suggestions(), Symbols().size(), Quoted(m_refusal), marks, ScriptState());
 }
 
 // ─── Drawing ────────────────────────────────────────────────────────────────

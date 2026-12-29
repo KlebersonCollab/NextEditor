@@ -19,6 +19,7 @@
                 {"id": "code.indent", "title": "Indent", "detail": "Spaces that Tab and a new block put in", "type": "number", "default": 4, "minimum": 1, "maximum": 8, "step": 1, "unit": "spaces"},
                 {"id": "code.minimap", "title": "Map of the file", "detail": "The whole file in small, at the right", "type": "switch", "default": true},
                 {"id": "code.indent-guides", "title": "Guides of the indent", "detail": "A thin line for each step. The one of the block of the cursor is lighter", "type": "switch", "default": true},
+                {"id": "code.word-wrap", "title": "Wrap long lines", "detail": "At the end of the window, so that nothing runs out of it. Alt+Z", "type": "switch", "default": false},
                 {"id": "code.sticky-scroll", "title": "Keep the first lines of blocks at the top", "detail": "Of the function and the blocks that the text on the screen is in. A click goes there", "type": "switch", "default": true},
                 {"id": "code.whitespace", "title": "Show spaces and tabs", "detail": "A dot for each space and an arrow for each tab: in the selection, always or never", "type": "choice", "default": "Selection", "options": ["Never", "Selection", "Always"]},
                 {"id": "code.auto-close", "title": "Close brackets and quotes", "detail": "Typing one puts the other after it, or both around the selection", "type": "switch", "default": true},

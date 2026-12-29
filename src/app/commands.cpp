@@ -130,13 +130,21 @@ Command MoveTabCommand(const char* id, const char* title, const char* image, siz
             [](const App& app) { return app.HasDocument() && !app.IsOfPanels(app.activeGroup) && GroupsForTabs(app).size() > 1; }, {}};
 }
 
+/// Where a command writes a setting: in the file where it comes from, which is the one of the user unless the folder has its own.
+SettingLayer LayerOf(std::string_view id) { return GetSettings().Origin(id) == SettingLayer::Project ? SettingLayer::Project : SettingLayer::Editor; }
+
+void ToggleWordWrap(App&) {
+    constexpr const char* kId = "code.word-wrap";
+    GetSettings().Of(LayerOf(kId))[kId] = !GetSettings().On(kId);
+}
+
 /// The size of the whole interface one step of zoom up or down, as in VS Code, where each one is 20 percent; 0 goes back to
-/// the default. It goes to the file where the size comes from, which is the one of the user unless the folder has its own.
+/// the default.
 void Zoom(int direction) {
     constexpr const char* kId = "appearance.scale";
     Settings& settings = GetSettings();
     const Setting& scale = *settings.Find(kId);
-    const SettingLayer layer = settings.Origin(kId) == SettingLayer::Project ? SettingLayer::Project : SettingLayer::Editor;
+    const SettingLayer layer = LayerOf(kId);
     if (direction == 0) return void(settings.Of(layer).erase(kId));
     const double now = settings.Number(kId);
     std::optional<double> next;
@@ -191,6 +199,7 @@ std::vector<Command> BuildCommands() {
         {"view.zoom-in", "Zoom In", icon::kPlus, kCtrl | ImGuiKey_Equal, [](App& app) { ZoomHere(app, 1); }, {}, {}},
         {"view.zoom-out", "Zoom Out", icon::kMinus, kCtrl | ImGuiKey_Minus, [](App& app) { ZoomHere(app, -1); }, {}, {}},
         {"view.zoom-reset", "Reset Zoom", icon::kRotateCcw, kCtrl | ImGuiKey_0, [](App& app) { ZoomHere(app, 0); }, {}, {}},
+        {"view.word-wrap", "Toggle Word Wrap", icon::kFileText, kAlt | ImGuiKey_Z, ToggleWordWrap, {}, [](const App&) { return GetSettings().On("code.word-wrap"); }},
         {"view.split-right", "Split Editor Right", icon::kPanelRight, kCtrl | ImGuiKey_Backslash, [](App& app) { app.SplitActive(Side::Right); }, {}, {}},
         {"view.split-down", "Split Editor Down", icon::kPanelBottom, 0, [](App& app) { app.SplitActive(Side::Down); }, {}, {}},
         {"view.close-group", "Close Editor Group", icon::kX, 0, [](App& app) { app.CloseGroup(app.activeGroup); },

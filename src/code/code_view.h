@@ -59,10 +59,26 @@ public:
     void ScrollTo(float line) { m_wantedLine = line; }
     /// How far the text begins under the top of its place, because the box of Find is there.
     float TextStart() const { return m_textStart; }
+    /// The row where the cursor is drawn, counted from the top of the file, and how many there are.
+    int CursorRow() const;
+    int Rows() const { return m_folds.Rows(); }
 
 private:
+    static constexpr Position kNowhere{-1, 0};
+    /// A row of the text: a line, or a part of one that is wrapped.
+    struct Row {
+        /// Counted from the top of the file.
+        int number = 0;
+        int line = 0;
+        /// The letters of the line that are in it, up to the one before `end`.
+        int start = 0;
+        int end = 0;
+        /// Columns that are empty before a part that is not the first one.
+        int hang = 0;
+        bool isLast = true;
+    };
     struct Layout {
-        /// Where the first line on the screen begins, and the text of all of them.
+        /// Where the first row on the screen begins, and the text of all of them.
         ImVec2 origin;
         ImVec2 cell;
         float gutter = 0;
@@ -70,13 +86,26 @@ private:
         int firstColumn = 0;
         int lastColumn = 0;
         /// The ones on the screen, from the top. Closed blocks leave their lines out.
-        std::vector<int> lines;
-        const Folds* folds = nullptr;
+        std::vector<Row> rows;
 
-        float Top(int line) const { return origin.y + static_cast<float>(folds->RowOf(line) - firstRow) * cell.y; }
+        float Top(int row) const { return origin.y + static_cast<float>(row - firstRow) * cell.y; }
     };
 
     static float LineHeight();
+    // ─── Rows ────────────────────────────────────────────────────────────
+    /// The size of a letter and the room for the numbers, while the face of the code is the one in use.
+    Layout Measured() const;
+    /// Wraps the lines for this width when the setting is on, and keeps the first one at the top when that changes.
+    void Wrap(float width);
+    Row PartAt(int line, int part) const;
+    Row RowAt(int number) const;
+    /// The columns from the left of a row to a letter of it.
+    int ColumnsTo(const Row& row, int letter) const;
+    Position PlaceIn(const Row& row, int columns) const;
+    /// Takes the cursor to a column of a row, this many rows further down, or to the start or the end of its row and then of its line.
+    void MoveIn(const Row& row, int columns, bool extend);
+    void MoveByRows(int rows, bool extend);
+    void MoveToSide(bool isEnd, bool extend);
     // ─── Colors ──────────────────────────────────────────────────────────
     void Refresh();
     /// Reads the lines up to this one, for as long as a frame can wait. The next frame goes on.
@@ -98,8 +127,6 @@ private:
     int MostLeads() const;
     /// The line that names a block: the one above a bracket that stands alone.
     int HeadOf(int line) const;
-    /// The line this many rows further down, and not past the ends.
-    int LineBelow(int rows) const;
     // ─── Input ───────────────────────────────────────────────────────────
     void HandleInput(int page);
     void HandleKeys(int page);
@@ -109,7 +136,8 @@ private:
     void TypeLetter(std::string_view letter);
     void HandleMouse(const Layout& layout);
     void SelectLinesAt(int line);
-    Position At(const Layout& layout, ImVec2 mouse) const;
+    /// The row under the mouse, or the nearest one.
+    Row Under(const Layout& layout, ImVec2 mouse) const;
     // ─── Completion ──────────────────────────────────────────────────────
     void Suggest();
     void Accept(const std::string& word);
@@ -130,11 +158,13 @@ private:
     void ReplaceMatch();
     // ─── Drawing ─────────────────────────────────────────────────────────
     void Scroll(const Layout& layout, float cursorX);
-    int ColumnOf(Position place) const;
     void DrawText(const Layout& layout, const std::vector<CodeProblem>& problems, const CodeDiffMarks* diff);
     void DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const;
+    void DrawSelected(const Layout& layout, const Row& row, Position from, Position to, ImU32 tint) const;
+    void DrawMatches(const Layout& layout) const;
+    void DrawMarks(const Layout& layout, const CodeDiffMarks& diff) const;
     void DrawGuides(const Layout& layout);
-    void DrawLine(const Layout& layout, int line, float top);
+    void DrawRow(const Layout& layout, const Row& row, float top);
     static void DrawNumber(const Layout& layout, int line, float top, ImU32 tint);
     /// The first lines of the blocks at the top, over the text. Returns the room that they take.
     float DrawLeads(const Layout& layout);
@@ -143,8 +173,8 @@ private:
     const std::vector<int>& TabsOf(int line);
     /// The arrows beside the numbers, and how many lines are hidden after each closed block.
     void DrawFolds(const Layout& layout);
-    /// Where the text of a line ends on the screen.
-    float EndOf(const Layout& layout, int line) const;
+    /// Where the text of a row ends on the screen.
+    float EndOf(const Layout& layout, const Row& row) const;
     static std::string CountOf(const next::Fold& fold);
     static float CountWidth(const next::Fold& fold);
     void DrawProblem(const Layout& layout, const CodeProblem& problem) const;
@@ -189,7 +219,7 @@ private:
     bool m_wantsFocus = false;
     int m_frameWithKeys = -2;
     bool m_dragging = false;
-    int m_centerLine = -1;
+    bool m_centersCursor = false;
     bool m_followCursor = false;
     Position m_lastCursor;
     double m_blinkStart = 0;
@@ -200,6 +230,18 @@ private:
     float m_findRoom = 0;
     float m_textStart = 0;
     float m_wantedLine = -1;
+    /// The line at the top in the last frame, and the columns that lines are wrapped at, 0 for not at all.
+    float m_topLine = 0;
+    int m_columns = 0;
+    /// The columns that the width of now has room for, since when, and whether wrapping all lines again took long.
+    int m_nextColumns = 0;
+    double m_resizedAt = 0;
+    bool m_isWrapSlow = false;
+    /// The place between two rows of a line is the start of the second one. Here the cursor is at the end of the first one.
+    Position m_rowEnd = kNowhere;
+    /// The column that Up and Down go back to after a shorter row, as long as the cursor is still where they left it.
+    int m_wantedColumn = 0;
+    Position m_wantedAt = kNowhere;
     /// Where the scroll was when the person took the slider of the minimap.
     float m_sliderStart = 0;
 };

@@ -12,6 +12,17 @@ constexpr int kFarthest = 500;
 /// A guide goes up and down to here and not further, so that a move of the cursor costs the same in a block of any length.
 constexpr int kLongestGuide = 10000;
 
+/// Whether a row may begin at this letter: after a space or a sign, before what opens something, and between wide letters.
+bool CanBreak(std::string_view line, size_t at, int (*columnsOf)(std::string_view, size_t)) {
+    constexpr std::string_view kAfter = " )]}?|/&.,;", kBefore = "([{+", kJoiner = "\xE2\x80\x8D";
+    const char before = line[at - 1], next = line[at];
+    if (next == ' ' || (static_cast<unsigned char>(next) & 0xC0) == 0x80) return false;
+    const int columns = static_cast<unsigned char>(next) < 0x80 ? 1 : columnsOf(line, at);
+    if (columns == 0 || line.substr(0, at).ends_with(kJoiner)) return false;
+    if (kAfter.contains(before)) return !kAfter.contains(next);
+    return !kBefore.contains(before) && (columns > 1 || kBefore.contains(next));
+}
+
 /// Spaces before the text of a line, -1 for one that has no text.
 int IndentOf(const std::string& line) {
     const size_t text = line.find_first_not_of(' ');
@@ -103,11 +114,54 @@ std::vector<Fold> FindFolds(const Language& language, const std::vector<std::str
     return found;
 }
 
+int HangOf(std::string_view line, int columns) { return static_cast<int>(std::min(line.find_first_not_of(' '), static_cast<size_t>(columns / 2))); }
+
+std::vector<int> BreaksOf(std::string_view line, int columns, int (*columnsOf)(std::string_view line, size_t at)) {
+    std::vector<int> breaks;
+    if (line.size() <= static_cast<size_t>(columns)) return breaks; // no letter has more columns than bytes
+    const bool isPlain = std::ranges::all_of(line, [](char letter) { return static_cast<unsigned char>(letter) < 0x80; });
+    const size_t text = std::min(line.find_first_not_of(' '), line.size());
+    int room = columns;
+    breaks.reserve(line.size() / static_cast<size_t>(columns) + 1);
+    for (size_t start = 0;;) {
+        size_t end = isPlain ? std::min(start + static_cast<size_t>(room), line.size()) : start;
+        for (int left = room; !isPlain && end < line.size();) {
+            left -= columnsOf(line, end);
+            if (left < 0 && end > start) break;
+            do ++end;
+            while (end < line.size() && (static_cast<unsigned char>(line[end]) & 0xC0) == 0x80);
+        }
+        if (end < line.size() && line[end] == ' ' && !line.substr(end + 1).starts_with(' ')) ++end; // nobody sees one space more
+        if (end == line.size()) return breaks;
+        const size_t least = std::max(start, text); // no row of the indent alone
+        size_t at = end;
+        while (at > least && !CanBreak(line, at, columnsOf)) --at;
+        start = at > least ? at : end;
+        breaks.push_back(static_cast<int>(start));
+        room = columns - HangOf(line, columns);
+    }
+}
+
 // ─── Folds ──────────────────────────────────────────────────────────────────
+
+void Folds::Wrap(std::function<std::vector<int>(int line)> breaksOf) {
+    m_breaksOf = std::move(breaksOf);
+    m_breaks.resize(IsWrapped() ? static_cast<size_t>(m_count) : 0);
+    for (int line = 0; line < static_cast<int>(m_breaks.size()); ++line) m_breaks[static_cast<size_t>(line)] = m_breaksOf(line);
+    Count();
+}
 
 void Folds::Follow(ChangedLines changed, int count) {
     const int added = count - std::exchange(m_count, count), after = m_count - added - changed.after; // the first line after the change, as it was
-    if (changed.first >= count || !added) return;
+    if (changed.first >= count) return;
+    if (IsWrapped()) {
+        const auto first = m_breaks.begin() + changed.first;
+        if (added < 0) m_breaks.erase(first, first - added);
+        else m_breaks.insert(first, static_cast<size_t>(added), {});
+        for (int line = changed.first; line < after + added; ++line) m_breaks[static_cast<size_t>(line)] = m_breaksOf(line);
+        Count();
+    }
+    if (!added) return;
     std::erase_if(m_folds, [&](const Fold& fold) { return fold.first > changed.first && fold.first < after; });
     for (Fold& fold : m_folds) {
         if (fold.first >= after) fold.first += added;
@@ -179,11 +233,21 @@ bool Folds::Hides(int line) const {
 
 int Folds::RowOf(int line) const {
     const Hidden* above = Above(line);
+    if (IsWrapped() && line >= m_count) return m_rows + line - m_count;
+    if (IsWrapped()) return m_above[static_cast<size_t>(above && line <= above->last ? above->first - 1 : line)];
     if (!above) return line;
     return line > above->last ? line - above->before - above->Size() : above->first - 1 - above->before;
 }
 
+int Folds::PartOf(Position place) const {
+    if (!IsWrapped()) return 0;
+    const std::vector<int>& breaks = m_breaks[static_cast<size_t>(place.line)];
+    return static_cast<int>(std::ranges::upper_bound(breaks, place.column) - breaks.begin());
+}
+
 int Folds::LineAt(int row) const {
+    if (IsWrapped() && row >= m_rows) return m_count + row - m_rows;
+    if (IsWrapped()) return static_cast<int>(std::ranges::upper_bound(m_above, row) - m_above.begin()) - 1;
     const auto after = std::ranges::lower_bound(m_hidden, row, {}, [](const Hidden& hidden) { return hidden.first - 1 - hidden.before; });
     if (after == m_hidden.begin()) return row;
     const Hidden& above = *std::prev(after);
@@ -198,8 +262,9 @@ std::vector<Folds::Lead> Folds::Leads(float top, int most) const {
         if (static_cast<int>(leads.size()) == most) break;
         if (fold.last < first) continue;
         if (static_cast<float>(RowOf(fold.first)) - top >= place) break; // it is there by itself, and so are the ones after it
-        const float last = static_cast<float>(RowOf(fold.last)) - top;
-        if (fold.isClosed || Hides(fold.first) || last <= place - 1) continue;
+        if (fold.isClosed || Hides(fold.first)) continue;
+        const float last = static_cast<float>(RowOf(fold.last) + (Hides(fold.last) ? 0 : RowsOf(fold.last) - 1)) - top;
+        if (last <= place - 1) continue;
         leads.push_back({fold.first, std::min(place, last)});
         if (last < place) break;
     }
@@ -212,6 +277,14 @@ void Folds::Count() {
         if (!fold.isClosed) continue;
         if (m_hidden.empty() || fold.first > m_hidden.back().last) m_hidden.push_back({fold.first + 1, fold.last, HiddenLines()});
         else m_hidden.back().last = std::max(m_hidden.back().last, fold.last);
+    }
+    m_rows = 0;
+    m_above.resize(m_breaks.size());
+    auto hidden = m_hidden.begin();
+    for (int line = 0; line < static_cast<int>(m_above.size()); ++line) {
+        m_above[static_cast<size_t>(line)] = m_rows;
+        if (hidden != m_hidden.end() && line > hidden->last) ++hidden;
+        if (hidden == m_hidden.end() || line < hidden->first) m_rows += RowsOf(line);
     }
 }
 

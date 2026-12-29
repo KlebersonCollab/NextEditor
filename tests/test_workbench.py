@@ -619,6 +619,148 @@ class LeadTest(FolderTest):
         self.assertEqual(self.look(*self.go(45), "names", extra=(*small, "code.sticky-scroll=false"))[0][0], [])
 
 
+class WrapTest(FolderTest):
+    """Lines that are longer than the window go on in the next row."""
+    LONG = "    // " + " ".join(f"word{i:03}" for i in range(100))
+    CODE = f"int F() {{\n{LONG}\n    b;\n}}\n\nint g;\n"
+    ON = "--set", "code.word-wrap=true"
+    LOOK = "wait 5", "state"
+
+    def after(self, *steps, text=CODE, extra=ON):
+        self.write("a.cpp", text)
+        return self.play("open a.cpp", "wait 10", *steps, extra=extra)
+
+    def width(self, *before):
+        """The letters in the first row of the long line."""
+        return self.after(*before, "key downarrow", "key end", *self.LOOK)[0]["column"] - 1
+
+    @staticmethod
+    def places(states):
+        return [(state["line"], state["column"], state["row"]) for state in states]
+
+    def test_the_key_the_palette_and_the_setting(self):
+        """It is off until the person wants it, and the next window has it as this one left it."""
+        self.write("a.cpp", self.CODE)
+        look = "open a.cpp", "wait 10", "state"
+        states = self.play_remembering(*look, "key alt+z", *self.LOOK, "key alt+z", *self.LOOK, "key ctrl+shift+p", "wait 5", "type toggle word wrap", "wait 5", "key enter", *self.LOOK, "wait 60")
+        rows = [state["rows"] for state in states]
+        self.assertEqual((rows[0], rows[2]), (7, 7))
+        self.assertGreater(rows[1], 8)
+        self.assertEqual([rows[3], self.play_remembering(*look)[0]["rows"], self.after("state")[0]["rows"]], [rows[1]] * 3)
+
+    def test_home_and_end_go_to_the_row_and_then_to_the_line(self):
+        down = "key downarrow", "key rightarrow", "key downarrow"
+        states = self.after(*down, *["key end", *self.LOOK] * 2, *["key home", *self.LOOK] * 2, *["key uparrow"] * 9, *down, *["key home", *self.LOOK] * 3)
+        size, last = len(self.LONG) + 1, states[1]["row"]
+        self.assertEqual(self.places(states)[1], (2, size, last))
+        self.assertEqual((states[0]["row"], states[0]["line"]), (3, 2))
+        self.assertLess(states[0]["column"], size)
+        self.assertEqual((states[2]["row"], states[3]["row"], states[3]["column"]), (last, 2, 5))
+        self.assertEqual([state["row"] for state in states[4:]], [3, 2, 2])
+        self.assertEqual([state["column"] for state in states[5:]], [5, 1])
+
+    def test_up_and_down_go_by_rows_and_keep_the_column(self):
+        """The rows after the first one begin under the text of the line, so the fifth letter there is the ninth of the row."""
+        width = self.width()
+        ways = *["key downarrow", "key rightarrow", "key rightarrow", "key rightarrow", "key rightarrow", "key rightarrow", "key rightarrow", "key downarrow"], *self.LOOK
+        first, *rest = self.after(*ways, *["key uparrow", *self.LOOK], *["key downarrow"] * 12, *self.LOOK, *["key uparrow"] * 5, *self.LOOK)
+        self.assertEqual(self.places([first, rest[0]]), [(2, width + 3, 3), (2, 7, 2)])
+        self.assertEqual((rest[1]["line"], rest[1]["column"]), (7, 1))
+        self.assertEqual((rest[2]["line"], rest[2]["row"], (rest[2]["column"] > width)), (2, rest[1]["row"] - 5, True))
+
+    def test_the_end_of_a_row_is_not_the_start_of_the_next_one(self):
+        states = self.after("key downarrow", "key end", *self.LOOK, "key rightarrow", *self.LOOK, "key leftarrow", *self.LOOK, "key home", *self.LOOK, "key uparrow", "key end", "key downarrow", "key end", "key downarrow", *self.LOOK)
+        self.assertEqual([state["row"] for state in states], [2, 3, 3, 2, 3])
+        self.assertEqual(states[0]["column"], states[2]["column"])
+
+    def rows_of_the_screen(self):
+        """Where the first row is, how high each one is, and where the text begins, from the arrows of two closed blocks."""
+        self.write("b.cpp", "int F() {\n    a;\n}\nint G() {\n    b;\n}\n")
+        shown = self.play("open b.cpp", "wait 10", "run edit.fold-all", "wait 5", "names", extra=self.ON)[0]["names"]
+        (x, first), (_, second) = [item[2:4] for item in shown if item[1].startswith("Unfold")]
+        return x + 30, first, (second - first) / 2
+
+    def test_a_click_and_a_drag_in_the_second_row(self):
+        x, top, height = self.rows_of_the_screen()
+        width = self.width()
+        click = f"click {x + 120:.0f} {top + 2 * height:.0f}"
+        drag = f"drag {x:.0f} {top + 2 * height:.0f} {x:.0f} {top + 3 * height:.0f}"
+        states = self.after(click, *self.LOOK, f"click {x + 900:.0f} {top + height:.0f}", *self.LOOK, drag, "wait 5", "key delete", *self.LOOK, f"double {x + 120:.0f} {top + 2 * height:.0f}", "wait 5", "key delete", *self.LOOK)
+        self.assertEqual((states[0]["line"], states[0]["row"]), (2, 3))
+        self.assertGreater(states[0]["column"], width)
+        self.assertEqual(states[1]["row"], 2)
+        cut = states[2]["lineText"]
+        self.assertEqual(cut[:width], self.LONG[:width])
+        self.assertTrue(self.LONG.endswith(cut[width:]) and len(cut) < len(self.LONG) - 50, cut)
+        self.assertRegex(states[3]["lineText"][width:], r"  |^ ")
+
+    def test_find_goes_to_a_row_far_in_one_line(self):
+        words = " ".join(f"word{i}" for i in range(9000))
+        states = self.after("key ctrl+f", "wait 5", "type word8000", "wait 10", "state", "key escape", *self.LOOK, text=words + "\nend\n")
+        rows = states[1]["rows"]
+        top = (states[1]["textTop"][1]) * (rows - 2)
+        self.assertEqual(states[1]["line"], 1)
+        self.assertTrue(rows > 300 and 0.8 * rows < states[1]["row"] < rows, states[1]["row"])
+        self.assertTrue(states[1]["row"] - 60 < top < states[1]["row"], (top, states[1]["row"]))
+
+    def test_a_closed_block_hides_all_of_its_rows(self):
+        states = self.after("state", "run edit.fold-all", *self.LOOK, "key downarrow", *self.LOOK, "key uparrow", "run edit.unfold-all", *self.LOOK)
+        self.assertEqual([state["rows"] for state in states], [states[0]["rows"], 5, 5, states[0]["rows"]])
+        self.assertEqual((states[2]["line"], states[2]["row"]), (4, 2))
+
+    def test_the_first_lines_stay_at_the_top_over_wrapped_ones(self):
+        self.write("a.cpp", "int F() {\n" + (self.LONG + "\n") * 60 + "}\n" + "int g;\n" * 60)
+        go = "open a.cpp", "wait 10", "key ctrl+g", "wait 5", "type 40", "key enter", "wait 10", "names"
+        self.assertIn("int F() {", names(self.play(*go, extra=self.ON)[0], "center"))
+        for state in self.play(*go[:-1], *["key uparrow", "wait 2", "state"] * 60, extra=self.ON):
+            self.assertGreater(state["line"] + 1, state["textTop"][1])
+
+    def test_the_marks_of_git_and_a_problem_go_along_all_rows(self):
+        """The bar of a changed line is as high as its rows, and so is what is under each row of a line with a problem."""
+        def git(*arguments):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments], cwd=self.folder, capture_output=True, check=True)
+        long = "value = [" + ", ".join(str(i) for i in range(100, 200)) + "]"
+        self.write("a.py", "a = 1\nb = 2\n")
+        git("init", "--quiet"), git("add", "--all"), git("commit", "--quiet", "-m", "First")
+        self.write("a.py", f"a = 1\n{long} x\n")
+        seen = []
+        for wrap in "false", "true":
+            shot = self.place / f"{wrap}.png"
+            state = self.play("open a.py", 'until "marks":[0,1,0]', 'until "problems":1', "wait 5", "state", f"shot {shot.as_posix()}", "wait 5", extra=("--set", f"code.word-wrap={wrap}"))[0]
+            step, rows = pixels(shot, 400)
+            bar = max(sum(row[x * step:x * step + 3] == bytes((137, 185, 239)) for row in rows[60:]) for x in range(335, 480))
+            red = [sum(row[x * step] > max(row[x * step + 1:x * step + 3]) + 40 for x in range(410, 460)) > 5 for row in rows[90:]]
+            seen.append((state["rows"] - 2, bar, sum(isRed and not above for above, isRed in itertools.pairwise(red))))
+        (one, bar, line), (more, bars, lines) = seen
+        self.assertEqual((one, line), (1, 1))
+        self.assertGreater(more, 2)
+        self.assertAlmostEqual(bars, bar * more, delta=2)
+        self.assertEqual(lines, more)
+
+    def test_the_first_line_stays_when_the_width_changes_and_in_the_next_window(self):
+        self.write("a.cpp", self.CODE * 60)
+        go = "open a.cpp", "wait 10", "key ctrl+g", "wait 5", "type 200", "key enter", "wait 10"
+        states = self.play_remembering(*go, "state", "run view.side", "wait 30", "state", "run view.side", "wait 30", "state", "key alt+z", "wait 10", "state", "key alt+z", "wait 10", "state", "wait 60", extra=self.ON)
+        tops = [state["textTop"][1] for state in states]
+        self.assertNotEqual(states[0]["rows"], states[1]["rows"])
+        for top in tops:
+            self.assertAlmostEqual(top, tops[0], delta=0.3)
+        back = self.play_remembering("wait 20", "state", extra=self.ON)[0]
+        self.assertAlmostEqual(back["textTop"][1], tops[-1], delta=0.3)
+
+    def test_typing_makes_a_row_more_and_an_undo_takes_it_back(self):
+        states = self.after("key ctrl+end", "type " + "typed " * 60, *self.LOOK, *["key ctrl+z"] * 60, *self.LOOK)
+        self.assertGreater(states[0]["rows"], states[1]["rows"])
+        self.assertEqual((states[1]["rows"], states[1]["line"]), (self.after("state")[0]["rows"], 7))
+
+    def test_a_long_file_wraps_when_the_width_rests(self):
+        """Not in each frame while somebody drags the side of the window: that takes too long for so many lines."""
+        few = [state["rows"] - 1 for state in self.after("state", "run view.side", "wait 60", "state", text=(self.LONG + "\n") * 100)]
+        self.write("a.cpp", (self.LONG + "\n") * 60000)
+        self.play("open a.cpp", f'until "rows":{few[0] * 600 + 1},', "run view.side", f'until "rows":{few[1] * 600 + 1},', extra=self.ON)
+        self.assertGreater(few[0], few[1])
+
+
 class SpaceTest(FolderTest):
     """The dots and arrows in the place of spaces and tabs."""
 

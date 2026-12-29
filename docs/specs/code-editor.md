@@ -81,6 +81,18 @@ The first lines of the blocks that the top of the screen is in stay there, from 
 - The cursor is never left under them when a key, Find or Go to Line moves it. The wheel can take it there.
 - `Folds::Leads` finds them, with the blocks of folding. A closed block has none.
 
+## Long lines that go on in the next row
+
+Off at first, as in VS Code. Alt+Z, `view.word-wrap` in the palette or the setting `code.word-wrap` turns it on for all files. The command writes in the settings of the person, or of the folder when the folder has its own.
+
+- A line breaks after a space or a sign, before what opens something, and inside a word only when the word is longer than a row (`BreaksOf` in `src/code/blocks.h`). The rows after the first one begin under the text of the line, or in the middle of the window when it begins further to the right.
+- Up and Down go by rows and by columns of the screen, and go back to their column after a shorter row. With wrap off they go by lines, as before.
+- Home and End go to the side of the row, and pressed again to the one of the line. The end of a row and the start of the next one are the same place in the text: `CodeView::m_rowEnd` says that the cursor is drawn at the end.
+- The number and the arrow of a block are at the first row. The mark of git and the line under a problem go along all rows. The message of a problem is after the last row, and can run out of the window.
+- The top of the screen stays at the same line when wrapping changes, and is kept for the session in lines of the text, with a part of one.
+- `Folds` knows the rows, as it does for closed blocks. With wrap off none of it runs.
+- All lines are wrapped again when the width or the size of the letters changes. When that took more than 4 ms, the next time waits until the width has rested for 0.15 s: about 20 ms for 100 thousand lines of three rows. A change of the text wraps only its own lines.
+
 ## Checks
 
-`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`.
+`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`, `WrapTest`.

@@ -27,7 +27,12 @@ constexpr size_t kMostTokens = 4000;
 /// Up to here a frame finds what can be closed. A longer text is read in another thread, after a rest.
 constexpr size_t kFoldsInFrame = 500;
 constexpr int kMostLeads = 5;
+/// Room under the last row, to see that the text ends there.
+constexpr int kRowsAfter = 4;
 constexpr double kFoldRest = 0.3; // seconds
+/// When wrapping all lines takes longer than this, it waits until the width has rested for so many seconds.
+constexpr std::chrono::milliseconds kQuickWrap{4};
+constexpr double kWidthRest = 0.15;
 /// From the text to the left: the arrow of a block, the mark of git and the number.
 constexpr float kNumberRoom = 48;
 constexpr float kNumberEnd = 32;
@@ -53,6 +58,10 @@ constexpr ImU32 kSpace = IM_COL32(227, 228, 226, 120);
 constexpr ImU32 kWidget = IM_COL32(32, 33, 34, 255);
 
 size_t Index(int value) { return static_cast<size_t>(value); }
+int EndOfToken(const Token& token) { return token.start + token.length; }
+
+/// The face of the code in its own size, whatever the size of the rest.
+void PushFace() { PushText(GetFonts().mono, GetSettings().Number("code.text-size") / ImGui::GetStyle().FontScaleMain); }
 
 bool IsWordLetter(char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_'; }
 bool IsContinuation(char letter) { return (static_cast<unsigned char>(letter) & 0xC0) == 0x80; }
@@ -86,7 +95,7 @@ int Skip(std::string_view text, size_t& at, size_t end, int columns) {
 
 void CodeView::GoTo(int line) {
     m_buffer.MoveTo({line - 1, 0}, false);
-    m_centerLine = m_buffer.cursor.line;
+    m_centersCursor = true;
     m_wantsFocus = true;
 }
 
@@ -109,7 +118,9 @@ void CodeView::Refresh() {
     if (m_tabStarts.size() > kMostTokens) m_tabStarts.clear();
     m_find.Ask(m_finding ? m_query : TextQuery{});
     m_find.Follow(changed);
+    if (m_folds.IsWrapped()) PushFace(); // it measures the letters of the lines that changed
     m_folds.Follow(changed, static_cast<int>(lines.size()));
+    if (m_folds.IsWrapped()) ImGui::PopFont();
     FindFoldsOfText(first < lines.size());
     if (!m_find.IsWorking() && std::exchange(m_wantsFirst, false)) Step(0);
 }
@@ -163,7 +174,7 @@ void CodeView::KeepPlace(float firstLine) {
     if (!m_folds.Hides(m_buffer.cursor.line)) return;
     const int line = m_folds.LineAt(m_folds.RowOf(m_buffer.cursor.line));
     m_buffer.MoveTo({line, static_cast<int>(m_buffer.Lines()[Index(line)].size())}, false);
-    if (const float top = ScrollOf(static_cast<float>(line)) - ScrollOf(firstLine); top < LeadRoom(ScrollOf(firstLine)) || top + LineHeight() > m_viewHeight) m_centerLine = line;
+    if (const float top = static_cast<float>(CursorRow()) * LineHeight() - ScrollOf(firstLine); top < LeadRoom(ScrollOf(firstLine)) || top + LineHeight() > m_viewHeight) m_centersCursor = true;
 }
 
 void CodeView::SetFold(int line, bool isClosed) {
@@ -188,12 +199,13 @@ void CodeView::FoldAll(bool isClosed) {
 
 float CodeView::ScrollOf(float line) const {
     const float whole = std::floor(line);
-    return (static_cast<float>(m_folds.RowOf(static_cast<int>(whole))) + line - whole) * LineHeight();
+    return (static_cast<float>(m_folds.RowOf(static_cast<int>(whole))) + (line - whole) * static_cast<float>(m_folds.RowsOf(static_cast<int>(whole)))) * LineHeight();
 }
 
 float CodeView::LineOf(float scroll) const {
-    const float row = scroll / LineHeight(), whole = std::floor(row);
-    return static_cast<float>(m_folds.LineAt(static_cast<int>(whole))) + row - whole;
+    const float row = scroll / LineHeight();
+    const int line = m_folds.LineAt(static_cast<int>(std::floor(row)));
+    return static_cast<float>(line) + (row - static_cast<float>(m_folds.RowOf(line))) / static_cast<float>(m_folds.RowsOf(line));
 }
 
 /// A quarter of the height at most: with large letters the text needs the room.
@@ -210,7 +222,104 @@ int CodeView::HeadOf(int line) const {
     return isAlone && line > 0 && m_buffer.Lines()[Index(line - 1)].find_first_not_of(' ') != std::string::npos ? line - 1 : line;
 }
 
-int CodeView::LineBelow(int rows) const { return m_folds.LineAt(std::clamp(m_folds.RowOf(m_buffer.cursor.line) + rows, 0, m_folds.Rows() - 1)); }
+// ─── Rows ───────────────────────────────────────────────────────────────────
+
+CodeView::Layout CodeView::Measured() const {
+    Layout layout;
+    layout.cell = {ImGui::CalcTextSize("MMMMMMMMMM").x / 10, LineHeight()};
+    layout.gutter = layout.cell.x * static_cast<float>(std::max<size_t>(std::to_string(m_buffer.Lines().size()).size(), 3)) + Px(kNumberRoom);
+    return layout;
+}
+
+void CodeView::Wrap(float width) {
+    if (!GetSettings().On("code.word-wrap")) {
+        if (std::exchange(m_columns, 0) == 0) return;
+        m_folds.Wrap(nullptr);
+    } else {
+        PushFace();
+        const Layout layout = Measured();
+        const int columns = std::max(1, static_cast<int>((width - ImGui::GetStyle().ScrollbarSize - layout.gutter - Px(2)) / layout.cell.x) - 1); // the cursor has room after the last one
+        const double now = ImGui::GetTime();
+        if (std::exchange(m_nextColumns, columns) != columns) m_resizedAt = now;
+        const bool waits = m_columns > 0 && m_isWrapSlow && now - m_resizedAt < kWidthRest;
+        const bool wraps = columns != m_columns && !waits;
+        if (wraps) {
+            m_columns = columns;
+            const auto start = std::chrono::steady_clock::now();
+            m_folds.Wrap([this](int line) { return BreaksOf(m_buffer.Lines()[Index(line)], m_columns, ColumnsOf); });
+            m_isWrapSlow = std::chrono::steady_clock::now() - start > kQuickWrap;
+        }
+        ImGui::PopFont();
+        if (!wraps) return;
+    }
+    ImGui::SetNextWindowContentSize({0, static_cast<float>(m_folds.Rows() + kRowsAfter) * LineHeight()}); // the size of before would hold the scroll back
+    ImGui::SetNextWindowScroll({0, ScrollOf(m_topLine)});
+}
+
+CodeView::Row CodeView::PartAt(int line, int part) const {
+    line = std::min(line, static_cast<int>(m_buffer.Lines().size()) - 1); // a key of this frame can have made the text shorter
+    const std::string& text = m_buffer.Lines()[Index(line)];
+    const int size = static_cast<int>(text.size());
+    Row row{m_folds.RowOf(line), line, 0, size};
+    if (const int last = m_folds.RowsOf(line) - 1; last > 0) {
+        part = std::min(part, last);
+        row.number += part;
+        row.start = std::min(m_folds.StartOf(line, part), size);
+        row.isLast = part == last;
+        if (!row.isLast) row.end = std::min(m_folds.StartOf(line, part + 1), size);
+        if (part > 0) row.hang = HangOf(text, m_columns);
+    }
+    return row;
+}
+
+CodeView::Row CodeView::RowAt(int number) const {
+    const int line = m_folds.LineAt(number);
+    return PartAt(line, number - m_folds.RowOf(line));
+}
+
+int CodeView::CursorRow() const {
+    const Position cursor = m_buffer.cursor;
+    const int part = m_folds.PartOf(cursor);
+    const bool isAtEnd = part > 0 && cursor == m_rowEnd && m_folds.StartOf(cursor.line, part) == cursor.column;
+    return m_folds.RowOf(cursor.line) + part - isAtEnd;
+}
+
+int CodeView::ColumnsTo(const Row& row, int letter) const {
+    const std::string& text = m_buffer.Lines()[Index(row.line)];
+    int columns = row.hang;
+    for (size_t at = Index(row.start); at < Index(letter); ++at)
+        if (!IsContinuation(text[at])) columns += ColumnsOf(text, at);
+    return columns;
+}
+
+Position CodeView::PlaceIn(const Row& row, int columns) const {
+    size_t letter = Index(row.start);
+    Skip(m_buffer.Lines()[Index(row.line)], letter, Index(row.end), columns - row.hang);
+    return {row.line, static_cast<int>(letter)};
+}
+
+void CodeView::MoveIn(const Row& row, int columns, bool extend) {
+    m_buffer.MoveTo(PlaceIn(row, columns), extend);
+    m_rowEnd = !row.isLast && m_buffer.cursor.column == row.end ? m_buffer.cursor : kNowhere;
+    m_wantedAt = kNowhere;
+}
+
+void CodeView::MoveByRows(int rows, bool extend) {
+    const Row row = RowAt(CursorRow());
+    const int number = std::clamp(row.number + rows, 0, m_folds.Rows() - 1);
+    if (!m_folds.IsWrapped()) return m_buffer.Move(Movement::PageDown, extend, m_folds.LineAt(number) - row.line);
+    const int columns = m_buffer.cursor == m_wantedAt ? m_wantedColumn : ColumnsTo(row, m_buffer.cursor.column);
+    MoveIn(RowAt(number), columns, extend);
+    m_wantedColumn = columns, m_wantedAt = m_buffer.cursor;
+}
+
+void CodeView::MoveToSide(bool isEnd, bool extend) {
+    const Row row = RowAt(CursorRow());
+    const int side = isEnd ? row.end : row.start;
+    if (m_buffer.cursor.column == side || (isEnd ? row.isLast : row.start == 0)) return m_buffer.Move(isEnd ? Movement::LineEnd : Movement::LineStart, extend);
+    m_buffer.MoveTo({row.line, side}, extend);
+    m_rowEnd = isEnd ? m_buffer.cursor : kNowhere;
+}
 
 // ─── Input ──────────────────────────────────────────────────────────────────
 
@@ -222,13 +331,20 @@ void CodeView::HandleKeys(int page) {
     const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key); };
     if (pressed(ImGuiKey_LeftArrow)) m_buffer.Move(ctrl ? Movement::WordLeft : Movement::Left, shift);
     if (pressed(ImGuiKey_RightArrow)) m_buffer.Move(ctrl ? Movement::WordRight : Movement::Right, shift);
-    const auto moveBy = [&](int rows) { m_buffer.Move(Movement::PageDown, shift, LineBelow(rows) - m_buffer.cursor.line); };
-    if (pressed(ImGuiKey_UpArrow) && !ctrl) moveBy(-1);
-    if (pressed(ImGuiKey_DownArrow) && !ctrl) moveBy(1);
-    if (pressed(ImGuiKey_PageUp)) moveBy(-page);
-    if (pressed(ImGuiKey_PageDown)) moveBy(page);
-    if (pressed(ImGuiKey_Home)) m_buffer.Move(ctrl ? Movement::Start : Movement::LineStart, shift);
-    if (pressed(ImGuiKey_End)) m_buffer.Move(ctrl ? Movement::End : Movement::LineEnd, shift);
+    if (pressed(ImGuiKey_UpArrow) && !ctrl) MoveByRows(-1, shift);
+    if (pressed(ImGuiKey_DownArrow) && !ctrl) MoveByRows(1, shift);
+    if (pressed(ImGuiKey_PageUp)) MoveByRows(-page, shift);
+    if (pressed(ImGuiKey_PageDown)) MoveByRows(page, shift);
+    if (pressed(ImGuiKey_Home)) {
+        if (ctrl) m_buffer.Move(Movement::Start, shift);
+        else MoveToSide(false, shift);
+    }
+    if (pressed(ImGuiKey_End)) {
+        if (ctrl) m_buffer.Move(Movement::End, shift);
+        else MoveToSide(true, shift);
+    }
+    for (const ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_Home, ImGuiKey_End})
+        if (pressed(key)) m_wantedAt = kNowhere; // from where they leave it, even when it was there already
     if (pressed(ImGuiKey_Escape) && m_finding) CloseFind();
     if (pressed(ImGuiKey_F3)) Step(shift ? -1 : 1);
     HandleEditingKeys();
@@ -298,13 +414,8 @@ void CodeView::HandleText() {
     io.InputQueueCharacters.resize(0);
 }
 
-Position CodeView::At(const Layout& layout, ImVec2 mouse) const {
-    const int row = std::clamp(layout.firstRow + static_cast<int>(std::floor((mouse.y - layout.origin.y) / layout.cell.y)), 0, m_folds.Rows() - 1);
-    const int line = std::min(m_folds.LineAt(row), static_cast<int>(m_buffer.Lines().size()) - 1); // a key of this frame can have made the text shorter
-    const std::string& text = m_buffer.Lines()[Index(line)];
-    size_t column = 0;
-    Skip(text, column, text.size(), std::max(0, static_cast<int>(std::lround((mouse.x - layout.origin.x) / layout.cell.x))));
-    return {line, static_cast<int>(column)};
+CodeView::Row CodeView::Under(const Layout& layout, ImVec2 mouse) const {
+    return RowAt(std::clamp(layout.firstRow + static_cast<int>(std::floor((mouse.y - layout.origin.y) / layout.cell.y)), 0, m_folds.Rows() - 1));
 }
 
 /// A closed block goes with its first line.
@@ -322,18 +433,19 @@ void CodeView::HandleMouse(const Layout& layout) {
     const bool isInside = ImGui::IsWindowHovered() && window->InnerRect.Contains(mouse);
     const bool isOverText = mouse.x > ImGui::GetWindowPos().x + layout.gutter - Px(kGutterEnd);
     if (isInside && isOverText && !m_isOverButton) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
-    const Position at = At(layout, mouse);
+    const Row row = Under(layout, mouse);
+    const int columns = static_cast<int>(std::lround((mouse.x - layout.origin.x) / layout.cell.x));
     if (isInside && !m_isOverButton && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
-        if (!isOverText || clicks == 3) SelectLinesAt(at.line);
-        else if (clicks == 2) m_buffer.SelectWordAt(at);
-        else m_buffer.MoveTo(at, ImGui::GetIO().KeyShift);
+        if (!isOverText || clicks == 3) SelectLinesAt(row.line);
+        else if (clicks == 2) m_buffer.SelectWordAt(PlaceIn(row, columns));
+        else MoveIn(row, columns, ImGui::GetIO().KeyShift);
         m_dragging = clicks == 1;
         m_suggestions.clear();
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_dragging = false;
     if (!m_dragging || !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) return;
-    m_buffer.MoveTo(at, true);
+    MoveIn(row, columns, true);
     if (!window->InnerRect.Contains(mouse)) m_followCursor = true;
 }
 
@@ -430,7 +542,7 @@ void CodeView::CloseFind() {
 void CodeView::Step(int direction) {
     const TextFind::Match* match = m_find.Beside(direction);
     if (!match) return;
-    m_centerLine = match->at.line;
+    m_centersCursor = true;
     const Position end = match->End();
     m_buffer.MoveTo(match->at, false);
     m_buffer.MoveTo(end, true);
@@ -575,21 +687,26 @@ void CodeView::DrawFind(ImVec2 corner, float room) {
 
 // ─── Drawing ────────────────────────────────────────────────────────────────
 
-int CodeView::ColumnOf(Position place) const {
-    const std::string& text = m_buffer.Lines()[Index(place.line)];
-    int columns = 0;
-    for (size_t at = 0; at < Index(place.column); ++at)
-        if (!IsContinuation(text[at])) columns += ColumnsOf(text, at);
-    return columns;
+void CodeView::DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const {
+    for (auto row = std::ranges::lower_bound(layout.rows, from.line, {}, &Row::line); row != layout.rows.end() && row->line <= to.line; ++row) DrawSelected(layout, *row, from, to, tint);
 }
 
-void CodeView::DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const {
-    for (auto at = std::ranges::lower_bound(layout.lines, from.line); at != layout.lines.end() && *at <= to.line; ++at) {
-        const int line = *at;
-        const int start = line == from.line ? ColumnOf(from) : 0;
-        const int end = line == to.line ? ColumnOf(to) : ColumnOf({line, static_cast<int>(m_buffer.Lines()[Index(line)].size())}) + 1;
-        const float y = layout.Top(line);
-        ImGui::GetWindowDrawList()->AddRectFilled({layout.origin.x + static_cast<float>(start) * layout.cell.x, y}, {layout.origin.x + static_cast<float>(end) * layout.cell.x, y + layout.cell.y}, tint);
+/// The part of a selection that is in a row, with a letter more where it goes on in the next line.
+void CodeView::DrawSelected(const Layout& layout, const Row& row, Position from, Position to, ImU32 tint) const {
+    const int first = row.line == from.line ? std::max(from.column, row.start) : row.start, last = row.line == to.line ? std::min(to.column, row.end) : row.end;
+    if (first > last || (first == last && !row.isLast)) return;
+    const int start = ColumnsTo(row, first), end = ColumnsTo(row, last) + (row.isLast && row.line < to.line);
+    const float y = layout.Top(row.number);
+    ImGui::GetWindowDrawList()->AddRectFilled({layout.origin.x + static_cast<float>(start) * layout.cell.x, y}, {layout.origin.x + static_cast<float>(end) * layout.cell.x, y + layout.cell.y}, tint);
+}
+
+void CodeView::DrawMatches(const Layout& layout) const {
+    const std::vector<TextFind::Match>& matches = m_find.Matches();
+    for (const Row& row : layout.rows) { // and not all from the first to the last one: a closed block can have many
+        const Position start{row.line, row.start};
+        auto match = std::ranges::lower_bound(matches, start, {}, &TextFind::Match::at);
+        if (row.start > 0 && match != matches.begin() && std::prev(match)->End() > start) --match; // it began in the row above
+        for (; match != matches.end() && match->at.line == row.line && (row.isLast || match->at.column < row.end); ++match) DrawSelected(layout, row, match->at, match->End(), kMatch);
     }
 }
 
@@ -600,9 +717,10 @@ void CodeView::DrawGuides(const Layout& layout) {
     const int indent = IndentSize();
     if (const std::array now{m_buffer.cursor.line, m_buffer.Revision(), indent}; std::exchange(m_guideOf, now) != now) m_guide = GuideAround(lines, m_buffer.cursor.line, indent);
     const float width = std::max(1.0f, ImFloor(Px(1)));
-    for (const int line : layout.lines) {
-        const float top = layout.Top(line);
-        const int steps = std::min(GuidesOf(lines, line, indent), layout.lastColumn / indent + 1);
+    for (const Row& row : layout.rows) {
+        const int line = row.line;
+        const float top = layout.Top(row.number);
+        const int most = row.start > 0 ? (row.hang + indent - 1) / indent : layout.lastColumn / indent + 1, steps = std::min(GuidesOf(lines, line, indent), most);
         for (int step = layout.firstColumn / indent; step < steps; ++step) {
             const float x = ImFloor(layout.origin.x + static_cast<float>(step * indent) * layout.cell.x);
             const bool isOfCursor = step == m_guide.step && line >= m_guide.first && line <= m_guide.last;
@@ -612,19 +730,20 @@ void CodeView::DrawGuides(const Layout& layout) {
 }
 
 /// Only the letters between the two sides of the window: a line can have millions of them.
-void CodeView::DrawLine(const Layout& layout, int line, float top) {
+void CodeView::DrawRow(const Layout& layout, const Row& row, float top) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const std::string& text = m_buffer.Lines()[Index(line)];
+    const std::string& text = m_buffer.Lines()[Index(row.line)];
+    const std::vector<Token>& tokens = TokensOf(row.line);
     const float y = top + (layout.cell.y - ImGui::GetFontSize()) * 0.5f;
-    int column = 0;
-    for (const Token& token : TokensOf(line)) {
-        size_t at = Index(token.start);
-        const size_t end = at + Index(token.length);
+    int column = row.hang;
+    for (auto token = std::ranges::upper_bound(tokens, row.start, {}, EndOfToken); token != tokens.end() && token->start < row.end; ++token) {
+        size_t at = Index(std::max(token->start, row.start));
+        const size_t end = Index(std::min(EndOfToken(*token), row.end));
         column += Skip(text, at, end, layout.firstColumn - column);
         const size_t start = at;
         const float x = layout.origin.x + static_cast<float>(column) * layout.cell.x;
         column += Skip(text, at, end, layout.lastColumn - column);
-        if (at > start) draw->AddText({x, y}, ColorOf(token.kind), text.data() + start, text.data() + at);
+        if (at > start) draw->AddText({x, y}, ColorOf(token->kind), text.data() + start, text.data() + at);
         if (column >= layout.lastColumn) return;
     }
 }
@@ -643,14 +762,14 @@ void CodeView::DrawSpaces(const Layout& layout) {
     const Position from = isPart ? m_buffer.SelectionStart() : Position{}, to = isPart ? m_buffer.SelectionEnd() : Position{static_cast<int>(m_buffer.Lines().size()), 0};
     const float dot = std::max(1.0f, std::round(ImGui::GetFontSize() * 0.12f)), head = std::round(layout.cell.x * 0.3f);
     const int size = m_tabs ? m_tabs->Size() : 0;
-    for (auto shown = std::ranges::lower_bound(layout.lines, from.line); shown != layout.lines.end() && *shown <= to.line; ++shown) {
-        const int line = *shown, start = line == from.line ? from.column : 0;
+    for (auto row = std::ranges::lower_bound(layout.rows, from.line, {}, &Row::line); row != layout.rows.end() && row->line <= to.line; ++row) {
+        const int line = row->line, start = line == from.line ? from.column : 0;
         const std::string& text = m_buffer.Lines()[Index(line)];
-        const size_t end = line == to.line ? Index(to.column) : text.size();
+        const size_t end = Index(line == to.line ? std::min(to.column, row->end) : row->end);
         const std::vector<int>& tabs = TabsOf(line);
-        const float middle = ImFloor(layout.Top(line) + layout.cell.y / 2);
-        size_t at = 0;
-        int column = Skip(text, at, end, layout.firstColumn);
+        const float middle = ImFloor(layout.Top(row->number) + layout.cell.y / 2);
+        size_t at = Index(row->start);
+        int column = row->hang + Skip(text, at, end, layout.firstColumn);
         auto tab = tabs.begin();
         while (at < end && column < layout.lastColumn) {
             const int place = static_cast<int>(at);
@@ -674,74 +793,73 @@ void CodeView::DrawSpaces(const Layout& layout) {
     }
 }
 
-float CodeView::EndOf(const Layout& layout, int line) const {
-    return layout.origin.x + static_cast<float>(ColumnOf({line, static_cast<int>(m_buffer.Lines()[Index(line)].size())})) * layout.cell.x;
-}
+float CodeView::EndOf(const Layout& layout, const Row& row) const { return layout.origin.x + static_cast<float>(ColumnsTo(row, row.end)) * layout.cell.x; }
 
 /// Underlines the line and writes the message after it.
 void CodeView::DrawProblem(const Layout& layout, const CodeProblem& problem) const {
     const int line = std::clamp(problem.line - 1, 0, static_cast<int>(m_buffer.Lines().size()) - 1);
-    if (!std::ranges::binary_search(layout.lines, line)) return;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const std::string& text = m_buffer.Lines()[Index(line)];
-    const float x = layout.origin.x, top = layout.Top(line);
-    const float from = x + static_cast<float>(std::min(text.find_first_not_of(' '), text.size())) * layout.cell.x;
-    const float to = std::max(EndOf(layout, line), from + layout.cell.x * 2);
-    const float step = Px(3), y = top + layout.cell.y - Px(2);
-    for (float at = from; at < std::min(to, x + static_cast<float>(layout.lastColumn) * layout.cell.x); at += step * 2) {
-        draw->AddLine({at, y}, {at + step, y - Px(2)}, color::kRed, Px(1));
-        draw->AddLine({at + step, y - Px(2)}, {at + step * 2, y}, color::kRed, Px(1));
+    for (auto row = std::ranges::lower_bound(layout.rows, line, {}, &Row::line); row != layout.rows.end() && row->line == line; ++row) {
+        const float x = layout.origin.x, top = layout.Top(row->number);
+        const float from = x + static_cast<float>(row->start > 0 ? Index(row->hang) : std::min(text.find_first_not_of(' '), text.size())) * layout.cell.x;
+        const float to = std::max(EndOf(layout, *row), from + layout.cell.x * 2);
+        const float step = Px(3), y = top + layout.cell.y - Px(2);
+        for (float at = from; at < std::min(to, x + static_cast<float>(layout.lastColumn) * layout.cell.x); at += step * 2) {
+            draw->AddLine({at, y}, {at + step, y - Px(2)}, color::kRed, Px(1));
+            draw->AddLine({at + step, y - Px(2)}, {at + step * 2, y}, color::kRed, Px(1));
+        }
+        if (!row->isLast) continue;
+        const float inset = (layout.cell.y - ImGui::GetFontSize()) * 0.5f;
+        const next::Fold* fold = m_folds.At(line);
+        const float room = fold && fold->isClosed ? CountWidth(*fold) + layout.cell.x : 0;
+        draw->AddText({to + layout.cell.x * 3 + room, top + inset}, IM_COL32(200, 120, 115, 255), problem.text.c_str());
     }
-    const float inset = (layout.cell.y - ImGui::GetFontSize()) * 0.5f;
-    const next::Fold* fold = m_folds.At(line);
-    const float room = fold && fold->isClosed ? CountWidth(*fold) + layout.cell.x : 0;
-    draw->AddText({to + layout.cell.x * 3 + room, top + inset}, IM_COL32(200, 120, 115, 255), problem.text.c_str());
 }
 
 void CodeView::DrawText(const Layout& layout, const std::vector<CodeProblem>& problems, const CodeDiffMarks* diff) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 window = ImGui::GetWindowPos();
     const Position cursor = m_buffer.cursor;
-    const float current = layout.Top(cursor.line);
-    if (!m_buffer.HasSelection()) draw->AddRectFilled({window.x, current}, {window.x + ImGui::GetWindowWidth(), current + layout.cell.y}, kCurrentLine);
+    if (const float top = layout.Top(m_folds.RowOf(cursor.line)); !m_buffer.HasSelection())
+        draw->AddRectFilled({window.x, top}, {window.x + ImGui::GetWindowWidth(), top + static_cast<float>(m_folds.RowsOf(cursor.line)) * layout.cell.y}, kCurrentLine);
     if (m_buffer.part) DrawSelection(layout, m_buffer.part->from, m_buffer.part->to, kPart);
-    const std::vector<TextFind::Match>& matches = m_find.Matches();
-    for (const int line : layout.lines) // and not all from the first to the last one: a closed block can have many
-        for (auto match = std::ranges::lower_bound(matches, Position{line, 0}, {}, &TextFind::Match::at); match != matches.end() && match->at.line == line; ++match)
-            DrawSelection(layout, match->at, match->End(), kMatch);
+    DrawMatches(layout);
     if (m_buffer.HasSelection()) DrawSelection(layout, m_buffer.SelectionStart(), m_buffer.SelectionEnd(), kSelected);
     if (const Position pair = m_buffer.MatchingBracket(); pair != cursor) DrawSelection(layout, pair, {pair.line, pair.column + 1}, kBracket);
     DrawGuides(layout);
-    for (const int line : layout.lines) DrawLine(layout, line, layout.Top(line));
+    for (const Row& row : layout.rows) DrawRow(layout, row, layout.Top(row.number));
     DrawSpaces(layout);
     for (const CodeProblem& problem : problems) DrawProblem(layout, problem);
     if (const bool isBlinkOn = std::fmod(ImGui::GetTime() - m_blinkStart, 1.0) < 0.55; ImGui::IsWindowFocused() && isBlinkOn) {
-        const float x = layout.origin.x + static_cast<float>(ColumnOf(cursor)) * layout.cell.x;
-        draw->AddRectFilled({x, current + Px(2)}, {x + Px(2), current + layout.cell.y - Px(2)}, kCurrentNumber);
+        const Row row = RowAt(CursorRow());
+        const float x = layout.origin.x + static_cast<float>(ColumnsTo(row, cursor.column)) * layout.cell.x, top = layout.Top(row.number);
+        draw->AddRectFilled({x, top + Px(2)}, {x + Px(2), top + layout.cell.y - Px(2)}, kCurrentNumber);
     }
 
     // The numbers stay in place when the text scrolls to the side.
     draw->AddRectFilled({window.x, window.y}, {window.x + layout.gutter - Px(kGutterEnd), window.y + ImGui::GetWindowHeight()}, color::kBackground);
-    for (const int line : layout.lines) {
-        const bool isWrong = std::ranges::contains(problems, line + 1, &CodeProblem::line);
-        DrawNumber(layout, line, layout.Top(line), isWrong ? color::kRed : line == cursor.line ? kCurrentNumber : kLineNumber);
-        if (diff && static_cast<size_t>(line) < diff->lines.size()) {
-            const LineChange mark = diff->lines[static_cast<size_t>(line)];
-            if (mark != LineChange::None) {
-                const float barX = window.x + layout.gutter - Px(kMarkStart);
-                const float top = layout.Top(line);
-                const ImU32 tint = mark == LineChange::Added ? color::kGreen : color::kBlue;
-                draw->AddRectFilled({barX, top}, {barX + Px(3), top + layout.cell.y}, tint);
-            }
-        }
+    for (const Row& row : layout.rows) {
+        if (row.start > 0) continue;
+        const bool isWrong = std::ranges::contains(problems, row.line + 1, &CodeProblem::line);
+        DrawNumber(layout, row.line, layout.Top(row.number), isWrong ? color::kRed : row.line == cursor.line ? kCurrentNumber : kLineNumber);
     }
-    if (diff) {
-        const float barX = window.x + layout.gutter - Px(kMarkStart);
-        for (const int after : diff->deletedAfter) {
-            if (after < layout.lines.front() - 1 || after > layout.lines.back() || m_folds.Hides(after)) continue;
-            const float y = after < 0 ? layout.Top(0) : layout.Top(after) + layout.cell.y;
-            draw->AddTriangleFilled({barX, y - Px(3)}, {barX + Px(5), y}, {barX, y + Px(3)}, color::kRed);
-        }
+    if (diff) DrawMarks(layout, *diff);
+}
+
+/// What changed since the last commit: a bar along the rows of a line, and a triangle where lines are gone.
+void CodeView::DrawMarks(const Layout& layout, const CodeDiffMarks& diff) const {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float x = ImGui::GetWindowPos().x + layout.gutter - Px(kMarkStart);
+    for (const Row& row : layout.rows) {
+        const LineChange mark = Index(row.line) < diff.lines.size() ? diff.lines[Index(row.line)] : LineChange::None;
+        const float top = layout.Top(row.number);
+        if (mark != LineChange::None) draw->AddRectFilled({x, top}, {x + Px(3), top + layout.cell.y}, mark == LineChange::Added ? color::kGreen : color::kBlue);
+    }
+    for (const int after : diff.deletedAfter) {
+        if (after < layout.rows.front().line - 1 || after > layout.rows.back().line || m_folds.Hides(after)) continue;
+        const float y = layout.Top(after < 0 ? 0 : m_folds.RowOf(after) + m_folds.RowsOf(after));
+        draw->AddTriangleFilled({x, y - Px(3)}, {x + Px(5), y}, {x, y + Px(3)}, color::kRed);
     }
 }
 
@@ -776,7 +894,7 @@ float CodeView::DrawLeads(const Layout& layout) {
         draw->AddRectFilled({window.x, top}, {right, top + layout.cell.y}, isOver ? kCurrentLine : color::kBackground);
         DrawNumber(layout, line, top, isOver ? kCurrentNumber : kLineNumber);
         ImGui::PushClipRect({window.x + layout.gutter - Px(kGutterEnd), begin}, {right, bottom}, true);
-        DrawLine(layout, line, top);
+        DrawRow(layout, PartAt(line, 0), top);
         ImGui::PopClipRect();
         ImGui::PopClipRect();
     }
@@ -798,28 +916,34 @@ void CodeView::DrawFolds(const Layout& layout) {
     const float left = window.x + layout.gutter - Px(kArrowStart), side = Px(kArrowStart - kGutterEnd);
     const bool isOverNumbers = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && mouse.x < left + side;
     int pressed = -1;
-    for (const int line : layout.lines) {
+    for (const Row& row : layout.rows) {
+        const int line = row.line;
         const next::Fold* fold = m_folds.At(line);
         if (!fold || (!fold->isClosed && !isOverNumbers)) continue;
-        const float top = layout.Top(line);
+        const float top = layout.Top(row.number);
         ImGui::PushID(line);
-        ImGui::SetCursorScreenPos({left, top});
-        if (ImGui::InvisibleButton("##fold", {side, layout.cell.y})) pressed = line;
-        NameItem(fold->isClosed ? "Unfold" : "Fold");
-        m_isOverButton |= ImGui::IsItemHovered();
-        const ImU32 tint = ImGui::IsItemHovered() ? color::kText : color::kMuted;
-        PushText(GetFonts().body, GetSettings().Number("code.text-size") / ImGui::GetStyle().FontScaleMain);
-        const char* arrow = fold->isClosed ? icon::kChevronRight : icon::kChevronDown;
-        const ImVec2 size = ImGui::CalcTextSize(arrow);
-        draw->AddText({ImFloor(left + (side - size.x) / 2), ImFloor(top + (layout.cell.y - size.y) / 2)}, tint, arrow);
-        ImGui::PopFont();
-        if (const float x = EndOf(layout, line) + layout.cell.x; fold->isClosed && x > left + side) {
+        if (row.start == 0) {
+            ImGui::SetCursorScreenPos({left, top});
+            if (ImGui::InvisibleButton("##fold", {side, layout.cell.y})) pressed = line;
+            NameItem(fold->isClosed ? "Unfold" : "Fold");
+            m_isOverButton |= ImGui::IsItemHovered();
+            const ImU32 tint = ImGui::IsItemHovered() ? color::kText : color::kMuted;
+            PushText(GetFonts().body, GetSettings().Number("code.text-size") / ImGui::GetStyle().FontScaleMain);
+            const char* arrow = fold->isClosed ? icon::kChevronRight : icon::kChevronDown;
+            const ImVec2 size = ImGui::CalcTextSize(arrow);
+            draw->AddText({ImFloor(left + (side - size.x) / 2), ImFloor(top + (layout.cell.y - size.y) / 2)}, tint, arrow);
+            ImGui::PopFont();
+        }
+        const ImVec2 room(CountWidth(*fold), layout.cell.y - Px(4));
+        float x = EndOf(layout, row) + layout.cell.x;
+        if (m_folds.IsWrapped()) x = std::min(x, window.x + ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize - room.x - Px(2)); // over the last letters of a full row: nobody can scroll to it
+        if (fold->isClosed && row.isLast && x > left + side) {
             const std::string count = CountOf(*fold);
-            const ImVec2 room(CountWidth(*fold), layout.cell.y - Px(4));
             ImGui::SetCursorScreenPos({x, top + Px(2)});
             if (ImGui::InvisibleButton("##count", room)) pressed = line;
             NameItem(count);
             m_isOverButton |= ImGui::IsItemHovered();
+            if (m_folds.IsWrapped()) draw->AddRectFilled({x, top + Px(2)}, {x + room.x, top + Px(2) + room.y}, color::kBackground, Px(metric::kSmallCorner));
             draw->AddRectFilled({x, top + Px(2)}, {x + room.x, top + Px(2) + room.y}, kPart, Px(metric::kSmallCorner));
             draw->AddText({x + Px(4), top + (layout.cell.y - ImGui::GetFontSize()) * 0.5f}, ImGui::IsItemHovered() ? color::kText : color::kMuted, count.c_str());
         }
@@ -840,23 +964,24 @@ void CodeView::DrawMinimap(ImVec2 from, ImVec2 size, const std::vector<CodeProbl
     ImGui::PushClipRect(from, {from.x + size.x, from.y + size.y}, true);
     ReadUpTo(m_folds.LineAt(last - 1));
     const size_t columns = static_cast<size_t>(size.x / letter);
-    for (int row = first; row < last; ++row) {
-        const int line = m_folds.LineAt(row);
-        const std::string& text = m_buffer.Lines()[Index(line)];
-        for (const Token& token : TokensOf(line)) {
-            const size_t end = std::min(Index(token.start + token.length), columns);
-            for (size_t start = Index(token.start); start < end;) {
+    for (int number = first; number < last; ++number) {
+        const Row row = RowAt(number);
+        const std::vector<Token>& tokens = TokensOf(row.line);
+        const size_t begin = Index(row.start), most = std::min(begin + columns, Index(row.end));
+        const std::string_view text = std::string_view(m_buffer.Lines()[Index(row.line)]).substr(0, most); // a search for a space goes no further
+        for (auto token = std::ranges::upper_bound(tokens, row.start, {}, EndOfToken); token != tokens.end() && Index(token->start) < most; ++token) {
+            const size_t end = std::min(Index(EndOfToken(*token)), most);
+            for (size_t start = std::max(Index(token->start), begin); start < end;) {
                 const size_t word = std::min(text.find_first_not_of(' ', start), end), stop = std::min(text.find(' ', word), end);
-                const ImVec2 at(from.x + Px(6) + static_cast<float>(word) * letter, top(static_cast<float>(row)));
-                if (stop > word) draw->AddRectFilled(at, {at.x + static_cast<float>(stop - word) * letter, at.y + step * 0.6f}, (ColorOf(token.kind) & 0x00FFFFFF) | 0x90000000);
+                const ImVec2 at(from.x + Px(6) + static_cast<float>(word - begin + Index(row.hang)) * letter, top(static_cast<float>(number)));
+                if (stop > word) draw->AddRectFilled(at, {at.x + static_cast<float>(stop - word) * letter, at.y + step * 0.6f}, (ColorOf(token->kind) & 0x00FFFFFF) | 0x90000000);
                 start = stop;
             }
-            if (end == columns) break;
         }
     }
     for (const CodeProblem& problem : problems) {
         const float y = top(static_cast<float>(m_folds.RowOf(problem.line - 1)));
-        draw->AddRectFilled({from.x, y}, {from.x + size.x, y + step}, IM_COL32(231, 148, 142, 120));
+        draw->AddRectFilled({from.x, y}, {from.x + size.x, y + step * static_cast<float>(m_folds.RowsOf(problem.line - 1))}, IM_COL32(231, 148, 142, 120));
     }
     const float height = m_viewHeight / lineHeight * step, slider = top(m_scrollY / lineHeight), travel = std::min(size.y, static_cast<float>(count) * step) - height;
     ImGui::SetCursorScreenPos(from);
@@ -894,8 +1019,8 @@ void CodeView::HandleInput(int page) {
 
 /// Follows the cursor, or goes where Go to line, Find or the minimap asked. `cursorX` counts from the left of the text.
 void CodeView::Scroll(const Layout& layout, float cursorX) {
-    const float line = ScrollOf(static_cast<float>(m_buffer.cursor.line));
-    if (m_centerLine >= 0) ImGui::SetScrollY(std::max(0.0f, ScrollOf(static_cast<float>(m_centerLine)) - m_viewHeight / 2));
+    const float line = static_cast<float>(CursorRow()) * layout.cell.y;
+    if (m_centersCursor) ImGui::SetScrollY(std::max(0.0f, line - m_viewHeight / 2));
     else if (m_wantedLine >= 0) ImGui::SetScrollY(ScrollOf(m_wantedLine));
     else if (m_followCursor && line < ImGui::GetScrollY() + LeadRoom(ImGui::GetScrollY())) {
         float scroll = line; // and as much higher as the lines that stay at the top there need
@@ -903,12 +1028,12 @@ void CodeView::Scroll(const Layout& layout, float cursorX) {
         ImGui::SetScrollY(std::max(0.0f, scroll));
     }
     else if (m_followCursor && line + layout.cell.y * 2 > ImGui::GetScrollY() + m_viewHeight) ImGui::SetScrollY(line + layout.cell.y * 2 - m_viewHeight);
-    if (m_followCursor || m_centerLine >= 0) {
+    if ((m_followCursor || m_centersCursor) && !m_folds.IsWrapped()) {
         const float room = ImGui::GetWindowWidth() - layout.gutter - layout.cell.x * 4;
         if (cursorX < ImGui::GetScrollX()) ImGui::SetScrollX(cursorX);
         if (cursorX > ImGui::GetScrollX() + room) ImGui::SetScrollX(cursorX - room);
     }
-    m_centerLine = -1;
+    m_centersCursor = false;
     m_wantedLine = -1;
     m_followCursor = false;
 }
@@ -926,18 +1051,15 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
     if (above > 0) ImGui::GetWindowDrawList()->AddRectFilled(corner, {corner.x + area.x - minimap, corner.y + above}, color::kBackground), ImGui::SetCursorScreenPos({corner.x, corner.y + above});
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kBackground);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    Wrap(area.x - minimap);
     ImGui::BeginChild("##code", {area.x - minimap, area.y - above}, 0,
-                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysVerticalScrollbar);
-    PushText(GetFonts().mono, GetSettings().Number("code.text-size") / ImGui::GetStyle().FontScaleMain); // its own size, whatever the size of the rest
-    const int count = static_cast<int>(m_buffer.Lines().size());
+                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | (m_folds.IsWrapped() ? 0 : ImGuiWindowFlags_HorizontalScrollbar) | ImGuiWindowFlags_AlwaysVerticalScrollbar);
+    PushFace();
     const ImVec2 start = ImGui::GetCursorScreenPos(), window = ImGui::GetWindowPos();
     m_viewHeight = ImGui::GetWindowHeight();
     m_scrollY = ImGui::GetScrollY();
     m_scrollMax = ImGui::GetScrollMaxY();
-    Layout layout;
-    layout.cell = {ImGui::CalcTextSize("MMMMMMMMMM").x / 10, LineHeight()};
-    layout.gutter = layout.cell.x * static_cast<float>(std::max<size_t>(std::to_string(count).size(), 3)) + Px(kNumberRoom);
-    layout.folds = &m_folds;
+    Layout layout = Measured();
     layout.firstRow = std::clamp(static_cast<int>(m_scrollY / layout.cell.y), 0, m_folds.Rows() - 1);
     // From the window and not from the start of the text, which is millions of pixels away in a long file.
     layout.origin = {start.x + layout.gutter, window.y + static_cast<float>(layout.firstRow) * layout.cell.y - m_scrollY};
@@ -951,23 +1073,27 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
     if (m_buffer.cursor != before) m_wantsFirst = false; // the person went on in the text while the search was going on
     Refresh();
     m_lastCursor = m_buffer.cursor;
+    if (m_rowEnd != m_buffer.cursor) m_rowEnd = kNowhere;
+    if (m_wantedAt != m_buffer.cursor) m_wantedAt = kNowhere;
     if (m_areFoldsOld && m_folds.Hides(m_buffer.cursor.line)) FindFoldsNow(); // a line that was put before a closed one leaves it closed, in a long text too
     m_folds.Show(m_buffer.cursor.line); // whoever took it there: a key, Find, Go to Line, an undo
 
     const int rows = m_folds.Rows(); // the keys may have changed it
     layout.firstRow = std::min(layout.firstRow, rows - 1);
-    for (int row = layout.firstRow; row <= std::min(rows - 1, layout.firstRow + page + 2); ++row) layout.lines.push_back(m_folds.LineAt(row));
-    const float cursorX = static_cast<float>(ColumnOf(m_buffer.cursor)) * layout.cell.x;
+    for (int row = layout.firstRow; row <= std::min(rows - 1, layout.firstRow + page + 2); ++row) layout.rows.push_back(RowAt(row));
+    const Row cursor = RowAt(CursorRow());
+    const float cursorX = static_cast<float>(ColumnsTo(cursor, m_buffer.cursor.column)) * layout.cell.x;
     Scroll(layout, cursorX);
-    ReadUpTo(layout.lines.back());
+    m_topLine = LineOf(ImGui::GetScrollY());
+    ReadUpTo(layout.rows.back().line);
     DrawText(layout, problems, diff);
     m_isOverButton = false;
     const float leads = DrawLeads(layout);
     ImGui::PushClipRect({window.x, window.y + leads}, {window.x + ImGui::GetWindowWidth(), window.y + m_viewHeight}, true); // no arrow of a line that is under them
     DrawFolds(layout);
     ImGui::PopClipRect();
-    ImGui::Dummy({layout.gutter + static_cast<float>(m_longest + 8) * layout.cell.x, static_cast<float>(rows + 4) * layout.cell.y});
-    const ImVec2 below(layout.origin.x + cursorX, layout.Top(m_buffer.cursor.line) + layout.cell.y + Px(2));
+    ImGui::Dummy({m_folds.IsWrapped() ? 1 : layout.gutter + static_cast<float>(m_longest + 8) * layout.cell.x, static_cast<float>(rows + kRowsAfter) * layout.cell.y});
+    const ImVec2 below(layout.origin.x + cursorX, layout.Top(cursor.number) + layout.cell.y + Px(2));
     ImGui::PopFont();
     ImGui::EndChild();
     ImGui::PopStyleVar();
