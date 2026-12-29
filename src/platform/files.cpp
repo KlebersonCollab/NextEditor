@@ -22,6 +22,8 @@ bool IsText(std::string_view bytes) {
     return !bytes.substr(0, kLooked).contains('\0');
 }
 
+bool IsUtf8(std::string_view bytes) { return bytes.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0) > 0; }
+
 std::string WriteWhole(const std::filesystem::path& file, const std::string& text) {
     std::error_code problem;
     std::filesystem::create_directories(file.parent_path(), problem);

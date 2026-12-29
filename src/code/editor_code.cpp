@@ -92,6 +92,14 @@ void CodeEditor::Save(App& app) {
     app.FileSaved(m_path);
 }
 
+std::string CodeEditor::Rewrite(App& app, std::string text, std::string label) {
+    if (std::string problem = m_disk.WriteAsIs(std::move(text)); !problem.empty()) return problem;
+    m_buffer.ReplaceAll(AsShown(TextOfDisk(), m_tab), std::move(label));
+    m_buffer.MarkSaved();
+    app.FileSaved(m_path);
+    return "";
+}
+
 void CodeEditor::FollowFile(App& app) {
     if (!CanSave() || !m_disk.HasChanged(ImGui::GetTime())) return;
     if (IsDirty()) return app.Notify(LogLevel::Warning, "Code", File() + " was changed by another program. Yours stays on the screen, and saving asks before it replaces that version");

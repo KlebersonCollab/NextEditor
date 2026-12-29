@@ -306,8 +306,9 @@ class ExplorerFilesTest(FolderTest):
         self.assertEqual(self.tree(), {"notes.txt": "notes\n", "src/main.txt": "main\n"})
 
     def test_copy_that_failed_does_not_paste_what_was_there_before(self):
-        state = self.play("see side/src", 'right "side/notes.txt"', 'click "Cut"', FILES_DONE, 'click "side/src"', "see side/main.txt", "hold-clipboard 600000", 'right "side/main.txt"', 'click "Copy"',
-                  'right "side/src"', 'click "Paste"', FILES_DONE, "state")[0]
+        # The paste has to come while the copy still waits, which is 3 seconds: by keys, because menus took longer on a busy computer.
+        state = self.play("see side/src", 'right "side/notes.txt"', 'click "Cut"', FILES_DONE, 'click "side/src"', "see side/main.txt", 'click "side/main.txt"', "wait 5", "hold-clipboard 600000", "key ctrl+c", "key ctrl+v",
+                  FILES_DONE, "state")[0]
         self.assertEqual(state["log"], "Not copied: another program holds the clipboard. Try it again")
         self.assertEqual(self.tree(), {"notes.txt": "notes\n", "src/main.txt": "main\n"})
 
@@ -360,6 +361,109 @@ class SearchTest(FolderTest):
         ed.window_input(steps=["key ctrl+shift+f", "wait 5", "type fresh", "until side/No results found"])
         ed.change_code(path="new.txt", text="fresh\n")
         ed.window_input(steps=["until side/1 results in 1 files"])
+
+    def test_every_place_of_a_line_is_a_result(self):
+        found = self.search("a", 'click "side/Match Case"', 'click "side/##search"', found="8 results in 2 files")
+        self.assertEqual(names(found, "side")[-8:], ["two abc", "src/main.txt", *["alpha"] * 2, *["Alpha beta"] * 2, *["alphabet"] * 2])
+
+    def test_what_git_ignores_is_left_out(self):
+        self.write(".gitignore", "built/\n*.log\n")
+        self.write("built/out.txt", "needle\n"), self.write("run.log", "needle\n"), self.write("src/kept.txt", "needle\n")
+        self.search("needle", found="3 results in 3 files")  # without git the folder has no rules
+        subprocess.run(["git", "init", "--quiet"], cwd=self.folder, capture_output=True, check=True)
+        found = self.search("needle", found="1 results in 1 files")
+        self.assertEqual(names(found, "side")[-2:], ["src/kept.txt", "needle"])
+
+    def test_text_that_is_not_saved_is_searched_as_it_is_on_the_screen(self):
+        self.play("open notes.txt", "type fresh", "key ctrl+shift+f", "wait 5", "type fresh", "see side/1 results in 1 files", 'click "center/notes.txt"', "run edit.undo", "see side/No results found")
+
+
+class ReplaceTest(FolderTest):
+    """The new text in the place of the old one, in the files of the folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("a.txt", "old one old\n\told two\n"), self.write("b.txt", "old\n"), self.write("c.txt", "none\n")
+
+    @staticmethod
+    def look(old, new, found, *options, row="[old > new] two"):
+        """Opens the search with both texts, and waits until the results are of all that was typed: `row` has the new text."""
+        return ("key ctrl+shift+f", "wait 5", *[f'click "side/{each}"' for each in ("Toggle Replace", *options)], 'click "side/##search"', "key ctrl+a", f"type {old}",
+                'click "side/##replace"', "key ctrl+a", f"type {new}", f"see side/{found}", f"see side/{row}")
+
+    @staticmethod
+    def press(row, button="Replace"):
+        return f'move "side/{row}"', "wait 3", f'click "side/{button}"', "wait 5"
+
+    def texts(self):
+        return [(self.folder / name).read_bytes().decode() for name in ("a.txt", "b.txt", "c.txt")]
+
+    def test_one_place_then_one_file(self):
+        before = self.texts()
+        shown, = self.play(*self.look("old", "new", "4 results in 2 files"), "names")
+        self.assertEqual(names(shown, "side")[-6:], ["a.txt", "[old > new] one old", "old one [old > new]", "[old > new] two", "b.txt", "[old > new]"])
+        self.assertEqual(self.texts(), before, "something changed before it was asked for")
+        left, = self.play(*self.look("old", "new", "4 results in 2 files"), *self.press("old one [old > new]"), "see side/3 results in 2 files", "names")
+        self.assertEqual(self.texts(), ["old one new\n\told two\n", "old\n", "none\n"])
+        self.assertIn("[old > new] one new", names(left, "side"))
+        self.play(*self.look("old", "new", "3 results in 2 files"), *self.press("a.txt", "Replace All in File"), "see side/1 results in 1 files")
+        self.assertEqual(self.texts(), ["new one new\n\tnew two\n", "old\n", "none\n"])
+
+    def test_all_asks_first_with_the_numbers(self):
+        before = self.texts()
+        ask = *self.look("old", "new", "4 results in 2 files"), 'click "side/Replace All"', 'see 4 places in 2 files: "old" becomes "new".'
+        self.play(*ask, 'click "Cancel"', "wait 10")
+        self.play(*ask, "key escape", "wait 10")
+        self.assertEqual(self.texts(), before)
+        self.play(*ask, 'click "Replace in all these files?/Replace"', "see side/No results found")
+        self.assertEqual(self.texts(), ["new one new\n\tnew two\n", "new\n", "none\n"])
+
+    def test_open_file_gets_it_as_one_step_of_undo(self):
+        done, undone = self.play("open a.txt", *self.look("old", "new", "4 results in 2 files"), *self.press("a.txt", "Replace All in File"), "state", "run edit.undo", "wait 5", "state")
+        self.assertEqual((done["lineText"], done["unsaved"]), ("new one new", []))
+        self.assertEqual((undone["lineText"], undone["unsaved"]), ("old one old", ["a.txt"]))
+        self.assertEqual(self.texts()[0], "new one new\n\tnew two\n")
+
+    def test_unsaved_text_never_goes_to_the_disk(self):
+        steps = *self.look("old", "new", "4 results in 2 files"), 'click "side/Replace All"', "see 1 file with unsaved text: the change is in the tab, and you save it.", 'click "Replace in all these files?/Replace"', "see side/No results found"
+        state, = self.play("open a.txt", "type mine ", *steps, "state")
+        self.assertEqual((state["lineText"], state["unsaved"]), ("mine new one new", ["a.txt"]))
+        self.assertEqual(self.texts(), ["old one old\n\told two\n", "new\n", "none\n"])
+
+    def test_tab_of_the_session_before_keeps_its_unsaved_text(self):
+        self.play_remembering("open a.txt", "type mine ", "open c.txt", "wait 60")  # a.txt has no editor yet when the next one opens
+        state, = self.play_remembering(*self.look("old", "new", "4 results in 2 files"), *self.press("a.txt", "Replace All in File"), "see side/1 results in 1 files", "open a.txt", "wait 5", "state")
+        self.assertEqual((state["lineText"], state["unsaved"]), ("mine new one new", ["a.txt"]))
+        self.assertEqual(self.texts()[0], "old one old\n\told two\n")
+
+    def test_encoding_tabs_and_ends_of_line_stay(self):
+        (self.folder / "a.txt").write_bytes(b"\xef\xbb\xbfold\tone\r\n\told\ttwo\r\nmixed\nold")
+        (self.folder / "b.txt").write_bytes("old ol\xe9\n".encode("latin-1"))
+        (self.folder / "c.txt").write_bytes((self.folder / "a.txt").read_bytes())
+        self.play("open c.txt", *self.look("old", "não", "7 results in 3 files", row="[old > não]"), 'click "side/Replace All"', 'click "Replace in all these files?/Replace"', "see side/1 results in 1 files")
+        new = "\ufeffnão\tone\r\n\tnão\ttwo\r\nmixed\nnão".encode()
+        self.assertEqual([(self.folder / name).read_bytes() for name in ("a.txt", "c.txt")], [new, new])
+        self.assertEqual((self.folder / "b.txt").read_bytes(), b"old ol\xe9\n", "a file that is not UTF-8 was changed")
+
+    def test_regular_expression_gives_its_groups_and_knows_the_ends_of_a_line(self):
+        (self.folder / "a.txt").write_bytes(b"first last\r\nfirst last\r\n")
+        self.write("b.txt", "xxx xx\n"), self.write("c.txt", "\u00e9t\u00e9\n")
+        regex = "Use Regular Expression",
+        self.play(*self.look(r"(\w+) (\w+)$", "$2 $1", "3 results in 2 files", *regex, row="[first last > last first]"), *self.press("a.txt", "Replace All in File"), "wait 10")
+        self.play(*self.look("^x", "y", "1 results in 1 files", *regex, row="[x > y]xx xx"), *self.press("b.txt", "Replace All in File"), "wait 10")
+        self.play(*self.look(r"\bx", "z", "1 results in 1 files", *regex, row="yxx [x > z]x"), *self.press("b.txt", "Replace All in File"), "wait 10")
+        self.play(*self.look("t.", "$1-", "3 results in 2 files", *regex, row="\u00e9[t\u00e9 > -]"), *self.press("c.txt", "Replace All in File"), "wait 10")
+        self.assertEqual(self.texts(), ["last first\r\nlast first\r\n", "yxx zx\n", "\u00e9-\n"])
+        self.play(*self.look("yxx", "$1$&", "1 results in 1 files", row="[yxx > $1$&] zx"), *self.press("b.txt", "Replace All in File"), "wait 10")
+        self.assertEqual(self.texts()[1], "$1$& zx\n", "a text that is not an expression was read as one")
+
+    def test_line_that_changed_since_the_search_stays(self):
+        ed = self.start(remembers=False)
+        ed.window_input(steps=[step.replace("see ", "until ", 1) for step in self.look("old", "new", "4 results in 2 files")])
+        self.write("b.txt", "an old friend\n")
+        ed.window_input(steps=[*self.press("b.txt", "Replace All in File"), "wait 10"])
+        self.assertIn("b.txt: 1 place changed since the search", str(ed.log()))
+        self.assertEqual(self.texts()[1], "an old friend\n")
 
 
 class ExplorerGitTest(FolderTest):
@@ -1012,6 +1116,16 @@ class GroupTest(FolderTest):
         edge, back = self.play(*self.OPEN, 'drag "center/c.txt" 1500 500', "wait 5", "state", 'drag "center2/c.txt" "center/a.txt"', "wait 5", "state")
         self.assertEqual(self.groups(edge), ("row[1,2]", [["a.txt", "b.txt"], ["c.txt"]], 1, "c.txt"))
         self.assertEqual(self.groups(back), ("1", [["c.txt", "a.txt", "b.txt"]], 0, "c.txt"))
+
+    def test_command_moves_the_tab_to_a_group_that_exists(self):
+        state, around, back, emptied = self.play(*self.OPEN, "key ctrl+\\", "key ctrl+1", "run view.move-next-group", "wait 5", "state", "run view.move-next-group", "wait 5", "state",
+                                                 "run view.move-previous-group", "wait 5", "state", "key ctrl+1", "run view.move-next-group", "wait 5", "state")
+        self.assertEqual(self.groups(state), ("row[1,2]", [["a.txt"], ["c.txt", "b.txt"]], 1, "b.txt"))
+        self.assertEqual(self.groups(around), ("row[1,2]", [["a.txt", "b.txt"], ["c.txt"]], 0, "b.txt"))
+        self.assertEqual(self.groups(back), ("row[1,2]", [["a.txt"], ["c.txt", "b.txt"]], 1, "b.txt"))
+        self.assertEqual(self.groups(emptied), ("1", [["c.txt", "b.txt", "a.txt"]], 0, "a.txt"))
+        with self.assertRaisesRegex(AssertionError, "command not available: view.move-next-group"):
+            self.play("open a.txt", "run view.move-next-group")
 
     def test_tab_dragged_to_the_bottom_makes_a_group_under_it(self):
         state = self.play(*self.OPEN, 'drag "center/c.txt" 900 900', "wait 5", "state")[0]

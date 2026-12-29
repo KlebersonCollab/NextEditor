@@ -85,6 +85,24 @@ Command GroupCommand(const char* id, const char* title, ImGuiKeyChord keys, size
             {}, {}};
 }
 
+/// The groups for files and conversations, from the left and from the top.
+std::vector<int> GroupsForTabs(const App& app) {
+    std::vector<int> groups = GroupsOf(app.groups);
+    std::erase_if(groups, [&](int group) { return app.IsOfPanels(group); });
+    return groups;
+}
+
+/// Moves the active tab to the group at this distance from its own, around the ends, as dragging it to that group does.
+Command MoveTabCommand(const char* id, const char* title, const char* image, size_t (*step)(size_t count)) {
+    return {id, title, image, 0,
+            [step](App& app) {
+                const std::vector<int> groups = GroupsForTabs(app);
+                const size_t at = static_cast<size_t>(std::ranges::find(groups, app.activeGroup) - groups.begin());
+                app.MoveTab(app.activeDocument, groups[(at + step(groups.size())) % groups.size()]);
+            },
+            [](const App& app) { return app.HasDocument() && !app.IsOfPanels(app.activeGroup) && GroupsForTabs(app).size() > 1; }, {}};
+}
+
 /// The size of the whole interface one step of zoom up or down, as in VS Code, where each one is 20 percent; 0 goes back to
 /// the default. It goes to the file where the size comes from, which is the one of the user unless the folder has its own.
 void Zoom(int direction) {
@@ -138,6 +156,8 @@ std::vector<Command> BuildCommands() {
         {"view.split-down", "Split Editor Down", icon::kPanelBottom, 0, [](App& app) { app.SplitActive(Side::Down); }, {}, {}},
         {"view.close-group", "Close Editor Group", icon::kX, 0, [](App& app) { app.CloseGroup(app.activeGroup); },
          [](const App& app) { return GroupsOf(app.groups).size() > 1 || !app.TabsOf(app.activeGroup).empty(); }, {}},
+        MoveTabCommand("view.move-next-group", "Move Editor into Next Group", icon::kPanelRight, [](size_t) { return size_t{1}; }),
+        MoveTabCommand("view.move-previous-group", "Move Editor into Previous Group", icon::kPanelLeft, [](size_t count) { return count - 1; }),
         GroupCommand("view.group-1", "Focus First Editor Group", kCtrl | ImGuiKey_1, 0),
         GroupCommand("view.group-2", "Focus Second Editor Group", kCtrl | ImGuiKey_2, 1),
         GroupCommand("view.group-3", "Focus Third Editor Group", kCtrl | ImGuiKey_3, 2),

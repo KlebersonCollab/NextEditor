@@ -44,6 +44,9 @@ public:
     void Save(App& app) override;
     /// Saving loses nothing that another program wrote.
     bool CanSaveAlone() const { return CanSave() && m_disk.IsAsRead(); }
+    /// Another text for the whole file, with the tabs and ends of line that it has on the disk. It is saved at once and is one step
+    /// of undo. For a document that CanSaveAlone and is not dirty. Returns why it was not done, empty when it was.
+    std::string Rewrite(App& app, std::string text, std::string label);
     std::string Status() const override;
     std::string State() const override;
 
