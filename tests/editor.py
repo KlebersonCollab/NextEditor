@@ -38,8 +38,9 @@ def remove(folder):
         delete(path)
 
     def is_gone():
+        target = Path(f"\\\\?\\{os.path.abspath(str(folder))}") if os.name == "nt" and not str(folder).startswith("\\\\") else folder
         try:
-            folder.unlink() if folder.is_file() else shutil.rmtree(folder, onexc=allow)
+            target.unlink() if target.is_file() else shutil.rmtree(target, onexc=allow)
         except FileNotFoundError:
             pass
         except PermissionError:

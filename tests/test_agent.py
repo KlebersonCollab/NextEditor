@@ -18,7 +18,7 @@ import zlib
 
 import editor
 from editor import PROGRAM, ROOT, FolderTest, nexteditor, play, remove, wait_until
-from fake_claude import GO_ON, OTHER_LOGIN, project_name
+from fake_claude import GO_ON, OTHER_LOGIN, long_path, project_name
 from test_workbench import pixels
 
 CLAUDE = ROOT / "tests/fake_claude.py"
@@ -756,8 +756,8 @@ class HistoryTest(AgentTest):
                 self.folder.mkdir()
                 self.write(NOTES, "one\n")
                 self.assertEqual(self.talk("say Marks.", ENDS)[-1]["agentLast"], "Marks.")
-                own, = (self.home / ".claude/projects" / project_name(self.folder)).glob("*.jsonl")
-                other = self.home / ".claude/projects" / (project_name(self.folder)[:200] + "-other")  # of a folder whose path starts the same
+                own, = long_path(self.home / ".claude/projects" / project_name(self.folder)).glob("*.jsonl")
+                other = long_path(self.home / ".claude/projects" / (project_name(self.folder)[:200] + "-other"))  # of a folder whose path starts the same
                 other.mkdir()
                 (other / "5d1d2f0e-0000-4000-8000-000000000000.jsonl").write_text(own.read_text(encoding="utf-8").replace("About do t", "Elsewhere"), encoding="utf-8")
                 self.forget()
