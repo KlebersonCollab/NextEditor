@@ -369,7 +369,7 @@ bool IsHomeOfPerson(const fs::path& accounts) {
 
 next::AgentLimits LimitsOfAgents() {
     const next::Settings& settings = next::GetSettings();
-    return {settings.Number("agent.cpu-limit"), settings.Number("agent.memory-limit"), settings.Number("agent.program-limit")};
+    return {settings.Number("agent.cpu-limit"), settings.Number("agent.memory-limit"), settings.Number("agent.program-limit"), settings.Number("agent.cpu-away")};
 }
 
 next::GuardLimits LimitsOfGuard() {

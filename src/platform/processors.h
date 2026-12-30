@@ -36,4 +36,18 @@ constexpr uint64_t LeftForThePerson(std::span<const Core> cores) {
     return left;
 }
 
+/// The half of the computer that stays free while the person is at it: whole cores, the fastest first, and of those the first ones. Never
+/// more than a half, and with few processors what LeftForThePerson leaves.
+constexpr uint64_t HalfForThePerson(std::span<const Core> cores) {
+    constexpr int kFew = 4;
+    int all = 0, fastest = 0;
+    for (const Core& core : cores) all += std::popcount(core.processors), fastest = std::max(fastest, core.speed);
+    if (all <= kFew) return LeftForThePerson(cores);
+    uint64_t half = 0;
+    for (int speed = fastest; speed >= 0; --speed)
+        for (const Core& core : cores)
+            if (core.speed == speed && std::popcount(half | core.processors) * 2 <= all) half |= core.processors;
+    return half;
+}
+
 } // namespace next

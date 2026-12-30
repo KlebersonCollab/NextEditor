@@ -48,7 +48,7 @@ Json StartOf(const KeeperPlace& place, const std::filesystem::path& program, con
     for (const wchar_t* one = all.c_str(); *one; one += std::wcslen(one) + 1) each.push_back(Utf8(one));
     std::error_code problem;
     Json start = {{"program", PathText(program)}, {"arguments", arguments}, {"folder", PathText(folder.empty() ? std::filesystem::current_path(problem) : folder)}, {"variables", std::move(each)}};
-    if (!place.ceiling.empty()) start["ceiling"] = {{"name", place.ceiling}, {"processor", place.limits.processor}, {"memory", place.limits.memory}, {"programs", place.limits.programs}};
+    if (!place.ceiling.empty()) start["ceiling"] = {{"name", place.ceiling}, {"processor", place.limits.processor}, {"memory", place.limits.memory}, {"programs", place.limits.programs}, {"away", place.limits.away}};
     return start;
 }
 

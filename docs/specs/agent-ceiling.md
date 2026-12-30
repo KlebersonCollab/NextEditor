@@ -11,6 +11,7 @@ Only the person changes them, and a change counts at once for all the windows. 0
 | Setting | Default | The most that all the agents of all the windows have together, with all that they start |
 |---------|---------|--------------|
 | `agent.cpu-limit` | 40 | Percent of the processors of the computer |
+| `agent.cpu-away` | 10 | Not a limit: minutes without the mouse and the keyboard until they get the half of the person too. 0 never keeps that half free |
 | `agent.memory-limit` | 75 | Percent of the memory of the computer, up to 90, so that something always stays for the person |
 | `agent.program-limit` | 800 | Programs open at the same time |
 
@@ -37,13 +38,24 @@ The two first of the fastest cores are never of the agents, with both processors
 | 1 or 2 processors | none | The priority is what helps there |
 | More than 64 processors | none | Windows counts them in groups, and this limit takes only one group |
 
-`platform/processors.h` has the rule, checked for each computer of the table when the editor is built.
+While the person is at the computer, the whole first half is theirs: whole cores, the fast ones first. On a processor of which only one half has the large cache, such as the Ryzen 9 7950X3D, that is the half with it. With 4 processors or fewer the table stays as it is.
+
+| The person | The agents get, of 32 processors |
+|------------|----------------------------------|
+| used the mouse or the keyboard in the last 10 minutes, in any program | 16 to 31 |
+| did not | 4 to 31, and 2 seconds after the next input 16 to 31 again |
+
+`agent.cpu-limit` counts beside it, of the whole computer: with 70% the agents reach at most 50% while the person is there. `platform/processors.h` has the rules, checked for each computer when the editor is built.
+
+**What it costs:** a build of an agent beside a working person takes longer. Measured on 2026-12-30, one whole build of this project from nothing, with other agents at work (the computer at 97%): 270 s with 16 processors and 163 s with 28, so 1.7 times as long. One try of each. It costs no tokens by itself, but a conversation waits longer for its command.
 
 ## How it works
 
 - `platform/agent_ceiling.cpp` keeps a job of Windows with a name, `Local\NextEditor-agents-<folder of the settings>`, which all the windows open. Inside of it each window has a job of its own, which ends its programs when the window ends.
 - The conversations and the meters of the accounts are under it. The login is not, because it opens the browser of the person. The editor, its terminals, the plugins and the tools in Python are not.
 - The first window gives the job its limits. One that opens later leaves them as they are, and after that the last change wins for all. A job without the processors, from an editor of before, gets what it did not have, and so does one from which a program took them away, in 2 seconds.
+- A thread of its own looks every 2 seconds how long the person did nothing (`GetLastInputInfo`), also in a window that is minimized and in a keeper of [nexthost](nexthost.md) without any window, and changes the processors of the job when it has others. The minutes are in memory that all of them share, `Local\NextEditor-person-<folder of the settings>`, so all come to the same answer. A test writes there how long the person did nothing, and no mouse moves.
+- Input that a program makes counts as input of the person.
 - When Windows refuses the shared job, the window has the same limits for itself, and the log says so.
 - An editor that an agent opens is under the fence of that agent too. A limit inside of another counts from the one outside: 10% inside of 40% is 4% of the computer.
 - The status bar shows what they use every 2 seconds, such as "CPU 23%", "CPU 40% (limit)" or "CPU 8% (slowed down)", and nothing while no program of them runs.
@@ -99,6 +111,18 @@ The memory counts only when no look in between was good. A sleep that ended late
 - A hidden editor, such as one of an agent or of a check, has no guard.
 
 `platform/guard_rules.cpp` decides and touches nothing, and `platform/guard.cpp` measures and ends. `tests/test_guard.py` checks both with numbers that are made up and programs that sleep. No test has ever brought a computer near its end.
+
+## Jobs and processors that a program chose
+
+Measured on Windows 11 26300, when the fence changes while the programs run. Nothing ends, and the change takes about 0.1 ms.
+
+| Program | While the person is there | Away |
+|---------|---------------------------|------|
+| In a job of its own whose processors are all in the second half | Those of its job | Those of its job |
+| In a job of its own with a processor of the first half | **The whole second half**, so 4 processors become 16 | Those of its job again |
+| With a thread on a processor that it chose | The second half | All of the fence: the choice is lost for good |
+
+So a program that wants few processors at all times takes them from the last ones.
 
 ## Limits
 
