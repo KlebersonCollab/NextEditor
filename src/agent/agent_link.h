@@ -41,6 +41,8 @@ struct ProviderSpec {
     /// Arguments that make the CLI say if it is logged in. Each one says it in its own words, which ProviderLogin knows. Empty when it has no such command.
     std::vector<std::string> statusArgs;
     bool isCustom = false;
+    /// True when the provider CLI reads AGENTS.md / AGENTS.override.md on its own.
+    bool readsAgentsFile = false;
 };
 
 /// How any agent starts: all that Claude Code gets, which so goes to it whole, and what only the others need.
