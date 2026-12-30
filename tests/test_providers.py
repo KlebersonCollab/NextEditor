@@ -433,6 +433,22 @@ class AgentsOfKimiTest(FolderTest):
         self.assertIn("show_prompt", prompt)
         self.assertNotIn("keep diffs small", prompt)
 
+    def comes_back(self, provider):
+        """The program tells what was said only when it opens the conversation, so the editor opens it without a message."""
+        menu = ('click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{provider}/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, provider, logged_in=[provider]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        self.play(*OPEN, *menu, "type first words", SEND, ENDS, extra=extra, seconds=90)
+        with mock.patch.dict(os.environ, FAKE_ACP_HISTORY="Old answer. "):
+            state = self.play("wait 5", "run agent.focus", "until text: Old answer.", "wait 5", "state", extra=extra, seconds=60)[-1]
+        self.assertEqual(state["agentLines"], ["person: old question", "text: Old answer. "])
+        self.assertFalse(state["agentAnswering"])
+
+    def test_a_conversation_of_kimi_comes_back_with_what_was_said(self):
+        self.comes_back("kimi")
+
+    def test_a_conversation_of_grok_comes_back_with_what_was_said(self):
+        self.comes_back("grok")
+
     def test_the_panel_has_them_while_they_run_and_when_they_ended(self):
         self.write(NOTES, "alpha\n")
         updates = []

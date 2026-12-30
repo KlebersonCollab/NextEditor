@@ -312,7 +312,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         if (IsFree(m_mode) && !GetSettings().On("agent.bypass")) m_mode = "default";
         m_session = session;
         m_title = TextOf(saved, "title");
-        m_needsLoad = !m_session.empty() && (m_providerId == "antigravity" || m_providerId == "codex");
+        m_needsLoad = !m_session.empty();
         return;
     }
     // A second window with the same folder leaves the conversation to the first, which is still there.
