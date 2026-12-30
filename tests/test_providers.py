@@ -292,7 +292,7 @@ class MultiProviderTest(FolderTest):
         editor = self.start("--accounts", str(self.home))
         listed = {setting["id"]: setting for section in editor.settings().values() for setting in section}
         self.assertIn("agent.permission", listed)
-        self.assertEqual(listed.get("agent.provider", {}).get("options"), ["Claude Code", "Antigravity", "Kimi", "Codex", "Grok"])
+        self.assertEqual(listed.get("agent.provider", {}).get("options"), ["Claude Code", "Antigravity", "OpenCode", "Kimi", "Codex", "Grok"])
         self.assertNotIn("agent.acp-agents", listed)
 
     def test_page_of_the_settings_does_not_show_what_is_only_for_the_others(self):

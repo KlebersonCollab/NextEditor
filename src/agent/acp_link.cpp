@@ -312,15 +312,17 @@ fs::path AcpLink::FindOpenCode() {
     const fs::path local = EnvPath(L"LOCALAPPDATA");
     const fs::path appData = EnvPath(L"APPDATA");
     const fs::path home = EnvPath(L"USERPROFILE");
-    std::vector<fs::path> extra;
-    if (!local.empty()) extra.push_back(local / "Programs/ai.opencode.desktop/opencode-cli.exe");
+    std::vector<fs::path> native;
+    if (!local.empty()) native.push_back(local / "Programs/ai.opencode.desktop/opencode-cli.exe");
     if (!home.empty()) {
-        extra.push_back(home / ".opencode/bin/opencode.exe");
-        extra.push_back(home / ".local/bin/opencode.exe");
-        extra.push_back(home / ".bun/bin/opencode.exe");
+        native.push_back(home / ".opencode/bin/opencode.exe");
+        native.push_back(home / ".local/bin/opencode.exe");
+        native.push_back(home / ".bun/bin/opencode.exe");
     }
-    if (!appData.empty()) extra.push_back(appData / "npm/opencode.cmd");
-    return FindCliOnSystem({"opencode.exe", "opencode-cli.exe", "opencode.cmd"}, extra);
+    if (fs::path found = FindCliOnSystem({"opencode.exe", "opencode-cli.exe"}, native); !found.empty()) return found;
+    std::vector<fs::path> scripts;
+    if (!appData.empty()) scripts.push_back(appData / "npm/opencode.cmd");
+    return FindCliOnSystem({"opencode.cmd"}, scripts);
 }
 
 fs::path AcpLink::FindGemini() {
