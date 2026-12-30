@@ -300,11 +300,23 @@ class Agent(threading.Thread):
             with file.open("a", encoding="utf-8") as lines:
                 lines.write(json.dumps({"type": kind, "isSidechain": True, "message": {"role": kind, "content": content, "id": id, "usage": use}}) + "\n")
 
+    def may_use(self, inner, name, arguments):
+        """Claude Code asks the person for a tool of an agent too, also when the answer that started it has ended."""
+        request = str(uuid.uuid4())
+        send({"type": "control_request", "request_id": request, "request": {"subtype": "can_use_tool", "tool_name": name, "input": arguments, "tool_use_id": inner}})
+        while request not in self.claude.answers and not self.is_stopped.is_set():
+            time.sleep(0.02)
+        return self.claude.answers.pop(request, {"behavior": "deny", "message": "Stopped"})
+
     def run(self):
         order, inner = self.order, f"toolu_{time.time_ns()}"
         first = {"id": f"msg_{self.task}_1", "input_tokens": 2, "cache_creation_input_tokens": 20954, "cache_read_input_tokens": order.get("context", 34956) - 20956, "output_tokens": 1230}  # one message in two parts
+        tool, arguments = order.get("tool", "Bash"), order.get("input", {"command": "npm test", "description": "Runs the tests"})
         self.message("assistant", [{"type": "text", "text": "I look first."}], **first)
-        self.message("assistant", [{"type": "tool_use", "id": inner, "name": order.get("tool", "Bash"), "input": order.get("input", {"command": "npm test", "description": "Runs the tests"})}], **first)
+        self.message("assistant", [{"type": "tool_use", "id": inner, "name": tool, "input": arguments}], **first)
+        if order.get("asks") and self.may_use(inner, tool, arguments)["behavior"] != "allow":
+            self.message("user", [{"type": "tool_result", "tool_use_id": inner, "is_error": True, "content": "The person refused it."}])
+            self.is_stopped.set()
         if order.get("compacts"):
             self.compact()
         if order.get("asks"):

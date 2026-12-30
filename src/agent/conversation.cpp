@@ -925,7 +925,11 @@ void Conversation::Stop() {
 
 void Conversation::EndTurn() {
     m_timeline.EndTurn();
-    m_questions.clear();
+    // The agents that go on in the background keep their questions: their tools still wait for the person.
+    std::erase_if(m_questions, [&](const Question& question) {
+        const ChatEntry* entry = m_timeline.FindTool(question.id);
+        return !entry || entry->tool.state != ToolUse::State::Asking;
+    });
     m_status.clear();
     m_isWorking = m_isStuck = false;
     m_stopBy = 0;
