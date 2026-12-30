@@ -401,15 +401,6 @@ class RunningAgentsTest(AgentTest):
         file, = (each for each in (self.home / ".claude").glob(f"projects/*/{back['agentSession']}/subagents/agent-*.jsonl") if "All is well." in each.read_text(encoding="utf-8"))
         self.assertEqual(file.read_text(encoding="utf-8").count("I look first."), 3, "all that it did, with each account")
 
-    @staticmethod
-    def with_job(**job):
-        """An agent that ends its turn with a command of its own behind it."""
-        return agent("castle", seconds=1, job={"description": "Long check", "silent": True, **job}) + "|say begun"
-
-    WAITS = 'until "agentRunning":["castle: Waits for its job: Long check"]'
-
-    def test_one_that_waits_for_its_own_command_is_at_work(self):
-        """As the person saw on 2026-12-28: three agents waited for their commands, and the editor said that none worked."""
     def test_a_change_in_the_middle_of_an_answer_stops_none_of_them(self):
         """As the person saw on 2026-12-30: the change interrupted the answer, Claude Code took that for a stop of its five agents, and none could be resumed."""
         self.two_accounts(small=False)
@@ -433,6 +424,15 @@ class RunningAgentsTest(AgentTest):
         self.assertIn('ended: "farm". They will not report', told)
         self.assertIn("was stopped and won't be resumed", json.dumps(self.parts(there["agentSession"], ".claude-accounts/studio")))
 
+    @staticmethod
+    def with_job(**job):
+        """An agent that ends its turn with a command of its own behind it."""
+        return agent("castle", seconds=1, job={"description": "Long check", "silent": True, **job}) + "|say begun"
+
+    WAITS = 'until "agentRunning":["castle: Waits for its job: Long check"]'
+
+    def test_one_that_waits_for_its_own_command_is_at_work(self):
+        """As the person saw on 2026-12-28: three agents waited for their commands, and the editor said that none worked."""
         waits, on, done = self.talk(self.with_job(seconds=8), 'until "agentLast":"castle ended"', ENDS, "state", 'until "agentRunning":["castle: Reading the result"]', "state", 'until "agentRunning":[]', 'until "agentMessages":6', ENDS)
         self.assertEqual((waits["agentRunning"], waits["agentBackground"]), (["castle: Waits for its job: Long check"], ["Long check: Working"]))
         self.assertEqual((on["agentRunning"], on["agentBackground"]), (["castle: Reading the result"], ["Long check: Done with exit code 0"]))
@@ -1176,6 +1176,14 @@ class GoesOnThereTest(SeveralAccounts):
         self.accounts(studio={})
         self.went_on_once(self.talk(self.six("error", gap=0), GOES_ON, ENDS, "wait 300")[-1])
 
+    def test_the_limit_of_the_answer_stops_none_of_its_agents(self):
+        self.accounts(studio={})
+        done = self.talk(self.WORK + "|limit", GOES_ON, ENDS, "wait 300")[-1]
+        self.went_on_once(done)
+        self.assertEqual((self.asked("interrupt"), self.asked("stop_task")), ([], []))
+        told, = self.told_of_agents(done)
+        self.assertIn('ended: "castle". They will not report, and their transcripts are kept', told)
+
     def by_a_click(self, limit):
         self.accounts(is_automatic=False, studio={})
         stopped, done = self.talk(self.six(limit), 'until "agentBlocked":true', 'until "agentRunning":[]', 'until "agentLimits":2', "wait 100", "state", 'click "Go on with Studio, 20% used"', GOES_ON, ENDS, "wait 300")
@@ -1184,14 +1192,6 @@ class GoesOnThereTest(SeveralAccounts):
 
     def test_one_click_goes_on_after_all_of_them_ended(self):
         self.by_a_click(True)
-
-    def test_the_limit_of_the_answer_stops_none_of_its_agents(self):
-        self.accounts(studio={})
-        done = self.talk(self.WORK + "|limit", GOES_ON, ENDS, "wait 300")[-1]
-        self.went_on_once(done)
-        self.assertEqual((self.asked("interrupt"), self.asked("stop_task")), ([], []))
-        told, = self.told_of_agents(done)
-        self.assertIn('ended: "castle". They will not report, and their transcripts are kept', told)
 
     def test_one_click_goes_on_when_the_turns_without_a_word_fail(self):
         self.by_a_click("error")

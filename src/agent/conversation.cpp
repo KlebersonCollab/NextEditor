@@ -1196,6 +1196,7 @@ void Conversation::Leave(App& app) {
     const std::string& notice = m_shared.accountNews;
     m_leaves = m_isBlocked = m_wasStopped = false;
     CloseProcess();
+    EndTurn();
     m_questions.clear(); // of an agent that ended with it
     if (goesOn && m_open.empty()) TellToGoOn();
     if (goesOn) { // the rest goes when that ended well, because Claude Code can ask the person first if the conversation may go on there
@@ -1256,7 +1257,6 @@ void Conversation::RemoveQueued(const std::string& id) {
 
 void Conversation::EditQueued(const std::string& id) {
     const auto found = std::ranges::find(m_queue, id, &Queued::id);
-    EndTurn();
     if (found == m_queue.end()) return;
     Draft restored = found->draft;
     RemoveQueued(id);
