@@ -31,6 +31,7 @@ constexpr uintmax_t kLargestRead = 24 * 1024 * 1024;
 constexpr auto kOthersWork = std::chrono::minutes(2);
 /// After this long without stopping, the person is told that only the end of its process stops it.
 constexpr double kStopsWithin = 6;
+constexpr double kModelOpensWithin = 30;
 /// Names in the file of the editor, in the order of Attachment::Kind.
 constexpr std::string_view kAttachments[] = {"file", "picture", "text"};
 /// Name of what Claude Code asks the editor before each tool that reads or changes a file.
@@ -526,6 +527,15 @@ bool Conversation::IsProcessOfOthers() const {
 
 bool Conversation::IsModelStarting() const { return HasOtherModel() && m_shared.others.IsStarting(GoesOnWith().service); }
 
+bool Conversation::HasToWaitForModel() {
+    if (m_isWorking || !HasOtherModel()) return false;
+    const std::string& service = GoesOnWith().service;
+    m_shared.others.Want();
+    if (!m_shared.others.IsStarting(service)) return false;
+    if (m_modelBy <= 0) m_modelBy = ImGui::GetTime() + kModelOpensWithin;
+    return ImGui::GetTime() < m_modelBy;
+}
+
 double Conversation::WorkingSeconds() const { return IsWorking() || IsAwaited() ? ImGui::GetTime() - m_workingSince : 0; }
 
 // ─── The process ────────────────────────────────────────────────────────────
@@ -584,7 +594,7 @@ bool Conversation::Start(App& app) {
             // A router that did not answer a moment ago may be back, so only its key is looked at. Without it the address says so.
             const bool isRouter = account.service == kRouterAccount;
             isRouter ? others.LookAtRouter() : others.Want();
-            const std::string why = !others.Problem().empty() ? others.Problem() : !others.IsReady() || others.IsStarting(account.service) ? "The way to the model is not ready yet. Send it again in a moment"
+            const std::string why = !others.Problem().empty() ? others.Problem() : !others.IsReady() || others.IsStarting(account.service) ? "The way to the model did not open yet. Try again in a moment"
                                     : others.HasKey(account.service) ? ""
                                     : isRouter ? "Your router has no key here yet. Type it in the page AI Services, at Local router" : "There is no key of OpenRouter yet. Type it in the page AI Services";
             if (!why.empty()) return m_timeline.Add(Kind::Problem, why), false;
@@ -733,6 +743,7 @@ void Conversation::Update(App& app) {
     if (std::optional<ReadConversation> read = m_reading.Take()) TakePast(*read);
     if (m_comesBack && !m_reading.IsWorking()) ComeBack(app);
     if (m_comesBack) return app.host.Wake();
+    if (m_modelBy > 0 && !m_leaves && (m_queue.empty() || !HasToWaitForModel())) SendWaited(app);
     if (m_goesOnAfterStart && !IsReading() && !IsModelStarting()) {
         m_goesOnAfterStart = false;
         m_timeline.Add(Kind::Notice, "The editor started again. Going on from where it stopped");
@@ -769,7 +780,7 @@ void Conversation::Update(App& app) {
     if (!m_isWorking && !m_nextMode.empty()) SetMode(std::exchange(m_nextMode, {}));
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
     if (m_leaves && !IsWorking() && !IsReading() && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
-    else if (!m_leaves && !IsWorking() && isHeld && !m_asksPerson && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
+    else if (!m_leaves && !IsWorking() && !WaitsForModel() && isHeld && !m_asksPerson && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
     if (m_isAskingAgyServers) {
         const bool isAlive = m_agyServers.IsRunning();
         for (const std::string& line : m_agyServers.ReadLines()) m_agyServersBuffer += line + "\n";
@@ -818,7 +829,7 @@ void Conversation::Update(App& app) {
             if (!generated.empty() && !m_isNamed) m_title = generated, m_hasAskedTitle = true, Changed();
         }
     }
-    if (IsWorking() || IsReading() || (m_link && m_link->IsRunning()) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle || (!m_relayed.empty() && ImGui::GetTime() < m_relayedUntil)) app.host.Wake();
+    if (IsWorking() || IsReading() || WaitsForModel() || (m_link && m_link->IsRunning()) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle || (!m_relayed.empty() && ImGui::GetTime() < m_relayedUntil)) app.host.Wake();
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -836,6 +847,12 @@ void Conversation::Show(const Queued& message) {
 
 void Conversation::Send(App& app, std::vector<Queued> messages) {
     if (messages.empty()) return;
+    if (HasToWaitForModel()) {
+        for (Queued& message : messages) message.isHeld = true;
+        m_queue.insert(m_queue.begin(), std::make_move_iterator(messages.begin()), std::make_move_iterator(messages.end()));
+        return Changed();
+    }
+    m_modelBy = 0;
     const bool isInLine = m_isWorking;
     if (!isInLine) m_open.clear(), m_toldAgents.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = m_isTaken = m_isToldToGoOn = m_asksPerson = m_hasAnswered = m_wasStopped = m_isBehindLimited = false, m_error.clear(), m_workingSince = ImGui::GetTime();
     const bool isThere = Start(app);
@@ -885,6 +902,7 @@ void Conversation::Deliver(App& app, Queued message) {
     if (m_comesBack) return message.isHeld = true, m_queue.push_back(std::move(message)); // it is shown after what was said before it
     Show(message);
     if (m_leaves) return m_queue.push_back(std::move(message)); // the next account gets it
+    if (WaitsForModel()) return message.isHeld = true, m_queue.push_back(std::move(message)), Changed();
     if (m_briefing.IsWorking() || (m_isWorking && (m_providerId != "claude" || std::ranges::any_of(m_queue, &Queued::isHeld))))
         return message.isHeld = true, m_queue.push_back(std::move(message)); // after those that wait
     SendOrBrief(app, std::move(message));
@@ -1068,6 +1086,14 @@ void Conversation::SendHeld(App& app) {
         return;
     }
     Send(app, std::exchange(m_queue, {}));
+}
+
+void Conversation::SendWaited(App& app) {
+    const auto first = std::ranges::find_if(m_queue, [](const Queued& message) { return !message.draft.text.empty() || !message.relayed.empty(); });
+    const std::string words = first == m_queue.end() ? "" : first->draft.text.empty() ? SentText(first->relayed.front().second) : first->draft.text;
+    SendHeld(app);
+    m_modelBy = 0; // also when the person took back all that waited
+    if (m_title.empty() && !words.empty() && m_link && m_link->IsRunning()) AskTitle(words);
 }
 
 void Conversation::RemoveQueued(const std::string& id) {

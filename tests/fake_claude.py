@@ -19,8 +19,8 @@ What the person writes is the script of the turn, with | between the steps:
     think <text>          thinks it before
     use <tool> <json>     asks for the permission, as Claude Code does, and then uses this tool of the editor
     ask <tool> <json>     only asks for the permission, for the tools that Claude Code has itself
-    tool <tool> <json>    uses a tool that nobody is asked about, with the field "answer" as its answer, after "seconds", and with the
-                          picture of the file "picture"
+    tool <tool> <json>    uses a tool that nobody is asked about, with the field "answer" as its answer, after "seconds", or with "error" as
+                          its failure, and with the picture of the file "picture"
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended". With "front" the answer waits for it,
                           and it ends at once. With "fails" it ends without having done its work. "context" is how many tokens it has read.
@@ -646,7 +646,8 @@ class Claude:
             content = [{"type": "image", "source": {"type": "base64", "media_type": part["mimeType"], "data": part["data"]}} if part["type"] == "image" else part for part in content]
         else:
             self.rest(arguments.get("seconds", 0))
-            is_error, content = False, pathlib.Path(arguments["file_path"]).read_text(encoding="utf-8") if name == "Read" else answer["updatedInput"].get("answer") or json.dumps(answer["updatedInput"].get("answers") or "done")
+            is_error = "error" in answer["updatedInput"]
+            content = answer["updatedInput"]["error"] if is_error else pathlib.Path(arguments["file_path"]).read_text(encoding="utf-8") if name == "Read" else answer["updatedInput"].get("answer") or json.dumps(answer["updatedInput"].get("answers") or "done")
             if "picture" in arguments:
                 data = base64.b64encode(pathlib.Path(arguments["picture"]).read_bytes()).decode()
                 content = [{"type": "text", "text": content}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]

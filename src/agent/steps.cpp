@@ -133,7 +133,7 @@ Json JsonOf(const StepRecord& record) {
     Json files = Json::array();
     for (const HandedFile& file : record.files) files.push_back({{"path", file.path}, {"hash", file.hash}, {"size", file.size}, {"written", file.written}});
     return {{"state", NameOf(record.state)}, {"tries", record.tries}, {"by", record.by}, {"files", std::move(files)}, {"faults", record.faults}, {"words", record.words}, {"question", record.question}, {"approval", record.isApproval}, {"worker", record.worker},
-            {"helper", record.helper}, {"until", record.until}, {"when", record.when}, {"window", record.window}, {"born", record.born}};
+            {"helper", record.helper}, {"until", record.until}, {"when", record.when}, {"window", record.window}, {"born", record.born}, {"worked", record.worked}, {"asked", record.asked}, {"stuck", record.stuck}, {"stuckAt", record.stuckAt}};
 }
 
 StepRecord RecordFrom(const Json& json) {
@@ -149,6 +149,7 @@ StepRecord RecordFrom(const Json& json) {
     for (const Json& each : PartOf(json, "faults")) TextsOf(each, record.faults.emplace_back());
     record.until = static_cast<int64_t>(NumberOf(json, "until")), record.when = static_cast<int64_t>(NumberOf(json, "when"));
     record.window = static_cast<unsigned long>(NumberOf(json, "window"));
+    record.worked = NumberOf(json, "worked"), record.asked = static_cast<int>(NumberOf(json, "asked")), record.stuck = TextOf(json, "stuck"), record.stuckAt = TextOf(json, "stuckAt");
     return record;
 }
 

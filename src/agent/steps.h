@@ -91,6 +91,11 @@ struct StepRecord {
     /// Seconds since 1970, 0 when nobody said.
     int64_t until = 0;
     int64_t when = 0;
+    /// Seconds that its worker worked at it. Those of the accepted ones say how long the step usually takes.
+    double worked = 0;
+    /// Questions to a larger model because it was stuck, and why it was, for the person. `stuckAt` is the last use of a tool that counted.
+    int asked = 0;
+    std::string stuck, stuckAt;
     /// The window that checks it now.
     unsigned long window = 0;
     std::string born;

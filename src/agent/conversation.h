@@ -249,6 +249,8 @@ public:
     /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
     bool IsAwaited() const { return m_comesBack && m_link && m_link->IsRunning() && !m_link->Id(); }
     double WorkingSeconds() const;
+    /// By the person, in the last turn.
+    bool WasStopped() const { return m_wasStopped || m_isInterrupted; }
     /// It changed while the person looked at another one.
     bool hasNews = false;
 
@@ -277,6 +279,8 @@ public:
     /// A model of another company answers it.
     bool HasOtherModel() const { return m_providerId == "claude" && !GoesOnWith().service.empty(); }
     bool IsModelStarting() const;
+    /// What was said waits for the way to that model and goes by itself.
+    bool WaitsForModel() const { return m_modelBy > 0; }
     /// The process of now has a model of another company, also while the conversation leaves it.
     bool IsProcessOfOthers() const;
     /// Which one, as its service names it.
@@ -396,6 +400,9 @@ private:
     void SendOrBrief(App& app, Queued message);
     /// Continue, with a word about what changed.
     void Repeat(App& app, const std::string& notice);
+    /// Also opens the way, when nothing did that yet. False after the longest wait, so that the start tells the problem.
+    bool HasToWaitForModel();
+    void SendWaited(App& app);
     /// Leaves the process of the old account and does what waited for that.
     void Leave(App& app);
     /// Makes what the editor says for the person the request that is open.
@@ -445,6 +452,8 @@ private:
     std::vector<Queued> m_open;
     /// Shown and sent in the middle of an answer, and not read yet, in order.
     std::vector<Queued> m_queue;
+    /// Until when they wait for the way to the model of another company, or 0.
+    double m_modelBy = 0;
     /// Agents that ended with their process in the middle of the work. The next message tells it to Claude.
     std::vector<LostAgent> m_lostAgents;
     /// Those that the message of this turn tells about. They count as lost until Claude took it, which `m_isTaken` says.

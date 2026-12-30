@@ -29,6 +29,7 @@
 ///   --idle <seconds>       how long it stays when nothing needs it
 ///   --break <file>         breaks for real when this file is there, for the report of it
 ///   --openrouter <address> stands for OpenRouter, on this computer
+///   --late <seconds>       the address for the models of others opens that much later
 ///   --router <address>     stands for the router of the person. A check without it has none
 namespace {
 
@@ -45,6 +46,7 @@ struct Arguments {
     std::string openRouter = next::models::kOpenRouter;
     std::optional<std::string> router;
     int modelsPort = -1;
+    double late = 0;
     bool isUnderstood = true;
 };
 
@@ -77,6 +79,7 @@ Arguments Parse() {
         else if (name == L"--break") arguments.breaksAt = fs::absolute(value);
         else if (name == L"--models") arguments.modelsPort = static_cast<int>(std::wcstoul(values[i], nullptr, 10) & 0xFFFF);
         else if (name == L"--openrouter") arguments.openRouter = text;
+        else if (name == L"--late") arguments.late = std::wcstod(values[i], nullptr);
         else if (name == L"--router") arguments.router = text;
         else arguments.isUnderstood = false;
     }
@@ -110,6 +113,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (arguments.router && (!isCheck || !next::IsOwnComputer(*arguments.router))) return kWrongUse;
     // Without a stand-in a check would ask the plans of the person.
     const std::string router = arguments.router.value_or(isCheck ? "" : next::models::kRouter);
+    if (arguments.modelsPort >= 0 && isCheck && arguments.late > 0) Sleep(static_cast<DWORD>(arguments.late * 1000));
     if (arguments.modelsPort >= 0) return next::models::RunAddress({host.store / "host/services/keys.dat", arguments.openRouter, router, static_cast<unsigned short>(arguments.modelsPort)});
     if (host.editor.empty()) host.editor = next::OwnProgram().parent_path() / "nexteditor.exe";
     if (!arguments.keeps.empty()) return next::keep::RunKeeper({arguments.keeps, host.store, host.editor, host.owner, host.idle});

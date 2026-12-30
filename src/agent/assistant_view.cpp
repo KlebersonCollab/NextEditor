@@ -780,7 +780,7 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
             const auto& queue = tab.Queue();
             const Card card("##queue", width);
             PushText(GetFonts().bold, metric::kTinyText);
-            Tinted(std::format("{} in queue", queue.size()).c_str(), color::kMuted);
+            Tinted(std::format("{} in queue{}", queue.size(), tab.WaitsForModel() ? ". Waits for the way to the model and goes by itself" : "").c_str(), color::kMuted);
             ImGui::PopFont();
             std::string removeId, editId, sendNowId;
             for (size_t i = 0; i < queue.size(); ++i) {

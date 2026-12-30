@@ -18,12 +18,16 @@ struct Account;
 
 /// What the supervisor said, or why there is no answer.
 struct Verdict {
-    enum class Kind { Go, Again, Person, Limit, Failed };
+    /// Advice is for one that is stuck, and opens nothing.
+    enum class Kind { Go, Again, Person, Limit, Failed, Advice };
     Kind kind = Kind::Failed;
     std::string cause;
     /// One line for each fault, ready for a model: where, what, and what to do.
     std::vector<std::string> faults;
     bool hasLesson = false;
+    /// For Advice: what to do next, and if only the person can do it.
+    std::string act;
+    bool needsPerson = false;
     /// For Limit and Failed, for people.
     std::string why;
     int64_t until = 0;
@@ -49,7 +53,7 @@ struct Handed {
 /// One question to a larger model: a process of its own without tools, server, hook or history. It ends with this object.
 class SupervisorWork {
 public:
-    /// `start` has the program, the folder of the account and the model. `content` is the message.
+    /// `start` has the program, the folder of the account and the model, and it is a check when it has no role. `content` is the message.
     SupervisorWork(ClaudeStart start, std::string account, Json content);
     ~SupervisorWork();
     /// True when it ended and Result() says how. Call once per frame.
@@ -129,6 +133,13 @@ private:
     void AskPerson(App& app);
     void TakeAnswersOfPerson(App& app);
     void WatchHelpers(App& app, double now);
+    /// A smaller model that repeats a command that fails, or that works at a step for much too long, gets one question to a larger model.
+    void WatchStuck(App& app, double now);
+    void LookAtWorker(App& app, const Conversation& chat, double passed, double now);
+    void TakeAdvice(App& app, const std::string& work, const std::string& step, double now);
+    /// Seconds, from the pieces of work that have it already.
+    double UsualTime(const std::string& work, const std::string& step) const;
+    ClaudeStart StartWith(const App& app, const Account& account) const;
     void ShowLines(App& app);
     /// The Claude account that pays, null when none has room; `until` says when one has.
     static Account* AccountFor(App& app, int64_t& until);
@@ -137,6 +148,16 @@ private:
     double m_next = 0;
     /// Since when a helper does nothing, by its step.
     std::map<std::string, double> m_rests;
+    struct Stuck {
+        std::string chat, model;
+        std::unique_ptr<SupervisorWork> asking;
+        double since = 0;
+    };
+    /// By work and step.
+    std::map<std::pair<std::string, std::string>, Stuck> m_stuck;
+    /// Seconds of work that are not in the record yet, and when to try again after there was no room for a question.
+    std::map<std::pair<std::string, std::string>, double> m_worked, m_askAgain;
+    double m_looked = 0;
     /// Who handed something in before the person accepted the list.
     std::string m_askedList;
     std::set<std::string> m_noticed;

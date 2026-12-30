@@ -601,6 +601,35 @@ class ConversationTest(AgentTest):
         self.assertEqual((said["agentAccount"], said["agentBlocked"]), ("OpenRouter", False))
         self.assert_nowhere(said)
 
+    def late(self, seconds, *steps, has_key=True):
+        """A window that knows the model already, and whose address opens after so many seconds."""
+        write_key(self.store, self.key)
+        self.panel(*self.choose())
+        if not has_key:
+            (self.store / "host/services/keys.dat").unlink()
+        return self.panel(*steps, extra=("--host", f"--openrouter {self.service.address} --late {seconds}"))
+
+    def test_messages_wait_for_an_address_that_opens_late(self):
+        waits, there = self.late(6, *say("say Red."), *say("say Blue."), "state", 'until "agentLast":"Blue."', ENDS)
+        self.assertEqual((waits["agentWaitsForModel"], waits["agentQueue"], waits["agentAnswering"]), (True, 2, False))
+        self.assertEqual([line for line in there["agentLines"] if line.startswith(("person", "text", "problem"))], ["person: say Red.", "person: say Blue.", "text: Red.", "text: Blue."])
+        self.assertEqual((there["agentWaitsForModel"], there["agentQueue"], bool(there["agentTitle"])), (False, 0, True))
+
+    def test_an_address_that_never_opens_is_told_and_the_message_stays(self):
+        waits, told = self.late(60, *say("say Red."), "wait 5", "state", "later 31", "wait 5", 'see Try again')
+        self.assertEqual((waits["agentWaitsForModel"], "problem" in "".join(waits["agentLines"])), (True, False))
+        self.assertIn("problem: The way to the model did not open yet", "\n".join(told["agentLines"]))
+        self.assertEqual((told["agentWaitsForModel"], told["agentAnswering"], told["agentQueue"]), (False, False, 0))
+        self.assertEqual(self.panel("wait 5")[-1]["agentDraft"], "say Red.", "the next window has it too")
+
+    def test_what_waits_can_be_taken_back(self):
+        said = self.late(60, *say("say Red."), "wait 5", 'click "Edit queued message"', "wait 5")[-1]
+        self.assertEqual((said["agentDraft"], said["agentQueue"], said["agentWaitsForModel"]), ("say Red.", 0, False))
+
+    def test_a_missing_key_is_told_when_the_address_is_there(self):
+        said = self.late(1, *say("say Red."), 'until "agentWaitsForModel":true', 'until "agentWaitsForModel":false', "wait 5", has_key=False)[-1]
+        self.assertIn("problem: There is no key of OpenRouter yet", "\n".join(said["agentLines"]))
+
 
 class RouterConversationTest(AgentTest):
     """A conversation with Grok or Kimi, by a server that stands for the router of the person."""

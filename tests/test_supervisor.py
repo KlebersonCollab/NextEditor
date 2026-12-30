@@ -206,6 +206,7 @@ class OpenTest(SupervisorBase):
         self.supervisor([{"pause": 60}, *GO], GO)
         self.work(hand_in(), then=('until "boardSteps":["Views, Creatures/Llama: is checked', 'until "agentAnswering":true'))
         self.assertEqual(self.record()["state"], "checking")
+        self.supervisor(GO)  # the first look may have ended before it was counted
         shut, went, free = self.work(SHUT, hand_in(), SHUT, then=("wait 20", 'until "agentLast":"done"', ENDS))[-3:]
         self.assertIn(STAYS_SHUT, shut)
         self.assertIn(ACCEPTED, went)
@@ -317,6 +318,63 @@ class KimiTest(GrokTest):
         never = 'click "What it can do by itself"', "wait 5", 'click "Never ask"', "wait 5", *say(self.runs(self.COMMAND)), "wait 5", ENDS
         lines = self.talk(mode="Auto", then=never)
         self.assert_refused(lines)
+
+
+class StuckTest(SupervisorBase):
+    """One question to the larger model when a command fails again and again, or when a step takes much too long."""
+    ADVICE = [{"result": {"cause": "The folder is another one", "act": "Run it from the folder tools", "person": False}}]
+    FAILS = "tool Bash " + json.dumps({"command": f"python tools/look.py {WORK}", "error": "No such file: look.py"})
+
+    def setUp(self):
+        super().setUp()
+        self.accept()
+
+    def worked(self, seconds):
+        """The worker had the step for so long already."""
+        file = next(each for each in self.store.glob("steps/*.json") if each.name != "day.json")
+        state = json.loads(file.read_text(encoding="utf-8"))
+        state.setdefault("works", {}).setdefault(WORK, {})["views"] = {"state": "", "worked": seconds}
+        file.write_text(json.dumps(state), encoding="utf-8")
+
+    def test_the_same_failure_three_times_asks_once(self):
+        self.supervisor(self.ADVICE)
+        self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20", then=('until "agentLast":"done"', "later 40", "wait 40", ENDS))
+        look, = self.looks()
+        self.assertIn("No such file: look.py", json.dumps(look))
+        self.assertIn("Four views of one body", json.dumps(look))
+        self.assertEqual((self.told("Run it from the folder tools"), self.count(), self.record()["asked"], self.record()["state"]), (1, 1, 1, ""))
+        self.assertIn("Stuck: the same command failed 3 times", json.dumps(self.states[-1]["boardSteps"]))
+
+    def test_two_failures_or_a_success_between_ask_nothing(self):
+        self.supervisor(self.ADVICE)
+        good = "tool Bash " + json.dumps({"command": f"python tools/look.py {WORK}"})
+        self.work(self.FAILS, self.FAILS, good, self.FAILS, "pause 12")
+        self.assertEqual((self.looks(), self.count()), ([], 0))
+
+    def test_not_more_than_two_questions_for_a_step(self):
+        self.supervisor(self.ADVICE)
+        for _ in range(3):
+            self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20")
+        self.assertEqual((len(self.looks()), self.record()["asked"]), (2, 2))
+        self.assertIn("asked 2 times and it did not help", json.dumps(self.states[-1]["boardSteps"]))
+
+    def test_a_step_that_takes_too_long(self):
+        self.supervisor(self.ADVICE)
+        self.worked(3 * 3600)
+        self.work(f"tool Read2 {json.dumps({'path': WORK})}", "pause 20")
+        self.assertIn("minutes of work, and nothing was accepted", json.dumps(self.looks()[0]))
+        self.assertEqual(self.record()["asked"], 1)
+
+    def test_what_only_the_person_can_mend_is_on_the_board(self):
+        self.supervisor([{"result": {"cause": "No credit", "act": "Log in again", "person": True}}])
+        self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20")
+        self.assertIn("It needs you: Log in again", json.dumps(self.states[-1]["boardSteps"]))
+
+    def test_an_advice_opens_nothing_and_no_answer_asks_no_more(self):
+        self.supervisor([{"say": "go"}])
+        answers = self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20", SHUT)
+        self.assertIn(STAYS_SHUT, answers[-1])
+        self.assertEqual((len(self.looks()), self.states[-1]["agentRelayed"], self.told("Do this next")), (1, 0, 0))
 
 
 class NoAnswerTest(SupervisorBase):

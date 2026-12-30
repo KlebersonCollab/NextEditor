@@ -10,7 +10,9 @@ Design of 2026-12-29. The first version is built; where it differs from the desi
 - The supervisor is Sonnet 5.6 on a Claude plan of the person, with at most 5 pictures of 1,568 px, no tool, and no variable of another company. At most 40 checks a day for all windows together. No answer, a limit or a wrong form never opens a step. After a limit without a time it looks again after 60 minutes.
 - After the second "again" the larger model does the step in a tab of its own, with the permissions that the person set for Claude. When that fails too, the Board asks, and only its first button opens the step, never typed words.
 - Each check is one line in `steps.jsonl`, without texts.
-- Not built yet: lessons that go into the directive, the page Steps, the sign "stuck", fewer checks for steps that go well.
+- **Stuck** (r101): while a smaller model answers, the editor looks every 5 s at its last 80 uses of tools. The same command failed 3 times, with no success of it and nothing handed in since, or the step took 3 times its usual working time: one question to the supervisor with the directive, the last error and the last 8 acts, about 5 thousand tokens (guess). At most 2 for a step, and each counts as one of the 40 checks of the day. The usual time is the middle one of the accepted pieces, at least 10 minutes, and 1 hour (a guess) when there is none. Only time in which the model answers counts. The advice goes to the worker as a message and opens nothing; after "stop" of the person it is only on the Board. The Board says that the step is stuck, and what only the person can mend. Kimi and Grok read the advice when their turn ends, because their link takes nothing in the middle of one.
+- **The way to a model that is not open yet:** a message waits in the queue and goes by itself, in its order, and the queue says so. After 30 s it tells the problem, and "Try again" sends it. A true problem, such as no key, is told at once. No tokens.
+- Not built yet: lessons that go into the directive, the page Steps, fewer checks for steps that go well.
 
 ## Answer
 
