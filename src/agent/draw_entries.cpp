@@ -114,16 +114,31 @@ ImTextureID TextureOf(const LiveTexture& picture) { return reinterpret_cast<ImTe
 std::vector<std::string> PicturesNamed(const App& app, const std::string& text) {
     constexpr std::string_view kApart = " \t\r\n()[]<>`\"'|*";
     std::vector<std::string> files;
+    const auto add = [&](std::string name) {
+        if (name.starts_with("file:///")) name.erase(0, 8);
+        for (const std::string& each : {name, Decoded(name)}) {
+            if (each.empty() || !IsUtf8(each) || !CanSeeFile(PathFrom(each))) continue;
+            std::error_code problem;
+            const std::filesystem::path file = app.chat.Folder() / PathFrom(each);
+            if (!std::filesystem::is_regular_file(file, problem)) continue;
+            if (const std::string whole = PathText(file); std::ranges::find(files, whole) == files.end()) files.push_back(whole);
+            return true;
+        }
+        return false;
+    };
     for (size_t at = text.find_first_not_of(kApart); at < text.size(); at = text.find_first_not_of(kApart, at)) {
+        // A path between marks can have spaces.
+        const char mark = at ? text[at - 1] : ' ';
+        const char* const closing = mark == '(' ? ")\n" : mark == '<' ? ">\n" : mark == '`' ? "`\n" : mark == '"' ? "\"\n" : nullptr;
+        if (const size_t close = closing ? text.find_first_of(closing, at) : std::string::npos; close != std::string::npos && add(text.substr(at, close - at))) {
+            at = close;
+            continue;
+        }
         const size_t end = std::min(text.find_first_of(kApart, at), text.size());
         std::string word = text.substr(at, end - at);
         at = end;
         while (!word.empty() && std::string_view(".,:;!?").find(word.back()) != std::string_view::npos) word.pop_back();
-        if (word.starts_with("file:///")) word.erase(0, 8);
-        if (word.empty() || !CanSeeFile(PathFrom(word))) continue;
-        std::error_code problem;
-        const std::filesystem::path file = app.chat.Folder() / PathFrom(word);
-        if (const std::string whole = PathText(file); std::filesystem::is_regular_file(file, problem) && std::ranges::find(files, whole) == files.end()) files.push_back(whole);
+        add(std::move(word));
     }
     return files;
 }

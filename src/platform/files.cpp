@@ -1,4 +1,5 @@
 #include "platform/files.h"
+#include <charconv>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -23,6 +24,17 @@ bool IsText(std::string_view bytes) {
 }
 
 bool IsUtf8(std::string_view bytes) { return bytes.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0) > 0; }
+
+std::string Decoded(std::string_view text) {
+    std::string plain;
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned int letter = 0;
+        const char* const digits = text.data() + i + 1;
+        if (text[i] == '%' && i + 2 < text.size() && std::from_chars(digits, digits + 2, letter, 16).ptr == digits + 2) plain += static_cast<char>(letter), i += 2;
+        else plain += text[i];
+    }
+    return plain;
+}
 
 std::string SortKey(std::string_view text) {
     if (text.empty()) return "";

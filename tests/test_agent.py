@@ -1628,6 +1628,19 @@ class ChatAndWorkTest(AgentTest):
         self.assertIn("Work of this message", self.names(wide))
         self.assertIn("ref.png", self.names(wide))
 
+    def test_a_picture_is_shown_also_when_its_path_has_spaces(self):
+        # As other models write it: a link with the spaces, with %20, between < and >, in code, and with a title.
+        place = self.folder / "Swamp Dragon"
+        place.mkdir()
+        links = {"a 1.png": "[The saddle](Swamp Dragon/a 1.png)", "b.png": "[The saddle](Swamp%20Dragon/b.png)", "c.png": "[The saddle](<Swamp Dragon/c.png>)",
+                 "d.png": "`Swamp Dragon/d.png`", "e.png": f"[The saddle](file:///{place.as_posix().replace(' ', '%20')}/e.png)"}
+        for name, link in links.items():
+            with self.subTest(link=link):
+                (place / name).write_bytes(picture(80, 60))
+                self.scripts(t=f"say {link}")
+                shown = self.play("run agent.focus", "wait 5", *say("do t"), ENDS, "wait 10", "names", extra=self.options())[-1]
+                self.assertTrue(any(each.replace("\\", "/").endswith("Swamp Dragon/" + name) for each in self.names(shown)), self.names(shown))
+
     def test_a_narrow_panel_shows_the_work_in_place_of_the_chat(self):
         # The group of the conversation, at the right of the notes, made narrow; a click on its tab gives it the keyboard again.
         narrow = 'drag "##workbench/##group-edge" 1300 500', "wait 5", 'click "center2/agent:1:1"', "wait 5"
