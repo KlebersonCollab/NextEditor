@@ -75,6 +75,8 @@ bool BeginContextMenu(const char* id = nullptr);
 /// Same, for a menu in a bar. Ends with ImGui::EndMenu.
 bool BeginMenuOf(const char* name, bool enabled = true);
 bool MenuEntry(const char* label, const char* icon = nullptr, const char* keys = nullptr, bool selected = false, bool enabled = true);
+/// Same, with a line below that says what it does. Both lines are one entry.
+bool MenuEntryWithDetail(const char* label, const char* detail, const char* icon = "", const char* keys = "");
 void Muted(const char* text);
 /// A muted line inside of a section, in line with the names of its fields.
 void SectionNote(const char* text);

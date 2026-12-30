@@ -240,6 +240,32 @@ bool MenuEntry(const char* label, const char* icon, const char* keys, bool selec
     return pressed;
 }
 
+bool MenuEntryWithDetail(const char* label, const char* detail, const char* icon, const char* keys) {
+    const float column = Px(metric::kTwistie + metric::kGap), above = (Px(metric::kMenuRow) - ImGui::GetFontSize()) / 2;
+    const float titleEnd = ImGui::CalcTextSize(label).x, keysWidth = ImGui::CalcTextSize(keys).x;
+    PushText(nullptr, metric::kTinyText);
+    const ImVec2 below = ImGui::CalcTextSize(detail);
+    ImGui::PopFont();
+    const float height = Px(metric::kMenuRow) + (*detail ? below.y + above : 0);
+    const float needs = column + std::max(titleEnd + (*keys ? Px(metric::kWideMargin) + keysWidth : 0), below.x);
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * Px(kMenuPadding - metric::kGap), 0));
+    ImGui::Dummy({needs, height}); // the menu gets as wide as its widest entry
+    ImGui::SetCursorScreenPos(from);
+    const bool pressed = ImGui::Selectable((std::string("##") + label).c_str(), false, 0, {0, height});
+    ImGui::PopStyleVar();
+    NameItem(label);
+    const float right = ImGui::GetItemRectMax().x - Px(kMenuPadding - metric::kGap);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddText({from.x, from.y + above}, color::kText, icon);
+    draw->AddText({from.x + column, from.y + above}, color::kText, label);
+    draw->AddText({right - keysWidth, from.y + above}, color::kMuted, keys);
+    PushText(nullptr, metric::kTinyText);
+    draw->AddText({from.x + column, from.y + Px(metric::kMenuRow) - above / 2}, color::kFaint, detail);
+    ImGui::PopFont();
+    return pressed;
+}
+
 void Tinted(const char* text, ImU32 tint) {
     ImGui::PushStyleColor(ImGuiCol_Text, tint);
     ImGui::TextUnformatted(text);

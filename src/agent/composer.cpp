@@ -509,14 +509,7 @@ void Composer::DrawModeMenu(Assistant& assistant) {
     if (tab.ProviderId() != "claude") {
         for (const ProviderModeInfo& mode : assistant.shared.ModesOf(tab.ProviderId())) {
             const bool isChosen = mode.id == tab.Mode() || (tab.Mode().empty() && mode.id == "default");
-            if (MenuEntry(mode.name.c_str(), isChosen ? icon::kCheck : "", mode.id == "default" ? "Shift+Tab" : nullptr)) tab.SetMode(mode.id), m_wantsFocus = true;
-            if (!mode.description.empty()) {
-                PushText(nullptr, metric::kTinyText);
-                ImGui::SetCursorPos({ImGui::GetCursorPosX() + Px(24), ImGui::GetCursorPosY() - Px(metric::kGap)});
-                Tinted(mode.description.c_str(), color::kFaint);
-                ImGui::PopFont();
-            }
-            ImGui::Dummy({0, Px(2)});
+            if (MenuEntryWithDetail(mode.name.c_str(), mode.description.c_str(), isChosen ? icon::kCheck : "", mode.id == "default" ? "Shift+Tab" : "")) tab.SetMode(mode.id), m_wantsFocus = true;
         }
         ImGui::EndPopup();
         return;
@@ -527,12 +520,7 @@ void Composer::DrawModeMenu(Assistant& assistant) {
         if (id == "bypassPermissions" && !GetSettings().On("agent.bypass")) continue;
         if (id == "auto" && tab.Mode() != "auto" && (model == assistant.shared.models.end() || !model->hasAuto)) continue;
         const bool isChosen = &mode == &ModeOf(tab.Mode());
-        if (MenuEntry(mode.title, isChosen ? icon::kCheck : "", id == "default" ? "Shift+Tab" : nullptr)) tab.SetMode(mode.id), m_wantsFocus = true;
-        PushText(nullptr, metric::kTinyText);
-        ImGui::SetCursorPos({ImGui::GetCursorPosX() + Px(24), ImGui::GetCursorPosY() - Px(metric::kGap)});
-        Tinted(mode.detail, color::kFaint);
-        ImGui::PopFont();
-        ImGui::Dummy({0, Px(2)});
+        if (MenuEntryWithDetail(mode.title, mode.detail, isChosen ? icon::kCheck : "", id == "default" ? "Shift+Tab" : "")) tab.SetMode(mode.id), m_wantsFocus = true;
     }
     ImGui::EndPopup();
 }
