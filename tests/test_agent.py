@@ -846,7 +846,7 @@ class AccountTest(AgentTest):
         self.assertEqual([each["name"] for each in self.stored()["accounts"]], ["Claude Code", "spare", "studio"])
 
     def test_new_account_has_a_folder_of_its_own_and_logs_in_with_claude_code(self):
-        done = self.panel(*say("/login"), 'until "Claude Code in"', 'until "agentLimits":1', "wait 10", 'click "##new"', "type My work", 'click "Add and log in"', 'until "My work in"')[-1]
+        done = self.panel(*say("/login"), 'until "Claude Code in"', 'until "agentLimits":1', "wait 10", 'click "Add account"', "wait 5", 'click "##new"', "type My work", 'click "Add and log in"', 'until "My work in"')[-1]
         self.assertEqual(done["agentAccounts"], ["Claude Code in", "My work in"])
         self.assertEqual([each.name for each in (self.home / ".claude-accounts").iterdir()], ["My work"])
 
@@ -856,7 +856,7 @@ class AccountTest(AgentTest):
 
     # What the page of the accounts shows before anything is pressed, and a new account whose login the person did not finish.
     PAGE = *say("/login"), 'until "Claude Code in"', 'until "agentLimits":1', "wait 10"
-    WAITS = 'click "##new"', "type My work", 'click "Add and log in"', 'until "My work unknown waiting"', "see Cancel", "wait 10"
+    WAITS = 'click "Add account"', "wait 5", 'click "##new"', "type My work", 'click "Add and log in"', 'until "My work unknown waiting"', "see Cancel", "wait 10"
     # Two seconds in another conversation, in which a login that is alive writes that it is, and back.
     LATER = "key escape", "wait 5", "run agent.new", "wait 5", *say("pause 2|say Later."), 'until "agentLast":"Later."', ENDS, *say("/login"), "wait 10"
 
@@ -1004,7 +1004,7 @@ class LimitTest(AgentTest):
         self.assertFalse([each for each in names if each[1].startswith("Go on with")])
 
 
-AUTOMATIC = "Go on with another account when this one reaches its limit or is logged out"
+AUTOMATIC = "Go on with another account when one reaches its limit"
 
 
 class SeveralAccounts(AgentTest):
@@ -1458,7 +1458,7 @@ class FollowedAccountsTest(ProjectWindows):
     def test_open_window_follows_the_list_of_another(self):
         window, _ = self.stays('until "Spare', *say("/login"), 'until ["Main in","House in","Spare in"]', "wait 60", 'click "More about Main"', "wait 5", 'click "Do not go on with it when a limit ends"', "wait 100")
         rename = 'click "More about Studio"', "wait 5", 'click "Rename"', "wait 5", "key ctrl+a", "type House", SEND, "wait 5"
-        self.window(self.other(), *self.page("Main in", "Studio in"), *rename, 'click "##new"', "type Spare", 'click "Add and log in"', 'until "Spare in"', "wait 100")
+        self.window(self.other(), *self.page("Main in", "Studio in"), *rename, 'click "Add account"', "wait 5", 'click "##new"', "type Spare", 'click "Add and log in"', 'until "Spare in"', "wait 100")
         self.assertEqual([each.split()[0] for each in self.end_of(window)[-1]["agentAccounts"]], ["Main", "House", "Spare"])
         self.assertEqual([(each["name"], each["on"]) for each in self.stored()["accounts"]], [("Main", False), ("House", True), ("Spare", True)])
 

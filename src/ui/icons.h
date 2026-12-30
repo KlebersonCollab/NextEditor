@@ -145,4 +145,13 @@ inline constexpr const char* kWorkflow = "\xee\x90\xa9";
 inline constexpr const char* kX = "\xee\x86\xb1";
 inline constexpr const char* kZap = "\xee\x86\xb3";
 
+/// The makers of the models, from assets/icons/logos.ttf, which scripts/logo_font.py makes.
+inline constexpr const char* kLogoClaude = "\xee\xa4\x80";
+inline constexpr const char* kLogoKimi = "\xee\xa4\x81";
+inline constexpr const char* kLogoOpenAi = "\xee\xa4\x82";
+inline constexpr const char* kLogoGrok = "\xee\xa4\x83";
+inline constexpr const char* kLogoAntigravity = "\xee\xa4\x84";
+inline constexpr const char* kLogoGemini = "\xee\xa4\x85";
+inline constexpr const char* kLogoOpenCode = "\xee\xa4\x86";
+
 } // namespace next::icon

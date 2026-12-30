@@ -25,7 +25,7 @@ struct FieldRow {
 /// Square button with only an icon, in the middle of what is already on the line. The tooltip is its name, so it is required.
 /// With a width it takes a text too.
 bool IconButton(const char* id, const char* icon, const char* tooltip, bool active = false, bool enabled = true, float width = 0);
-/// Button with icon and text.
+/// Button with icon and text, or with only text when the icon is empty.
 bool TextButton(const char* icon, const char* text, bool primary = false, float width = 0);
 /// Button with text, and an arrow at its side that opens the popup "id". Returns true when the button itself is pressed.
 bool SplitButton(const char* id, const char* image, const std::string& text, const char* tooltip, const char* menuTooltip);

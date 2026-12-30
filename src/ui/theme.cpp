@@ -2,6 +2,7 @@
 #include "settings/settings.h"
 #include "ui/emoji_font.h"
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <windows.h>
 
@@ -20,7 +21,7 @@ ImFont* g_faces[2] = {};
 
 /// Loads a font of Windows and merges the icons into it. Returns nullptr when the file does not exist. `height` is what
 /// the face takes above and below the line of the letters, for a letter of 1.
-ImFont* LoadFace(const char* file, float height, const char* iconFont) {
+ImFont* LoadFace(const char* file, float height, std::initializer_list<const char*> iconFonts) {
     wchar_t windows[MAX_PATH] = {};
     GetWindowsDirectoryW(windows, MAX_PATH);
     const std::filesystem::path path = std::filesystem::path(windows) / "Fonts" / file;
@@ -31,7 +32,8 @@ ImFont* LoadFace(const char* file, float height, const char* iconFont) {
     static constexpr ImWchar kJoiner[] = {0x200D, 0x200D, 0}; // the faces draw a bar for it, and between two emoji nothing must show
     letters.GlyphExcludeRanges = kJoiner;
     ImFont* font = atlas->AddFontFromFileTTF(reinterpret_cast<const char*>(path.u8string().c_str()), metric::kLine, &letters);
-    if (font && std::filesystem::exists(iconFont)) {
+    for (const char* iconFont : iconFonts) {
+        if (!font || !std::filesystem::exists(iconFont)) continue;
         ImFontConfig icons;
         icons.MergeMode = true;
         icons.ExtraSizeScale = metric::kIcon / metric::kLine;
@@ -99,11 +101,11 @@ void SetColors(ImVec4* colors) {
 
 const Fonts& GetFonts() { return g_fonts; }
 
-void LoadFonts(const char* iconFont) {
+void LoadFonts(const char* iconFont, const char* logoFont) {
     constexpr float kSegoe = 1.33f, kOne = 1; // ascent and descent in the file of each face
-    ImFont* fallback = LoadFace("segoeui.ttf", kSegoe, iconFont);
+    ImFont* fallback = LoadFace("segoeui.ttf", kSegoe, {iconFont, logoFont});
     const auto load = [&](const char* file, float height) {
-        ImFont* font = LoadFace(file, height, iconFont);
+        ImFont* font = LoadFace(file, height, {iconFont, logoFont});
         return font ? font : fallback;
     };
     g_faces[0] = fallback;

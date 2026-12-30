@@ -81,7 +81,7 @@ class PlanLoginTest(FolderTest):
         self.assertEqual(self.asked("grok"), ["models"])
 
     def test_neither_offers_a_logout(self):
-        shown = self.shown(f'until "kimi/":"{IN}"', "wait 5", 'click "More about Default of Kimi"', "wait 5", extra=use_plans(self, "kimi", "grok", logged_in=["kimi", "grok"]))
+        shown = self.shown(f'until "kimi/":"{IN}"', "wait 5", 'click "More about Kimi"', "wait 5", extra=use_plans(self, "kimi", "grok", logged_in=["kimi", "grok"]))
         self.assertIn("Log in again or with another account...", shown)
         self.assertNotIn("Log out", shown)
 

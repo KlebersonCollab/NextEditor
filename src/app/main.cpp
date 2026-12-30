@@ -551,7 +551,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     next::WriteLog("info", "Host", std::format("{}, scale {}", host.GraphicsCard(), host.Scale()));
     if (const std::optional<next::WindowPlace> place = sessions.Window(); place && !arguments.hasSize) host.PutAt(*place), next::WriteLog("info", "Host", "Window asked at " + next::PlaceText(*place));
     ImGui::GetIO().IniFilename = nullptr; // the session has where everything is
-    next::LoadFonts(PlainText((arguments.root / "assets/icons/lucide.ttf").c_str()).c_str());
+    next::LoadFonts(PlainText((arguments.root / "assets/icons/lucide.ttf").c_str()).c_str(), PlainText((arguments.root / "assets/icons/logos.ttf").c_str()).c_str());
     next::ApplyTheme(host.Scale());
     RunWindow(host, arguments, store, entry, sessions, folder, files);
     return EXIT_SUCCESS;

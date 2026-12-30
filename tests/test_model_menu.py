@@ -128,7 +128,7 @@ class ModelMenuTest(AgentTest):
     def test_a_plan_of_kimi_answers_one_conversation_and_claude_comes_back(self):
         plans = use_plans(self, "kimi", "grok", logged_in=["kimi"])
         trust = 'click "Yes, I trust it"', "wait 5"
-        first, kimi, chosen, claude = self.panel(*MENU, 'until "agentPlansIn":["kimi/"]', "wait 5", "names", 'click "Usual model"', "wait 5", "state", *trust, *say("hello"), ENDS, "state",
+        first, kimi, chosen, claude = self.panel(*MENU, 'until "agentPlansIn":["kimi/"]', "see Log in to Grok...", "names", 'click "Usual model"', "wait 5", "state", *trust, *say("hello"), ENDS, "state",
                                                  *MENU, "names", 'click "ACP Pro"', "wait 5", "state", *MENU, 'click "Opus"', "wait 5", extra=plans)
         before, during = self.names
         self.assertIn("Log in to Grok...", before)
@@ -147,7 +147,7 @@ class ModelMenuTest(AgentTest):
         with mock.patch.dict(os.environ, FAKE_ACP_MODES=json.dumps(modes)):
             said = self.panel(*MENU, 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", 'click "Yes, I trust it"', "wait 5", *say("hello"), ENDS,
                               *menu, "names", 'click "Auto"', "wait 5", *say("show_mode"), ENDS, "state", 'click "Account in use"', "wait 20", "names", extra=plans)[0]
-        self.assertIn("Add and log in", self.names[1], "the bar below leads to the accounts, and not to those of Claude")
+        self.assertIn("Add account", self.names[1], "the bar below leads to the accounts, and not to those of Claude")
         self.assertIn("Auto", self.names[0])
         self.assertNotIn("Never ask", self.names[0])
         self.assertEqual(said["agentMode"], "auto")

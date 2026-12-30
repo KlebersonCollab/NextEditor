@@ -4,14 +4,15 @@
 #include "platform/later.h"
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace next {
 
 class ProviderLogin;
 
-/// How much of the plan of one account of Kimi or of Grok is used, as its own program tells it. A question costs no tokens and starts one
-/// process, which ends with the answer: `grok agent` for about a second, `kimi web`, a server of this computer, for about six.
+/// How much of the plan of one account of Kimi, Codex or Grok is used, as its own program tells it. A question costs no tokens and starts one
+/// process, which ends with the answer: `codex app-server` or `grok agent` for about a second, `kimi web`, a server of this computer, for about six.
 class PlanUsage {
 public:
     struct Answer {
@@ -21,6 +22,8 @@ public:
         /// Why there are no limits.
         std::string problem;
     };
+    /// The program of this provider tells how much is used.
+    static bool IsTold(std::string_view providerId) { return providerId == "kimi" || providerId == "codex" || providerId == "grok"; }
     /// To ask as soon as the pause since the last question allows it.
     void Want() { m_isWanted = true; }
     /// To call in every frame where the account is shown. Asks when nothing was asked yet or it is wanted, and only with a login.

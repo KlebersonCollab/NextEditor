@@ -51,7 +51,7 @@ class CodexLoginTest(FolderTest):
         shown = [each[1] for each in names["names"]]
         self.assertEqual(state["agentLogins"], {"codex/": IN})
         self.assertNotIn("Log in", shown)
-        self.assertIn("More about Default of Codex", shown)
+        self.assertIn("More about Codex", shown)
         self.assertEqual(self.asked(self.default), 1, "it is asked once, and not in every frame")
 
     def test_each_account_shows_its_own_login(self):
@@ -61,13 +61,19 @@ class CodexLoginTest(FolderTest):
         self.assertEqual(state["agentLogins"], {"codex/": IN, "codex/work": OUT})
         self.assertEqual([each[1] for each in names["names"]].count("Log in"), 1)
 
+    def test_another_account_is_added_and_taken_out_again(self):
+        added, gone = self.page(until(IN), 'click "Add account"', "wait 5", 'click "Codex"', "wait 5", 'click "##new"', "type Spare", 'click "Add and log in"', until(IN, "spare"), "wait 5", "state",
+                                'click "More about Spare of Codex"', "wait 5", 'click "Take it out of this list"', "wait 20", "state")
+        self.assertEqual((added["agentLogins"], gone["agentLogins"]), ({"codex/": IN, "codex/spare": IN}, {"codex/": IN}))
+        self.assertTrue((self.place / "home/.nexteditor/accounts/codex/spare").is_dir())
+
     def test_a_login_that_ends_shows_by_itself(self):
         (self.default / "no-login").touch()
         self.page(until(OUT), 'click "Log in"', until(WAITING), until(IN))
         self.assertEqual(self.asked(self.default), 2, "at the opening of the page and at the end of the login")
 
     def test_another_login_is_in_the_menu_of_the_account(self):
-        self.page(until(IN), 'click "More about Default of Codex"', "wait 5", f'click "{AGAIN}"', until(WAITING), until(IN))
+        self.page(until(IN), 'click "More about Codex"', "wait 5", f'click "{AGAIN}"', until(WAITING), until(IN))
         self.assertEqual(self.asked(self.default), 2)
 
     def test_a_login_from_outside_shows_when_the_page_opens_again(self):

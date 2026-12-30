@@ -287,14 +287,14 @@ Assistant::Note& Assistant::NoteOf(const std::string& session) {
 void Assistant::FollowPlans(App& app) {
     std::set<const Conversation*> working;
     for (const auto& tab : m_tabs) {
-        if (!IsOfPlan(tab->ProviderId())) continue;
+        if (!PlanUsage::IsTold(tab->ProviderId())) continue;
         if (tab->IsWorking()) working.insert(tab.get());
         else if (m_onPlan.contains(tab.get())) planUse[tab->ProviderId() + "/" + shared.providerAccounts.Active(tab->ProviderId()).id].Want();
     }
     const bool hasEnded = m_onPlan.contains(&Active()) && !working.contains(&Active());
     m_onPlan = std::move(working);
     // Only for the conversation that is shown, because each question starts a program.
-    const ProviderSpec* spec = IsOfPlan(Active().ProviderId()) ? shared.FindProvider(Active().ProviderId()) : nullptr;
+    const ProviderSpec* spec = PlanUsage::IsTold(Active().ProviderId()) ? shared.FindProvider(Active().ProviderId()) : nullptr;
     if (!spec || spec->program.empty()) return;
     const ProviderAccount account = shared.providerAccounts.Active(spec->id);
     const std::string key = spec->id + "/" + account.id;

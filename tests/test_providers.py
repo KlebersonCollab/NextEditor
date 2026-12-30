@@ -485,7 +485,7 @@ class ProvidersOfTwoWindowsTest(FolderTest):
 
     def test_what_was_removed_here_goes_and_the_choice_of_the_other_stays(self):
         self.settle("", "work", "studio")
-        kept = self.window(*self.PAGE, 'click "Remove"', there=lambda: self.settle("house", "work", "studio", "house"))
+        kept = self.window(*self.PAGE, 'click "More about Work of Codex"', "wait 5", 'click "Take it out of this list"', there=lambda: self.settle("house", "work", "studio", "house"))
         self.assertEqual(kept, {"codex": ("house", ["studio", "house"])})
 
     def test_window_that_changed_nothing_brings_nothing_back(self):

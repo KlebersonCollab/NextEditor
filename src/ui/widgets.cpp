@@ -90,7 +90,7 @@ bool TextButton(const char* icon, const char* text, bool primary, float width) {
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(205, 205, 205, 255));
         ImGui::PushStyleColor(ImGuiCol_Text, color::kBackground);
     }
-    const std::string label = Labeled(icon, text);
+    const std::string label = *icon ? Labeled(icon, text) : text;
     const FieldRow field;
     const bool pressed = ImGui::Button(label.c_str(), {width, 0});
     if (primary) ImGui::PopStyleColor(4);

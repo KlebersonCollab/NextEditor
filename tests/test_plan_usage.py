@@ -1,5 +1,5 @@
-"""How much of the plan of Kimi and Grok is used: in the bar below, on the page of the accounts, and how often it is asked. The programs of the
-tests stand for both, with a server for Kimi.
+"""How much of the plan of Kimi, Codex and Grok is used: in the bar below, on the page of the accounts, and how often it is asked. The programs
+of the tests stand for them, with a server for Kimi.
 
 Build first (zig build), then: python scripts/test.py plan_usage
 """
@@ -10,8 +10,10 @@ import time
 import unittest
 from unittest import mock
 
+from editor import ROOT
 from fake_plan import TOKEN
 from test_agent import ENDS, AgentTest, say
+from test_ceiling import is_running
 from test_plan_login import OPEN, OUT, use_plans
 
 MENU = 'click "The model, and how much it thinks"', "wait 20"
@@ -30,6 +32,12 @@ def later(**time_left):
 def grok(percent, end):
     period = {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": "2026-12-23T20:00:05.129728+00:00", "end": end.strftime("%Y-%m-%dT%H:%M:%S.129728+00:00")}
     return {"config": {"creditUsagePercent": percent, "currentPeriod": period, "onDemandCap": {"val": 0}}, "subscription_tier": "Free"}
+
+
+def codex(primary, secondary=None, plan="team"):
+    """As version 0.180 tells it, with the numbers of a person who does not exist."""
+    windows = [each and {"usedPercent": each[0], "windowDurationMins": each[1], "resetsAt": each[2]} for each in (primary, secondary)]
+    return {"ordinaryUsageAllowed": True, "rateLimits": {"limitId": "codex", "primary": windows[0], "secondary": windows[1], "credits": {"balance": "0"}, "planType": plan}, "accountId": "invented-account"}
 
 
 class PlanUsageTest(AgentTest):
@@ -58,6 +66,22 @@ class PlanUsageTest(AgentTest):
 
     def about(self, time_left, returns):
         self.assertAlmostEqual(returns, time.time() + time_left, delta=130)
+
+    def use_codex(self, answer=None):
+        """The options for a Codex that is logged in and gives this answer, or an error."""
+        home = self.place / "codex"
+        home.mkdir()
+        given = mock.patch.dict(os.environ, CODEX_HOME=str(home))
+        given.start()
+        self.addCleanup(given.stop)
+        if answer is not None:
+            (home / "usage").write_text(json.dumps(answer), encoding="utf-8")
+        return ["--codex", str(ROOT / "tests/fake_codex.py")]
+
+    def codex_asked(self):
+        """The process of each question about the limits."""
+        file = self.place / "codex/usage-asked"
+        return [int(line) for line in file.read_text(encoding="utf-8").splitlines()] if file.is_file() else []
 
     def test_kimi_tells_both_limits_in_the_bar(self):
         plans = self.use(kimi=kimi_old())
@@ -119,6 +143,47 @@ class PlanUsageTest(AgentTest):
         kept = [file for file in self.store.rglob("*") if file.is_file()]
         self.assertTrue(kept)
         self.assertEqual([file.name for file in kept if TOKEN.encode() in file.read_bytes()], [])
+
+    def test_codex_tells_both_limits_and_its_plan(self):
+        five, week = int(later(hours=2).timestamp()), int(later(days=4).timestamp())
+        said = self.page('until "text":"5 h 68%', extra=self.use_codex(codex((68, 300, five), (11, 10080, week))))
+        use = said["agentPlanUse"]["codex/"]
+        self.assertEqual((use["text"], use["plan"], use["returns"], use["problem"], use["warns"]), (f"5 h 68% {DOT} week 11%", "Team", [five, week], "", False))
+        self.assertNotIn("invented-account", json.dumps(said))
+        asked = self.codex_asked()
+        self.assertEqual([is_running(each) for each in asked], [False], "it is asked once, and ends with the answer")
+
+    def test_codex_shows_in_the_bar_below_and_is_not_asked_after_each_answer(self):
+        plan = [*self.use_codex(codex((93, 300, int(later(hours=1).timestamp())))), "--set", "agent.provider=Codex"]
+        said = self.panel(*say("hello"), ENDS, 'until "text":"5 h 93%', *say("once more"), ENDS, "wait 100", extra=plan)[-1]
+        self.assertEqual((said["agentProvider"], said["agentPlanUse"]["codex/"]["warns"]), ("codex", True))
+        self.assertEqual(len(self.codex_asked()), 1)
+
+    def test_a_plan_of_codex_with_other_limits_names_them_by_their_time(self):
+        use = self.page('until "text":"month 5%', extra=self.use_codex(codex((5, 43200, None), (7, 180, None), "unknown")))["agentPlanUse"]["codex/"]
+        self.assertEqual((use["text"], use["plan"], use["returns"]), (f"month 5% {DOT} 3 h 7%", "", [0, 0]))
+
+    def test_a_codex_that_is_logged_out_is_not_asked(self):
+        plan = self.use_codex(codex((68, 300, None)))
+        (self.place / "codex/no-login").touch()
+        said = self.page(f'until "codex/":"{OUT}"', "wait 100", extra=plan)
+        self.assertEqual((said["agentPlanUse"], self.codex_asked()), ({}, []))
+
+    def test_an_error_or_another_form_of_codex_shows_only_that_there_was_no_answer(self):
+        plan = self.use_codex()
+        for answer in (None, {"rateLimits": {"primary": {"usedPercent": "much"}, "secondary": 7, "planType": 3}}):
+            with self.subTest(answer=answer):
+                if answer:
+                    (self.place / "codex/usage").write_text(json.dumps(answer), encoding="utf-8")
+                use = self.page('until "problem":"Codex', extra=plan)["agentPlanUse"]["codex/"]
+                self.assertEqual((use["text"], use["plan"], use["problem"]), ("", "", "Codex did not say how much of the plan is used"))
+
+    def test_a_codex_that_does_not_answer_is_ended_and_the_page_goes_on(self):
+        plan = self.use_codex()
+        (self.place / "codex/usage-hangs").touch()
+        said = self.page('until "codex/":"Logged in', "wait 100", "names", 'until "problem":"Codex', extra=plan)
+        self.assertEqual((said["agentPage"], said["agentPlanUse"]["codex/"]["text"]), ("accounts", ""))
+        self.assertEqual([is_running(each) for each in self.codex_asked()], [False])
 
 
 if __name__ == "__main__":

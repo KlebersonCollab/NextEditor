@@ -233,7 +233,7 @@ public:
     bool IsLookingForAccount() const { return m_change.IsLooking(); }
 
     AgentShared shared;
-    /// How much of the plans of Kimi and Grok is used, by "provider/account" as the logins of `shared`.
+    /// How much of the plans of Kimi, Codex and Grok is used, by "provider/account" as the logins of `shared`.
     std::map<std::string, PlanUsage, std::less<>> planUse;
     /// The panel was asked to put the keyboard in the field of the message.
     bool wantsFocus = false;

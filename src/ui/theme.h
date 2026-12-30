@@ -86,8 +86,9 @@ struct Fonts {
 };
 const Fonts& GetFonts();
 
-/// Loads the faces, each with the icons merged in. `iconFont` is the Lucide font of the studies.
-void LoadFonts(const char* iconFont);
+/// Loads the faces, each with the icons merged in. `iconFont` is the Lucide font of the studies, and `logoFont` has the makers of the
+/// models.
+void LoadFonts(const char* iconFont, const char* logoFont);
 /// Sets colours and sizes for a monitor scale, with the settings of appearance. Called again when the scale changes.
 void ApplyTheme(float scale);
 /// The same scale again, when a setting changed. Only between two frames.

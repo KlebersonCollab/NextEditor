@@ -109,6 +109,7 @@ pub fn build(b: *std.Build) void {
         .{ "thirdparty/stb/LICENSE", "licenses/stb.txt" },
         .{ "thirdparty/nlohmann/LICENSE.MIT", "licenses/nlohmann-json.txt" },
         .{ "assets/icons/LICENSE", "licenses/lucide.txt" },
+        .{ "assets/icons/LICENSE-logos", "licenses/lobehub-icons.txt" },
         .{ "thirdparty/cpython/LICENSE.txt", "licenses/cpython.txt" },
     }) |license| {
         const copy = b.addInstallFileWithDir(b.path(license[0]), release_app, license[1]);
