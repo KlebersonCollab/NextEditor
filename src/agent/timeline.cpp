@@ -539,7 +539,7 @@ void Timeline::EndTurn() {
 std::vector<LostAgent> Timeline::EndProcess() {
     std::vector<LostAgent> lost;
     for (const RunningAgent& agent : m_agents)
-        if (agent.canStop) lost.push_back({agent.name, agent.task}); // the others cannot be resumed
+        if (agent.ComesAlong()) lost.push_back({agent.name, agent.task});
     EndAgents([](const RunningAgent&) { return std::optional(End::Stopped); });
     m_background.Clear();
     ForgetTasks(m_entries);

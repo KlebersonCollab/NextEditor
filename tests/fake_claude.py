@@ -298,6 +298,15 @@ class Agent(threading.Thread):
         self.caller = id
         self.parent = {}
         self.is_stopped = threading.Event()
+        self.is_interrupted = False
+
+    def stop(self):
+        """The mark stays with its file, and no process resumes it after that. One that is `deaf` works on for now."""
+        mark = self.claude.transcript.agent(self.task).with_suffix(".meta.json")
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(json.dumps({"stoppedByUser": True}), encoding="utf-8")
+        if not self.order.get("deaf"):
+            self.is_stopped.set()
 
     def tell(self, subtype, **more):
         send({"type": "system", "subtype": subtype, "task_id": self.task, "tool_use_id": self.caller, **more})
@@ -475,7 +484,8 @@ class Claude:
             send({"type": "command_lifecycle", "command_uuid": line["command"], "state": "queued"})
         elif line["type"] == "ended":
             self.agents.pop(line["agent"].task)
-            self.ended.append(line["agent"].order)
+            if not getattr(line["agent"], "is_interrupted", False):
+                self.ended.append(line["agent"].order)
         elif line["type"] == "control_response":
             self.answers[line["response"]["request_id"]] = line["response"]["response"]
         elif line["type"] == "control_request":
@@ -496,6 +506,10 @@ class Claude:
 
     def on_interrupt(self, request):
         self.is_stopped = True
+        for agent in list(self.agents.values()):  # Claude Code 2.1.358 takes it for the word of the person about its agents too
+            if isinstance(agent, Agent):
+                agent.is_interrupted = True
+                agent.stop()
         if request.get("cancel_queued"):
             self.messages.clear()
 
@@ -540,7 +554,8 @@ class Claude:
         return {"response": "Beside it: " + request["question"]}
 
     def on_stop_task(self, request):
-        self.agents[request["task_id"]].is_stopped.set()
+        its = self.agents[request["task_id"]]
+        its.stop() if isinstance(its, Agent) else its.is_stopped.set()
 
     def on_mcp_status(self, _):
         return {"mcpServers": [{"name": "nexteditor", "status": "connected", "scope": "dynamic"}, {"name": "weather", "status": "failed", "error": "It did not start", "scope": "user"}, *SERVERS]}
@@ -725,6 +740,9 @@ class Claude:
         self.answer([{"type": "tool_use", "id": id, "name": "SendMessage", "input": {"to": task, "summary": "go on", "message": "Go on."}}])
         if not self.transcript.agent(task).is_file():
             problem = f'Agent "{task}" could not be resumed: No transcript found for agent ID: {task}'
+            return self.tell_result(id, problem, {"success": False, "message": problem})
+        if self.transcript.agent(task).with_suffix(".meta.json").is_file():
+            problem = f"Agent {task} was stopped and won't be resumed. Treat its work as cancelled; only launch a new agent if the user explicitly asks."
             return self.tell_result(id, problem, {"success": False, "message": problem})
         agent = Agent(self, id if order.get("own") else began, order, task)
         agent.caller = id

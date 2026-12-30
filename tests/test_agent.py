@@ -123,6 +123,10 @@ class AgentTest(FolderTest):
         """What the person and the agent wrote in the file of a conversation."""
         return [part["text"] for part in self.parts(session, folder) if part["type"] == "text" and not part["text"].startswith("[Open")]
 
+    def told_of_agents(self, state, folder=".claude-accounts/studio"):
+        """Each time that the editor named the agents that ended. The answer of the fake repeats it, and does not count."""
+        return [text for text in self.texts(state["agentSession"], folder) if text.startswith("<system-reminder>These agents ended")]
+
     def told_to_go_on(self, folder=".claude-accounts/studio"):
         """How often the editor said for the person that the work goes on, in all conversations of this account."""
         return sum(text.startswith(GO_ON) for file in self.transcripts(folder) for text in self.texts(file.stem, folder))
@@ -406,6 +410,29 @@ class RunningAgentsTest(AgentTest):
 
     def test_one_that_waits_for_its_own_command_is_at_work(self):
         """As the person saw on 2026-12-28: three agents waited for their commands, and the editor said that none worked."""
+    def test_a_change_in_the_middle_of_an_answer_stops_none_of_them(self):
+        """As the person saw on 2026-12-30: the change interrupted the answer, Claude Code took that for a stop of its five agents, and none could be resumed."""
+        self.two_accounts(small=False)
+        both = "resume " + json.dumps({"name": "castle", "seconds": 60}) + "|resume " + json.dumps({"name": "farm", "seconds": 60})
+        self.scripts(t=self.TWO + "|wait", u=both + "|say there")
+        there = self.panel(*say("do t"), self.BOTH, 'until "agentLast":"begun"', *self.leave("Studio"), *say("do u"), 'until "agentLast":"there"', ENDS)[-1]
+        self.assertEqual((self.asked("interrupt"), self.asked("stop_task")), ([], []))
+        self.assertEqual((there["agentAccount"], len(there["agentRunning"]), self.told_to_go_on()), ("Studio", 2, 1))
+        said = json.dumps(self.parts(there["agentSession"], ".claude-accounts/studio"))
+        self.assertEqual((said.count("Resuming agent"), said.count("won't be resumed")), (2, 0))
+        told, = self.told_of_agents(there)
+        self.assertIn('ended: "castle", "farm". They will not report, and their transcripts are kept', told)
+
+    def test_one_that_the_person_stopped_is_not_named_after_a_change(self):
+        """Also when it did not end yet."""
+        self.two_accounts(small=False)
+        self.scripts(t=agent("castle", seconds=60, deaf=True) + "|" + agent("farm", seconds=60) + "|say begun", u="resume " + json.dumps({"name": "castle"}) + "|say there")
+        there = self.panel(*say("do t"), self.BOTH, ENDS, 'click "Stop this agent"', "wait 5", *self.leave("Studio"), *say("do u"), 'until "agentLast":"there"', ENDS)[-1]
+        self.assertEqual(len(self.asked("stop_task")), 1)
+        told, = self.told_of_agents(there)
+        self.assertIn('ended: "farm". They will not report', told)
+        self.assertIn("was stopped and won't be resumed", json.dumps(self.parts(there["agentSession"], ".claude-accounts/studio")))
+
         waits, on, done = self.talk(self.with_job(seconds=8), 'until "agentLast":"castle ended"', ENDS, "state", 'until "agentRunning":["castle: Reading the result"]', "state", 'until "agentRunning":[]', 'until "agentMessages":6', ENDS)
         self.assertEqual((waits["agentRunning"], waits["agentBackground"]), (["castle: Waits for its job: Long check"], ["Long check: Working"]))
         self.assertEqual((on["agentRunning"], on["agentBackground"]), (["castle: Reading the result"], ["Long check: Done with exit code 0"]))
@@ -1158,6 +1185,14 @@ class GoesOnThereTest(SeveralAccounts):
     def test_one_click_goes_on_after_all_of_them_ended(self):
         self.by_a_click(True)
 
+    def test_the_limit_of_the_answer_stops_none_of_its_agents(self):
+        self.accounts(studio={})
+        done = self.talk(self.WORK + "|limit", GOES_ON, ENDS, "wait 300")[-1]
+        self.went_on_once(done)
+        self.assertEqual((self.asked("interrupt"), self.asked("stop_task")), ([], []))
+        told, = self.told_of_agents(done)
+        self.assertIn('ended: "castle". They will not report, and their transcripts are kept', told)
+
     def test_one_click_goes_on_when_the_turns_without_a_word_fail(self):
         self.by_a_click("error")
 
@@ -1176,7 +1211,8 @@ class GoesOnThereTest(SeveralAccounts):
 
     def test_what_the_person_stopped_stays_quiet_also_with_agents(self):
         self.accounts(is_automatic=False, studio={})
-        self.stood_still(self.talk(self.WORK + "|wait", self.AT_WORK, 'until "agentLast":"begun"', "run agent.focus", "wait 3", "key escape", ENDS, *self.TO_STUDIO, 'click "Change now"', "wait 300")[-1])
+        script = "background " + json.dumps({"description": "Long check", "seconds": 60}) + "|" + self.WORK + "|wait"
+        self.stood_still(self.talk(script, self.AT_WORK, 'until "agentLast":"begun"', "run agent.focus", "wait 3", "key escape", ENDS, 'until "agentRunning":[]', *self.TO_STUDIO, "wait 300")[-1])
 
     def test_the_question_of_an_agent_does_not_hold_it_back(self):
         """The agent that asked is gone, so nobody could take the answer."""

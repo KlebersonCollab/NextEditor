@@ -514,7 +514,6 @@ private:
     /// What Claude Code calls the problem of its last message, such as "rate_limit". Empty for an answer.
     std::string m_error;
     bool m_leaves = false;
-    bool m_goesOnThere = false;
     /// It was told to stop and did not in time, so only the person ends its process.
     bool m_isStuck = false;
     double m_workingSince = 0;

@@ -256,13 +256,13 @@ Json Conversation::Saved() const {
     saved["draft"] = std::move(text);
     if (!attachments.empty()) saved["attachments"] = std::move(attachments);
     // A restart ends the process in the middle of the work, and the next start goes on with it.
-    if (m_isWorking || m_goesOnAfterStart || m_isToldToGoOn || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::canStop)) {
+    if (m_isWorking || m_goesOnAfterStart || m_isToldToGoOn || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::ComesAlong)) {
         Json lost = Json::array(); // it may end again before it went on
         for (const LostAgent& agent : m_lostAgents) lost.push_back({{"name", agent.name}, {"id", agent.id}});
         if (!m_isTaken)
             for (const LostAgent& agent : m_toldAgents) lost.push_back({{"name", agent.name}, {"id", agent.id}});
         for (const RunningAgent& agent : m_timeline.Agents())
-            if (agent.canStop) lost.push_back({{"name", agent.name}, {"id", agent.task}}); // the others cannot be resumed
+            if (agent.ComesAlong()) lost.push_back({{"name", agent.name}, {"id", agent.task}});
         saved["working"] = true, saved["lost"] = std::move(lost);
     }
     if (m_isHelper) saved["helper"] = true;
@@ -408,7 +408,7 @@ void Conversation::GoOnWithout(bool goesOn) {
     m_earlier.clear(), m_relayed.clear(), m_toldShut.clear(), m_queue.clear(), m_answered.clear(), m_lostAgents.clear();
     m_session.clear(), m_account.clear(), m_file.clear(), m_title.clear();
     m_cut.reset(), m_goesWith.reset(), draft = {};
-    m_leaves = m_goesOnThere = false;
+    m_leaves = false;
     Restore(saved, goesOn && !isRefused);
     if (isRefused) keeper["refused"] = true, m_elsewhere = std::move(keeper), m_wasCutOff = m_wasAlone = false;
     Changed();
@@ -1110,7 +1110,6 @@ void Conversation::Stop() {
         return;
     }
     if (!m_isWorking || (IsStopping() && !m_isStuck)) return;
-    m_goesOnThere = false;
     if (!IsStopping()) return Interrupt();
     m_isToldToGoOn = false;
     // The person asked twice. What it did not read goes to the next process.
@@ -1174,10 +1173,12 @@ void Conversation::FollowAccount(App& app, bool now, bool isByItself) {
     // The next message starts with the account in use anyway. One that a restart cut off goes on for the person, and not in tabs that nobody looks at.
     if (m_nextSession.empty() && !m_isBlocked && (!m_wasCutOff || isByItself || m_account == m_shared.accounts.InUse().Id())) return;
     if (m_processAccount == m_shared.accounts.InUse().Id() && !m_isBlocked && (!HasOtherModel() || m_modelOfProcess == ModelOfOthers())) { // the person changed back before it left
-        m_leaves = m_goesOnThere = false;
+        m_leaves = false;
         return m_isWorking || m_comesBack ? void() : SendHeld(app);
     }
-    if (!m_isWorking && !IsReading() && (now || m_isBlocked || !m_timeline.HasAgentAtWork())) return Leave(app);
+    // Now is now, also in the middle of an answer: the process ends as at a restart. Claude Code takes an interrupt for the word of the person
+    // to stop its agents too, and then no process resumes them.
+    if (!IsReading() && !IsStopping() && (now || (!m_isWorking && (m_isBlocked || !m_timeline.HasAgentAtWork())))) return Leave(app);
     m_leaves = true;
     for (const Queued& message : m_queue) {
         if (message.isHeld || !m_link || m_providerId != "claude") continue;
@@ -1186,15 +1187,12 @@ void Conversation::FollowAccount(App& app, bool now, bool isByItself) {
             if (found != m_queue.end() && FlagOf(answer, "cancelled")) found->isHeld = true;
         });
     }
-    if (!now || !m_isWorking || IsStopping()) return;
-    m_goesOnThere = true;
-    Interrupt();
 }
 
 void Conversation::Leave(App& app) {
     // What works behind the answer ends with the process, so Claude has to take it up again there. A conversation that is done has nothing to pay for.
-    const bool hasBehind = m_wasCutOff || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::canStop) || std::ranges::any_of(m_timeline.Background().Shown(), [](const BackgroundTask* task) { return !task->ended && task->canStop; });
-    const bool goesOn = std::exchange(m_goesOnThere, false) || m_isBlocked || (hasBehind && !m_wasStopped && !m_asksPerson && m_queue.empty()); // a message that waits goes there itself
+    const bool hasBehind = m_wasCutOff || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::ComesAlong) || std::ranges::any_of(m_timeline.Background().Shown(), [](const BackgroundTask* task) { return !task->ended && task->canStop; });
+    const bool goesOn = m_isWorking || m_isBlocked || (hasBehind && !m_wasStopped && !m_asksPerson && m_queue.empty()); // a message that waits goes there itself
     const std::string& notice = m_shared.accountNews;
     m_leaves = m_isBlocked = m_wasStopped = false;
     CloseProcess();
@@ -1258,6 +1256,7 @@ void Conversation::RemoveQueued(const std::string& id) {
 
 void Conversation::EditQueued(const std::string& id) {
     const auto found = std::ranges::find(m_queue, id, &Queued::id);
+    EndTurn();
     if (found == m_queue.end()) return;
     Draft restored = found->draft;
     RemoveQueued(id);
@@ -1404,7 +1403,7 @@ void Conversation::TakeResult(const Json& result) {
     const bool isSilent = std::exchange(m_isBehindLimited, false) && !m_hasAnswered && !wasInterrupted && account;
     const bool isBlocked = isLoggedOut || isSilent || (failed && !wasInterrupted && (m_providerId != "claude" ? IsLimitOfOthers(text) : account && (m_isLimited || IsLimitText(text))));
     if (isBlocked) m_isBlocked = true, m_isLoggedOut = isLoggedOut;
-    else if (wasInterrupted ? !m_goesOnThere : !failed && m_hasAnswered) m_isBlocked = m_isLoggedOut = false; // any other end leaves it as it was
+    else if (wasInterrupted || (!failed && m_hasAnswered)) m_isBlocked = m_isLoggedOut = false; // any other end leaves it as it was
     m_asksPerson = failed && account && text.contains(kAsksForOtherLogin);
     if (m_providerId != "claude") {
         if (m_providerId == "antigravity") {
@@ -1438,9 +1437,9 @@ void Conversation::TakeResult(const Json& result) {
     }
     if (wasInterrupted && !endsWith(Kind::Notice, "Interrupted")) m_timeline.Add(Kind::Notice, "Interrupted");
     if (failed && !wasInterrupted && !isSilent && (!m_isBlocked || isBlocked) && (!endsWith(Kind::Problem) || words != text)) m_timeline.Add(Kind::Problem, words);
-    // What did not end well can be sent again. What the person stopped cannot, unless it goes on with another account.
-    if (wasInterrupted ? !m_goesOnThere : !failed && !m_isBlocked) m_open.clear();
-    m_wasStopped = wasInterrupted && !m_goesOnThere;
+    // What did not end well can be sent again. What the person stopped cannot.
+    if (wasInterrupted || (!failed && !m_isBlocked)) m_open.clear();
+    m_wasStopped = wasInterrupted;
     if (m_wasStopped) m_work.StopHere();
     m_endedBadly = failed && !wasInterrupted;
     m_isAtLimit = m_endedBadly && !isLoggedOut && (isBlocked || (HasOtherModel() && IsLimitOfOthers(words)));

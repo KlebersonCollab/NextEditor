@@ -770,7 +770,7 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
         const Card card("##leaving", width);
         Wrapped("This one goes on with " + used.name + " when the answer and its agents end.", color::kMuted, metric::kSmallText);
         if (TextButton(icon::kRefreshCw, "Change now")) tab.FollowAccount(app, true);
-        Tooltip("Stops the answer, and the agent goes on from there with the other account");
+        Tooltip("Ends the answer here. The other account goes on from there, and takes up its agents again");
     }
     if (!m_hasColumn) DrawTodos(tab, place, width), DrawAgents(app, tab, width);
     const bool isAsked = !tab.Questions().empty();

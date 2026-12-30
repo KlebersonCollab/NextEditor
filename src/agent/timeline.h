@@ -107,6 +107,10 @@ struct RunningAgent {
     bool canStop = true;
 };
 
+    /// False for one of Kimi, which tells only its call and its result, so that it is silent says nothing.
+    bool tellsMoves = true;
+    /// The next process can resume it. One that the person stops stays stopped, also when the process ends before it did.
+    bool ComesAlong() const { return canStop && !isStopping; }
 /// An agent that was working when its process ended.
 struct LostAgent {
     std::string name;
