@@ -393,6 +393,14 @@ class MultiProviderTest(FolderTest):
         self.assertNotIn("never force push", prompt)
         self.assertNotIn("<system-reminder>", prompt)
 
+    def test_a_command_stays_the_beginning_of_its_message(self):
+        self.write("AGENTS.md", "keep diffs small\n")
+        extra = ["--set", "rulebook.install=Never", "--set", f"agent.acp-agents=MyBot={ACP.as_posix()} acp", "--accounts", str(self.home), "--settings", str(self.store)]
+        state = self.play(*OPEN, "type /review show_prompt", SEND, ENDS, "type show_prompt", SEND, ENDS, "state", extra=extra, seconds=60)[-1]
+        command, words = [json.loads(line.removeprefix("text: PROMPT ")) for line in state["agentLines"] if line.startswith("text: PROMPT ")]
+        self.assertTrue(command.startswith("/review"), command)
+        self.assertIn("keep diffs small", words)
+
     def test_provider_gets_rulebook_brief_when_installed(self):
         if not shutil.which("rulebook"):
             self.skipTest("this computer has no rulebook")
@@ -414,6 +422,16 @@ class MultiProviderTest(FolderTest):
 class AgentsOfKimiTest(FolderTest):
     """Kimi tells no end of an agent in its background, so the editor asks its program for it."""
     LOOKS = ()
+
+    def test_kimi_reads_the_directives_itself(self):
+        """They would cost their tokens twice. Grok reads them too."""
+        self.write("AGENTS.md", "keep diffs small\n")
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        state = self.play(*OPEN, *menu, "type show_prompt", SEND, ENDS, "state", extra=extra, seconds=90)[-1]
+        prompt = json.loads(next(line for line in state["agentLines"] if line.startswith("text: PROMPT ")).removeprefix("text: PROMPT "))
+        self.assertIn("show_prompt", prompt)
+        self.assertNotIn("keep diffs small", prompt)
 
     def test_the_panel_has_them_while_they_run_and_when_they_ended(self):
         self.write(NOTES, "alpha\n")

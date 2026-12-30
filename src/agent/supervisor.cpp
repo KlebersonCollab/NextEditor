@@ -701,12 +701,12 @@ void Supervisor::WatchHelpers(App& app, double now) {
             }
             const Conversation* helper = FindChat(app, record.helper);
             if (!helper) {
-                lost.push_back({work, step, step + " of " + work + ": the tab of the larger model was closed"});
+                lost.push_back({work, step, std::format("{} of {}: the tab of the larger model was closed", step, work)});
                 continue;
             }
             if (!helper->Session().empty() && record.helper != helper->Session()) named.push_back({work, step, helper->Session()});
             if (!Rests(*helper)) m_rests.erase(key);
-            else if (now - m_rests.try_emplace(key, now).first->second > kHelperRests) lost.push_back({work, step, step + " of " + work + ": the larger model stopped before it was done"});
+            else if (now - m_rests.try_emplace(key, now).first->second > kHelperRests) lost.push_back({work, step, std::format("{} of {}: the larger model stopped before it was done", step, work)});
         }
     for (const Change& each : named) steps.Change(each.work, each.step, [&](StepRecord& record) { record.helper = each.text; });
     for (const Change& each : lost) steps.Change(each.work, each.step, [&](StepRecord& record) { record.state = StepState::Person, record.question = each.text, record.isApproval = false, record.window = OwnId(), record.born = OwnBirth(); });

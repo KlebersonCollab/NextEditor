@@ -66,7 +66,7 @@ std::string LostText(const std::vector<LostAgent>& lost, const std::filesystem::
 
 Json ContentOf(const Draft& draft) {
     Json content = Json::array();
-    if (!draft.seen.empty()) content.push_back(TextBlock(draft.seen));
+    if (!draft.seen.empty() && !draft.text.starts_with('/')) content.push_back(TextBlock(draft.seen)); // a command has to be the beginning of its message
     std::string text;
     for (const Attachment& attachment : draft.attachments) {
         if (attachment.kind == Attachment::Kind::File) text += MentionOf(attachment.text) + " ";
@@ -889,7 +889,8 @@ void Conversation::Deliver(App& app, Queued message) {
 }
 
 void Conversation::SendOrBrief(App& app, Queued message) {
-    if (m_providerId != "claude" && !m_folder.empty() && message.content.is_array() && !m_briefCancelled) {
+    // A command has to be the beginning of its message, and nothing of a folder runs before the person trusts it.
+    if (m_providerId != "claude" && !m_folder.empty() && message.content.is_array() && !message.draft.text.starts_with('/') && m_shared.isTrusted(m_folder) && !m_briefCancelled) {
         const ProviderSpec* spec = m_shared.FindProvider(m_providerId);
         std::string requestText = message.draft.text;
         if (requestText.empty() && !message.relayed.empty()) requestText = SentText(message.relayed.front().second);

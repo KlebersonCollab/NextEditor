@@ -26,7 +26,7 @@ What the person writes is the script of the turn, with | between the steps:
                           and it ends at once. With "fails" it ends without having done its work. "context" is how many tokens it has read.
                           With "limit" it ends because the account is full. Claude goes on for each such agent alone, and only the first time is
                           the limit told: after that the turn ends with no word, well, or as a failure with "limit": "error".
-                          With "asks" it asks for a permission and works on without the answer
+                          With "asks" it asks for a permission and waits for the answer, also when the answer that started it has ended
                           With "job", the same as after "background", it starts that command itself and ends its turn, and goes on when the
                           command ends, or never with "unheard" in the job. With "agent", the same as here, it starts that agent and ends its
                           turn, and nothing wakes it
@@ -325,8 +325,6 @@ class Agent(threading.Thread):
             self.is_stopped.set()
         if order.get("compacts"):
             self.compact()
-        if order.get("asks"):
-            send({"type": "control_request", "request_id": str(uuid.uuid4()), "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "npm test"}, "tool_use_id": inner, "agent_id": self.task, "permission_suggestions": []}})
         self.tell("task_progress", description="Running the tests", last_tool_name="Bash", usage={"total_tokens": 1200, "tool_uses": 1, "duration_ms": 10})
         is_stopped = self.is_stopped.wait(order.get("seconds", 1))
         if not is_stopped:

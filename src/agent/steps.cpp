@@ -311,7 +311,7 @@ StepSources SourcesOf(const StepList& list, const fs::path& folder) {
 std::string Steps::MarkOf(const std::string& text, const StepSources& sources) {
     if (text.empty()) return {};
     std::string all = HashOfText(text);
-    for (const auto& [path, hash] : sources.hashes) all += path + ":" + hash + ".";
+    for (const auto& [path, hash] : sources.hashes) all.append(path).append(":").append(hash).append(".");
     return HashOfText(all);
 }
 
@@ -424,7 +424,7 @@ const std::vector<std::string>& Steps::Folders() const {
             for (const fs::directory_entry& entry : fs::directory_iterator(m_folder / PathFrom(parent), fs::directory_options::skip_permission_denied, problem)) {
                 std::error_code other;
                 const std::string name = PathText(entry.path().filename());
-                if (entry.is_directory(other) && (part == "*" ? !name.starts_with('.') : Plain(name) == Plain(part))) inside.push_back(parent.empty() ? name : parent + "/" + name);
+                if (entry.is_directory(other) && (part == "*" ? !name.starts_with('.') : Plain(name) == Plain(part))) inside.push_back(parent.empty() ? name : std::format("{}/{}", parent, name));
             }
         }
         m_folders = std::move(inside);
@@ -592,7 +592,9 @@ bool Steps::TakeCheck(int most) {
     const std::string today = Today();
     if (m_store.empty()) {
         if (m_day != today) m_day = today, m_checks = 0;
-        return m_checks < most && ++m_checks;
+        if (m_checks >= most) return false;
+        ++m_checks;
+        return true;
     }
     const fs::path file = m_store / "steps/day.json";
     const FileTurn turn(file, kLongestTurn);

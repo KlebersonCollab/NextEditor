@@ -82,6 +82,7 @@ Json RunAgent(const char* program, const Json& wanted) {
             const Json& step = steps[next];
             const bool isStop = step.contains("stop");
             if (step.contains("rest")) {
+                if (isAnswering) break; // a rest begins after the answer, however slow the computer is
                 const auto now = std::chrono::steady_clock::now();
                 if (!rests) rests = now + std::chrono::milliseconds(static_cast<int>(step.value("rest", 0.0) * 1000));
                 if (now < *rests) break;

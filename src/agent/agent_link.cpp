@@ -112,14 +112,14 @@ std::vector<ProviderSpec> KnownProviders() {
         {"antigravity", "Antigravity", AgentProtocol::Acp, {}, {"acp", "--stdio"}, "", {"login"}, {"logout"}, {}, false, false},
         {"opencode", "OpenCode", AgentProtocol::Acp, {}, {"acp"}, "OPENCODE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, {}, false, true},
         {"gemini", "Gemini", AgentProtocol::Acp, {}, {"--acp"}, "GEMINI_CLI_HOME", {}, {}, {}, false, false},
-        {"kimi", "Kimi", AgentProtocol::Acp, {}, {"acp"}, "KIMI_CODE_HOME", {"login"}, {}, {"provider", "list"}, false, false},
+        {"kimi", "Kimi", AgentProtocol::Acp, {}, {"acp"}, "KIMI_CODE_HOME", {"login"}, {}, {"provider", "list"}, false, true},
         {"codex", "Codex", AgentProtocol::Codex, {}, {"app-server"}, "CODEX_HOME", {"login"}, {"logout"}, {"login", "status"}, false, true},
         GrokProvider(),
     };
 }
 
 ProviderSpec GrokProvider() { // its own settings can say that it never asks, and the mode given here wins over them
-    return {"grok", "Grok", AgentProtocol::Acp, {}, {"--permission-mode", "default", "agent", "--no-leader", "stdio"}, "GROK_HOME", {"login", "--oauth"}, {"logout"}, {"models"}, false};
+    return {"grok", "Grok", AgentProtocol::Acp, {}, {"--permission-mode", "default", "agent", "--no-leader", "stdio"}, "GROK_HOME", {"login", "--oauth"}, {"logout"}, {"models"}, false, true};
 }
 
 std::string AnswerToUnknown(const Json& request) {
