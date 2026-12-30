@@ -143,8 +143,14 @@ class Chrome:
         wait_until(lambda: self.ask_page("connect") is not None and self.run(self.worker, "testPorts.length") > 0, 15, "the extension did not connect")
         threading.Thread(target=self._from_bridge, args=(self.bridge,), daemon=True).start()
 
-    def restart(self):
-        """Ends Chrome and starts it again with the same profile."""
+    def lose_bridge(self):
+        """The bridge falls, and the extension hears it as from Chrome."""
+        self._end_bridge()
+        self.run(self.worker, "testPorts.at(-1).ended.forEach(f => f())")
+
+    def restart(self, is_connected=True):
+        """Ends Chrome and starts it again with the same profile. Without the bridge, the extension has only what Chrome itself gives it: no bridge
+        that works, as when the person did not run Browser: Connect Chrome."""
         self._end_bridge()
         try:
             self.call("Browser.close")
@@ -153,7 +159,8 @@ class Chrome:
         self.process.wait(20)
         self._close_pipes()
         self._start()
-        self.connect()
+        if is_connected:
+            self.connect()
 
     def develop(self):
         """Turns the mode for developers on. A person has it on, or Chrome does not load the folder. Gives the page of the extensions."""

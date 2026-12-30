@@ -1020,6 +1020,30 @@ class RestartTest(BrowserTest):
         self.chrome.ask_page("goOn")
         self.use("browser_tabs")
 
+    def test_without_the_bridge_the_window_of_the_extension_says_so(self):
+        self.chrome.restart(is_connected=False)
+        self.addCleanup(self.connect_again)
+        popup = self.chrome.attach_new(chrome.ORIGIN + "popup.html")
+
+        def says(text):
+            wait_until(lambda: self.chrome.run(popup, "document.getElementById('state').textContent") == text, 10, f"the window does not say {text}")
+        says("Not connected to the editor.")
+        # Why, in the words of Chrome, and what to do. The words are others on a computer where a person connected their Chrome.
+        wait_until(lambda: re.match(r"\S.*host.* Run “Browser: Connect Chrome” in the editor", self.chrome.run(popup, "document.getElementById('problem').innerText")), 10, "the window does not say why")
+        self.chrome.ask_page("connect")  # Chrome gives a port at once, also when nothing is behind it
+        self.assertFalse(self.chrome.ask_page("state")["isConnected"])
+        self.connect_again()
+        says("Connected. Agents can work in the tabs of the group NextEditor.")  # the open window, by itself
+        self.assertEqual(self.chrome.run(popup, "document.getElementById('problem').textContent"), "")
+        self.chrome.lose_bridge()
+        says("Not connected to the editor.")
+
+    def connect_again(self):
+        if self.chrome.bridge.poll() is None:
+            return
+        self.chrome.connect()
+        os.environ["NEXTBROWSER"] = self.chrome.pipe
+
     def test_other_files_of_the_extension_wait_for_the_person(self):
         self.go("/plain")
         file = self.chrome.watched / "guard.js"
