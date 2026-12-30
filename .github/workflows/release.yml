@@ -66,7 +66,21 @@ jobs:
           version: 0.15.2
           use-cache: false
       - run: zig build release -Dtarget=x86_64-windows-gnu --summary failures
+
+      # Off until there is a certificate: without the secret SIGN_LOGIN both steps change nothing. Only they get it.
+      - name: Sign the programs, when there is a certificate
+        shell: pwsh
+        env:
+          SIGN_LOGIN: ${{ secrets.SIGN_LOGIN }}
+          SIGN_COMMAND: ${{ vars.SIGN_COMMAND }}
+        run: ./tools/installer/sign.ps1 zig-out/release
       - run: dotnet build tools/installer/NextEditor.wixproj -c Release
+      - name: Sign the installer, when there is a certificate
+        shell: pwsh
+        env:
+          SIGN_LOGIN: ${{ secrets.SIGN_LOGIN }}
+          SIGN_COMMAND: ${{ vars.SIGN_COMMAND }}
+        run: ./tools/installer/sign.ps1 "zig-out/installer/$env:NAME.msi"
 
       # The same files as an older version, which the installer of the release has to replace.
       - run: dotnet build tools/installer/NextEditor.wixproj -c Release -p:ProductVersion=0.0.1 "-p:InstallerOut=$PWD\zig-out\installer-old\"
