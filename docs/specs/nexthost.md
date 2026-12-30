@@ -202,6 +202,8 @@ The terminals of the panel, with `keep.programs` on (`ShellConsole`, `src/termin
 - The session of the folder names the keeper of each terminal, with the process and the start of the window. A restart and a new build let go of them (`EndTerminals`), but only when the file was written. The person closes the terminal or the window: its program ends.
 - The next window begins with an empty screen of the size of then, reads what the keeper has, gives no answers to it, and then tells the size, always, so that a program of the whole screen draws itself again. Until that, the session keeps the lines of before.
 - When the keeper is gone, a new shell starts in the folder of then under the lines of before, and a line in the terminal says why.
+- Two windows that open at the same moment do not both take the programs: the first that asks has them until it ends (`IsWithAnother`, a name in Windows for each keeper).
+- A keeper lets in only the editor at the path that started it. An editor at another place gets a new shell. The notice in the terminal says that the old program still runs, and its button **End what still runs** ends it.
 - A second window with the same folder starts shells of its own. It keeps the terminals of the first in the file (`others`) while a keeper has them, so the window that comes after the first finds them.
 - A program that the keeper refuses starts without one, with what was typed meanwhile. Only the log says so.
 - It costs no tokens: nothing is said to a conversation.
@@ -223,8 +225,20 @@ Not built yet:
 
 - `NEXTEDITOR` in a shell that went on is the number of the window that started it, so a script there does not find the window of now by itself. It can name the folder.
 - A conversation with a model of another company has no keeper, because its way to the model goes through the window.
-- The passphrases of SSH are still asked for at the window that started the program, so git with one fails in a program that went on without it. They move to the host, at an address that names no window ([ssh-keys](ssh-keys.md)).
+- The passphrases of SSH are still asked for at the window that started the program. In a program that went on after a restart, git with a passphrase fails with "NextEditor does not answer". This is left so for now: a token that lives longer than its window is good for longer to who steals it. The person pushes from the Source Control or from a new terminal, and an agent does it in a new conversation ([ssh-keys](ssh-keys.md)). Later they move to the host, at an address that names no window.
 - The person closes a window: its programs end, as today. The window restarts or crashes: they go on.
+
+### Kimi, Grok and Codex in a keeper (not built)
+
+Today they end with the window, and the next one starts them again with `session/load` or `thread/resume`. What follows was read in the code. What is marked with (?) was not tried with the true programs.
+
+- **Where they start:** `AcpLink::Start` and `CodexLink::Start`, both with `ChildProcess::Start`. They speak in lines, so the keeper needs no change. Each link needs the choice between `ChildProcess` and `KeptProcess` that `ClaudeLink` has, and `Attach` and `Kept`. In `Conversation`, `KeeperFor` is asked only for Claude, `TakeProcess` always makes a link for Claude, and `Restore` returns before it for the others.
+- **Said again after attaching:** nothing of the start. The program had `initialize` and has its session open, and a second one is probably refused (?). So the window has to save what it learned at the start: the id of the session or thread, the models and modes, the ids of the options for model, mode and effort, and the next number of a request, because one that is used twice gets the wrong answer.
+- **The difference from Claude:** an answer in JSON-RPC has only the number of its request. The end of a turn in ACP is the answer to `session/prompt`, so the number of the open request has to be saved at once, with what it was for. Codex says `turn/completed` by itself, but the id of the turn, which Stop needs, comes in the answer to `turn/start`. Questions of permission are requests in the lines, so they come back as those of Claude, and the answered ones are saved.
+- **The lines of before:** the file of Claude Code gives them, and these have none that the editor reads. Codex gives them with `thread/turns/list`, without tokens. ACP has only `session/load`, and it is not known if a program takes it for a session that it has open (?). Otherwise the editor keeps the lines itself.
+- **The tools of the editor:** the server of ACP gets `NEXTEDITOR`, the number of the window. It needs a name that stays, as `NEXTEDITOR_SESSION`, and a new session has no id yet when the server is named, so the editor makes one up.
+- **Size:** about 8 files (`acp_link`, `codex_link` and `conversation` with their headers, `agent_link.h`, `python/nexteditor_mcp.py`), and tests with `fake_acp.py` and `fake_codex.py`. Codex first, because it can give its lines and the end of its turn.
+- **Risk:** a request whose answer nobody knows leaves the conversation at work for ever, and one sent twice is paid twice. After an update of one of these programs the old one goes on until its conversation ends. Attaching costs no tokens, and `session/load` in a new process, as today, reads the conversation again.
 
 ## Settings
 

@@ -246,7 +246,7 @@ void SessionStore::Restore(App& app) const {
         if (session.contains("terminals")) {
             // The programs of a window that is gone wait for the next one. Those of a window that is still there are its own.
             const std::vector<Json> windows = TerminalsByWindow(session["terminals"]);
-            const auto left = std::ranges::find_if(windows, [](const Json& each) { return HasProgram(each) && !IsAnotherWindow(each.value("window", 0UL), each.value("born", "")); });
+            const auto left = std::ranges::find_if(windows, [](const Json& each) { return HasProgram(each) && !HasOtherWindow(each); });
             RestoreTerminals(app, left != windows.end() ? *left : windows.front());
         }
     } catch (const Json::exception& problem) {

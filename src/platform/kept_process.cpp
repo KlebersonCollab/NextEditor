@@ -87,7 +87,7 @@ struct KeptProcess::State {
     std::string problem;
     unsigned long process = 0;
     uint64_t last = 0, read = 0, before = 0;
-    bool isAttached = false, isTaken = false, takesInput = true;
+    bool isAttached = false, isRefused = false, isTaken = false, takesInput = true;
     /// All that the program will say is here, whatever the reason.
     bool isOver = false;
     /// Nobody is at the other end any more.
@@ -191,7 +191,7 @@ struct KeptProcess::State {
             isTaken = true, takesInput = false, problem = kTaken;
             return false;
         } else if (word == "failed" || (word == "refused" && !isAttached)) {
-            problem = message;
+            problem = message, isRefused = word == "refused";
             return false;
         }
         return true;
@@ -368,6 +368,24 @@ uint64_t KeptProcess::LastBefore() const {
 
 void KeptProcess::Have(uint64_t line) {
     if (m_state) m_state->Post(std::format("have {}\n", line));
+}
+
+bool KeptProcess::IsRefused() const {
+    if (!m_state) return false;
+    const std::scoped_lock lock(m_state->mutex);
+    return m_state->isRefused;
+}
+
+bool KeptProcess::EndRefused(const std::string& keeper) {
+    const KeptPipe pipe(KeptPipe::Connect(keeper));
+    const unsigned long process = pipe.Keeper();
+    if (!process || _wcsicmp(ProgramOf(process).filename().c_str(), kProgram) != 0) return !KeptPipe::IsThere(keeper);
+    const HANDLE program = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, process);
+    if (!program) return !KeptPipe::IsThere(keeper);
+    TerminateProcess(program, EXIT_FAILURE); // its job ends what it keeps
+    const bool isEnded = WaitForSingleObject(program, static_cast<DWORD>(kGoodbye.count())) == WAIT_OBJECT_0;
+    CloseHandle(program);
+    return isEnded;
 }
 
 bool KeptProcess::IsTaken() const {
