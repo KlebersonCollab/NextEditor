@@ -238,7 +238,7 @@ NextEditor starts the official command-line program of each provider and talks t
 | **Gemini** | `gemini --acp` | Agent Client Protocol | Planned |
 | **OpenAI Codex** | `codex app-server` | JSON-RPC | Works, with the login of ChatGPT that Codex has |
 | **Kimi** | `kimi acp` | Agent Client Protocol | Planned |
-| **opencode** | `opencode acp` | Agent Client Protocol | Planned |
+| **opencode** | `opencode acp` | Agent Client Protocol | Works |
 
 Any other agent that speaks the Agent Client Protocol will be added with a few lines of configuration, not with code.
 
