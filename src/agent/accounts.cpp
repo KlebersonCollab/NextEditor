@@ -92,7 +92,7 @@ std::string AgoText(int64_t time) {
 }
 
 std::string LimitName(const std::string& kind) {
-    constexpr std::pair<std::string_view, const char*> kNames[] = {{"five_hour", "Session, 5 hours"}, {"seven_day", "Week"}, {"seven_day_opus", "Week, Opus"}, {"seven_day_sonnet", "Week, Sonnet"}, {"overage", "Extra usage"}};
+    constexpr std::pair<std::string_view, const char*> kNames[] = {{"five_hour", "Session, 5 hours"}, {"seven_day", "Week"}, {"seven_day_opus", "Week, Opus"}, {"seven_day_sonnet", "Week, Sonnet"}, {"month", "Month"}, {"month_code", "Month, coding"}, {"overage", "Extra usage"}};
     const auto known = std::ranges::find(kNames, std::string_view(kind), &std::pair<std::string_view, const char*>::first);
     return known == std::end(kNames) ? kind : known->second;
 }

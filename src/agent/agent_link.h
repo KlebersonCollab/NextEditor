@@ -50,6 +50,8 @@ struct LinkStart : ClaudeStart {
     std::string envHomeVar;
     /// The screen already shows this conversation, so an agent that tells it again when it goes on is not heard.
     bool hasLines = false;
+    /// How long Kimi waits between two questions about what works in its background, in seconds.
+    double asksTasksEvery = 15;
 };
 
 /// If an agent in this mode does everything with no question. The protocols have no field that says so: it is a guess from the words of its id, name and

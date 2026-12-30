@@ -1,0 +1,5 @@
+---
+type: added
+---
+- **A larger model checks the steps of a smaller one:** a project that lists its steps in `.nexteditor/steps.json` gets a check after each one, when a model of another company such as MiniMax or Kimi does the work. A larger model looks at the files of that step and says "go on" or "again, because ...", and commands and tools of the next step are refused until it is good, also for agents and also in the mode that never asks. When the smaller model fails a step twice, the larger one does it in a tab of its own, with no more permissions than you gave to Claude. What only you can decide is a question on the Board, and only its button opens a step.
+- **What it costs is in your hands:** a check uses your Claude plan, about 15 thousand tokens, at most 40 times a day for all windows. Settings > Agent has the switch, the model that checks and the number for a day, and no conversation can change them. Conversations with Claude, and projects without a list of steps, cost not one token more.

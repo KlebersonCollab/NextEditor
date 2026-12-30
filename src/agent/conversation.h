@@ -217,8 +217,8 @@ public:
     void Say(App& app, Draft draft);
     /// A message of a conversation in the window of another `project`. The person did not write it: Claude is told so, and on
     /// the screen it is not one of the person. It waits up to `agent.join-messages` for more, and goes
-    /// in line as those do. False when Claude Code does not start.
-    bool Relay(App& app, const std::string& project, const std::string& text);
+    /// in line as those do. `agent` is the name of the one that sent it, empty for Claude. False when Claude Code does not start.
+    bool Relay(App& app, const std::string& project, const std::string& text, const std::string& agent = "");
     /// Messages of other windows that are here and not sent yet.
     size_t CountRelayed() const { return m_relayed.size(); }
     /// Ends the turn, and what the person wrote meanwhile is read after it. When Claude Code does not listen in time, a second
@@ -287,6 +287,11 @@ public:
     double Cost() const { return m_cost; }
     /// It stays with the account that it has when the project changes to another one.
     void KeepAccount() { m_goesWith = GoesOnWith().Id(); }
+    /// It goes on with this account, whatever the project uses.
+    void UseAccount(const Account& account) { m_goesWith = account.Id(); }
+    /// The supervisor opened it, to do one step for a smaller model.
+    bool IsHelper() const { return m_isHelper; }
+    void BeHelper() { m_isHelper = true; }
     void SetModel(const std::string& model);
     const std::string& Effort() const { return m_effort; }
     void SetEffort(const std::string& effort);
@@ -346,7 +351,7 @@ private:
     std::filesystem::path NotesFor(App& app, const Account& account) const;
     /// What keeps its process when the editor restarts or falls (`keep.programs`), and nothing when the editor has it itself.
     std::optional<KeeperPlace> KeeperFor(App& app, const Account& account) const;
-    void AskAbilities();
+    void AskAbilities(const App& app);
     /// Takes the process that went on in its keeper without a window. False when there is none any more, and then a new one goes on.
     bool TakeProcess(const Json& saved, bool goesOn);
     /// Gives up the process that is awaited. The conversation is then as if there was none when the window opened.
@@ -421,6 +426,9 @@ private:
     std::filesystem::path m_processHome; ///< folder of the account of an agent of another maker, for the process that runs
     /// The model of another company that it was started with, empty for Claude.
     std::string m_modelOfProcess;
+    /// The process of now has the tool that hands in a step, so the steps are locked for it.
+    bool m_handsIn = false;
+    bool m_isHelper = false;
     bool m_canBypass = false;
     /// The next process goes on only from this message, and from nothing when it is empty.
     std::optional<std::string> m_cut;

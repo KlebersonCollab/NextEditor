@@ -474,7 +474,7 @@ class McpTest(ControlTest):
         self.tell('{"jsonrpc": "2.0", "method": "notifications/initialized"}')
         tools = {tool["name"]: tool for tool in self.ask("tools/list")["result"]["tools"]}
         operations = json.loads(subprocess.run([PROGRAM, "--operations"], capture_output=True, encoding="utf-8", check=True, timeout=30).stdout)
-        self.assertEqual(set(tools), {"editor_open", "python"} | {each["name"] for each in operations})
+        self.assertEqual(set(tools), {"editor_open", "python"} | {each["name"] for each in operations} - {"hand_in"}, "only a smaller model with steps that are checked has hand_in")
         self.assertEqual((tools["status"]["annotations"], tools["change_code"]["annotations"]), ({"readOnlyHint": True}, {"readOnlyHint": False}))
         self.assertEqual(self.open_hidden()["folder"], self.folder.as_posix())
         self.good("change_code", path="a.txt", changes=[{"old": "red", "new": "blue"}])
@@ -534,13 +534,13 @@ class McpTest(ControlTest):
         self.assertEqual(json.loads(self.good("status")[0]["text"])["process"], ed.process)
         self.assertTrue(self.use("editor_open", folder=str(self.folder))[0])
 
-    def test_agent_of_another_maker_only_looks(self):
-        """Nothing in the editor asks the person about its calls, so what changes something is not there for it, also when it calls it by name."""
+    def test_agent_of_another_maker_only_looks_and_sends_messages(self):
+        """Only the agent knows which calls it asks the person about, so what else changes something is not there for it, also when it calls it by name."""
         self.write("a.txt", "as it was\n")
         ed = self.start()
         self.server = self.serve("--inside", "--looks", NEXTEDITOR=str(ed.process))
         for tool, arguments in (("python", {"code": "print(1)"}), ("change_code", {"path": "a.txt", "text": "changed", "save": True}), ("set_settings", {"values": {"agent.bypass": True}}),
-                                ("command", {"id": "file.save"}), ("window_input", {}), ("browser_tabs", {})):
+                                ("command", {"id": "file.save"}), ("save", {}), ("window_input", {}), ("push_all", {}), ("generate_image", {}), ("take_message", {}), ("browser_tabs", {})):
             with self.subTest(tool=tool):
                 is_error, content = self.use(tool, **arguments)
                 self.assertTrue(is_error)
@@ -549,7 +549,22 @@ class McpTest(ControlTest):
         self.assertEqual(json.loads(self.good("status")[0]["text"])["process"], ed.process)
         tools = {tool["name"]: tool["annotations"]["readOnlyHint"] for tool in self.ask("tools/list")["result"]["tools"]}
         self.assertLessEqual({"status", "code", "files", "open", "screenshot"}, set(tools))
-        self.assertEqual({name for name, only_reads in tools.items() if not only_reads}, {"open", "screenshot"})
+        self.assertEqual({name for name, only_reads in tools.items() if not only_reads}, {"open", "screenshot", "send_message"})
+        # This server is of no conversation of the window.
+        is_error, content = self.use("send_message", folder="nowhere", text="hello")
+        self.assertTrue(is_error)
+        self.assertIn("cannot say who the message is from", content[0]["text"])
+
+    def test_only_kimi_gets_the_instructions_with_a_tool(self):
+        """Kimi drops the instructions of a server. The others would pay for them twice."""
+        for client, has in (("kimi-code", True), ("grok", False)):
+            with self.subTest(client=client):
+                self.server = self.serve("--inside", "--looks", NEXTEDITOR="0")
+                start = self.ask("initialize", clientInfo={"name": client})["result"]
+                for part in ("send_message writes to one of them", "is shown in the chat: do not call open"):
+                    self.assertIn(part, start["instructions"])
+                tools = self.ask("tools/list")["result"]["tools"]
+                self.assertEqual([start["instructions"] in tool["description"] for tool in tools], [has] + [False] * (len(tools) - 1))
 
 
 class OperationListTest(unittest.TestCase):

@@ -6,8 +6,19 @@ import json
 import subprocess
 import unittest
 
-from editor import PROGRAM, nexteditor, wait_until
-from test_agent import CLAUDE, ENDS, NEW, SPIN, AgentTest, agent, background, own, say
+from editor import PROGRAM, ROOT, nexteditor, wait_until
+from test_agent import (
+    CLAUDE,
+    ENDS,
+    NEW,
+    OPEN,
+    SPIN,
+    AgentTest,
+    agent,
+    background,
+    own,
+    say,
+)
 
 COLOUR = {"id": "colour", "text": "Which colour for the boat?", "detail": "Both are ready.", "options": ["Red", "Blue"]}
 NAME = {"id": "name", "text": "What is the name of the harbour?"}
@@ -15,6 +26,7 @@ NAME = {"id": "name", "text": "What is the name of the harbour?"}
 BOARD = ("run tools.board", "later 1", "wait 5")
 SENT = ("later 5", "wait 20")
 REFUSED = "The board is for the person"
+OPEN_CHAT = ("run agent.focus", "wait 5")
 
 
 def opens(item):
@@ -197,11 +209,24 @@ class WorkTest(BoardBase):
         state = self.play(*BOARD, "state", extra=self.options())[-1]
         self.assertEqual((self.shown(state), state["boardQueue"]), ([], 1))
 
+    def test_question_of_the_editor_is_not_in_the_hands_of_the_conversation(self):
+        self.scripts(again=own("board", waiting=[COLOUR]) + "|" + own("board", waiting=[]) + "|" + own("board", waiting=[{**NAME, "id": "step:list"}]) + "|say again")
+        self.board(waiting=[NAME])
+        file, kept = next((self.store / "boards").glob("*.json")), self.kept()
+        ask = {"id": "step:other|views", "text": "Are these right?", "detail": "", "options": ["Yes, go on", "No"], "look": "", "draft": "", "answer": "", "sent": False, "ofEditor": True}
+        kept["parts"][0]["waiting"].insert(0, ask)
+        file.write_text(json.dumps(kept), encoding="utf-8")
+        typed = (*opens(ask), 'click "Answer"', "type Yes, go on", 'click "Send"', "wait 5", "state")
+        state = self.play(*OPEN_CHAT, *say("do again"), 'until "agentLast":"again"', *BOARD, *typed, 'click "No"', *SENT, ENDS, extra=self.options())[-1]
+        self.assertEqual((state["boardWaiting"], state["boardItems"]), (1, 1), "the conversation took away only its own")
+        self.assertIn("Use the button for this answer", state["log"])
+        self.assertIn("are of the editor", self.results())
+        self.assertEqual(self.said(), [], "the answer is for the editor")
+
     def results(self):
         return str([part for file in self.transcripts() for part in self.parts(file.stem) if part["type"] == "tool_result"])
 
 
-OPEN_CHAT = ("run agent.focus", "wait 5")
 # An empty place of the page in front, so that no field has the keyboard.
 AWAY = ("click 700 600", "wait 30")
 
@@ -256,6 +281,17 @@ class OnlyThePersonTest(BoardBase):
         self.assertEqual(set(board["inputSchema"]["properties"]["waiting"]["items"]["properties"]), {"id", "text", "detail", "options", "look"})
         self.assertEqual(self.board(waiting=[{**NAME, "answer": "Red", "sent": False}])[-1]["boardWaiting"], 1)
         self.assertEqual(self.answers(), [""])
+
+    def test_an_agent_of_another_maker_fills_it_only_as_a_conversation(self):
+        def board(kind):
+            given = json.dumps({"queue": ["Paint the boat"], "lines": [{"text": "3 of 4 cans"}]})
+            extra = ["--acp", str(ROOT / "tests/fake_acp.py"), "--accounts", str(self.home), "--settings", str(self.place / f"store-{kind.strip()}")]
+            return self.play(*OPEN, 'click "Yes, I trust it"', "wait 5", *say(f"editor_tool {kind}board {given}"), ENDS, *BOARD, "state", extra=extra)[-1]
+
+        shown, refused = board(""), board("silent ")
+        self.assertEqual((shown["agentProvider"], shown["agentLast"], shown["boardQueue"]), ("opencode", "TOOL done: ok", 1))
+        self.assertIn("Only a conversation of this window", refused["agentLast"])
+        self.assertEqual(refused["boardQueue"], 0)
 
     def test_a_program_that_is_no_conversation_puts_nothing_on_it(self):
         with self.assertRaisesRegex(nexteditor.EditorError, "Only a conversation"):

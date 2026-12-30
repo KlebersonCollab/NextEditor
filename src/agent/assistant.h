@@ -1,6 +1,7 @@
 #pragma once
 #include "agent/account_change.h"
 #include "agent/conversation.h"
+#include "agent/plan_usage.h"
 #include "platform/later.h"
 #include <filesystem>
 #include <functional>
@@ -153,6 +154,9 @@ public:
     /// Where the conversations work: the open folder, or the one of the person when none is open.
     const std::filesystem::path& Folder() const { return m_folder; }
     Conversation& New();
+    /// A conversation of Claude with this account that begins with `text`, in a tab of its own that does not come to the front. Its
+    /// permissions are the ones that the person set, never more.
+    Conversation& OpenHelper(App& app, const Account& account, const std::string& title, const std::string& text);
     /// Closes a tab. Its conversation stays in the list.
     void Close(size_t index);
     /// The same by the name of its tab in the workbench.
@@ -220,7 +224,7 @@ public:
     Json Describe() const;
     /// Gives a message of another window to a conversation, the active one without a `session`. `inARow` is how many went between
     /// the two windows since the person wrote in the other one, with this. Throws std::runtime_error with the reason of a no.
-    Json TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow);
+    Json TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow, const std::string& agent = "");
     /// Messages that went between this window and another one since the person wrote in one of them.
     int& InARow(const OtherWindow& other);
 
@@ -228,6 +232,8 @@ public:
     bool IsLookingForAccount() const { return m_change.IsLooking(); }
 
     AgentShared shared;
+    /// How much of the plans of Kimi and Grok is used, by "provider/account" as the logins of `shared`.
+    std::map<std::string, PlanUsage, std::less<>> planUse;
     /// The panel was asked to put the keyboard in the field of the message.
     bool wantsFocus = false;
     /// The person took the selection out of the message, until another one is made.
@@ -274,6 +280,8 @@ private:
     /// Opens the tab of a conversation, beside the other conversations, and brings it to the front.
     void Reveal(App& app, const Conversation& conversation);
     void FollowNews(App& app);
+    /// Asks how much of the plan of the conversation that is shown is used: at its first sight, and after an answer.
+    void FollowPlans(App& app);
     /// Claude answers there, or goes on by itself in a moment.
     bool GoesOn(const Conversation& tab) const { return tab.IsWorking() || (tab.IsBlocked() && m_change.IsLooking()); }
     AccountFolders AllFolders() const;
@@ -322,6 +330,8 @@ private:
     /// Those that changed since the file was written.
     std::set<std::string> m_noted;
     std::map<const Conversation*, Watched> m_watched;
+    /// Conversations with a plan of Kimi or Grok that were answering in the last frame.
+    std::set<const Conversation*> m_onPlan;
     std::map<std::string, int> m_inARow;
     double m_nextSave = 0;
     /// Questions that waited for the person in the frame before.

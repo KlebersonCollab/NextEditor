@@ -1,6 +1,7 @@
 #pragma once
 #include "agent/assistant.h"
 #include "agent/board.h"
+#include "agent/supervisor.h"
 #include "app/editor.h"
 #include "app/groups.h"
 #include "code/copy_picture.h"
@@ -312,6 +313,7 @@ public:
     Rulebook rulebook;
     /// What waits for the person and what comes next.
     Board board;
+    Supervisor supervisor;
     /// Newer builds of the editor, and the restart into them.
     Updates updates;
 

@@ -98,7 +98,7 @@ void Add(std::vector<std::string>& arguments, const char* name, const std::strin
 /// Whatever needs a permission gets a no by itself. A version that does not know one of these options ends, and nothing is reviewed.
 std::vector<std::string> ArgumentsOfReview(const ClaudeStart& start) {
     std::vector<std::string> arguments = {"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands",
-                                          "--no-chrome", "--no-session-persistence", "--permission-prompts", "none", "--tools", kReviewTools, "--json-schema", start.schema, "--append-system-prompt", start.role};
+                                          "--no-chrome", "--no-session-persistence", "--permission-prompts", "none", "--tools", start.tools, "--json-schema", start.schema, "--append-system-prompt", start.role};
     Add(arguments, "--model", start.model);
     Add(arguments, "--effort", start.effort);
     return arguments;
@@ -132,6 +132,7 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
     }
     Json variables = {{"NEXTEDITOR", std::to_string(OwnId())}};
     if (start.keeper) variables[kSession] = start.session;
+    if (start.handsIn) variables["NEXTEDITOR_STEPS"] = "1";
     const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({PathText(start.server), "--inside"})}, {"env", std::move(variables)}}}}}};
     arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", std::string(kRole) + (start.savesTokens ? kThrift : ""), "--settings", OneLine(SettingsOf(start, python))});
     Add(arguments, "--model", start.model);

@@ -440,6 +440,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.rulebook.Open(app, store); // before the agents, which would start with the permissions of an install that was cut off
     app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
     if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts)); // a step never answers for the person
+    app.supervisor.steps.Open(app.chat.Folder(), store, store.empty() ? fs::path() : store / "steps" / sessions.File().filename());
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
 

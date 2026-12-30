@@ -39,6 +39,8 @@ constexpr float kWorkShare = 0.38f;
 constexpr float kNarrowestWork = 300;
 constexpr float kWidestWork = 560;
 constexpr size_t kShownAgents = 4;
+/// An agent that cannot be stopped is seen this long after its end, in seconds: nothing else on the screen tells that it ended.
+constexpr int64_t kEndedFor = 5 * 60;
 constexpr size_t kKeptFrames = 200;
 constexpr double kAskOthersEvery = 300;
 constexpr const char* kSite = "https://claude.com/claude-code";
@@ -77,6 +79,14 @@ void Spinner(ImVec2 center, float radius, ImU32 tint) {
 }
 
 std::string TitleOf(const Conversation& tab) { return !tab.Title().empty() ? tab.Title() : tab.IsReading() ? "Opening..." : "New conversation"; }
+
+/// The agents that cannot be stopped and ended a short time ago, the last one first.
+std::vector<const EndedAgent*> EndedNow(const Conversation& tab) {
+    std::vector<const EndedAgent*> shown;
+    for (const EndedAgent& ended : tab.Lines().Ended() | std::views::reverse)
+        if (!ended.agent.canStop && Now() - ended.time < kEndedFor) shown.push_back(&ended);
+    return shown;
+}
 
 void GiveName(Assistant& assistant, Conversation& tab, const std::string& name) {
     if (tab.Session().empty()) tab.Rename(name);
@@ -622,7 +632,7 @@ void AssistantView::DrawTrustCard(Assistant& assistant) {
     const Card card("##trust", ImGui::GetContentRegionAvail().x, color::kGold);
     Wrapped("Do you trust the files of \"" + PathText(folder.filename()) + "\"?", color::kText);
     const Conversation& tab = assistant.Active();
-    const std::string why = tab.ProviderId() == "claude" ? "It has settings of Claude Code, in .claude or .mcp.json, and those can start programs of this computer. Claude starts here only after your yes."
+    const std::string why = tab.ProviderId() == "claude" ? "It has settings of Claude Code or a list of steps, in .claude, .mcp.json or .nexteditor/steps.json, and those can start programs of this computer. Claude starts here only after your yes."
                                                          : std::format("{0} reads the files of this folder, and those can start programs of this computer. {0} starts here only after your yes.", tab.ProviderName());
     Wrapped(why, color::kMuted, metric::kSmallText);
     if (TextButton(icon::kCheck, "Yes, I trust it", true)) assistant.Trust(folder), assistant.wantsFocus = true;
@@ -655,12 +665,14 @@ void AssistantView::DrawTodos(const Conversation& tab, Place& place, float width
     }
 }
 
-void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width, Place* place) {
-    const float height = Px(kAgentRow), side = Px(6), stop = Px(metric::kAction), text = Px(24), buttons = (place ? 2 : 1) * stop + (place ? Px(2) : 0);
+void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width, Place* place, const EndedAgent* ended) {
+    const bool hasStop = agent.canStop && !ended;
+    const float height = Px(kAgentRow), side = Px(6), stop = Px(metric::kAction), text = Px(24), buttons = (place ? stop : 0) + (hasStop ? stop : 0) + (place && hasStop ? Px(2) : 0);
     const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + width, from.y + height};
     const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
     const std::string& name = agent.name;
-    const std::string doing = DoingOf(app, agent, entry), time = TimeText(static_cast<double>(std::max<int64_t>(0, Now() - agent.started)));
+    constexpr const char* kEnds[] = {"Done", "Failed", "Stopped", "Ended"};
+    const std::string doing = ended ? kEnds[static_cast<int>(ended->end)] : DoingOf(app, agent, entry), time = TimeText(static_cast<double>(std::max<int64_t>(0, (ended ? ended->time : Now()) - agent.started)));
     const bool isShown = place && place->workOwner == name;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImGui::BeginDisabled(!entry && !place);
@@ -679,8 +691,8 @@ void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent
     const float right = to.x - buttons - Px(metric::kGap), first = from.y + Px(2), second = first + Px(metric::kLine);
     // Its face, with a line that turns around it while it works.
     const ImVec2 face{from.x + Px(9), first + Px(metric::kLine) / 2};
-    DrawFace(draw, face, Px(15), FaceOf(name), agent.isStopping ? 0.4f : 1);
-    if (!agent.isStopping) {
+    DrawFace(draw, face, Px(15), FaceOf(name), agent.isStopping || ended ? 0.4f : 1);
+    if (!agent.isStopping && !ended) {
         const float turn = static_cast<float>(std::fmod(ImGui::GetTime() * 5, 2 * IM_PI));
         draw->PathArcTo(face, Px(10), turn, turn + 1.8f);
         draw->PathStroke(brand::kCyan, 0, Px(1.5f));
@@ -700,27 +712,28 @@ void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent
         ImGui::BeginDisabled(!entry);
         if (IconButton("conversation", icon::kMessageSquare, "See its conversation")) m_agent = agent.tool, m_agentPlace = {}, m_page = Page::Agent;
         ImGui::EndDisabled();
-        ImGui::SameLine(0, Px(2));
+        if (hasStop) ImGui::SameLine(0, Px(2));
     }
-    if (IconButton("stop", icon::kSquare, "Stop this agent", false, !agent.isStopping)) tab.StopTask(std::string(agent.task));
+    if (hasStop && IconButton("stop", icon::kSquare, "Stop this agent", false, !agent.isStopping)) tab.StopTask(std::string(agent.task));
     ImGui::SetCursorScreenPos({from.x, to.y});
 }
 
 void AssistantView::DrawAgents(App& app, Conversation& tab, float width, float rows, Place* place) {
     const std::vector<RunningAgent>& agents = tab.Lines().Agents();
     const std::vector<const BackgroundTask*> tasks = tab.Lines().Background().Shown();
-    if (agents.empty() && tasks.empty()) return;
+    const std::vector<const EndedAgent*> ended = EndedNow(tab);
+    if (agents.empty() && tasks.empty() && ended.empty()) return;
     const Card card("##agents", width);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     PushText(nullptr, metric::kSmallText);
     std::string title = agents.empty() ? "" : agents.size() == 1 ? "1 agent is working" : std::format("{} agents are working", agents.size());
     if (const std::string behind = BackgroundText(tab.Lines().Background().Working()); !behind.empty()) title += (title.empty() ? "" : ", ") + behind;
-    Tinted(title.empty() ? "Ended in the background" : title.c_str(), color::kMuted);
+    Tinted(!title.empty() ? title.c_str() : tasks.empty() ? "Agents that ended" : "Ended in the background", color::kMuted);
     ImGui::PopFont();
     ImGui::Dummy({0, Px(metric::kGap)});
     // The rows go as far as the edge of the card at both sides, for the color under the mouse.
     const float side = Px(6), inner = ImGui::GetContentRegionAvail().x;
-    const float shown = rows > 0 ? std::max(rows, Px(kAgentRow)) : static_cast<float>(std::min(agents.size() + tasks.size(), kShownAgents)) * Px(kAgentRow);
+    const float shown = rows > 0 ? std::max(rows, Px(kAgentRow)) : static_cast<float>(std::min(agents.size() + tasks.size() + ended.size(), kShownAgents)) * Px(kAgentRow);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() - side);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(side, 0));
     ImGui::BeginChild("##rows", {inner + 2 * side, shown}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
@@ -734,6 +747,11 @@ void AssistantView::DrawAgents(App& app, Conversation& tab, float width, float r
     for (const BackgroundTask* task : tasks) {
         ImGui::PushID(task->id.c_str());
         DrawTaskRow(tab, *task, room, Px(kAgentRow));
+        ImGui::PopID();
+    }
+    for (const EndedAgent* each : ended) {
+        ImGui::PushID(each->agent.task.c_str());
+        DrawAgentRow(app, tab, each->agent, room, place, each);
         ImGui::PopID();
     }
     ImGui::Dummy({0, 0});
@@ -974,7 +992,7 @@ void AssistantView::DrawWorkColumn(App& app, Assistant& assistant, Place& place)
     // The agents above and the steps of this conversation below, with a line between them that moves.
     const float split = Px(6), rest = ImGui::GetContentRegionAvail().y - split;
     ImGui::SetCursorPosX(side);
-    if (tab.Lines().Agents().empty() && tab.Lines().Background().Shown().empty()) {
+    if (tab.Lines().Agents().empty() && tab.Lines().Background().Shown().empty() && EndedNow(tab).empty()) {
         PushText(nullptr, metric::kSmallText);
         Tinted("No agent is working", color::kFaint);
         ImGui::PopFont();
@@ -1103,7 +1121,7 @@ void AssistantView::DrawAgent(App& app, Assistant& assistant) {
     const float side = Px(kSide), whole = ImGui::GetContentRegionAvail().x;
     const ImVec2 button{whole - Px(metric::kAction) - Px(metric::kMargin), ImGui::GetCursorPosY() + Px((metric::kPanelTitle - metric::kAction) / 2 - 1)};
     DrawPageTitle(name.empty() ? "Agent" : name.c_str());
-    if (isRunning) {
+    if (isRunning && agent->canStop) {
         const ImVec2 back = ImGui::GetCursorPos();
         ImGui::SetCursorPos(button);
         if (IconButton("stop", icon::kSquare, "Stop this agent", false, !agent->isStopping)) tab.StopTask(std::string(agent->task));

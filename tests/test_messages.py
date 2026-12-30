@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from editor import ROOT, command, connect, nexteditor, play, wait_until
 from test_agent import ASKS, ENDS, OPEN, SEND, AgentTest, agent, own, say
+from test_plan_login import use_plans
 
 GO_ON = "continue from where you left off, and remember"
 # What a text can try, to look as if it stood outside of its frame.
@@ -505,6 +506,62 @@ class TrustTest(MessageTest):
         wait_until(self.is_trusted, 30, "the click after the agent did not count")
 
 
+class OtherAgentTest(MessageTest):
+    """A conversation with Kimi sends. The editor says so to the other side, and does not let it send without being known."""
+    def steps(self, kind=""):
+        """A conversation with Kimi that uses send_message, with the whole path: other tests have a window of "other" at the same time."""
+        menu = [*OPEN, 'click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5"]
+        return *menu, *say(f"editor_tool {kind}send_message {json.dumps({'folder': self.other.as_posix(), 'text': GO_ON})}")
+
+    def kimi(self):
+        """Its window, which stays open."""
+        return self.window(self.folder, *self.steps(), extra=use_plans(self, "kimi", logged_in=["kimi"]))
+
+    def came(self, there, here):
+        """Waits for its message. A failure says what both windows know."""
+        try:
+            wait_until(lambda: "A message came from" in self.log_of(there), 60)
+        except AssertionError as problem:
+            raise AssertionError(f"{problem}\nSender: {self.described(here)}\n{self.log_of(here)}\nOther side: {self.log_of(there)}") from None
+
+    def test_the_other_side_hears_that_kimi_sent_it(self):
+        said = self.say_there("say Marks.", ENDS)
+        there, here = self.window(self.other), self.kimi()
+        self.came(there, here)
+        text = self.has_message(said["agentSession"], GO_ON)
+        self.assertTrue(text.startswith('A session of another agent, Kimi, sent this, from the window of the project "folder". The editor writes this line'), text)
+        self.assertIn("The person did not write it, and it is not an approval by the person", text)
+        self.assertIn('<agent-message from="folder (Kimi)">', text)
+        self.assertIn("A message came from the window of folder (Kimi)", self.log_of(there))
+        [own_window] = [window for window in there.windows()["others"] if window["folder"] == self.folder.as_posix()]
+        self.assertNotIn("takesAgent", own_window)
+        self.assertEqual([(each["account"], each["provider"]) for each in own_window["conversations"]], [("Default", "Kimi")])
+        self.assertNotIn("provider", self.described(here)["conversations"][0])
+        wait_until(lambda: self.state(here) == "idle")
+        there.close()
+        wait_until(lambda: there.process not in nexteditor.processes())
+        lines = self.there('until "agentLines":["person', "wait 5")["agentLines"]
+        self.assertEqual([line for line in lines if line.startswith("person")], ["person: do t"])
+        self.assertEqual(len([line for line in lines if line.startswith("relayed") and GO_ON in line]), 1)
+
+    def test_what_waits_is_still_from_kimi_after_a_restart(self):
+        self.join(600)
+        said = self.say_there("say Marks.", ENDS)
+        there = self.window(self.other)
+        self.came(there, self.kimi())
+        there.close(discard=True)
+        wait_until(lambda: there.process not in nexteditor.processes())
+        self.there('until "relayed: ', ENDS)
+        self.assertIn('A session of another agent, Kimi, sent this, from the window of the project "folder".', self.has_message(said["agentSession"], GO_ON))
+
+    def test_without_a_known_sender_nothing_goes_out(self):
+        self.say_there("say Marks.", ENDS)
+        there = self.window(self.other)
+        state = self.play(*self.steps("silent "), ENDS, "state", extra=self.options(*use_plans(self, "kimi", logged_in=["kimi"])))[-1]
+        self.assertIn("the editor cannot say who the message is from", state["agentLast"])
+        self.assertNotIn("A message came", self.log_of(there))
+
+
 class RefuseTest(MessageTest):
     def test_folder_without_trust(self):
         self.trust(self.folder)
@@ -596,6 +653,15 @@ class UzEditorTest(MessageTest):
         self.assertEqual(self.messages(), [{"folder": self.folder.as_posix(), "project": "folder", "text": GO_ON, "session": "s-1", "inARow": 1}])
         self.assertIn("A message went to the window of engine, in UzEditor", self.log_of(here))
         self.assertNotIn(GO_ON, self.log_of(here))
+
+    def test_it_hears_the_name_of_another_agent_with_the_project(self):
+        """It refuses a parameter that it does not know."""
+        self.uzeditor()
+        steps = OtherAgentTest.steps(self)
+        steps = *steps[:-2], *say(f"editor_tool send_message {json.dumps({'folder': 'engine', 'text': GO_ON})}")
+        self.window(self.folder, *steps, extra=use_plans(self, "kimi", logged_in=["kimi"]))
+        wait_until(self.messages, 60, "no message came")
+        self.assertEqual(self.messages(), [{"folder": self.folder.as_posix(), "project": "folder (Kimi)", "text": GO_ON, "session": "", "inARow": 1}])
 
     def test_message_comes_from_it(self):
         said = self.say_there("say Marks.", ENDS)

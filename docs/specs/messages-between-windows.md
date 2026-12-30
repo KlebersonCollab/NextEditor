@@ -85,6 +85,8 @@ A message that was refused because of a folder without trust leaves a notice in 
 
 The window that sends writes the project and the folder. The one that gets it takes messages only from a process of an editor, so a script cannot bring one with another origin.
 
+A conversation with Kimi, Grok or another agent sends too, with the same limits. Its server of tools (`nexteditor_mcp.py --looks`) has what looks, the board and `send_message`, and nothing else. The window finds the conversation whose use of the tool is at work with these words, and writes the name of its agent. When there is none after 5 seconds, nothing goes out. The other side reads "A session of another agent, Kimi, sent this, from the window of the project ...", and the screen shows "Other (Kimi)". UzEditor and a window from before this get that name as the project.
+
 ## Which program is an editor
 
 Windows says which process is at the other end of the pipe. It is an editor when it has the pipe of one, with its own number, and its program has the name of that same editor. Big and small letters are the same.

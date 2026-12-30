@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace next {
@@ -45,6 +46,8 @@ struct BoardItem {
     bool isSent = false;
     /// When its words came to the screen, so that a click for what was there before answers nothing.
     double since = 0;
+    /// The editor asks this and takes the answer. The conversation cannot change it.
+    bool isOfEditor = false;
 };
 
 /// A line that a conversation adds, such as a number that it follows.
@@ -63,6 +66,8 @@ struct BoardPart {
     std::vector<BoardItem> waiting;
     std::vector<std::string> queue;
     std::vector<BoardLine> lines;
+    /// Lines of the editor about the steps. Not kept.
+    std::vector<BoardLine> steps;
 };
 
 /// What goes on, what waits for the person, and what comes next, for the conversations of this window. Which agents work is
@@ -87,6 +92,14 @@ public:
     /// How many things have no answer yet.
     size_t Waiting(const App& app);
 
+    // ─── What the editor itself asks ─────────────────────────────────────
+    /// A question of the editor beside this conversation. The same id again asks afresh. Its id begins with "step:".
+    void AskOfEditor(const App& app, const Conversation& chat, BoardItem item);
+    void Withdraw(std::string_view id);
+    /// Id and answer of each question of the editor that the person answered. They leave the board.
+    std::vector<std::pair<std::string, std::string>> TakeAnswersOfEditor();
+    void ShowSteps(const App& app, const Conversation& chat, std::vector<BoardLine> lines);
+
     // ─── Only for the page, where the person clicks ──────────────────────
     /// The answer goes out a moment later, with the others of that moment. Another answer takes the place of the one before.
     /// Gives why it is not taken, empty when it is.
@@ -94,6 +107,8 @@ public:
     void Changed() { m_hasChanged = true; }
 
 private:
+    /// Makes the part when there is none.
+    BoardPart& PartFor(const App& app, const Conversation& chat);
     void Send(App& app);
     void Save();
 

@@ -1,6 +1,16 @@
 # A larger model that supervises a smaller one
 
-Design only, 2026-12-29. **Seen** = read in the code or in the files of the run. **Guess** = not tried.
+Design of 2026-12-29. The first version is built; where it differs from the design below, the next part says so. **Seen** = read in the code or in the files of the run. **Guess** = not tried.
+
+## What the first version does
+
+- The project has `.nexteditor/steps.json`. The list, the scripts of its checks, the directives and the references count only as the person accepted them, by one click on the Board. After a change the old list stays in force until the next click, because the smaller model can write in the project. The supervisor and the larger model get the accepted text of a directive. The file makes the editor ask if the folder is trusted.
+- `hand_in` is only offered to a conversation of a smaller model in such a project. It waits 90 s, and a later verdict comes as a message, because the server of the tools does one call after the other.
+- The lock answers "deny" before a command or a tool that the next step needs, also for agents and in the mode that never asks (tried with Claude Code 2.1.358). It is a guard and not a wall: a command that is written in another way passes.
+- The supervisor is Sonnet 5.6 on a Claude plan of the person, with at most 5 pictures of 1,568 px, no tool, and no variable of another company. At most 40 checks a day for all windows together. No answer, a limit or a wrong form never opens a step. After a limit without a time it looks again after 60 minutes.
+- After the second "again" the larger model does the step in a tab of its own, with the permissions that the person set for Claude. When that fails too, the Board asks, and only its first button opens the step, never typed words.
+- Each check is one line in `steps.jsonl`, without texts.
+- Not built yet: lessons that go into the directive, the page Steps, the sign "stuck", fewer checks for steps that go well, Kimi and Grok as workers.
 
 ## Answer
 

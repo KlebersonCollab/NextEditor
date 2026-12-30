@@ -64,6 +64,10 @@ struct ClaudeStart {
     std::string schema;
     /// What a review is told about its work.
     std::string role;
+    /// The tools of such a process. Empty is none.
+    std::string tools = kReviewTools;
+    /// Its work is checked by a larger model, so the server offers the tool for it.
+    bool handsIn = false;
     /// More variables, as NAME=value: those of a model of another company, which win over the login of the account.
     std::vector<std::wstring> variables;
     /// Last message of the history that counts, empty for all of it.

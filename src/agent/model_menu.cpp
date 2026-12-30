@@ -101,6 +101,9 @@ void DrawPlanModels(App& app, Assistant& assistant) {
             ProviderLogin& login = assistant.shared.logins[spec.id + "/" + account.id];
             login.Update(spec, account.folder, ImGui::IsWindowAppearing() && login.Now() != State::In); // each question starts a program
             state = login.Now();
+            PlanUsage& usage = assistant.planUse[spec.id + "/" + account.id];
+            if (ImGui::IsWindowAppearing()) usage.Want();
+            usage.Update(spec, account.folder, login);
             if (login.IsAsking() || login.IsWaiting()) app.host.Wake();
         }
         if (state == State::Out) {

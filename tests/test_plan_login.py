@@ -45,7 +45,8 @@ class PlanLoginTest(FolderTest):
 
     def asked(self, name):
         file = self.place / f"plans/{name}-asked"
-        return file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
+        lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
+        return [line for line in lines if not line.startswith("web ") and not line.endswith(" stdio")]  # test_plan_usage.py looks at those
 
     def test_a_program_that_is_missing_can_be_installed_from_the_page(self):
         plans = use_plans(self, "grok", logged_in=["grok"])
@@ -80,7 +81,7 @@ class PlanLoginTest(FolderTest):
         self.assertEqual(self.asked("grok"), ["models"])
 
     def test_neither_offers_a_logout(self):
-        shown = self.shown(f'until "kimi/":"{IN}"', 'click "More about Default of Kimi"', "wait 5", extra=use_plans(self, "kimi", "grok", logged_in=["kimi", "grok"]))
+        shown = self.shown(f'until "kimi/":"{IN}"', "wait 5", 'click "More about Default of Kimi"', "wait 5", extra=use_plans(self, "kimi", "grok", logged_in=["kimi", "grok"]))
         self.assertIn("Log in again or with another account...", shown)
         self.assertNotIn("Log out", shown)
 

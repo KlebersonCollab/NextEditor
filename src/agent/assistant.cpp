@@ -38,8 +38,8 @@ constexpr int kMostInARow = 6;
 constexpr int64_t kUsageEvery = 300;
 /// Agents and commands that a line about the work names.
 constexpr size_t kNamedWorks = 3;
-/// Files of a folder with which Claude Code runs programs by itself.
-constexpr const char* kTrusted[] = {".claude/settings.json", ".claude/settings.local.json", ".mcp.json"};
+/// Files of a folder with which Claude Code or the editor runs programs by itself.
+constexpr const char* kTrusted[] = {".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".nexteditor/steps.json"};
 
 std::string KeyOf(const fs::path& folder) {
     std::string key = PathText(folder.lexically_normal());
@@ -284,6 +284,27 @@ Assistant::Note& Assistant::NoteOf(const std::string& session) {
 
 // ─── A frame ────────────────────────────────────────────────────────────────
 
+void Assistant::FollowPlans(App& app) {
+    std::set<const Conversation*> working;
+    for (const auto& tab : m_tabs) {
+        if (!IsOfPlan(tab->ProviderId())) continue;
+        if (tab->IsWorking()) working.insert(tab.get());
+        else if (m_onPlan.contains(tab.get())) planUse[tab->ProviderId() + "/" + shared.providerAccounts.Active(tab->ProviderId()).id].Want();
+    }
+    const bool hasEnded = m_onPlan.contains(&Active()) && !working.contains(&Active());
+    m_onPlan = std::move(working);
+    // Only for the conversation that is shown, because each question starts a program.
+    const ProviderSpec* spec = IsOfPlan(Active().ProviderId()) ? shared.FindProvider(Active().ProviderId()) : nullptr;
+    if (!spec || spec->program.empty()) return;
+    const ProviderAccount account = shared.providerAccounts.Active(spec->id);
+    const std::string key = spec->id + "/" + account.id;
+    ProviderLogin& login = shared.logins[key];
+    login.Update(*spec, account.folder, hasEnded && login.Now() != ProviderLogin::State::In); // an answer can come after a login outside of the editor
+    PlanUsage& usage = planUse[key];
+    usage.Update(*spec, account.folder, login);
+    if (login.IsAsking() || usage.IsAsking()) app.host.Wake();
+}
+
 void Assistant::Update(App& app) {
     if (!m_isOpen) return;
     m_dropped.clear();
@@ -317,6 +338,7 @@ void Assistant::Update(App& app) {
     FollowTabs(app);
     if (const Document* document = app.ActiveDocument(); document && !document->IsChat() && !document->IsPanel()) m_document = document->IsPreview() ? document->Previewed() : document->Name();
     for (const auto& tab : m_tabs) tab->Update(app);
+    FollowPlans(app);
     m_change.Update(app, *this);
     FollowNews(app);
     if (m_isAskingAgyHistory) {
@@ -584,6 +606,22 @@ Conversation& Assistant::New() {
     return Add();
 }
 
+Conversation& Assistant::OpenHelper(App& app, const Account& account, const std::string& title, const std::string& text) {
+    const std::string front = app.HasDocument() ? app.ActiveDocument()->Name() : "";
+    const size_t active = m_active;
+    const bool wasRevealing = m_reveals;
+    Conversation& helper = Add();
+    helper.SetProvider(std::string("claude")); // Add takes the one of the settings
+    if (IsRouterModel(helper.Model())) helper.SetModel("");
+    helper.UseAccount(account), helper.BeHelper();
+    helper.Rename(title);
+    Reveal(app, helper);
+    if (!front.empty()) app.OpenDocument(front);
+    m_active = active, m_reveals = wasRevealing;
+    helper.Say(app, {text, {}, ""});
+    return helper;
+}
+
 Conversation& Assistant::Add() {
     const Settings& settings = GetSettings();
     auto tab = std::make_unique<Conversation>(shared, m_folder);
@@ -845,7 +883,10 @@ Json Assistant::Describe() const {
     for (const auto& tab : m_tabs) {
         const std::string behind = BackgroundText(tab->Lines().Background().Working());
         const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsAwaited() ? "waits for its program" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
-        Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", shared.accounts.InUse().name}, {"state", state}};
+        const bool isClaude = tab->ProviderId() == "claude";
+        const std::string account = isClaude ? shared.accounts.InUse().name : shared.providerAccounts.Active(tab->ProviderId()).name;
+        Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", account}, {"state", state}};
+        if (!isClaude) each["provider"] = tab->ProviderName();
         if (tab.get() == &Active()) each["active"] = true;
         list.push_back(std::move(each));
     }
@@ -858,7 +899,7 @@ int& Assistant::InARow(const OtherWindow& other) {
     return m_inARow[other.editor + " " + key];
 }
 
-Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow) {
+Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow, const std::string& agent) {
     if (const std::string problem = WhyNoMessages(from); !problem.empty()) throw std::runtime_error(problem);
     const auto found = session.empty() ? m_tabs.begin() + static_cast<std::ptrdiff_t>(m_active) : std::ranges::find_if(m_tabs, [&](const auto& tab) { return tab->Session() == session; });
     if (found == m_tabs.end()) throw std::runtime_error("No open conversation there has the session " + session + ". The operation windows lists them");
@@ -872,7 +913,7 @@ Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string
     const int next = std::min(count + 1, inARow);
     if (next > kMostInARow) throw std::runtime_error(std::format("{} messages went between these two windows without a word of the person. Tell the person what you need, and wait until they write in one of the two", kMostInARow));
     const bool wasWorking = tab.IsWorking();
-    if (!tab.Relay(app, project, text)) throw std::runtime_error("The agent does not start in that window. It shows the reason to the person");
+    if (!tab.Relay(app, project, text, agent)) throw std::runtime_error("The agent does not start in that window. It shows the reason to the person");
     count = next;
     const double seconds = GetSettings().Number("agent.join-messages");
     const std::string state = tab.CountRelayed() > 0 && seconds > 0 ? std::format("It waits up to {:.0f} s there, so that messages that come one after the other go in together. It goes in sooner when the person writes", seconds)
@@ -937,6 +978,14 @@ std::string Assistant::State() const {
     for (const auto& [id, login] : shared.logins)
         if (login.Now() == ProviderLogin::State::In) in.push_back(id);
     text += ",\"agentPlansIn\":" + list(in, [](const std::string& id) { return Quoted(id); });
+    Json plans = Json::object();
+    for (const auto& [id, usage] : planUse) {
+        if (!usage.ReadAt() && usage.Problem().empty()) continue;
+        Json returns = Json::array();
+        for (const AccountLimit& limit : usage.Limits()) returns.push_back(limit.returns);
+        plans[id] = {{"text", usage.Text()}, {"plan", usage.Plan()}, {"returns", returns}, {"problem", usage.Problem()}, {"warns", usage.IsNearlyFull()}};
+    }
+    text += ",\"agentPlanUse\":" + plans.dump();
     text += ",\"agentRunningFaces\":{" + [&] {
         std::string faces;
         for (const RunningAgent& agent : tab.Lines().Agents()) faces += (faces.empty() ? "" : ",") + Quoted(agent.name) + ":" + Quoted(FaceOf(agent.name).Code());

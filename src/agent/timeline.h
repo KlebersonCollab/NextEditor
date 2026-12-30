@@ -101,6 +101,8 @@ struct RunningAgent {
     /// It goes on after the answer ends.
     bool isBackground = false;
     bool isStopping = false;
+    /// False for one of Kimi, which has no way to stop it. How it works is not told either.
+    bool canStop = true;
 };
 
 /// An agent that was working when its process ended.
@@ -112,7 +114,8 @@ struct LostAgent {
 
 /// An agent that ended since the conversation opened here, as it was then.
 struct EndedAgent {
-    enum class End { Done, Failed, Stopped };
+    /// Ended: it is gone, and nobody told how.
+    enum class End { Done, Failed, Stopped, Ended };
     RunningAgent agent;
     End end = End::Done;
     int64_t time = 0;
@@ -220,7 +223,7 @@ public:
     }
     const std::vector<RunningAgent>& Agents() const { return m_agents; }
     /// An agent works itself. One that only waits is no reason to put off a change of account: a server that it left running
-    /// would put it off for ever.
+    /// would put it off for ever. The same for one that cannot be stopped, whose end may never be told.
     bool HasAgentAtWork() const;
     /// In the order in which they ended. One that is called again is not here while it works.
     const std::vector<EndedAgent>& Ended() const { return m_ended; }

@@ -10,7 +10,7 @@ What the program was asked is added to asked.jsonl there, the name of each reque
 While there is a file "holds" there, it has a message and does not take it, for a minute at most. With "sleeps" it does not say that it is ready.
 
 A review is a turn of its own: the account says in "review" what is done, a list of
-    {"read": "src/menu.cpp"}, {"pause": 2}, {"tool": "Bash", "input": {...}}, {"ask": "Bash"}, {"say": "text"}, {"result": {...}}, {"fields": {...}}, {"init": {...}}, "limit", "compact", "break"
+    {"read": "src/menu.cpp"}, {"pause": 2}, {"tool": "Bash", "input": {...}}, {"ask": "Bash"}, {"say": "text"}, {"result": {...}}, {"fields": {...}}, {"init": {...}}, {"rate": {...}}, "limit", "compact", "break"
 and without it every review is clean. A list of such lists has one for each review, and the last one stays. What it was started with, what is in its folder and what it was asked goes to reviews.jsonl there.
 
 What the person writes is the script of the turn, with | between the steps:
@@ -565,15 +565,29 @@ class Claude:
                 answers.append(self.answers.pop(request))
         return answers
 
+    def refusal(self, answers):
+        """Why a hook does not let a tool run, None when all do. It counts in every mode, as in Claude Code 2.1.358."""
+        told = [answer.get("hookSpecificOutput") or {} for answer in answers]
+        return next((each["permissionDecisionReason"] for each in told if each.get("permissionDecision") == "deny"), None)
+
+    def refuse(self, id, why):
+        parts = [{"type": "tool_result", "tool_use_id": id, "is_error": True, "content": why}]
+        send({"type": "user", "uuid": self.transcript.say("user", parts), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": parts}})
+        return why
+
     def run_command(self, file, agent):
         """A command of the model, or of an agent of it, and what the editor adds to its result."""
         id, arguments = f"toolu_{time.time_ns()}", {"command": f"python {file}"}
         self.answer([{"type": "tool_use", "id": id, "name": "Bash", "input": arguments}])
+        by = {"agent_id": agent} if agent else {}
+        if why := self.refusal(self.call_hooks("PreToolUse", id, "Bash", arguments, **by)):
+            self.say("Refused: " + self.refuse(id, why))
+            return
         with subprocess.Popen(in_shell(0, [sys.executable, "-B", file]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as command:
             while command.poll() is None:
                 self.rest(0.05)
         event, told = "PostToolUseFailure" if command.returncode else "PostToolUse", []
-        for answer in self.call_hooks(event, id, "Bash", arguments, **({"agent_id": agent} if agent else {})):
+        for answer in self.call_hooks(event, id, "Bash", arguments, **by):
             more = answer.get("hookSpecificOutput") or {"hookEventName": event}
             if more["hookEventName"] != event:
                 raise Ended("The editor answered another hook")
@@ -603,7 +617,10 @@ class Claude:
     def use(self, name, arguments, uses, is_asked=True):
         id = f"toolu_{time.time_ns()}"
         self.answer([{"type": "tool_use", "id": id, "name": name, "input": arguments}])
-        if any(answer != {"continue": True} for answer in self.call_hooks("PreToolUse", id, name, arguments)):
+        answers = self.call_hooks("PreToolUse", id, name, arguments)
+        if why := self.refusal(answers):
+            return self.refuse(id, why)
+        if any(answer != {"continue": True} for answer in answers):
             raise Ended("The editor did not let the tool go on")
         answer = self.may_use(id, name, arguments) if is_asked else {"behavior": "allow", "updatedInput": arguments}
         if answer["behavior"] == "deny":
@@ -844,8 +861,8 @@ class Claude:
         if isinstance(steps[0], list):
             steps = steps[min(len(before), len(steps) - 1)]
         folder = pathlib.Path.cwd()
-        note = {"options": sys.argv[1:], "folder": str(folder), "files": sorted(each.relative_to(folder).as_posix() for each in folder.rglob("*") if each.is_file()), "asked": message["message"]["content"][0]["text"], "answers": []}
-        init = {"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [*option("--tools").split(","), "StructuredOutput"], "mcp_servers": []}
+        note = {"options": sys.argv[1:], "variables": {name: value for name, value in os.environ.items() if name.startswith(("ANTHROPIC", "CLAUDE"))}, "folder": str(folder), "files": sorted(each.relative_to(folder).as_posix() for each in folder.rglob("*") if each.is_file()), "asked": message["message"]["content"][0]["text"], "answers": []}
+        init = {"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [*filter(None, option("--tools").split(",")), "StructuredOutput"], "mcp_servers": []}
         result = {"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session}
 
         def keep():
@@ -875,6 +892,8 @@ class Claude:
                     note["answers"].append(self.answers.pop(request))
                 elif kind == "say":
                     send({"type": "assistant", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "assistant", "content": [{"type": "text", "text": value}]}})
+                elif kind == "rate":  # what the company says of the limits beside the answer
+                    send({"type": "rate_limit_event", "rate_limit_info": value})
                 elif kind == "limit":
                     self.stop_at_limit()
                 elif kind == "compact":

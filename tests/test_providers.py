@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from editor import ROOT, FolderTest, remove
+from test_plan_login import use_plans
 
 ACP = ROOT / "tests/fake_acp.py"
 CODEX = ROOT / "tests/fake_codex.py"
@@ -364,6 +365,27 @@ class MultiProviderTest(FolderTest):
         self.assertIn("Log in", [each[1] for each in asks["names"]])
         self.assertEqual(state["agentProvider"], "codex")
         self.assertNotIn("Log in", [each[1] for each in other["names"]])
+
+
+class AgentsOfKimiTest(FolderTest):
+    """Kimi tells no end of an agent in its background, so the editor asks its program for it."""
+    LOOKS = ()
+
+    def test_the_panel_has_them_while_they_run_and_when_they_ended(self):
+        self.write(NOTES, "alpha\n")
+        updates = []
+        for call, about in (("a", "Read the settings"), ("b", "Map the tests")):
+            told = {"toolCallId": call, "sessionUpdate": "tool_call_update"}
+            updates += [{**told, "sessionUpdate": "tool_call", "title": "Agent"}, {**told, "rawInput": {"description": about, "subagent_type": "explore", "prompt": "Look.", "run_in_background": True}},
+                        {**told, "status": "completed", "content": f"task_id: agent-{call * 8}\nstatus: running"}]
+        use = "use_tools " + json.dumps(updates)
+        tasks = json.dumps([{"text": "Background tasks (1):\n- agent-bbbbbbbb: Map the tests (running)"}])
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        both, one = ('until "agentRunning":[' + ",".join(f'"{about}: In the background"' for about in names) + "]" for names in (("Read the settings", "Map the tests"), ("Map the tests",)))
+        with mock.patch.dict(os.environ, FAKE_ACP_TASKS=tasks):
+            state = self.play(*OPEN, *menu, f"type {use}", SEND, both, ENDS, one, "wait 5", *self.LOOKS, "state", extra=extra, seconds=90)[-1]
+        self.assertEqual([state["agentRunning"], state["agentAnswering"]], [["Map the tests: In the background"], False])
 
 
 class ProvidersOfTwoWindowsTest(FolderTest):

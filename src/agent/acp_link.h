@@ -1,9 +1,11 @@
 #pragma once
 #include "agent/agent_link.h"
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -53,12 +55,35 @@ private:
         std::map<std::string, std::string> options; ///< of that question, their ids by their labels
     };
 
+    /// A tool that did not end yet.
+    struct OpenTool {
+        std::string name;
+        bool isNamed = false;  ///< by the agent, and not only by its kind
+        bool hasInput = false;
+    };
+
+    /// An agent or a command of Kimi that has a row in the list of agents.
+    struct Work {
+        std::string task; ///< the id that Kimi gave it, once it is in the background
+        bool isAgent = false;
+    };
+
     void SendRpc(const std::string& method, Json params, std::function<void(const Json& msg)> onReply = {});
     void SendNotification(const std::string& method, Json params);
     void HandleRpcMessage(const Json& message, std::vector<Json>& out);
     void HandleSessionUpdate(const Json& update, std::vector<Json>& out);
+    void TellTool(const std::string& id, const std::string& name, const Json& input, std::vector<Json>& out);
+    /// Some agents, as Kimi, tell a tool first and its input in an update.
+    void FillTool(const std::string& id, const Json& update, std::vector<Json>& out);
     void HandlePermissionRequest(const Json& message, std::vector<Json>& out);
     void CloseLiveBlock(std::vector<Json>& out);
+    /// Kimi tells no steps of its agents, only their call and its result, so the rows of the list come from these two.
+    void BeginWork(const std::string& id, const std::string& name, const Json& input, std::vector<Json>& out);
+    void FollowWork(const std::string& id, const std::string& answer, bool hasFailed, std::vector<Json>& out);
+    /// Asks Kimi from time to time what still works in its background, as it does not tell the end. Its program answers that and no model, so it costs no tokens.
+    void AskTasks();
+    /// True for the answer to that question, which is not for the screen.
+    bool TakeTasks(const std::string& text, std::vector<Json>& out);
     void OpenSession(const LinkStart& start, SessionCallback onSession, ModelsCallback onModels);
     void FlushWaiting();
     void AnswerOutcome(const PendingPermission& pending, Json outcome);
@@ -90,6 +115,9 @@ private:
     ChildProcess m_process;
     std::map<int, std::function<void(const Json&)>> m_replies;
     std::map<std::string, PendingPermission> m_permissions;
+    std::map<std::string, OpenTool> m_openTools; ///< by their ids
+    std::map<std::string, Work> m_works;         ///< by the ids of their rows
+    std::set<std::string> m_askedTasks;          ///< those that worked when the question went
     std::vector<Json> m_waitingPrompts;
     std::vector<Json> m_events; ///< that no message of the agent brought
     std::vector<ProviderModeInfo> m_availableModes;
@@ -108,6 +136,9 @@ private:
     int m_changes = 0;         ///< that the agent did not answer yet
     int m_nextRpcId = 1;
     int m_activePromptId = -1;
+    int m_tasksPromptId = -1; ///< of the question about the tasks
+    std::chrono::steady_clock::time_point m_tasksSeen;
+    std::chrono::duration<double> m_asksTasksEvery{};
     int m_liveIndex = 0;
     std::string m_provider;
     bool m_isAntigravity = false;
@@ -118,6 +149,10 @@ private:
     bool m_startedFree = false;
     bool m_hasFailed = false;
     bool m_skipsHistory = false; ///< the session comes again with lines that the screen has
+    bool m_isLoading = false;    ///< what comes now happened before
+    bool m_listsTasks = false;   ///< it knows the command /tasks; one that does not would give it to the model
+    bool m_isTasksHeard = false; ///< the answer to the question came
+    bool m_seeksTasks = false;   ///< of a session that goes on, whose tasks have no rows yet
     bool m_isReady = false;
     bool m_turnActive = false;
     bool m_wasCancelled = false;

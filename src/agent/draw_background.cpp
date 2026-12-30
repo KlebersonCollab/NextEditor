@@ -54,7 +54,7 @@ void AssistantView::DrawTaskRow(Conversation& tab, const BackgroundTask& task, f
     const float nameTo = timeFrom - Px(metric::kMargin);
     ImGui::RenderTextEllipsis(draw, {from.x + text, first + ImFloor((Px(metric::kLine) - ImGui::GetFontSize()) / 2)}, {nameTo, second}, nameTo, name.c_str(), nullptr, nullptr);
     ImGui::SetCursorScreenPos({to.x - stop, from.y + ImFloor((height - stop) / 2)});
-    if (!task.ended && IconButton("stop", icon::kSquare, "Stop this command", false, !task.isStopping)) tab.StopTask(std::string(task.id));
+    if (!task.ended && task.canStop && IconButton("stop", icon::kSquare, "Stop this command", false, !task.isStopping)) tab.StopTask(std::string(task.id));
     ImGui::SetCursorScreenPos({from.x, to.y});
 }
 
@@ -70,7 +70,7 @@ void AssistantView::DrawTask(Conversation& tab) {
     const float side = Px(kSide), whole = ImGui::GetContentRegionAvail().x;
     const ImVec2 button{whole - Px(metric::kAction) - Px(metric::kMargin), ImGui::GetCursorPosY() + Px((metric::kPanelTitle - metric::kAction) / 2 - 1)};
     DrawPageTitle(NameOf(m_task).c_str());
-    if (now && !now->ended) {
+    if (now && !now->ended && now->canStop) {
         const ImVec2 back = ImGui::GetCursorPos();
         ImGui::SetCursorPos(button);
         if (IconButton("stop", icon::kSquare, "Stop this command", false, !now->isStopping)) tab.StopTask(std::string(now->id));
@@ -92,7 +92,7 @@ void AssistantView::DrawTask(Conversation& tab) {
     place.page.Begin();
     ImGui::SetCursorPos({side, Px(metric::kMargin)});
     const float width = ImGui::GetContentRegionAvail().x - side;
-    if (m_taskText.empty()) place.page.Draw({{.text = "It wrote nothing yet", .tint = color::kFaint, .size = metric::kSmallText}}, width);
+    if (m_taskText.empty()) place.page.Draw({{.text = m_task.canStop ? "It wrote nothing yet" : "Its agent does not tell what it writes", .tint = color::kFaint, .size = metric::kSmallText}}, width);
     else place.page.Draw({{.text = m_taskText, .tint = color::kMuted, .face = GetFonts().mono, .size = metric::kSmallText}}, width);
     ImGui::Dummy({0, Px(20)});
     place.page.End();

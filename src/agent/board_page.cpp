@@ -213,7 +213,10 @@ void BoardPage::DrawAnswers(App& app, BoardItem& item) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (TextButton(icon::kX, "Close")) m_open.clear();
-    if (sends && hasText && isSettled) Answer(app, item, std::string(item.draft));
+    if (!sends || !hasText || !isSettled) return;
+    // Only a click opens a step.
+    if (item.isOfEditor && std::ranges::contains(item.options, item.draft)) return app.Notify(LogLevel::Warning, "Board", "Use the button for this answer");
+    Answer(app, item, std::string(item.draft));
 }
 
 void BoardPage::DrawItem(App& app, BoardItem& item, const std::string& key) {
@@ -281,9 +284,13 @@ void BoardPage::Draw(App& app) {
         if (part.own) named.push_back(part.own->title + ": " + part.own->text);
         if (part.own || !part.rows.empty()) work.push_back(std::move(part));
     }
-    for (const BoardPart* part : parts) queued += part->queue.size(), items += part->waiting.size();
+    std::vector<std::string> steps;
+    for (const BoardPart* part : parts) {
+        queued += part->queue.size(), items += part->waiting.size();
+        for (const BoardLine& line : part->steps) steps.push_back(line.text);
+    }
     const size_t waiting = app.board.Waiting(app);
-    m_state = std::format(R"("boardWaiting":{},"boardItems":{},"boardAgents":{},"boardWork":{},"boardQueue":{},"boardOpen":{})", waiting, items, named.size(), Json(named).dump(-1, ' ', false, Json::error_handler_t::replace), queued, Quoted(m_open));
+    m_state = std::format(R"("boardWaiting":{},"boardItems":{},"boardAgents":{},"boardWork":{},"boardQueue":{},"boardOpen":{},"boardSteps":{})", waiting, items, named.size(), Json(named).dump(-1, ' ', false, Json::error_handler_t::replace), queued, Quoted(m_open), Json(steps).dump(-1, ' ', false, Json::error_handler_t::replace));
     DrawButtons(app);
     Muted(std::format("{} at work · {} waiting for you · {} in the queue", named.size(), waiting, queued).c_str());
 
@@ -302,9 +309,9 @@ void BoardPage::Draw(App& app) {
         for (const BoardPart* part : parts)
             for (const std::string& each : part->queue) Entry(std::format("{}.", ++number).c_str(), each, color::kFaint, color::kText);
     }
-    if (std::ranges::any_of(parts, [](const BoardPart* part) { return !part->lines.empty(); })) Line();
-    for (const BoardPart* part : parts)
-        for (const BoardLine& line : part->lines) Entry(line.look == "good" ? "▼" : line.look.empty() ? "–" : "▲", line.text, TintOf(line.look), line.look.empty() ? color::kMuted : color::kText);
+    if (std::ranges::any_of(parts, [](const BoardPart* part) { return !part->steps.empty() || !part->lines.empty(); })) Line();
+    const auto draw = [](const BoardLine& line) { Entry(line.look == "good" ? "▼" : line.look.empty() ? "–" : "▲", line.text, TintOf(line.look), line.look.empty() ? color::kMuted : color::kText); };
+    for (const BoardPart* part : parts) std::ranges::for_each(part->steps, draw), std::ranges::for_each(part->lines, draw);
 
     ImGui::PopStyleVar();
     ImGui::EndChild();

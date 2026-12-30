@@ -1,5 +1,6 @@
 #include "agent/accounts_page.h"
 #include "agent/assistant.h"
+#include "agent/model_menu.h"
 #include "app/app.h"
 #include "platform/files.h"
 #include "platform/host.h"
@@ -59,6 +60,15 @@ void DrawLimit(const AccountLimit& limit, float width) {
     if (used > 0) draw->AddRectFilled({from.x, bar}, {from.x + std::max(Px(kBarHeight), width * static_cast<float>(used)), bar + Px(kBarHeight)}, tint, Px(2));
     ImGui::PopFont();
     ImGui::Dummy({width, line + Px(3 + kBarHeight + 3)});
+}
+
+void DrawPlanUse(const PlanUsage& usage) {
+    ImGui::Dummy({0, Px(2)});
+    if (!usage.Plan().empty()) Wrapped("Plan: " + usage.Plan(), color::kFaint, metric::kTinyText);
+    for (const AccountLimit& limit : usage.Limits()) DrawLimit(limit, ImGui::GetContentRegionAvail().x);
+    if (usage.IsAsking()) Wrapped("Asking for the limits...", color::kFaint, metric::kTinyText);
+    else if (!usage.Problem().empty()) Wrapped(usage.Problem(), color::kFaint, metric::kTinyText);
+    if (usage.ReadAt()) Wrapped(Now() - usage.ReadAt() < 60 ? "Read now" : "Read " + AgoText(usage.ReadAt()) + " ago", color::kFaint, metric::kTinyText);
 }
 
 bool DrawWaitingLogin(Assistant& assistant, Account& account) {
@@ -378,6 +388,13 @@ void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
                 Wrapped(login.Text(spec), login.IsWaiting() ? color::kBlue : isWrong ? color::kGold : color::kMuted);
                 logins[key] = login.Text(spec);
             }
+            if (IsOfPlan(spec.id)) {
+                PlanUsage& usage = assistant.planUse[key];
+                if (isOpening) usage.Want();
+                usage.Update(spec, acc.folder, login);
+                if (usage.IsAsking()) app.host.Wake();
+                if (login.Now() == ProviderLogin::State::In) DrawPlanUse(usage);
+            }
             if (!isUsed && TextButton(icon::kCheck, "Use")) {
                 store.Use(spec.id, acc.id);
                 assistant.shared.hasChanged = true;
@@ -398,6 +415,7 @@ void AccountsPage::DrawOtherProviders(App& app, Assistant& assistant) {
                 if (TextButton(icon::kTrash2, "Remove")) {
                     store.Forget(spec.id, acc.id);
                     assistant.shared.logins.erase(key);
+                    assistant.planUse.erase(key);
                     assistant.shared.hasChanged = true;
                 }
             }

@@ -233,17 +233,23 @@ std::string RoomOf(const Account& account) {
     return fullest ? std::format("{:.0f}% used", fullest->used * 100) : "";
 }
 
+/// Each limit on a line of its own, and when they were read.
+std::string LimitLines(const std::vector<AccountLimit>& limits, int64_t readAt, bool isAsking) {
+    std::string lines;
+    for (const AccountLimit& limit : limits) {
+        const bool isOver = limit.returns && limit.returns <= Now();
+        lines += std::format("\n{}: {:.0f}% used", LimitName(limit.kind), isOver ? 0.0 : std::clamp(limit.used, 0.0, 1.0) * 100);
+        if (limit.returns && !isOver) lines += ", starts again " + ClockText(limit.returns);
+    }
+    if (isAsking) lines += "\nAsking for the limits...";
+    else if (readAt) lines += Now() - readAt < 60 ? "\nRead now" : "\nRead " + AgoText(readAt) + " ago";
+    return lines;
+}
+
 std::string AccountTip(const Account& account) {
     std::string tip = "Account of Claude Code in this project: " + account.name;
     if (!account.detail.empty()) tip += "\n" + account.detail;
-    for (const AccountLimit& limit : account.limits) {
-        const bool isOver = limit.returns && limit.returns <= Now();
-        tip += std::format("\n{}: {:.0f}% used", LimitName(limit.kind), isOver ? 0.0 : std::clamp(limit.used, 0.0, 1.0) * 100);
-        if (limit.returns && !isOver) tip += ", starts again " + ClockText(limit.returns);
-    }
-    if (account.isAskingUsage) tip += "\nAsking for the limits...";
-    else if (account.limitsRead) tip += Now() - account.limitsRead < 60 ? "\nRead now" : "\nRead " + AgoText(account.limitsRead) + " ago";
-    return tip + "\n\nClick to go on with another account";
+    return tip + LimitLines(account.limits, account.limitsRead, account.isAskingUsage) + "\n\nClick to go on with another account";
 }
 
 /// The account of the conversation that is shown, as "Claude: work · Team · 55%", and a menu to change it.
@@ -251,8 +257,20 @@ void DrawAccountStatus(App& app) {
     Assistant& assistant = app.chat;
     if (const Conversation& shown = assistant.Active(); shown.ProviderId() != "claude") { // an account of Claude has nothing to do with this one
         const ProviderAccount account = assistant.shared.providerAccounts.Active(shown.ProviderId());
-        const std::string text = shown.ProviderName() + (account.id.empty() ? "" : ": " + account.name);
-        if (StatusButton("account", Labeled(icon::kUser, text), "This conversation is with " + shown.ProviderName() + "\n\nClick to see the accounts")) assistant.ShowAccounts(app);
+        std::string text = shown.ProviderName() + (account.id.empty() ? "" : ": " + account.name), tip = "This conversation is with " + shown.ProviderName();
+        bool warns = false;
+        if (const auto usage = assistant.planUse.find(shown.ProviderId() + "/" + account.id); usage != assistant.planUse.end()) {
+            const PlanUsage& plan = usage->second;
+            if (const std::string used = plan.Text(); !used.empty()) text += " \u00b7 " + used;
+            if (!plan.Plan().empty()) tip += "\nPlan: " + plan.Plan();
+            tip += LimitLines(plan.Limits(), plan.ReadAt(), plan.IsAsking());
+            if (!plan.Problem().empty()) tip += "\n" + plan.Problem();
+            warns = plan.IsNearlyFull();
+        }
+        if (warns) ImGui::PushStyleColor(ImGuiCol_Text, color::kGold);
+        const bool opens = StatusButton("account", Labeled(icon::kUser, text), tip + "\n\nClick to see the accounts");
+        if (warns) ImGui::PopStyleColor();
+        if (opens) assistant.ShowAccounts(app);
         return NameItem("Account in use");
     }
     if (assistant.shared.program.empty()) return;

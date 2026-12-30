@@ -182,6 +182,7 @@ void App::BeginFrame(float seconds) {
     rulebook.Update(*this);
     updates.Update(ImGui::GetTime());
     chat.Update(*this);
+    supervisor.Update(*this);
     if (GetSettings().On("agent.board")) board.Update(*this);
     plugins.Update(*this, seconds);
     mods.Update(*this);

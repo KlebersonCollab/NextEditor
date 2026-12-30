@@ -11,13 +11,19 @@ show_start says its arguments and the `_meta` of the session.
 FAKE_ACP_FAILS names a method that answers with an error, FAKE_ACP_SESSION is the id of a new session, and FAKE_ACP_HISTORY an old answer that
 session/load says again. The prompts show_prompt, show_variables, show_mode, show_session, show_servers, go_<mode>, ask_perm, ask_ways, ask_always, ask_box, ask_two (two questions
 at once), ask_late (a question after session/cancel) and ask_unknown (a request that no client knows) have answers of their own.
+editor_tool uses a tool of the editor for real, through the server of the session.
 So have ask_command, ask_change and ask_changes, questions with no rawInput as those of Kimi, and show_usage, which tells the tokens as Grok.
+FAKE_ACP_TASKS makes it know the command /tasks, as Kimi: a list of its answers, one for each question, and the last one stays. Each is {"text"}, with "before" and "after",
+updates of a turn that it began by itself, and "late" when the answer comes in the middle of the next prompt. show_tasks says how often /tasks was asked.
 With `login`, `logout`, `models` or `provider list` it is the program in a terminal: FAKE_ACP_LOGIN is what it says, FAKE_ACP_LOGIN_ENDS its exit code, and it adds
 [arguments, variables] as a line to the file `asked` in the folder of the account.
+FAKE_ACP_BILLING is a file with what `_x.ai/billing` of Grok answers. Without that file there is no such method. Each question adds a line to the file with "-asked" after its name.
 As the protocol wants, a turn that is cancelled ends only when all its questions have an answer.
 """
 import json
 import os
+import re
+import subprocess
 import sys
 
 
@@ -42,6 +48,17 @@ def in_terminal():
     sys.exit(int(os.environ.get("FAKE_ACP_LOGIN_ENDS", "0")))
 
 
+def use_editor(server, name, arguments):
+    """Uses a tool of the server that the editor gives in session/new. If it failed, and its text."""
+    asked = [{"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "kimi-code"}}}, {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}}]
+    lines = "".join(json.dumps({"jsonrpc": "2.0", **each}) + "\n" for each in asked)
+    env = {**os.environ, **{each["name"]: each["value"] for each in server.get("env") or []}}
+    done = subprocess.run([server["command"], *server["args"]], input=lines, capture_output=True, encoding="utf-8", env=env, timeout=60)
+    answers = [json.loads(line) for line in done.stdout.splitlines()]
+    result = next(each["result"] for each in answers if each.get("id") == 2)
+    return result["isError"], result["content"][0]["text"]
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("login", "logout", "models", "provider"):
         in_terminal()
@@ -49,6 +66,9 @@ def main():
     pending_prompt_id = None
     pending_text = ""
     open_questions = 0
+    tasks = json.loads(os.environ.get("FAKE_ACP_TASKS", "[]"))
+    tasks_asked = 0
+    late_tasks = None
     is_late = is_cancelled = False
     servers = []
     meta = None
@@ -66,6 +86,17 @@ def main():
 
     def ask_way(rpc_id, call, options):
         send({"jsonrpc": "2.0", "id": rpc_id, "method": "session/request_permission", "params": {"sessionId": session_id, "toolCall": call, "options": options}})
+
+    def tell_tasks(late):
+        if not late:
+            return
+        rpc_id, told = late
+        for update in told.get("before", []):
+            notify_update(session_id, update)
+        notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": told["text"]}})
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"stopReason": "end_turn"}})
+        for update in told.get("after", []):
+            notify_update(session_id, update)
 
     def mode_option():
         choices = [{"value": each, "name": each.capitalize(), "description": about.get(each, "")} for each in modes["all"]]
@@ -115,6 +146,13 @@ def main():
 
         if method and method == os.environ.get("FAKE_ACP_FAILS"):
             send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": f"{method} does not work today"}})
+        elif method == "_x.ai/billing" and os.path.isfile(os.environ.get("FAKE_ACP_BILLING", "")):
+            with open(os.environ["FAKE_ACP_BILLING"] + "-asked", "a", encoding="utf-8") as file:
+                file.write(json.dumps(variables()) + "\n")
+            with open(os.environ["FAKE_ACP_BILLING"], encoding="utf-8") as file:
+                send({"jsonrpc": "2.0", "id": msg_id, "result": json.load(file)})
+        elif method == "_x.ai/billing":
+            send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "Method not found"}})
         elif method == "initialize":
             send({
                 "jsonrpc": "2.0",
@@ -160,7 +198,7 @@ def main():
             })
             notify_update(session_id, {
                 "sessionUpdate": "available_commands_update",
-                "availableCommands": [{"name": "review", "description": "Review changes"}, {"name": "always-approve", "description": "Never ask"}],
+                "availableCommands": [{"name": "review", "description": "Review changes"}, {"name": "always-approve", "description": "Never ask"}, *([{"name": "tasks", "description": "List background tasks"}] if tasks else [])],
             })
         elif method == "session/set_config_option" and params.get("configId") == "mode":
             if params.get("value") in modes["all"] and params["value"] not in modes["refuses"]:
@@ -201,6 +239,15 @@ def main():
             is_cancelled = False
             blocks = params.get("prompt") or []
             pending_text = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            if pending_text == "/tasks":
+                tasks_asked += 1
+                if tasks:
+                    told = tasks.pop(0) if len(tasks) > 1 else tasks[0]
+                    if told.get("late"):
+                        late_tasks = (msg_id, told)
+                    else:
+                        tell_tasks((msg_id, told))
+                    continue
             if "go_" in pending_text:
                 modes["now"] = pending_text.split("go_")[1].split()[0]
                 notify_update(session_id, {"sessionUpdate": "config_option_update", "configOptions": [mode_option(), *effort_option()]})
@@ -235,6 +282,24 @@ def main():
                 for at in range(open_questions):
                     ask_way(9002 + at, call, options)
                 continue
+            if "use_tools" in pending_text:  # after it a list of updates, each with the id of its tool
+                for update in json.JSONDecoder().raw_decode(pending_text.split("use_tools ", 1)[1])[0]:
+                    notify_update(session_id, update)
+                tell_tasks(late_tasks)
+                late_tasks = None
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+                continue
+            if "editor_tool" in pending_text:  # after it "silent" when it does not tell the use, the name of a tool of the editor and its input
+                silent, name, arguments = re.search(r"editor_tool (silent )?(\w+) (\{.*\})", pending_text).groups()
+                call = {"toolCallId": "acp-tc-1", "title": f"mcp__nexteditor__{name}", "kind": "other", "rawInput": json.loads(arguments)}
+                if not silent:
+                    notify_update(session_id, {"sessionUpdate": "tool_call", **call})
+                failed, said = use_editor(servers[0], name, call["rawInput"])
+                if not silent:
+                    notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "acp-tc-1", "status": "failed" if failed else "completed", "content": [{"type": "text", "text": said}]})
+                notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"TOOL {'failed' if failed else 'done'}: {said}"}})
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+                continue
             if "ask_perm" in pending_text:
                 pending_prompt_id = msg_id
                 open_questions = 1
@@ -255,6 +320,8 @@ def main():
                 continue
 
             notify_update(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Thinking via ACP."}})
+            tell_tasks(late_tasks)
+            late_tasks = None
             if "show_mode" in pending_text:
                 reply = f"MODE {modes['now']}"
             elif "show_session" in pending_text:
@@ -267,6 +334,8 @@ def main():
                 reply = f"START {json.dumps([sys.argv[1:], meta])}"
             elif "show_effort" in pending_text:
                 reply = f"EFFORT {' '.join(efforts)}"
+            elif "show_tasks" in pending_text:
+                reply = f"TASKS {tasks_asked}"
             elif "show_env" in pending_text:
                 reply = f"ENV={os.environ.get('OPENCODE_CONFIG_DIR', '')}"
             elif "show_prompt" in pending_text:

@@ -5,7 +5,9 @@
 //   link_probe login <program> <id> <folder>    the same after a new login
 //   link_probe logout <program> <id> <folder>   {opens}: if there is a logout to open
 //   link_probe run <program>       talks to an agent, as the JSON of stdin says: provider, arguments, mode, model, effort, canBypass, account, session, hasLines, answer, seconds, and
-//                                  steps, each {"say"}, {"mode"} or {"stop"}: words of an event to wait for before it stops the turn, or none to do it at once.
+//                                  tasksEvery, the seconds between two questions of Kimi about its tasks, and
+//                                  steps, each {"say"}, {"mode"}, {"stop"}: words of an event to wait for before it stops the turn, or none to do it at once,
+//                                  {"until"}: words of an event to wait for, or {"rest"}: seconds.
 //                                  Without an answer the questions stay open. Gives {problem, runs, mode, modes, models, told, session, needs, events}
 #include "agent/acp_link.h"
 #include "agent/codex_link.h"
@@ -14,6 +16,7 @@
 #include <chrono>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <thread>
 
 using namespace next;
@@ -59,6 +62,7 @@ Json RunAgent(const char* program, const Json& wanted) {
     start.mode = TextOf(wanted, "mode"), start.model = TextOf(wanted, "model"), start.effort = TextOf(wanted, "effort");
     start.canBypass = FlagOf(wanted, "canBypass");
     start.session = TextOf(wanted, "session"), start.goesOn = !start.session.empty(), start.hasLines = FlagOf(wanted, "hasLines");
+    start.asksTasksEvery = wanted.value("tasksEvery", 15.0);
     for (const Json& each : PartOf(wanted, "arguments")) start.args.push_back(each.get<std::string>());
     if (start.args.empty() && link->Protocol() == AgentProtocol::Acp) start.args = SpecOf(start.providerId).args;
 
@@ -71,11 +75,24 @@ Json RunAgent(const char* program, const Json& wanted) {
     const Json& steps = PartOf(wanted, "steps");
     size_t next = 0;
     bool isAnswering = false;
+    std::optional<std::chrono::steady_clock::time_point> rests;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(wanted.value("seconds", 15)); // a true model needs more
     while (link->IsRunning() && (isAnswering || next < steps.size()) && std::chrono::steady_clock::now() < deadline) {
         while (next < steps.size()) { // the first words go before the agent is ready, as in a conversation
             const Json& step = steps[next];
             const bool isStop = step.contains("stop");
+            if (step.contains("rest")) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!rests) rests = now + std::chrono::milliseconds(static_cast<int>(step.value("rest", 0.0) * 1000));
+                if (now < *rests) break;
+                rests.reset(), ++next;
+                continue;
+            }
+            if (step.contains("until")) {
+                if (!seen["events"].dump().contains(TextOf(step, "until"))) break;
+                ++next;
+                continue;
+            }
             if (isStop ? !seen["events"].dump().contains(TextOf(step, "stop")) : isAnswering) break;
             ++next;
             if (isStop) link->Interrupt();

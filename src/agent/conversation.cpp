@@ -246,14 +246,16 @@ Json Conversation::Saved() const {
     saved["draft"] = std::move(text);
     if (!attachments.empty()) saved["attachments"] = std::move(attachments);
     // A restart ends the process in the middle of the work, and the next start goes on with it.
-    if (m_isWorking || m_goesOnAfterStart || m_isToldToGoOn || !m_timeline.Agents().empty()) {
+    if (m_isWorking || m_goesOnAfterStart || m_isToldToGoOn || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::canStop)) {
         Json lost = Json::array(); // it may end again before it went on
         for (const LostAgent& agent : m_lostAgents) lost.push_back({{"name", agent.name}, {"id", agent.id}});
         if (!m_isTaken)
             for (const LostAgent& agent : m_toldAgents) lost.push_back({{"name", agent.name}, {"id", agent.id}});
-        for (const RunningAgent& agent : m_timeline.Agents()) lost.push_back({{"name", agent.name}, {"id", agent.task}});
+        for (const RunningAgent& agent : m_timeline.Agents())
+            if (agent.canStop) lost.push_back({{"name", agent.name}, {"id", agent.task}}); // the others cannot be resumed
         saved["working"] = true, saved["lost"] = std::move(lost);
     }
+    if (m_isHelper) saved["helper"] = true;
     if (m_comesBack) saved.update(m_before);
     if (const KeptProcess* kept = m_link ? std::as_const(*m_link).Kept() : nullptr; kept && !m_nextSession.empty()) {
         // The draft above has all that was not read, for a window that finds no process. One that finds it takes the messages apart again.
@@ -265,7 +267,7 @@ Json Conversation::Saved() const {
         if (!m_isTaken) std::ranges::for_each(m_open, wait);
         std::ranges::for_each(m_queue, wait);
         for (const auto& [request, tool] : m_answered) answered.push_back({request, tool});
-        saved["keeper"] = {{"id", kept->Keeper()}, {"window", OwnId()}, {"born", OwnBirth()}, {"ready", m_link->IsReady()}, {"session", m_nextSession}, {"account", m_processAccount}, {"bypass", m_canBypass}, {"line", m_restLine}, {"answered", std::move(answered)}, {"queue", std::move(queue)}, {"draft", draft.text}};
+        saved["keeper"] = {{"id", kept->Keeper()}, {"window", OwnId()}, {"born", OwnBirth()}, {"ready", m_link->IsReady()}, {"session", m_nextSession}, {"account", m_processAccount}, {"bypass", m_canBypass}, {"steps", m_handsIn}, {"line", m_restLine}, {"answered", std::move(answered)}, {"queue", std::move(queue)}, {"draft", draft.text}};
     } else if (m_elsewhere.is_object()) {
         saved["keeper"] = m_elsewhere; // for the next window, when the first is gone
     }
@@ -282,7 +284,7 @@ void Conversation::Leave() {
 }
 
 void Conversation::Restore(const Json& saved, bool goesOn) {
-    m_isNamed = FlagOf(saved, "named");
+    m_isNamed = FlagOf(saved, "named"), m_isHelper = FlagOf(saved, "helper");
     const std::string savedProvider = TextOf(saved, "provider");
     m_providerId = savedProvider.empty() ? "claude" : savedProvider;
     m_mode = TextOf(saved, "mode"), m_model = TextOf(saved, "model"), m_effort = TextOf(saved, "effort");
@@ -295,8 +297,8 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         if (kind != std::end(kAttachments)) draft.attachments.push_back({static_cast<Attachment::Kind>(kind - std::begin(kAttachments)), TextOf(each, "name"), TextOf(each, "text"), TextOf(each, "data"), TextOf(each, "media")});
     }
     for (const Json& each : PartOf(saved, "relayed")) { // an editor of before may have written it, so it gets the frame of now
-        const std::string from = NameFromOutside(TextOf(each, "from"));
-        m_relayed.emplace_back(from, RelayText(from, SentText(TextOf(each, "text"))));
+        const std::string from = NameFromOutside(TextOf(each, "from")), whole = TextOf(each, "text");
+        m_relayed.emplace_back(from, whole.starts_with(kFromAgent) ? whole : RelayText(from, SentText(whole))); // no editor of before wrote one of another agent
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
     if (m_providerId != "claude") {
@@ -338,7 +340,7 @@ bool Conversation::TakeProcess(const Json& saved, bool goesOn) {
     const Account* account = m_shared.accounts.Find(TextOf(kept, "account"));
     if (!account || !FlagOf(kept, "ready")) return link->End(), false; // before it was ready it got no message, so a new one takes its place
     m_link = std::move(link);
-    m_nextSession = TextOf(kept, "session"), m_processAccount = account->Id(), m_canBypass = FlagOf(kept, "bypass");
+    m_nextSession = TextOf(kept, "session"), m_processAccount = account->Id(), m_canBypass = FlagOf(kept, "bypass"), m_handsIn = FlagOf(kept, "steps");
     m_restLine = m_savedLine = static_cast<uint64_t>(NumberOf(kept, "line"));
 
     m_session = TextOf(saved, "session"), m_account = TextOf(saved, "account"), m_title = TextOf(saved, "title");
@@ -545,10 +547,12 @@ std::optional<KeeperPlace> Conversation::KeeperFor(App& app, const Account& acco
 
 bool Conversation::Start(App& app) {
     const bool usesOtherAccount = m_providerId != "claude" && !m_isWorking && m_processHome != m_shared.providerAccounts.ActiveFolder(m_providerId);
-    if (m_link && m_link->IsRunning() && !usesOtherAccount && (m_isWorking || !m_link->Kept() || m_link->Kept()->TakesInput())) return true;
+    // The project got its steps after this process began, which has no tool to hand one in.
+    const bool learnsSteps = m_link && !m_handsIn && !m_isWorking && !m_timeline.HasAgentAtWork() && m_timeline.Background().Working() == 0 && app.supervisor.Applies(app, *this);
+    if (m_link && m_link->IsRunning() && !usesOtherAccount && !learnsSteps && (m_isWorking || !m_link->Kept() || m_link->Kept()->TakesInput())) return true;
     // One that was without a window for too long takes nothing more. Its conversation goes on in another one.
     if (m_link && !m_isWorking && m_link->Kept() && !m_link->Kept()->TakesInput()) CloseProcess();
-    if (m_link && usesOtherAccount) CloseProcess(); // the person chose another one, and this process would go on with the one of before
+    if (m_link && (usesOtherAccount || learnsSteps)) CloseProcess(); // the person chose another one, and this process would go on with the one of before
     const Settings& settings = GetSettings();
     const ProviderSpec* spec = m_shared.FindProvider(m_providerId);
     const AgentProtocol protocol = spec ? spec->protocol : (m_providerId == "claude" ? AgentProtocol::Claude : AgentProtocol::Acp);
@@ -595,6 +599,7 @@ bool Conversation::Start(App& app) {
         start.session = start.goesOn ? m_session : NewUuid();
         if (!start.goesOn && !(m_cut && m_cut->empty())) start.from = m_file, start.until = m_cut.value_or("");
         start.keeper = KeeperFor(app, account);
+        start.handsIn = m_handsIn = app.supervisor.Applies(app, *this);
         m_link = MakeAgentLink(AgentProtocol::Claude);
         m_restLine = m_savedLine = 0, m_answered.clear();
         if (const std::string problem = m_link->Start(start); !problem.empty()) return m_link.reset(), m_timeline.Add(Kind::Problem, problem), false;
@@ -604,7 +609,7 @@ bool Conversation::Start(App& app) {
         if (!start.from.empty() && !m_session.empty() && !isElsewhere) BringAgents(m_file, m_nextFile);
         if (isElsewhere) m_session.clear(), m_timeline.Add(Kind::Notice, isWithAnother ? "Another window has this conversation, so it goes on here as a copy" : "Another program wrote to this conversation a moment ago, so it goes on here as a copy");
         m_processAccount = account.Id(), m_modelOfProcess = account.service.empty() ? "" : m_otherModel;
-        AskAbilities();
+        AskAbilities(app);
         app.Log(LogLevel::Info, "Agent", "Claude Code started with the account " + account.name);
         return true;
     }
@@ -652,10 +657,13 @@ bool Conversation::Start(App& app) {
     return true;
 }
 
-void Conversation::AskAbilities() {
+void Conversation::AskAbilities(const App& app) {
     if (!m_link || m_providerId != "claude") return;
+    std::string locked = "Bash|PowerShell";
+    if (m_handsIn)
+        for (const std::string& tool : app.supervisor.LockedTools()) locked += "|" + tool;
     const Json afterCommand = Json::array({{{"matcher", "Bash|PowerShell"}, {"hookCallbackIds", Json::array({kAfterCommand})}, {"timeout", kLongestHook}}});
-    const Json hooks = {{"PreToolUse", Json::array({{{"matcher", "Read|Edit|MultiEdit|Write"}, {"hookCallbackIds", Json::array({kBeforeFile})}}, {{"matcher", "Bash|PowerShell"}, {"hookCallbackIds", Json::array({kBeforeCommand})}, {"timeout", kLongestHook}}})}, {"PostToolUse", afterCommand}, {"PostToolUseFailure", afterCommand}};
+    const Json hooks = {{"PreToolUse", Json::array({{{"matcher", "Read|Edit|MultiEdit|Write"}, {"hookCallbackIds", Json::array({kBeforeFile})}}, {{"matcher", locked}, {"hookCallbackIds", Json::array({kBeforeCommand})}, {"timeout", kLongestHook}}})}, {"PostToolUse", afterCommand}, {"PostToolUseFailure", afterCommand}};
     m_link->AskControl({{"subtype", "initialize"}, {"hooks", hooks}}, [this](const Json& answer, const std::string&) {
         if (!PartOf(answer, "models").empty() && !IsProcessOfOthers()) { // there each name of Claude is a model of the other company
             m_shared.models.clear();
@@ -858,12 +866,10 @@ void Conversation::Deliver(App& app, Queued message) {
     Send(app, {std::move(message)});
 }
 
-bool Conversation::Relay(App& app, const std::string& project, const std::string& text) {
-    const std::string from = NameFromOutside(project);
-    std::string whole = RelayText(from, text);
+bool Conversation::Relay(App& app, const std::string& project, const std::string& text, const std::string& agent) {
     if (m_relayed.empty()) m_relayedUntil = ImGui::GetTime() + GetSettings().Number("agent.join-messages");
     m_wasAlone = false; // somebody asks it for something now
-    m_relayed.emplace_back(from, std::move(whole));
+    m_relayed.emplace_back(SenderName(project, agent), RelayText(project, text, agent));
     Changed();
     return !SendRelayed(app) || m_leaves || m_isWorking;
 }
@@ -980,7 +986,7 @@ void Conversation::FollowAccount(App& app, bool now, bool isByItself) {
 
 void Conversation::Leave(App& app) {
     // What works behind the answer ends with the process, so Claude has to take it up again there. A conversation that is done has nothing to pay for.
-    const bool hasBehind = m_wasCutOff || !m_timeline.Agents().empty() || m_timeline.Background().Working() > 0;
+    const bool hasBehind = m_wasCutOff || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::canStop) || std::ranges::any_of(m_timeline.Background().Shown(), [](const BackgroundTask* task) { return !task->ended && task->canStop; });
     const bool goesOn = std::exchange(m_goesOnThere, false) || m_isBlocked || (hasBehind && !m_wasStopped && !m_asksPerson && m_queue.empty()); // a message that waits goes there itself
     const std::string& notice = m_shared.accountNews;
     m_leaves = m_isBlocked = m_wasStopped = false;
@@ -1242,8 +1248,12 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     }
     if (TextOf(asked, "subtype") == "hook_callback" && TextOf(asked, "callback_id") == kBeforeCommand) {
         const Json& input = PartOf(asked, "input");
+        const std::string tool = TextOf(input, "tool_name");
         Json answer = {{"continue", true}};
-        if (Json held = m_thrift.BeforeCommand(TextOf(input, "agent_id"), PartOf(input, "tool_input")); !held.is_null()) answer["hookSpecificOutput"] = std::move(held);
+        if (const std::string why = m_handsIn ? app.supervisor.WhatShuts(app, *this, tool, PartOf(input, "tool_input"), TextOf(input, "cwd")) : ""; !why.empty())
+            answer["hookSpecificOutput"] = {{"hookEventName", "PreToolUse"}, {"permissionDecision", "deny"}, {"permissionDecisionReason", why}};
+        else if (tool.empty() || tool == "Bash" || tool == "PowerShell")
+            if (Json held = m_thrift.BeforeCommand(TextOf(input, "agent_id"), PartOf(input, "tool_input")); !held.is_null()) answer["hookSpecificOutput"] = std::move(held);
         return Answer(request, TextOf(asked, "tool_use_id"), answer);
     }
     if (TextOf(asked, "subtype") == "hook_callback" && TextOf(asked, "callback_id") == kAfterCommand) {
