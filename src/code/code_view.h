@@ -181,6 +181,7 @@ private:
     void DrawSelected(const Layout& layout, const Row& row, Position from, Position to, ImU32 tint) const;
     void DrawMatches(const Layout& layout) const;
     void DrawMarks(const Layout& layout, const CodeDiffMarks& diff) const;
+    void DrawBrackets(const Layout& layout, const std::vector<Caret>& carets);
     void DrawGuides(const Layout& layout);
     void DrawRow(const Layout& layout, const Row& row, float top);
     static void DrawNumber(const Layout& layout, int line, float top, ImU32 tint);
@@ -213,6 +214,9 @@ private:
     /// The guide of the cursor, for this line, revision and indent.
     Guide m_guide;
     std::array<int, 3> m_guideOf{-1, -1, -1};
+    /// The brackets that are marked, and the revision and the cursors that they are of.
+    std::vector<Position> m_brackets;
+    std::pair<int, std::vector<Position>> m_bracketsOf{-1, {}};
 
     Folds m_folds;
     /// They are of a text of before, which changed last at this time.

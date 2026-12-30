@@ -92,7 +92,9 @@ void Do(TextBuffer& buffer, TextFind& find, const Json& step) {
     else if (what == "all") buffer.SelectAll();
     else if (what == "word") buffer.SelectWordAt({step[1], step[2]});
     else if (what == "line") buffer.SelectLineAt(step[1]);
-    else if (what == "bracket") buffer.MoveTo(buffer.MatchingBracket(), false);
+    else if (what == "bracket") {
+        if (const auto pair = buffer.BracketsAt(buffer.cursor, step.size() > 1 ? step[1].get<int>() : 1000)) buffer.MoveTo(pair->to, false);
+    }
     else if (what == "new line") buffer.NewLine();
     else if (what == "erase") buffer.Erase(step[1], step[2]);
     else if (what == "redo") buffer.Redo();

@@ -332,6 +332,8 @@ class CursorTest(unittest.TestCase):
         text = "a(b[1]\n(c))"
         self.assertEqual(self.places(text, ["select", 0, 1, 0, 1], ["bracket"], ["bracket"], ["select", 0, 4, 0, 4], ["bracket"], ["select", 0, 0, 0, 0], ["bracket"])[1:],
                          [[1, 3], [0, 1], [0, 4], [0, 5], [0, 0], [0, 0]])
+        far = "(" + "." * 100 + "\n)"
+        self.assertEqual(self.places(far, ["bracket", 101], ["bracket", 102]), [[0, 0], [1, 0]], "the pair is looked for only in as many letters")
 
     def test_new_line_keeps_the_indent_and_goes_deeper_after_an_opening(self):
         self.assertEqual(after("  a", ["select", 0, 3, 0, 3], ["new line"]), "  a\n  ")

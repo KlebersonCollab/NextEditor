@@ -64,6 +64,8 @@ They work on the lines of the selection, or on the one of the cursor. All are in
 - **Enter between two brackets** puts the second in a line of its own.
 - Off with `code.auto-close`.
 
+**The bracket at each cursor and its pair are marked.** The pair is looked for when the text or a cursor changes, in 4 million letters at most, so that a bracket without one does not read a very large file.
+
 `ClosingOf` in `src/code/syntax.cpp` decides, and `TextBuffer` keeps the pairs that were put in.
 
 ## Guides of the indent
@@ -112,6 +114,19 @@ Off at first, as in VS Code. Alt+Z, `view.word-wrap` in the palette or the setti
 - The top of the screen stays at the same line when wrapping changes, and is kept for the session in lines of the text, with a part of one.
 - `Folds` knows the rows, as it does for closed blocks. With wrap off none of it runs.
 - All lines are wrapped again when the width or the size of the letters changes. When that took more than 4 ms, the next time waits until the width has rested for 0.15 s: about 20 ms for 100 thousand lines of three rows. A change of the text wraps only its own lines.
+
+## Names of the settings
+
+They are names of this editor, `code.*`, and not the ones of VS Code. No document gives the reason. What the code shows:
+
+- Every page of the settings has its own names in the same way (`appearance.text-size`, `terminal.kept-lines`), and all came in one change (`cbb2bdd`) with the import from VS Code, `src/settings/vscode_import.cpp`, which translates.
+- Some have another unit: `code.line-height` is a percentage of the text, and `editor.lineHeight` is pixels or a multiple.
+
+| Here | In VS Code |
+|---|---|
+| `code.text-size`, `code.line-height`, `code.indent`, `code.minimap`, `code.suggestions` | `editor.fontSize`, `editor.lineHeight`, `editor.tabSize`, `editor.minimap.enabled`, `editor.quickSuggestions`. These are imported |
+| `code.indent-guides`, `code.word-wrap`, `code.sticky-scroll`, `code.whitespace`, `code.auto-close` | `editor.guides.indentation`, `editor.wordWrap`, `editor.stickyScroll.enabled`, `editor.renderWhitespace`, `editor.autoClosingBrackets`. These are not imported |
+| `code.check`, `code.check-delay` | None |
 
 ## Checks
 

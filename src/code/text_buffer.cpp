@@ -202,10 +202,10 @@ void TextBuffer::SelectLineAt(int line) {
     MoveTo(line + 1 < static_cast<int>(m_lines.size()) ? Position{line + 1, 0} : EndOfText(), true);
 }
 
-Position TextBuffer::MatchingBracket() const {
+std::optional<TextBuffer::Part> TextBuffer::BracketsAt(Position place, int most) const {
     constexpr std::string_view kOpen = "([{", kClose = ")]}";
-    const std::string& line = m_lines[Index(cursor.line)];
-    for (const int column : {cursor.column, cursor.column - 1}) {
+    const std::string& line = m_lines[Index(place.line)];
+    for (const int column : {place.column, place.column - 1}) {
         if (column < 0 || column >= Size(line)) continue;
         const char letter = line[Index(column)];
         const size_t open = kOpen.find(letter), close = kClose.find(letter);
@@ -213,17 +213,18 @@ Position TextBuffer::MatchingBracket() const {
         const int direction = open != std::string_view::npos ? 1 : -1;
         const char other = direction > 0 ? kClose[open] : kOpen[close];
         int depth = 0;
-        for (Position at{cursor.line, column}; at.line >= 0 && at.line < static_cast<int>(m_lines.size());) {
+        for (Position at{place.line, column}; at.line >= 0 && at.line < static_cast<int>(m_lines.size());) {
             const std::string& current = m_lines[Index(at.line)];
             for (; at.column >= 0 && at.column < Size(current); at.column += direction) {
+                if (--most < 0) return {};
                 depth += current[Index(at.column)] == letter ? 1 : current[Index(at.column)] == other ? -1 : 0;
-                if (depth == 0) return at;
+                if (depth == 0) return Part{{place.line, column}, at};
             }
             at.line += direction;
             if (at.line >= 0 && at.line < static_cast<int>(m_lines.size())) at.column = direction > 0 ? 0 : Size(m_lines[Index(at.line)]) - 1;
         }
     }
-    return cursor;
+    return {};
 }
 
 // ─── More cursors ───────────────────────────────────────────────────────────

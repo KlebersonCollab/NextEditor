@@ -27,6 +27,8 @@ constexpr size_t kMostTokens = 4000;
 /// Up to here a frame finds what can be closed. A longer text is read in another thread, after a rest.
 constexpr size_t kFoldsInFrame = 500;
 constexpr int kMostLeads = 5;
+/// Letters that are read for the pairs of the brackets at the cursors, about 4 ms. A bracket without its pair would read all the text.
+constexpr int kLettersForPairs = 4000000;
 /// Room under the last row, to see that the text ends there.
 constexpr int kRowsAfter = 4;
 constexpr double kFoldRest = 0.3; // seconds
@@ -790,6 +792,19 @@ void CodeView::DrawMatches(const Layout& layout) const {
     }
 }
 
+/// The bracket at each cursor and its pair, looked for only when the text or a cursor is another one.
+void CodeView::DrawBrackets(const Layout& layout, const std::vector<Caret>& carets) {
+    std::pair<int, std::vector<Position>> now{m_buffer.Revision(), {}};
+    for (const Caret& caret : carets) now.second.push_back(caret.cursor);
+    if (now != m_bracketsOf) {
+        m_brackets.clear();
+        for (const Position place : now.second)
+            if (const auto pair = m_buffer.BracketsAt(place, kLettersForPairs / static_cast<int>(now.second.size()))) m_brackets.insert(m_brackets.end(), {pair->from, pair->to});
+        m_bracketsOf = std::move(now);
+    }
+    for (const Position at : m_brackets) DrawSelection(layout, at, {at.line, at.column + 1}, kBracket);
+}
+
 /// One line for each step of the indent. The one of the block of the cursor is lighter.
 void CodeView::DrawGuides(const Layout& layout) {
     if (!GetSettings().On("code.indent-guides")) return;
@@ -920,7 +935,7 @@ void CodeView::DrawText(const Layout& layout, const std::vector<CodeProblem>& pr
     DrawMatches(layout);
     for (const Caret& caret : carets)
         if (caret.HasSelection()) DrawSelection(layout, caret.Start(), caret.End(), kSelected);
-    if (const Position pair = m_buffer.MatchingBracket(); pair != m_buffer.cursor) DrawSelection(layout, pair, {pair.line, pair.column + 1}, kBracket);
+    DrawBrackets(layout, carets);
     DrawGuides(layout);
     for (const Row& row : layout.rows) DrawRow(layout, row, layout.Top(row.number));
     DrawSpaces(layout, carets);

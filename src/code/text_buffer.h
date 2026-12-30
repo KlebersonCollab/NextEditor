@@ -96,8 +96,6 @@ public:
     void SelectWordAt(Position position);
     void SelectLineAt(int line);
     Position Clamp(Position position) const;
-    /// The bracket that pairs with the one at the cursor, or the cursor when there is none.
-    Position MatchingBracket() const;
 
     // ─── More cursors. Move and the changes go for all of them ───────────
     /// The ones beside the first, the newest at the end. No two of them touch, except for two selections side by side.
@@ -128,6 +126,8 @@ public:
     };
     /// A part of the text that somebody works in, such as the one that Find looks at. It follows the changes of the text.
     std::optional<Part> part;
+    /// The bracket at a place and the one that pairs with it, nothing when none does in as many letters as `most`.
+    std::optional<Part> BracketsAt(Position place, int most = std::numeric_limits<int>::max()) const;
 
     // ─── Changes, each one a step of undo ────────────────────────────────
     /// Replaces the selection. Letters typed one after the other join into one step.
