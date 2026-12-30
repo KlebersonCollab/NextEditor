@@ -215,7 +215,7 @@ void DrawLimits(const std::vector<AccountLimit>& limits) {
         draw->AddRectFilled({start, bar}, {start + line, bar + Px(kBarHeight)}, color::kLine, Px(kBarHeight / 2));
         const ImU32 tint = each.share >= 1 ? color::kRed : each.share >= kNearlyFull ? color::kGold : color::kBlue;
         if (each.share > 0) draw->AddRectFilled({start, bar}, {start + std::max(Px(kBarHeight), line * each.share), bar + Px(kBarHeight)}, tint, Px(kBarHeight / 2));
-        ImGui::PushFont(GetFonts().bold, 0);
+        PushText(GetFonts().bold, metric::kSmallText);
         draw->AddText({start + line + gap + percent - ImGui::CalcTextSize(each.used.c_str()).x, text}, color::kText, each.used.c_str());
         ImGui::PopFont();
         draw->AddText({from.x + width - ImGui::CalcTextSize(each.returns.c_str()).x, text}, color::kFaint, each.returns.c_str());
