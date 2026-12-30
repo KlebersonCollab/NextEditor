@@ -31,7 +31,8 @@ public:
     struct Start {
         /// A person opened it, so every window that was cut off comes back with it. Not so for one that comes back itself.
         bool isOfPerson = false;
-        /// Nobody asked for a folder, so one that was cut off goes before the one of the last time.
+        /// Nobody asked for a folder, so one that was cut off goes before the one of the last time. When a window has that one open
+        /// already, this one has none.
         bool isAnyFolder = false;
         /// No other window may have this folder open, because the two would write over the session of each other.
         bool isOnly = false;

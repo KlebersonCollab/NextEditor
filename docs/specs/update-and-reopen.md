@@ -97,6 +97,7 @@ The search of Windows finds only what has a shortcut in the Start menu. The inst
 | Working folder | The folder that holds `app/`, and never `app/current` |
 | AppUserModelID | `NextEditor`, the same as its windows, so that the task bar puts them together |
 
+- **The icon again:** its menu in the task bar and the shortcut start the editor without a folder. When the folder of the last time is open already, a window without a folder opens. There is only one of those, because they have the same session, so the next time it comes to the front. In the first 5 seconds of a window, another start only brings that window to the front.
 - A shortcut that is right stays as it is. One with another program, icon, folder or ID is corrected, and what the person added to it, such as arguments, stays.
 - One that the person deleted comes back with the next start.
 - A build in `zig-out/`, a hidden window and one with `--settings` write none. `--start-menu <folder>` gives a check a folder of its own.

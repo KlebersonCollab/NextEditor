@@ -44,7 +44,7 @@ All of them are the real editor, on an invented project.
 
 ## From a folder to agents at work
 
-Build it, open it, and register the command `next` once:
+Build it, open it, and register the command `next` once. The editor offers it when it opens, or do it yourself:
 
 ```powershell
 zig build

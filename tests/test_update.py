@@ -600,6 +600,16 @@ class ReturnTest(InstalledTest):
         self.person(self.folder)
         self.are_open(self.folder, None)
 
+    def test_the_icon_opens_another_window_when_the_last_folder_is_open(self):
+        kept = self.window(self.folder)
+        time.sleep(6)  # two clicks, one after the other, are for one window
+        self.person()
+        editors = self.are_open(self.folder, None)
+        self.assertEqual(editors[self.folder].status()["process"], kept.process)
+        time.sleep(6)
+        self.person()  # the windows without a folder have one session, so there is only one
+        self.assertEqual(self.are_open(self.folder, None)[None].status()["process"], editors[None].status()["process"])
+
     def test_shutdown_that_was_cancelled_changes_nothing(self):
         editor = self.window(self.folder)
         self.assertEqual(send(editor.process, QUERY_END), 1)

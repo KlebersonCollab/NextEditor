@@ -126,6 +126,12 @@
             ]
         },
         {
+            "title": "Windows",
+            "settings": [
+                {"id": "windows.register", "userOnly": true, "title": "When it does not have the command \"next\"", "detail": "It opens a folder from any terminal, and comes with \"Open with NextEditor\" in the menu of the Explorer. Ask offers both when the editor opens", "type": "choice", "default": "Ask", "options": ["Ask", "Never"]}
+            ]
+        },
+        {
             "title": "History and messages",
             "settings": [
                 {"id": "history.steps", "title": "Steps of undo", "detail": "For each document", "type": "number", "default": 200, "minimum": 10, "maximum": 2000, "step": 10, "unit": "steps"},

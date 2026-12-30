@@ -24,4 +24,17 @@ std::string AddToPath(const std::filesystem::path& folder, const std::wstring& v
 /// Takes the folder out of the PATH again.
 std::string RemoveFromPath(const std::filesystem::path& folder, const std::wstring& variables = kUserVariables);
 
+/// Both of them together, and where Windows keeps them.
+struct Registration {
+    std::filesystem::path icon;
+    /// Folder of the command "next".
+    std::filesystem::path commands;
+    std::wstring classes = kUserClasses;
+    std::wstring variables = kUserVariables;
+};
+std::string Register(const Registration& registration);
+std::string Unregister(const Registration& registration);
+/// If the menu and the command open an editor that is still there: this one, or a copy of it in another folder.
+bool IsRegistered(const Registration& registration);
+
 } // namespace next

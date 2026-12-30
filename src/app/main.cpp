@@ -276,6 +276,12 @@ fs::path StoreOf(const Arguments& arguments) {
 /// Checks keep their reports apart, so that they never push out the logs of the person.
 fs::path ReportsOf(const fs::path& store) { return store.empty() ? next::OwnProgram().parent_path() / "reports-of-checks" : store / "reports"; }
 
+/// What --register does. A check has its own place for it.
+next::Registration RegistrationOf(const Arguments& arguments) {
+    const std::wstring variables = arguments.classes == next::kUserClasses ? next::kUserVariables : arguments.classes + L"\\" + next::kUserVariables;
+    return {arguments.root / "assets/icon.ico", arguments.root / "bin", arguments.classes, variables};
+}
+
 /// What ends without a window.
 int RunAction(const Arguments& arguments) {
     if (arguments.action == "help") {
@@ -284,11 +290,7 @@ int RunAction(const Arguments& arguments) {
     }
     if (arguments.action == "operations") return Print(next::DescribeOperations().dump()) ? EXIT_SUCCESS : EXIT_FAILURE;
     const bool registers = arguments.action == "register";
-    // A check has its own place for both.
-    const std::wstring variables = arguments.classes == next::kUserClasses ? next::kUserVariables : arguments.classes + L"\\" + next::kUserVariables;
-    const fs::path commands = arguments.root / "bin";
-    std::string problem = registers ? next::RegisterMenu(arguments.root / "assets/icon.ico", arguments.classes) : next::UnregisterMenu(arguments.classes);
-    if (problem.empty()) problem = registers ? next::AddToPath(commands, variables) : next::RemoveFromPath(commands, variables);
+    const std::string problem = registers ? next::Register(RegistrationOf(arguments)) : next::Unregister(RegistrationOf(arguments));
     if (!problem.empty()) return Refuse(arguments, "Windows did not accept it: " + problem);
     Print(registers ? "The menu of the Explorer has \"Open with NextEditor\" now, and new terminals have the command \"next\"" : "The menu of the Explorer and the command \"next\" are gone");
     return EXIT_SUCCESS;
@@ -429,6 +431,9 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     const bool hasNoForge = arguments.forge == "off" || ((arguments.window.hidden || !arguments.steps.empty()) && arguments.forge.empty()); // a step never presses for the person
     app.pulls.Open(store, {hasNoForge, hasNoForge ? fs::path() : next::PathFrom(arguments.forge)});
     app.updates.Open(store, arguments.carried);
+    // Only the installed editor offers it: a build is written again and again. A check offers it only for a place of its own.
+    const bool isOfCheck = arguments.window.hidden || !arguments.settings.empty();
+    if (isOfCheck ? arguments.classes != next::kUserClasses : !next::AppFolder().empty()) app.registerOffer.Open(RegistrationOf(arguments));
     app.link.Open(app, {.store = store, .forced = arguments.forced, .isHidden = arguments.window.hidden, .options = arguments.host});
     next::GetAgentCeiling().Open(next::HostIdOf(store), LimitsOfAgents());
     // A check has no windows of before: the others that run now are not its own.

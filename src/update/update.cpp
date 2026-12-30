@@ -25,6 +25,8 @@ constexpr DWORD kLongestTurn = 5000, kBetweenLooks = 20; // milliseconds
 constexpr ULONGLONG kLongestRead = 2000; // milliseconds that somebody reads an entry, which is short, but not on a full computer
 /// Clocks of Windows for files and for processes can differ by a moment. In its unit, 100 nanoseconds.
 constexpr uint64_t kClocksDiffer = 20'000'000;
+/// Two clicks on the icon, or windows that start together, do not ask for one more window. In the same unit, so 5 seconds.
+constexpr uint64_t kJustOpened = 50'000'000;
 
 /// Copies keep the time of the file, so another time is another build.
 bool IsAnotherBuild(const fs::path& program) {
@@ -90,6 +92,12 @@ bool IsThere(const Entry& entry) {
                          QueryFullProcessImageNameW(process, 0, program, &size) && _wcsicmp(fs::path(program).filename().c_str(), OwnProgram().filename().c_str()) == 0;
     CloseHandle(process);
     return isThere;
+}
+
+bool IsJustOpened(const Entry& entry) {
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    return TimeOf(now) < entry.written + kJustOpened;
 }
 
 bool IsSameFolder(const fs::path& one, const fs::path& other) {
@@ -206,6 +214,12 @@ bool WindowEntry::Take(fs::path& folder, const Start& start) {
                 if (const auto last = std::ranges::find_if(left, [&](const Entry& entry) { return !isGone(entry) && !isOpen(entry); }); last != left.end()) folder = last->folder;
             if (start.isOnly && !folder.empty())
                 if (const auto found = std::ranges::find_if(open, [&](const Entry& entry) { return entry.process != hung && IsSameFolder(entry.folder, folder); }); found != open.end()) owner = *found;
+            if (owner && start.isAnyFolder && !IsJustOpened(*owner)) {
+                // The person started the editor again and named no folder, so it is for another window. There is only one without a
+                // folder, because all of them have the same session.
+                folder.clear(), owner.reset();
+                if (const auto found = std::ranges::find_if(open, [&](const Entry& entry) { return entry.process != hung && entry.folder.empty(); }); found != open.end()) owner = *found;
+            }
             if (!owner) {
                 m_file = all / std::to_string(OwnId());
                 WriteWhole(m_file, PathText(folder));

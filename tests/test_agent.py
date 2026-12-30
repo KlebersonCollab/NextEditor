@@ -593,6 +593,13 @@ class AgentStepsInWorkTest(AgentTest):
         self.assertEqual(everyone["agentWorkOwner"], None)
         self.assertEqual(everyone["agentWorkRows"], ended["agentWorkRows"])
 
+    def test_question_of_an_agent_in_the_background_stays_after_the_answer_ends(self):
+        """As the person saw on 2026-12-28: the work said that an agent waited for an answer, and there was nothing to answer."""
+        asked, done = self.wide(agent("farm", asks=True) + "|pause 2|say begun", 'until "text: begun"', ASKS, "state", 'click "Yes"', 'until "farm: text All is well."', "state")[-2:]
+        self.assertEqual((asked["agentWaiting"], asked["agentAnswering"]), (1, False))
+        self.assertEqual(done["agentWaiting"], 0)
+        self.assertIn("farm: text All is well.", done["agentWorkRows"])
+
     def test_agents_that_ended_leave_no_chip_and_keep_their_steps(self):
         names = [f"part-{number}" for number in range(12)]
         ends = [f'until "{name}: text All is well."' for name in names]
