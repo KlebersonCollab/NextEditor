@@ -642,7 +642,7 @@ class AgentsOfKimiTest(FolderTest):
         self.addCleanup(process.kill)
         here = connect(process.pid, self)
         for state in ("1 running in the background", "idle"):
-            wait_until(lambda state=state: [each["state"] for each in here.windows()["this"]["conversations"]] == [state], 60, f"it never said: {state}")
+            wait_until(lambda state=state: [each["state"] for each in here.windows()["this"].get("conversations", [])] == [state], 60, f"it never said: {state}")
 
     def test_after_a_restart_the_list_of_kimi_says_what_still_runs(self):
         start = self.cut("kimi", self.behind(), self.IN_PANEL)
