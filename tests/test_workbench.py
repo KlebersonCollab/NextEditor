@@ -769,6 +769,59 @@ class WrapTest(FolderTest):
         self.assertGreater(few[0], few[1])
 
 
+class CaretTest(FolderTest):
+    """Several cursors, with the keys and the mouse. The text of each file is what a person gets after saving it."""
+    UP, DOWN, NEXT, SAME = "key ctrl+alt+uparrow", "key ctrl+alt+downarrow", "key ctrl+d", "key ctrl+shift+l"
+
+    def after(self, text, *steps):
+        file = self.write("a.txt", text)
+        states = self.play("open a.txt", "wait 5", *steps, "wait 5", "state", "key ctrl+s", "wait 5")
+        return file.read_text(), [state["cursors"] for state in states]
+
+    def test_a_cursor_above_and_below(self):
+        self.assertEqual(self.after("one\nto\nsix\n", "key end", self.DOWN, self.DOWN, "wait 3", "type !"), ("one!\nto!\nsix!\n", [3]))
+        self.assertEqual(self.after("one\nto\nsix\n", "key downarrow", "key downarrow", self.UP, "wait 3", "key end", "key backspace", "wait 3", "key enter", "type x"), ("one\nt\nx\nsi\nx\n", [2]))
+
+    def test_the_same_word_next_and_all(self):
+        self.assertEqual(self.after("on one On on\n", self.NEXT, "wait 2", self.NEXT, "wait 2", "state", "type x"), ("x one On x\n", [2, 2]))
+        self.assertEqual(self.after("on one On on\n", "key shift+end", "key home", "key ctrl+shift+rightarrow", "key shift+leftarrow", self.SAME, "wait 2", "type x"), ("x xe x x\n", [4]))
+        self.assertEqual(self.after("on one On on\n", "run edit.select-same", "wait 2", "type x"), ("x one On x\n", [2]))
+
+    def test_escape_leaves_the_first_and_undo_takes_all_back(self):
+        self.assertEqual(self.after("a\nb\n", self.DOWN, "wait 3", "key escape", "wait 3", "type x"), ("xa\nb\n", [1]))
+        self.assertEqual(self.after("a\nb\n", self.DOWN, "wait 3", "type x", "wait 3", "state", "key ctrl+z"), ("a\nb\n", [2, 2]))
+
+    def test_tab_copy_and_brackets_at_each(self):
+        self.assertEqual(self.after("ab\nc\n", "key end", self.DOWN, "wait 3", "key tab", "wait 3", "type ("), ("ab  ()\nc   ()\n", [2]))
+        self.assertEqual(self.after("ab\ncd\n", self.DOWN, "key shift+rightarrow", "key ctrl+c", "key end", "key ctrl+v"), ("aba\ncdc\n", [2]))
+
+    def test_the_mouse(self):
+        self.write("b.txt", "a\n    a\nb\n    b\n")
+        shown = self.play("open b.txt", "wait 10", "run edit.fold-all", "wait 5", "names")[0]["names"]
+        (x, first), (_, second) = [item[2:4] for item in shown if item[1].startswith("Unfold")]
+
+        def row(number):
+            return first + number * (second - first)
+
+        def click(number):
+            return f"click {x + 600:.0f} {row(number):.0f}"
+
+        text = "aaaaaaaa\nbbbbbbbb\ncccccccc\n"
+        self.assertEqual(self.after(text, "key end", "hold alt", click(1), click(2), "wait 25", "state", click(1), "release alt", "wait 3", "type !"), ("aaaaaaaa!\nbbbbbbbb\ncccccccc!\n", [3, 2]))
+        self.assertEqual(self.after(text, "key end", "hold alt", f"drag {x + 600:.0f} {row(1):.0f} {x + 600:.0f} {row(2):.0f}", "release alt", "wait 3", "type !"), ("aaaaaaaa!\nbbbbbbbb!\n", [2]))
+        column, cursors = self.after(text, "hold alt", "hold shift", f"drag {x + 60:.0f} {row(1):.0f} {x + 45:.0f} {row(2):.0f}", "release shift", "release alt", "wait 3", "key delete")
+        left = [len(line) for line in column.split()]
+        self.assertEqual((cursors, len(set(left))), ([3], 1))
+        self.assertTrue(0 < left[0] < 8, column)
+
+    def test_what_a_person_sees(self):
+        """The status, and that the keys do nothing in another field."""
+        self.write("a.txt", "on\non\n")
+        shown, state, elsewhere = self.play("open a.txt", "wait 5", self.SAME, "wait 5", "names", "state", "key escape", "key ctrl+f", "wait 5", self.DOWN, self.SAME, "wait 5", "state")
+        self.assertIn("2 selections (4 characters selected)", names(shown, "##status"))
+        self.assertEqual((state["cursors"], elsewhere["cursors"]), (2, 1))
+
+
 class SpaceTest(FolderTest):
     """The dots and arrows in the place of spaces and tabs."""
 

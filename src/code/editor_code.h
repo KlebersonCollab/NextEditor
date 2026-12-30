@@ -65,6 +65,9 @@ public:
     /// Closes or opens the block around the cursor, or all of them. Nothing of it is in the file.
     void Fold(bool isClosed) { m_view.Fold(isClosed); }
     void FoldAll(bool isClosed) { m_view.FoldAll(isClosed); }
+    void AddCursors(int direction) { m_view.AddCursors(direction); }
+    void SelectNext() { m_view.SelectNext(); }
+    bool SelectAllSame() { return m_view.SelectAllSame(); }
     /// Takes the keyboard.
     void Focus() { m_view.Focus(); }
     bool HasKeys() const { return m_view.HasKeys(); }
@@ -125,10 +128,9 @@ private:
     double m_comparisonTook = 0;
     int m_typedRevision = -1;
     double m_typedAt = 0;
-    /// Letters in the selection, counted when it changes.
+    /// Letters in the selections, counted when it changes.
     long long m_selected = 0;
-    Position m_seenCursor;
-    Position m_seenAnchor;
+    std::vector<Caret> m_seenCarets;
     /// Last frame in which this document was the active one.
     int m_lastFrame = -10;
     float m_quietSeconds = 0;

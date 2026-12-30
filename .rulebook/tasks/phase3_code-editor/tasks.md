@@ -1,6 +1,6 @@
 ## 1. Implementation
 - [ ] 1.1 Text buffer that stays fast with very large files — open: one string for each line; never measured with a very large file
-- [ ] 1.2 Multiple cursors and column selection
+- [x] 1.2 Multiple cursors and column selection (test_code.CaretTest, test_workbench.CaretTest)
 - [x] 1.3 Find and replace: case, word, regular expression, in selection (test_code.FindInTextTest, test_workbench.FindInFileTest)
 - [x] 1.4 Folding, bracket matching, auto close, indent guides (test_code.FoldTest, PairTest, GuideTest, test_workbench.FoldTest, PairTest)
 - [x] 1.5 Highlighting for the languages in use: C++, Python, TypeScript, Rust, Zig, JSON, Markdown, HTML, CSS, YAML, shell, SQL (test_code.ColorTest, a test for each language)

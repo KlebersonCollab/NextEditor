@@ -96,6 +96,16 @@ void Do(TextBuffer& buffer, TextFind& find, const Json& step) {
     else if (what == "new line") buffer.NewLine();
     else if (what == "erase") buffer.Erase(step[1], step[2]);
     else if (what == "redo") buffer.Redo();
+    else if (what == "carets") {
+        std::vector<Caret> carets;
+        for (size_t i = 1; i < step.size(); ++i) carets.push_back({{step[i][2], step[i][3]}, {step[i][0], step[i][1]}});
+        buffer.SetCarets(carets);
+    }
+    else if (what == "toggle") buffer.ToggleCaret({step[1], step[2]});
+    else if (what == "select next") buffer.SelectNext(step.size() > 1);
+    else if (what == "select same") buffer.SelectAllSame(step.size() > 1);
+    else if (what == "cut") buffer.Cut();
+    else if (what == "paste") buffer.Paste(step[1].get<std::string>());
     else if (what == "find") find.Ask({step[1], step[2], step[3], step[4]});
     else if (what == "in selection") find.KeepInSelection(step[1]);
     else if (what == "replace") find.Replace(step[1]);
@@ -113,7 +123,9 @@ Json Run(const Json& asked) {
         Settle(buffer, find);
         Json matches = Json::array();
         for (const TextFind::Match& match : find.Matches()) matches.push_back(PlaceOf(match.at, match.End()));
-        answer.push_back({{"text", buffer.Text()}, {"selection", PlaceOf(buffer.anchor, buffer.cursor)}, {"matches", matches}, {"selected", find.Selected()}, {"problem", find.Problem()}});
+        Json carets = Json::array();
+        for (const Caret& caret : buffer.Carets()) carets.push_back(PlaceOf(caret.anchor, caret.cursor));
+        answer.push_back({{"text", buffer.Text()}, {"carets", carets}, {"copied", buffer.CopiedText()}, {"selection", PlaceOf(buffer.anchor, buffer.cursor)}, {"matches", matches}, {"selected", find.Selected()}, {"problem", find.Problem()}});
     }
     return answer;
 }

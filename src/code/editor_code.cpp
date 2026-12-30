@@ -145,8 +145,11 @@ void CodeEditor::BeginFrame(App& app, float seconds) {
     m_lastFrame = ImGui::GetFrameCount();
     FollowFile(app);
     if (m_seenRevision != m_buffer.Revision()) m_quietSeconds = 0;
-    if (m_seenRevision != m_buffer.Revision() || m_seenCursor != m_buffer.cursor || m_seenAnchor != m_buffer.anchor) m_selected = Letters(m_buffer.SelectedText());
-    m_seenCursor = m_buffer.cursor, m_seenAnchor = m_buffer.anchor;
+    if (std::vector<Caret> carets = m_buffer.Carets(); m_seenRevision != m_buffer.Revision() || carets != m_seenCarets) {
+        m_selected = 0;
+        for (const Caret& caret : carets) m_selected += Letters(m_buffer.TextBetween(caret.Start(), caret.End()));
+        m_seenCarets = std::move(carets);
+    }
     m_seenRevision = m_buffer.Revision();
     m_quietSeconds += seconds;
     if (m_checkedRevision != m_buffer.Revision() && (m_checkedRevision < 0 || (GetSettings().On("code.check") && m_quietSeconds > GetSettings().Number("code.check-delay") / 1000))) Check();
@@ -185,17 +188,19 @@ const std::vector<Symbol>& CodeEditor::Symbols() const {
 
 std::string CodeEditor::Status() const {
     if (!CanSave()) return "";
+    const std::string file = std::format("{}: {}    UTF-8{}    {}    {}", m_hasTabs ? "Tab Size" : "Spaces", IndentSize(), m_hasMark ? " with BOM" : "", m_hasReturns ? "CRLF" : "LF", m_language.name);
+    if (const size_t others = m_buffer.Others().size(); others > 0) return std::format("{} selections{}    {}", others + 1, m_selected ? std::format(" ({} characters selected)", m_selected) : "", file);
     const Position cursor = m_buffer.cursor;
     const long long column = Letters(std::string_view(m_buffer.Lines()[static_cast<size_t>(cursor.line)]).substr(0, static_cast<size_t>(cursor.column))) + 1;
     const std::string selected = m_buffer.HasSelection() ? std::format(" ({} selected)", m_selected) : "";
-    return std::format("Ln {}, Col {}{}    {}: {}    UTF-8{}    {}    {}", cursor.line + 1, column, selected, m_hasTabs ? "Tab Size" : "Spaces", IndentSize(), m_hasMark ? " with BOM" : "", m_hasReturns ? "CRLF" : "LF", m_language.name);
+    return std::format("Ln {}, Col {}{}    {}", cursor.line + 1, column, selected, file);
 }
 
 std::string CodeEditor::State() const {
     const Position cursor = m_buffer.cursor;
     const std::string marks = m_comparing.IsWorking() || (m_headText && m_diffRevision != m_buffer.Revision()) ? "\"comparing\"" : !m_headText ? "null" : std::format("[{},{},{}]", std::ranges::count(m_diffMarks.lines, LineChange::Added), std::ranges::count(m_diffMarks.lines, LineChange::Modified), m_diffMarks.deletedAfter.size());
-    return std::format("\"line\":{},\"column\":{},\"lines\":{},\"textTop\":[{:.0f},{:.1f}],\"lineText\":{},\"problems\":{},\"firstProblem\":{},\"hiddenLines\":{},\"row\":{},\"rows\":{},\"suggestions\":{},\"symbols\":{},\"refusal\":{},\"marks\":{},{}", cursor.line + 1, cursor.column + 1,
-                       m_buffer.Lines().size(), m_view.TextStart(), m_view.FirstLine(), Quoted(m_buffer.Lines()[static_cast<size_t>(cursor.line)]), m_problems.size(), Quoted(m_problems.empty() ? "" : m_problems.front().text),
+    return std::format("\"line\":{},\"column\":{},\"cursors\":{},\"lines\":{},\"textTop\":[{:.0f},{:.1f}],\"lineText\":{},\"problems\":{},\"firstProblem\":{},\"hiddenLines\":{},\"row\":{},\"rows\":{},\"suggestions\":{},\"symbols\":{},\"refusal\":{},\"marks\":{},{}", cursor.line + 1, cursor.column + 1,
+                       m_buffer.Others().size() + 1, m_buffer.Lines().size(), m_view.TextStart(), m_view.FirstLine(), Quoted(m_buffer.Lines()[static_cast<size_t>(cursor.line)]), m_problems.size(), Quoted(m_problems.empty() ? "" : m_problems.front().text),
                        m_view.HiddenLines(), m_view.CursorRow() + 1, m_view.Rows(), m_view.Suggestions(), Symbols().size(), Quoted(m_refusal), marks, ScriptState());
 }
 

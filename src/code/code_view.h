@@ -7,6 +7,7 @@
 #include <array>
 #include <imgui.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -57,14 +58,18 @@ public:
     /// The first line on the screen, with the part of it that is above.
     float FirstLine() const;
     void ScrollTo(float line) { m_wantedLine = line; }
+    /// One more cursor for each one, a row higher for -1 and lower for 1.
+    void AddCursors(int direction);
+    /// The next place with the text of the selection, or all of them, as TextBuffer has it. Capital letters count when Find says so.
+    void SelectNext() { m_buffer.SelectNext(m_query.matchesCase); }
+    bool SelectAllSame() { return m_buffer.SelectAllSame(m_query.matchesCase); }
     /// How far the text begins under the top of its place, because the box of Find is there.
     float TextStart() const { return m_textStart; }
     /// The row where the cursor is drawn, counted from the top of the file, and how many there are.
-    int CursorRow() const;
+    int CursorRow() const { return RowOf(m_buffer.cursor, m_buffer.isAtRowEnd); }
     int Rows() const { return m_folds.Rows(); }
 
 private:
-    static constexpr Position kNowhere{-1, 0};
     /// A row of the text: a line, or a part of one that is wrapped.
     struct Row {
         /// Counted from the top of the file.
@@ -97,11 +102,15 @@ private:
     Layout Measured() const;
     /// Wraps the lines for this width when the setting is on, and keeps the first one at the top when that changes.
     void Wrap(float width);
+    int RowOf(Position place, bool isAtRowEnd) const;
+    int RowOf(const Caret& caret) const { return RowOf(caret.cursor, caret.isAtRowEnd); }
     Row PartAt(int line, int part) const;
     Row RowAt(int number) const;
     /// The columns from the left of a row to a letter of it.
     int ColumnsTo(const Row& row, int letter) const;
     Position PlaceIn(const Row& row, int columns) const;
+    /// The place this many rows further down, with the column that it goes back to.
+    Caret Lower(const Caret& caret, int rows) const;
     /// Takes the cursor to a column of a row, this many rows further down, or to the start or the end of its row and then of its line.
     void MoveIn(const Row& row, int columns, bool extend);
     void MoveByRows(int rows, bool extend);
@@ -135,6 +144,12 @@ private:
     void HandleText();
     void TypeLetter(std::string_view letter);
     void HandleMouse(const Layout& layout);
+    void Click(const Row& row, int columns, bool isOverText);
+    void Drag(const Row& row, int columns);
+    /// A selection in each row from the one of m_columnFrom to this one, between the same two columns.
+    void SelectColumn(const Row& row, int columns);
+    /// Puts the cursors that Alt keeps beside the one that the mouse has now.
+    void AddKept();
     void SelectLinesAt(int line);
     /// The row under the mouse, or the nearest one.
     Row Under(const Layout& layout, ImVec2 mouse) const;
@@ -157,7 +172,10 @@ private:
     void Step(int direction);
     void ReplaceMatch();
     // ─── Drawing ─────────────────────────────────────────────────────────
-    void Scroll(const Layout& layout, float cursorX);
+    void Scroll(const Layout& layout);
+    /// Whether to go there, for the cursor that was added last or for the first one.
+    bool HasMoved() const { return m_buffer.cursor != m_lastCursor || m_buffer.Newest().cursor != m_lastNewest; }
+    bool IsOnScreen(const Caret& caret) const;
     void DrawText(const Layout& layout, const std::vector<CodeProblem>& problems, const CodeDiffMarks* diff);
     void DrawSelection(const Layout& layout, Position from, Position to, ImU32 tint) const;
     void DrawSelected(const Layout& layout, const Row& row, Position from, Position to, ImU32 tint) const;
@@ -169,7 +187,9 @@ private:
     /// The first lines of the blocks at the top, over the text. Returns the room that they take.
     float DrawLeads(const Layout& layout);
     /// A dot in each space and an arrow in each tab, in what is selected or in all.
-    void DrawSpaces(const Layout& layout);
+    void DrawSpaces(const Layout& layout, const std::vector<Caret>& carets);
+    void DrawSpaces(const Layout& layout, Position from, Position to);
+    void DrawCursor(const Layout& layout, const Caret& caret) const;
     const std::vector<int>& TabsOf(int line);
     /// The arrows beside the numbers, and how many lines are hidden after each closed block.
     void DrawFolds(const Layout& layout);
@@ -219,9 +239,18 @@ private:
     bool m_wantsFocus = false;
     int m_frameWithKeys = -2;
     bool m_dragging = false;
+    /// The other cursors, which stay while the mouse has the one that Alt added, and where its selection began.
+    std::vector<Caret> m_kept;
+    Position m_dragAnchor;
+    /// Where the column that the mouse selects began, null for none.
+    std::optional<Position> m_columnFrom;
+    /// The text that these places are in.
+    int m_mouseRevision = 0;
     bool m_centersCursor = false;
     bool m_followCursor = false;
     Position m_lastCursor;
+    Position m_lastNewest;
+    size_t m_lastOthers = 0;
     double m_blinkStart = 0;
     float m_scrollY = 0;
     float m_scrollMax = 0;
@@ -237,11 +266,6 @@ private:
     int m_nextColumns = 0;
     double m_resizedAt = 0;
     bool m_isWrapSlow = false;
-    /// The place between two rows of a line is the start of the second one. Here the cursor is at the end of the first one.
-    Position m_rowEnd = kNowhere;
-    /// The column that Up and Down go back to after a shorter row, as long as the cursor is still where they left it.
-    int m_wantedColumn = 0;
-    Position m_wantedAt = kNowhere;
     /// Where the scroll was when the person took the slider of the minimap.
     float m_sliderStart = 0;
 };

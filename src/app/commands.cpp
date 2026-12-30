@@ -15,6 +15,7 @@
 #include "ui/widgets.h"
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <imgui_internal.h>
 #include <iterator>
 #include <optional>
@@ -74,9 +75,13 @@ Command LineCommand(const char* id, const char* title, const char* image, ImGuiK
     return {id, title, image, keys, [run](App& app) { run(static_cast<CodeEditor*>(app.ActiveEditor())->Buffer()); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}, 0, true};
 }
 
-/// Command that closes or opens blocks of the text in front.
-Command FoldCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, ImGuiKeyChord then, void (*run)(CodeEditor&)) {
+/// Command for what the text in front shows: its blocks and its cursors.
+Command ViewCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, ImGuiKeyChord then, void (*run)(CodeEditor&)) {
     return {id, title, image, keys, [run](App& app) { run(*static_cast<CodeEditor*>(app.ActiveEditor())); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}, then, true};
+}
+
+void SelectAllSame(App& app) {
+    if (!static_cast<CodeEditor*>(app.ActiveEditor())->SelectAllSame()) app.Notify(LogLevel::Warning, "Code", std::format("Only the first {} places with this text are selected", TextBuffer::kMostCarets));
 }
 
 void ToggleComment(App& app) {
@@ -186,10 +191,14 @@ std::vector<Command> BuildCommands() {
         LineCommand("edit.join-lines", "Join Lines", icon::kCornerDownRight, 0, [](TextBuffer& text) { text.JoinLines(); }),
         LineCommand("edit.sort-ascending", "Sort Lines Ascending", icon::kArrowDownAZ, 0, [](TextBuffer& text) { text.SortLines(false); }),
         LineCommand("edit.sort-descending", "Sort Lines Descending", icon::kArrowDownZA, 0, [](TextBuffer& text) { text.SortLines(true); }),
-        FoldCommand("edit.fold", "Fold", icon::kChevronRight, kCtrl | kShift | ImGuiKey_LeftBracket, 0, [](CodeEditor& code) { code.Fold(true); }),
-        FoldCommand("edit.unfold", "Unfold", icon::kChevronDown, kCtrl | kShift | ImGuiKey_RightBracket, 0, [](CodeEditor& code) { code.Fold(false); }),
-        FoldCommand("edit.fold-all", "Fold All", icon::kChevronRight, kCtrl | ImGuiKey_K, kCtrl | ImGuiKey_0, [](CodeEditor& code) { code.FoldAll(true); }),
-        FoldCommand("edit.unfold-all", "Unfold All", icon::kChevronDown, kCtrl | ImGuiKey_K, kCtrl | ImGuiKey_J, [](CodeEditor& code) { code.FoldAll(false); }),
+        ViewCommand("edit.cursor-above", "Add Cursor Above", icon::kArrowUp, kCtrl | kAlt | ImGuiKey_UpArrow, 0, [](CodeEditor& code) { code.AddCursors(-1); }),
+        ViewCommand("edit.cursor-below", "Add Cursor Below", icon::kArrowDown, kCtrl | kAlt | ImGuiKey_DownArrow, 0, [](CodeEditor& code) { code.AddCursors(1); }),
+        ViewCommand("edit.select-next", "Add Selection to Next Find Match", icon::kTextSelect, kCtrl | ImGuiKey_D, 0, [](CodeEditor& code) { code.SelectNext(); }),
+        {"edit.select-same", "Select All Occurrences of Find Match", icon::kTextSelect, kCtrl | kShift | ImGuiKey_L, SelectAllSame, [](const App& app) { return TextInFront(app) != nullptr; }, {}, 0, true},
+        ViewCommand("edit.fold", "Fold", icon::kChevronRight, kCtrl | kShift | ImGuiKey_LeftBracket, 0, [](CodeEditor& code) { code.Fold(true); }),
+        ViewCommand("edit.unfold", "Unfold", icon::kChevronDown, kCtrl | kShift | ImGuiKey_RightBracket, 0, [](CodeEditor& code) { code.Fold(false); }),
+        ViewCommand("edit.fold-all", "Fold All", icon::kChevronRight, kCtrl | ImGuiKey_K, kCtrl | ImGuiKey_0, [](CodeEditor& code) { code.FoldAll(true); }),
+        ViewCommand("edit.unfold-all", "Unfold All", icon::kChevronDown, kCtrl | ImGuiKey_K, kCtrl | ImGuiKey_J, [](CodeEditor& code) { code.FoldAll(false); }),
         {"view.files", "Go to File...", icon::kSearch, kCtrl | ImGuiKey_P, [](App& app) { app.openPalette = ""; }, {}, {}},
         {"view.commands", "Command Palette...", icon::kSquareTerminal, kCtrl | kShift | ImGuiKey_P, [](App& app) { app.openPalette = ">"; }, {}, {}},
         TabCommand("view.next-tab", "Next Editor", icon::kArrowDown, kCtrl | ImGuiKey_Tab, [](size_t) { return size_t{1}; }),

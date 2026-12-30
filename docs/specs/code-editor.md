@@ -1,4 +1,4 @@
-# Find, lines, brackets, guides, folding, spaces and first lines
+# Find, cursors, lines, brackets, guides, folding, spaces and first lines
 
 ## Goal
 
@@ -19,6 +19,26 @@ Changing a text needs no other program: what VS Code does with Find and with who
 - **Replace All is one step of undo.**
 - **The window never waits for a search.** It runs beside the window, and the box says `Searching...`. An expression that is wrong or takes too long is told in the box.
 - **A narrow box** has the options, the count and the arrows under the field, in as many lines as they need. The count is left out where it has no room.
+
+## Several cursors
+
+What a key, a letter or a command for lines does happens at every cursor, as one step of undo.
+
+| Keys | Does |
+|---|---|
+| `Alt+Click` | One more cursor there, or one less when there is one. Dragging, or a double click, selects with the new one |
+| `Shift+Alt+Drag`, `Shift+Alt+Click` | A column: a selection in each row from the cursor to the mouse. Rows that end before the column are left out |
+| `Ctrl+Alt+Up`, `Ctrl+Alt+Down` | One more for each, a row higher or lower |
+| `Ctrl+D` | Selects the word, and then the next place with the same text |
+| `Ctrl+Shift+L` | Selects all these places, 10 thousand at most, and says so when there are more |
+| `Escape` | Back to the first one |
+
+- **Capital letters:** from a cursor alone, `Ctrl+D` and `Ctrl+Shift+L` look for the whole word with the same capital letters. From a selection they look for the text in any letters, unless "Match Case" of Find is on.
+- **Copy and paste:** a copy has the selections one in each line. A text with as many lines as there are cursors gives one line to each.
+- A bracket is closed, or put around the selection, only when that is right at every cursor.
+- The screen goes to the cursor that was added last. While one of them is on the screen, typing does not move it.
+- Find, Go to Line and a click leave one cursor. The session keeps the first one, and what goes to a conversation is the selection of the first.
+- `TextBuffer::ForEach` does something at each cursor, and `CodeView` draws all of them.
 
 ## Commands for lines
 
@@ -87,7 +107,7 @@ Off at first, as in VS Code. Alt+Z, `view.word-wrap` in the palette or the setti
 
 - A line breaks after a space or a sign, before what opens something, and inside a word only when the word is longer than a row (`BreaksOf` in `src/code/blocks.h`). The rows after the first one begin under the text of the line, or in the middle of the window when it begins further to the right.
 - Up and Down go by rows and by columns of the screen, and go back to their column after a shorter row. With wrap off they go by lines, as before.
-- Home and End go to the side of the row, and pressed again to the one of the line. The end of a row and the start of the next one are the same place in the text: `CodeView::m_rowEnd` says that the cursor is drawn at the end.
+- Home and End go to the side of the row, and pressed again to the one of the line. The end of a row and the start of the next one are the same place in the text: `Caret::isAtRowEnd` says that the cursor is drawn at the end.
 - The number and the arrow of a block are at the first row. The mark of git and the line under a problem go along all rows. The message of a problem is after the last row, and can run out of the window.
 - The top of the screen stays at the same line when wrapping changes, and is kept for the session in lines of the text, with a part of one.
 - `Folds` knows the rows, as it does for closed blocks. With wrap off none of it runs.
@@ -95,4 +115,4 @@ Off at first, as in VS Code. Alt+Z, `view.word-wrap` in the palette or the setti
 
 ## Checks
 
-`tests/test_code.py` checks the text without a window: `CursorTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`, `WrapTest`.
+`tests/test_code.py` checks the text without a window: `CursorTest`, `CaretTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `CaretTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`, `WrapTest`.
