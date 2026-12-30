@@ -224,6 +224,15 @@ class KeptTerminalTest(KeptTest):
         self.assertNotIn("born", self.saved())
         self.end(window)
 
+    def test_what_is_typed_while_the_keeper_refuses_is_not_lost(self):
+        tools = self.folder / "tools"  # a keeper starts no program out of the folder of its project
+        tools.mkdir()
+        shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32/cmd.exe", tools)
+        with mock.patch.dict(os.environ, {"PATH": f"{tools};{os.environ['PATH']}"}):
+            typed, done = self.look_at("run terminal.new", "wait 2", "type echo said", "key enter", "state", "until because nothing keeps it", r"until \nsaid", "wait 20", "state")
+        self.assertNotIn(">", typed["shell"], "the shell was there before it was typed, so this shows nothing")
+        self.assertEqual((done["shell"].count("\nsaid"), done["shellNotice"], done["shellProblem"]), (1, "", ""))
+
     def test_without_the_setting_there_is_no_keeper(self):
         state = self.look(*self.typed("echo said"), r"until \nsaid", "wait 80", keeps="false")
         self.assertIn("said", state["shell"])
