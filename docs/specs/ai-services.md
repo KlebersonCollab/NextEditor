@@ -98,6 +98,7 @@ Every adapter turns the answer of its service into one of these. The host does t
 - A mark goes away at `until`, when the balance says otherwise, or when the person says "try again". Without a time the host looks at the balance once an hour, and at one that has no balance with the next request.
 - **By itself the host changes only from one service to another.** Changing between accounts of one service is a switch for each service, off to begin with, and not offered where the terms forbid it. Those of [Higgsfield, 1.5](https://higgsfield.ai/terms) forbid getting around the limits with more accounts.
 - A change to a service that costs something asks first, as below.
+- A conversation at the limit of its model goes on by itself when the limit returns: [work.md](work.md).
 
 ## What it costs, and when it asks
 

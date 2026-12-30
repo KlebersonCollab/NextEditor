@@ -87,6 +87,8 @@ public:
 
     /// What this conversation put here. Null for nothing.
     BoardPart* PartOf(const App& app, const Conversation& chat);
+    /// It asked the person something here that has no answer yet.
+    bool Waits(const App& app, const Conversation& chat);
     /// The parts whose conversations are open, in the order of their tabs.
     std::vector<BoardPart*> Parts(const App& app);
     /// How many things have no answer yet.

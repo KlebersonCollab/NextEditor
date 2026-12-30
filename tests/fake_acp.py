@@ -8,8 +8,8 @@ FAKE_ACP_MODES, a JSON object, changes its modes: "now" is the one it starts in,
 takes them and does not tell them, as Grok, and "grouped" puts the choices of each option in groups.
 FAKE_ACP_EFFORT is the id of an option for the effort, and with "late " before it that comes only with another model. Any other id is refused, and show_effort says what was asked.
 show_start says its arguments and the `_meta` of the session.
-FAKE_ACP_FAILS names a method that answers with an error, FAKE_ACP_SESSION is the id of a new session, and FAKE_ACP_HISTORY an old answer that
-session/load says again. The prompts show_prompt, show_variables, show_mode, show_session, show_servers, go_<mode>, ask_perm, ask_ways, ask_always, ask_box, ask_two (two questions
+FAKE_ACP_FAILS names a method that answers with an error, whose code is FAKE_ACP_ERROR (without it the one of a login that is gone), FAKE_ACP_SESSION is the id of a new session, and FAKE_ACP_HISTORY an old answer that
+session/load says again, after the seconds of FAKE_ACP_READS, with FAKE_ACP_ASKED as another message before it. The prompt work_slow ends only when it is cancelled. The prompts show_prompt, show_variables, show_mode, show_session, show_servers, go_<mode>, ask_perm, ask_ways, ask_always, ask_box, ask_two (two questions
 at once), ask_late (a question after session/cancel) and ask_unknown (a request that no client knows) have answers of their own.
 editor_tool uses a tool of the editor for real, through the server of the session.
 run_tools and a list asks about each {"title", "rawInput"} at once; with "ways" as ask_ways, and with "told" the question has only the id of the tool. In a mode
@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 
 def send(obj):
@@ -155,7 +156,7 @@ def main():
             continue
 
         if method and method == os.environ.get("FAKE_ACP_FAILS"):
-            send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": f"{method} does not work today"}})
+            send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": int(os.environ.get("FAKE_ACP_ERROR", "-32000")), "message": f"{method} does not work today"}})
         elif method == "_x.ai/billing" and os.path.isfile(os.environ.get("FAKE_ACP_BILLING", "")):
             with open(os.environ["FAKE_ACP_BILLING"] + "-asked", "a", encoding="utf-8") as file:
                 file.write(json.dumps(variables()) + "\n")
@@ -182,6 +183,9 @@ def main():
                 notify_update(session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
                 notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "Read", "rawInput": {}})
                 notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "old-1", "status": "completed"})
+                if os.environ.get("FAKE_ACP_ASKED"):
+                    notify_update(session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": os.environ["FAKE_ACP_ASKED"]}})
+                time.sleep(float(os.environ.get("FAKE_ACP_READS", "0")))
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": os.environ["FAKE_ACP_HISTORY"]}})
             send({
                 "jsonrpc": "2.0",
@@ -258,6 +262,10 @@ def main():
                     else:
                         tell_tasks((msg_id, told))
                     continue
+            if "work_slow" in pending_text:
+                pending_prompt_id = msg_id
+                notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP works on it"}})
+                continue
             if "go_" in pending_text:
                 modes["now"] = pending_text.split("go_")[1].split()[0]
                 notify_update(session_id, {"sessionUpdate": "config_option_update", "configOptions": [mode_option(), *effort_option()]})

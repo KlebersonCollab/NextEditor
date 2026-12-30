@@ -887,6 +887,7 @@ Json Assistant::Describe() const {
         const std::string account = isClaude ? shared.accounts.InUse().name : shared.providerAccounts.Active(tab->ProviderId()).name;
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", account}, {"state", state}};
         if (!isClaude) each["provider"] = tab->ProviderName();
+        if (const Work::Rest rest = tab->WorkKept().State(); rest == Work::Rest::Limit || rest == Work::Rest::Waits || rest == Work::Rest::GaveUp) each["work"] = tab->WorkKept().Told(); // the others cost tokens and say what the state says
         if (tab.get() == &Active()) each["active"] = true;
         list.push_back(std::move(each));
     }
@@ -970,6 +971,7 @@ std::string Assistant::State() const {
     constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem", "relayed"};
     std::string text = std::format("\"agentTabs\":{},\"agentActive\":{},\"agentMessages\":{},\"agentWaiting\":{},\"agentAnswering\":{},\"agentLast\":{},\"agentTitle\":{},\"agentSession\":{}", m_tabs.size(), m_active,
                                    entries.size(), tab.Questions().size(), tab.IsWorking(), Quoted(last == entries.rend() ? "" : last->text), Quoted(tab.Title()), Quoted(tab.Session()));
+    text += ",\"agentKept\":" + tab.WorkKept().Told().dump();
     text += std::format(",\"agentAwaited\":{},\"agentWaitsForModel\":{}", tab.IsAwaited(), tab.WaitsForModel());
     text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentProvider\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentRelayed\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
                         Quoted(tab.Model()), Quoted(tab.Effort()), Quoted(tab.ProviderId()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.CountRelayed(), tab.Context().Share() * 100, tab.Lines().Todos().size());

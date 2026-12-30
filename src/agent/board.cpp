@@ -129,6 +129,11 @@ BoardPart* Board::PartOf(const App& app, const Conversation& chat) {
     return part == m_parts.end() ? nullptr : &*part;
 }
 
+bool Board::Waits(const App& app, const Conversation& chat) {
+    const BoardPart* part = PartOf(app, chat);
+    return part && std::ranges::any_of(part->waiting, [](const BoardItem& item) { return !item.isSent; });
+}
+
 std::vector<BoardPart*> Board::Parts(const App& app) {
     std::vector<BoardPart*> parts;
     for (const auto& tab : app.chat.Tabs())

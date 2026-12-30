@@ -84,6 +84,8 @@ public:
     /// The tool and the lock are for this conversation: Claude Code with a model of another company, Kimi, Grok, or a helper, in a
     /// trusted folder with a list of steps.
     bool Applies(const App& app, const Conversation& chat) const;
+    /// A step of this conversation is checked, waits for the check or the person, or a larger model does it, so it rests with a reason.
+    bool HoldsUp(const App& app, const Conversation& chat) const;
     /// The tools besides commands that the hook has to see, for its matcher.
     std::vector<std::string> LockedTools() const;
     /// Why the use of a tool is refused, empty when it is not.

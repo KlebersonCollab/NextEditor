@@ -24,6 +24,25 @@ NOBODY = "No window of the editor has this conversation now"
 WHO = "import nexteditor; state = nexteditor.connect().status(); print(state['process'], state['folder'], 'keeps' in state)"
 
 
+def process_of_keeper(name):
+    process = wintypes.DWORD()
+    with open(f"{nexteditor.PIPES}\\NextKeep-{name}", "r+b", buffering=0) as pipe:
+        ctypes.windll.kernel32.GetNamedPipeServerProcessId(wintypes.HANDLE(msvcrt.get_osfhandle(pipe.fileno())), ctypes.byref(process))
+    return process.value
+
+
+def open_two(test, words, *steps, extra=()):
+    """Opens two windows at the same moment, and gives what each has when these words are in one of them."""
+    windows = [subprocess.Popen(command("wait 20", *steps, *["wait 60", "state"] * 400, folder=test.folder, extra=extra), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8") for _ in range(2)]
+    for window in windows:
+        test.addCleanup(window.stdout.close)
+        test.addCleanup(test.end, window)
+    while True:
+        states = [json.loads(window.stdout.readline() or test.fail(f"never saw {words}")) for window in windows]
+        if any(words in json.dumps(state) for state in states):
+            return states
+
+
 class KeptTest(AgentTest):
     def setUp(self):
         super().setUp()
@@ -70,13 +89,11 @@ class KeptTest(AgentTest):
 
     def hold_keeper(self, seconds):
         """Stops the keeper of the first conversation for a while, and not its program. Gives its process."""
-        process = wintypes.DWORD()
-        with open(f"{nexteditor.PIPES}\\NextKeep-{self.saved()['keeper']['id']}", "r+b", buffering=0) as pipe:
-            ctypes.windll.kernel32.GetNamedPipeServerProcessId(wintypes.HANDLE(msvcrt.get_osfhandle(pipe.fileno())), ctypes.byref(process))
-        holder = threading.Thread(target=hold, args=(process.value, seconds))
+        process = process_of_keeper(self.saved()["keeper"]["id"])
+        holder = threading.Thread(target=hold, args=(process, seconds))
         holder.start()
         self.addCleanup(holder.join)
-        return process.value
+        return process
 
     def claudes(self):
         """The processes of the conversations that still run, in the order in which they began."""
@@ -159,7 +176,7 @@ class KeptChatTest(KeptTest):
         self.assertIn("notice: The editor started again. Going on from where it stopped", back["agentLines"])
         self.assertEqual((self.people(back), back["agentDraft"], self.processes()), (["person: do t"], "later", 2))
 
-    def test_a_keeper_that_refuses_the_window_keeps_its_program(self):
+    def test_a_keeper_that_refuses_the_window_ends_with_the_next_message(self):
         self.settle({})
         self.begin("say first|pause 60", 'until "agentLast":"first"', is_saved=lambda saved: saved["keeper"]["ready"] and saved.get("session"))
         before, = self.claudes()
@@ -167,9 +184,27 @@ class KeptChatTest(KeptTest):
         for project in store["projects"].values():
             project["open"][0]["keeper"].update(window=1, line=9000)  # no window has that number, and no program said so much
         self.settle(store)
-        back = self.panel("wait 60", "state", *say("say third"), 'until "agentLast":"third"', ENDS, extra=self.kept)[0]  # it does not go on by itself beside another window
-        self.assertFalse(back["agentAwaited"])
-        self.assertEqual((self.processes(), is_running(before)), (2, True))
+        back, after = self.panel("wait 60", "state", *say("say third"), 'until "agentLast":"third"', ENDS, "wait 60", extra=self.kept)
+        self.assertEqual((back["agentAwaited"], back["agentAnswering"]), (False, False), "it does not go on by itself beside the old one")
+        self.assertIn("still works here. Your next message ends that one", json.dumps(back["agentLines"]))
+        self.assertEqual((self.people(after), self.processes()), (["person: do t", "person: say third"], 2))
+        self.assertFalse(is_running(before), "two processes write the same conversation")
+
+    def test_a_keeper_that_falls_while_the_window_looks_on_ends_only_its_own_answer(self):
+        self.settle({})
+        self.scripts(t="say first|pause 60", other="say there|pause 12|say still there")
+        end = threading.Thread(target=lambda: os.kill(process_of_keeper(wait_until(lambda: len(self.claudes()) == 2 and self.saved().get("keeper", {}).get("id"), 40, "the two did not begin")), 9))
+        end.start()
+        self.addCleanup(end.join)
+        both = *say("do t"), 'until "agentLast":"first"', "run agent.new", "wait 5", *say("do other"), 'until "agentLast":"there"'
+        _, on, other = self.panel(*both, "run view.previous-tab", 'until "agentAnswering":false', "wait 60", "state", "run agent.focus", "wait 5", *say("say third"), 'until "agentLast":"third"', ENDS, "wait 5", "state", "run view.next-tab", 'until "agentLast":"still there"', ENDS, extra=self.kept)
+        self.assertEqual(self.people(on), ["person: do t", "person: say third"])
+        self.assertEqual((other["agentLines"], self.processes()), (["person: do other", "text: there", "text: still there"], 3))
+
+    def test_two_windows_that_open_at_once_after_a_fall_have_one_program(self):
+        self.fall("say first|pause 15|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
+        states = open_two(self, '"agentLast": "second"', *OPEN, extra=self.options(*self.kept))
+        self.assertEqual((self.processes(), sorted(each["agentLast"] for each in states)), (1, ["first", "second"]))
 
     def test_agents_behind_the_answer_go_on(self):
         castle = json.dumps({"name": "castle", "seconds": 6})

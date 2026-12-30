@@ -2,6 +2,7 @@
 #include "agent/accounts.h"
 #include "agent/claude_link.h"
 #include "agent/relay.h"
+#include "agent/work.h"
 #include <algorithm>
 #include <format>
 #include <optional>
@@ -158,7 +159,13 @@ int64_t Timeline::ContextOf(const std::string& tool) const {
     return found == m_tokens.end() ? 0 : found->second.Context();
 }
 
+void Timeline::SetMoved(const std::string& tool, const std::string& task) {
+    for (RunningAgent& agent : m_agents)
+        if ((!tool.empty() && agent.tool == tool) || (!task.empty() && agent.task == task)) agent.moved = TaskClock();
+}
+
 void Timeline::CountTokens(const std::string& tool, const Json& message) {
+    SetMoved(tool, "");
     if (PartOf(message, "usage").is_object()) m_tokens[tool].Take(TextOf(message, "id"), PartOf(message, "usage"));
 }
 
@@ -284,6 +291,7 @@ void Timeline::TakeResult(const Json& part, const Json& message, News& news) {
 }
 
 void Timeline::FollowTodos(const ToolUse& tool) {
+    if (tool.name == "TodoWrite" || tool.name == "TaskCreate" || tool.name == "TaskUpdate") ++m_todoChanges;
     if (tool.name == "TodoWrite") {
         m_todos.clear();
         for (const Json& each : PartOf(tool.input, "todos")) m_todos.push_back({"", TextOf(each, "content"), StateNamed(TextOf(each, "status"))});
@@ -311,7 +319,7 @@ struct Written {
     std::vector<Attachment> attachments;
 
     void Take(const std::string& piece) {
-        if (piece.starts_with(kSeenStart) || piece == kGoOn || piece.starts_with(kAfterRestart) || std::ranges::any_of(kHidden, [&](std::string_view start) { return piece.starts_with(start); })) return;
+        if (piece.starts_with(kSeenStart) || piece == kGoOn || piece.starts_with(kAfterRestart) || piece.starts_with(kWorkStart) || std::ranges::any_of(kHidden, [&](std::string_view start) { return piece.starts_with(start); })) return;
         if (piece.starts_with(kHandoffStart)) return void(attachments.push_back({Attachment::Kind::Text, "What was said before", piece, "", ""}));
         if (!piece.starts_with(kContextStart)) return void(text += (text.empty() ? "" : "\n") + piece);
         if (const auto context = ReadContext(piece)) attachments.push_back({Attachment::Kind::Text, context->first, context->second, "", ""});
@@ -441,7 +449,7 @@ void Timeline::TakeAgent(const Json& message, const std::string& subtype, bool i
         const Json input = entry ? entry->tool.input : Json::object();
         std::erase_if(m_ended, isIt);
         RunningAgent& made = agent == m_agents.end() ? m_agents.emplace_back() : (*agent = {}); // one that waited keeps its place
-        made.task = task, made.tool = begun, made.started = Now(), made.owner = TextOf(message, "parent_task_id");
+        made.task = task, made.tool = begun, made.started = Now(), made.moved = TaskClock(), made.owner = TextOf(message, "parent_task_id");
         made.canStop = !FlagOf(message, "cannot_stop");
         made.about = TextOf(input, "description").empty() ? told : TextOf(input, "description");
         made.kind = TextOf(message, "subagent_type").empty() ? TextOf(input, "subagent_type") : TextOf(message, "subagent_type");
@@ -452,6 +460,7 @@ void Timeline::TakeAgent(const Json& message, const std::string& subtype, bool i
         agent = m_agents.begin() + (&made - m_agents.data());
     }
     if (agent == m_agents.end()) return;
+    agent->moved = TaskClock();
     agent->isBackground |= FlagOf(message, "is_backgrounded") || FlagOf(PartOf(message, "patch"), "is_backgrounded");
     if (subtype != "task_progress") return;
     const std::string summary = TextOf(message, "summary");
@@ -497,6 +506,7 @@ Timeline::News Timeline::Take(const Json& message, bool isPast) {
         return news;
     }
     const size_t before = m_entries.size();
+    if (isInner) SetMoved(BegunBy(TextOf(message, "parent_tool_use_id")), "");
     if (type == "assistant") {
         CountTokens(BegunBy(TextOf(message, "parent_tool_use_id")), PartOf(message, "message"));
         TakeAssistant(message, PlaceOf(message), news);

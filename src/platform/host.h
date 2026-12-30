@@ -133,6 +133,8 @@ public:
     bool IsHidden() const;
     /// Goes on drawing for a moment also when the window is minimized. Any thread can call it.
     void Wake() const;
+    /// The same once, after this many seconds. A minimized window does nothing until then. Only for the thread of the window.
+    void WakeIn(double seconds) const;
     /// A hidden window that nobody hurries draws at the pace of a monitor, and what another thread brings wakes it before that.
     void SetPaced(bool on);
     /// Puts the window on the screen or takes it away, before the next frame. It goes on drawing while nobody sees it.

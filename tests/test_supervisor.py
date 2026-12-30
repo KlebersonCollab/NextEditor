@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from editor import play
+from editor import nexteditor, play
 from test_agent import ACCOUNT_ROW, ENDS, AgentTest, own, say
 from test_board import BOARD, OPEN_CHAT
 from test_kept_chat import KeptTest
@@ -32,7 +32,9 @@ GO = [{"result": {"verdict": "go", "cause": "none", "faults": []}}]
 AGAIN = [{"result": {"verdict": "again", "cause": "worker", "faults": [{"where": "front view", "what": "the head is too wide", "do": "Take the side view as first input"}]}}]
 
 
-LOOKS = ("later 8", "wait 40") * 5  # after an answer that was none it looks again in 20 seconds
+LOOKS = ("later 8", "wait 40") * 5  # so long that a second look would have come
+LOOKED = 14  # no state of the window says how many looks have ended, so the size of the text of the code is this and one more for each
+AGAIN_SOON = f'until "code.text-size":{LOOKED + 1}', "later 21"  # after an answer that was none it looks again in 20 seconds
 ACCEPTED, STAYS_SHUT = "Accepted: views", '"deny"'
 
 
@@ -75,6 +77,25 @@ class SupervisorBase(AgentTest):
         file = self.store / f"steps/{folder.name}-{number:016x}.json"
         file.parent.mkdir(exist_ok=True)
         file.write_text(json.dumps({"version": 1, "list": {"mark": mark, "text": text, "hashes": hashes, "directives": directives}}), encoding="utf-8")
+
+    def play(self, *steps, **options):
+        return super().play(*steps, **{"beside": self.tell_looks, **options})
+
+    def tell_looks(self, process):
+        """Tells the steps when a look has ended, which only the numbers of the supervisor say."""
+        file, told, editor = self.store / "steps.jsonl", 0, None
+        while process.poll() is None:
+            try:
+                ended = file.read_bytes().count(b"\n") if file.exists() else 0
+                if ended > told:
+                    editor = editor or nexteditor.connect(process=process.pid, client="Test")
+                    editor.set_settings(values={"code.text-size": LOOKED + ended})
+                    told = ended
+            except (OSError, nexteditor.EditorError):
+                pass  # it writes the file, or it closes
+            time.sleep(0.05)
+        if editor:
+            editor.disconnect()
 
     def work(self, *lines, then=(), first=(), extra=(), folder=None):
         """A smaller model does this in one answer, and gives what came back for each line."""
@@ -325,6 +346,8 @@ class StuckTest(SupervisorBase):
     ADVICE = [{"result": {"cause": "The folder is another one", "act": "Run it from the folder tools", "person": False}}]
     FAILS = "tool Bash " + json.dumps({"command": f"python tools/look.py {WORK}", "error": "No such file: look.py"})
 
+    TOLD = ["until A larger model told it what to do"]
+
     def setUp(self):
         super().setUp()
         self.accept()
@@ -336,9 +359,15 @@ class StuckTest(SupervisorBase):
         state.setdefault("works", {}).setdefault(WORK, {})["views"] = {"state": "", "worked": seconds}
         file.write_text(json.dumps(state), encoding="utf-8")
 
+    def stuck(self, *lines, sees=(), after=(), then=()):
+        """The worker does this and works on while the editor looks at it: until the steps saw this, and three more times."""
+        go, looks = (self.folder / "go.png").as_posix(), ("later 6", "wait 40") * 3  # it looks at each worker every 5 seconds
+        steps = 'until "agentLast":"here"', "later 6", *sees, *looks, f"shot {go}", 'until "agentLast":"done"', *then
+        return self.work(*lines, "say here", f"until {go}", *after, then=(*steps, ENDS))
+
     def test_the_same_failure_three_times_asks_once(self):
         self.supervisor(self.ADVICE)
-        self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20", then=('until "agentLast":"done"', "later 40", "wait 40", ENDS))
+        self.stuck(self.FAILS, self.FAILS, self.FAILS, sees=self.TOLD, then=("later 40", "wait 40"))
         look, = self.looks()
         self.assertIn("No such file: look.py", json.dumps(look))
         self.assertIn("Four views of one body", json.dumps(look))
@@ -348,31 +377,31 @@ class StuckTest(SupervisorBase):
     def test_two_failures_or_a_success_between_ask_nothing(self):
         self.supervisor(self.ADVICE)
         good = "tool Bash " + json.dumps({"command": f"python tools/look.py {WORK}"})
-        self.work(self.FAILS, self.FAILS, good, self.FAILS, "pause 12")
+        self.stuck(self.FAILS, self.FAILS, good, self.FAILS)
         self.assertEqual((self.looks(), self.count()), ([], 0))
 
     def test_not_more_than_two_questions_for_a_step(self):
         self.supervisor(self.ADVICE)
-        for _ in range(3):
-            self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20")
+        for sees in (self.TOLD, self.TOLD, ["until asked 2 times and it did not help"]):
+            self.stuck(self.FAILS, self.FAILS, self.FAILS, sees=sees)
         self.assertEqual((len(self.looks()), self.record()["asked"]), (2, 2))
         self.assertIn("asked 2 times and it did not help", json.dumps(self.states[-1]["boardSteps"]))
 
     def test_a_step_that_takes_too_long(self):
         self.supervisor(self.ADVICE)
         self.worked(3 * 3600)
-        self.work(f"tool Read2 {json.dumps({'path': WORK})}", "pause 20")
+        self.stuck(f"tool Read2 {json.dumps({'path': WORK})}", sees=self.TOLD)
         self.assertIn("minutes of work, and nothing was accepted", json.dumps(self.looks()[0]))
         self.assertEqual(self.record()["asked"], 1)
 
     def test_what_only_the_person_can_mend_is_on_the_board(self):
         self.supervisor([{"result": {"cause": "No credit", "act": "Log in again", "person": True}}])
-        self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20")
+        self.stuck(self.FAILS, self.FAILS, self.FAILS, sees=["until It needs you: Log in again"])
         self.assertIn("It needs you: Log in again", json.dumps(self.states[-1]["boardSteps"]))
 
     def test_an_advice_opens_nothing_and_no_answer_asks_no_more(self):
         self.supervisor([{"say": "go"}])
-        answers = self.work(self.FAILS, self.FAILS, self.FAILS, "pause 20", SHUT)
+        answers = self.stuck(self.FAILS, self.FAILS, self.FAILS, sees=AGAIN_SOON[:1], after=[SHUT])
         self.assertIn(STAYS_SHUT, answers[-1])
         self.assertEqual((len(self.looks()), self.states[-1]["agentRelayed"], self.told("Do this next")), (1, 0, 0))
 
@@ -386,7 +415,7 @@ class NoAnswerTest(SupervisorBase):
 
     def assert_waits(self, *look, looks=2):
         self.supervisor(list(look))
-        said, shut = self.work(hand_in(), SHUT, then=(*LOOKS, 'until "agentLast":"done"', ENDS))
+        said, shut = self.work(hand_in(), SHUT, then=(*AGAIN_SOON, 'until "agentLast":"done"', ENDS))
         self.assertIn("The check waits until", said)
         self.assertIn(STAYS_SHUT, shut)
         self.assertEqual((self.record()["state"], len(self.looks()), self.count()), ("waits", looks, looks))
@@ -438,7 +467,7 @@ class NoAnswerTest(SupervisorBase):
 
     def test_three_times_nothing_asks_the_person(self):
         self.supervisor(["break"])
-        self.work(hand_in(), then=(*LOOKS, 'until "agentLast":"done"', ENDS, "later 610", 'until "boardWaiting":1'))
+        self.work(hand_in(), then=(*AGAIN_SOON, 'until "agentLast":"done"', ENDS, "later 610", 'until "boardWaiting":1'))
         self.assertEqual((self.record()["state"], self.record()["question"], len(self.looks())), ("person", "Views of Creatures/Llama could not be checked", 3))
 
 

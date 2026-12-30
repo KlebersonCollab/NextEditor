@@ -379,6 +379,16 @@ bool SupervisorWork::Update(App& app, double now) {
 
 Supervisor::Level Supervisor::LevelNow() { return static_cast<Level>(std::clamp(GetSettings().Choice("agent.supervisor"), 0, 2)); }
 
+bool Supervisor::HoldsUp(const App& app, const Conversation& chat) const {
+    if (!Applies(app, chat)) return false;
+    if (!m_askedList.empty() && IsChat(app, chat, m_askedList)) return true;
+    if (std::ranges::any_of(m_tickets, [&](const auto& each) { return !each.second.isDone && IsChat(app, chat, each.second.caller); })) return true;
+    for (const auto& [work, records] : steps.All())
+        for (const auto& [step, record] : records)
+            if ((record.state == StepState::Checking || record.state == StepState::Waits || record.state == StepState::Larger || record.state == StepState::Person) && IsChat(app, chat, record.worker)) return true;
+    return false;
+}
+
 bool Supervisor::Applies(const App& app, const Conversation& chat) const {
     if (LevelNow() == Level::Off || !steps.HasList() || !app.chat.shared.isTrusted(steps.Folder())) return false;
     return chat.HasOtherModel() || chat.IsHelper() || chat.ProviderId() == "kimi" || chat.ProviderId() == "grok";

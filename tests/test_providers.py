@@ -24,6 +24,10 @@ TRUST = "Yes, I trust it"
 SEND = "key enter"
 ASKS = 'until "agentHears":true'
 ENDS = 'until "agentAnswering":false'
+AGAIN = "notice: The editor started again. Going on from where it stopped"
+READY = ("--ready", "nexteditor-test-ready")  # the next start is one of the editor itself, and not of the person
+# The whole text, as the program repeats it: the editor hides only what is all its own.
+GO_ON = "Continue from where you left off. The editor restarted, or ended, in the middle of your work and runs again now, so the last tool may or may not have run: look at the state before you repeat a change."
 
 
 class MultiProviderTest(FolderTest):
@@ -257,6 +261,54 @@ class MultiProviderTest(FolderTest):
         self.assertIn("next words", more["agentLines"][-1])
         self.assertEqual(more["agentLines"][1:-3], past)
 
+    # What Codex tells of a conversation that was cut twice: the words of the editor for the person are not theirs.
+    CUT = (
+        {"id": "t2", "status": "interrupted", "startedAt": 1798520900, "items": [{"type": "userMessage", "id": "u2", "content": [{"type": "text", "text": GO_ON}]}, {"type": "agentMessage", "id": "a2", "text": "half an answer"}]},
+        {"id": "t1", "status": "completed", "startedAt": 1798520800, "completedAt": 1798520810, "items": [{"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": "old question"}]}, {"type": "agentMessage", "id": "a1", "text": "old answer"}]},
+    )
+    TOLD = ("person: old question", "text: old answer", "text: half an answer", "notice: Interrupted")
+
+    def cut(self):
+        """The editor ends in the middle of an answer of Codex."""
+        self.codex("type go_slow", SEND, 'until "agentLast":"Codex works on it"', "wait 60")
+        given = mock.patch.dict(os.environ, {"FAKE_CODEX_PAST": json.dumps(self.CUT), "FAKE_CODEX_OLDER": "more", "FAKE_CODEX_READS": "1"})
+        given.start()
+        self.addCleanup(given.stop)
+
+    def test_a_turn_of_codex_goes_on_after_a_restart(self):
+        self.cut()
+        state = self.codex(f"until {AGAIN}", 'until "agentLast":"Codex reply', ENDS, "wait 100", opens=LOOK, extra=READY)
+        lines = state["agentLines"]
+        self.assertEqual(state["agentDraft"], "", "Codex has it, so it does not come back to the box")
+        self.assertIn("Codex has more from before", lines[0])
+        self.assertEqual(lines[1:6], [*self.TOLD, AGAIN], lines)
+        self.assertEqual(sum(line.startswith("text: Codex reply: " + GO_ON) for line in lines), 1, lines)
+        self.assertEqual(len(lines), 8, lines)  # a thought and the answer
+
+    def test_a_turn_of_codex_waits_after_the_person_closed_the_editor(self):
+        self.cut()
+        first, then = self.play(*LOOK, "until text: old answer", "wait 100", "state", 'click "Try again"', 'until "agentLast":"Codex reply', ENDS, "wait 100", "state", extra=["--codex", str(CODEX), "--accounts", str(self.home), "--settings", str(self.store)], seconds=90)
+        self.assertEqual(first["agentLines"][1:], [*self.TOLD])
+        self.assertFalse(first["agentAnswering"])
+        self.assertEqual(then["agentLines"][1:6], [*self.TOLD, AGAIN])
+        self.assertEqual(len(then["agentLines"]), 8, then["agentLines"])
+
+    def test_codex_that_cannot_open_its_thread_does_not_go_on(self):
+        self.cut()
+        for why, words in (("thread", "thread/resume does not work today"), ("login", "Codex is not logged in")):
+            with self.subTest(why):
+                away = self.home / ".codex/no-login"
+                if why == "login":
+                    away.parent.mkdir(parents=True, exist_ok=True)
+                    away.touch()
+                with mock.patch.dict(os.environ, {"FAKE_CODEX_FAILS": "thread/resume"} if why == "thread" else {"CODEX_HOME": str(away.parent)}):
+                    lines = self.codex(f"until {words}", "wait 300", "see Try again", opens=LOOK, extra=READY)["agentLines"]
+                self.assertEqual(len(lines), 1, lines)
+                self.assertIn(words, lines[0])
+        # The conversation is not lost with that: the next start has it.
+        lines = self.codex("until text: half an answer", 'click "Try again"', 'until "agentLast":"Codex reply', ENDS, opens=LOOK)["agentLines"]
+        self.assertEqual(lines[1:6], [*self.TOLD, AGAIN], lines)
+
     def test_what_the_person_stops_before_the_past_is_there_stays(self):
         self.codex("type first words", SEND, ENDS)
         turns = [{"id": "t1", "status": "completed", "startedAt": 1798520800, "completedAt": 1798520810, "items": [{"type": "agentMessage", "id": "a1", "text": "old answer"}]}]
@@ -442,6 +494,72 @@ class AgentsOfKimiTest(FolderTest):
             state = self.play("wait 5", "run agent.focus", "until text: Old answer.", "wait 5", "state", extra=extra, seconds=60)[-1]
         self.assertEqual(state["agentLines"], ["person: old question", "text: Old answer. "])
         self.assertFalse(state["agentAnswering"])
+
+    def cut(self, provider, prompt="work_slow", until='until "agentLast":"ACP works on it"'):
+        """Ends the editor in the middle of an answer, and gives what plays the next start."""
+        menu = ('click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{provider}/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, provider, logged_in=[provider]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        self.play(*OPEN, *menu, f"type {prompt}", SEND, until, "wait 60", extra=extra, seconds=90)
+
+        def start(*steps, ready=True, **fake):
+            with mock.patch.dict(os.environ, {"FAKE_ACP_HISTORY": "Old answer. ", "FAKE_ACP_ASKED": GO_ON, "FAKE_ACP_READS": "1", **fake}):
+                return self.play("wait 5", "run agent.focus", *steps, "state", extra=[*extra, *(READY if ready else ())], seconds=90)
+
+        return start
+
+    OLD = ("person: old question", "text: Old answer. ")
+    ANSWERS = 'until "agentLast":"ACP reply', ENDS, "wait 100"
+
+    def goes_on(self, provider):
+        state = self.cut(provider)(f"until {AGAIN}", *self.ANSWERS)[-1]
+        lines = state["agentLines"]
+        self.assertEqual(state["agentDraft"], "", "the agent has it, so it does not come back to the box")
+        self.assertEqual(lines[:3], [*self.OLD, AGAIN], lines)
+        self.assertEqual(len(lines), 5, lines)  # a thought and the answer
+        self.assertTrue(lines[4].startswith("text: ACP reply: " + GO_ON), lines)
+
+    def test_a_turn_of_kimi_goes_on_after_a_restart(self):
+        self.goes_on("kimi")
+
+    def test_a_turn_of_grok_goes_on_after_a_restart(self):
+        self.goes_on("grok")
+
+    def waits(self, provider):
+        first, then = self.cut(provider)("until text: Old answer.", "wait 100", "state", 'click "Try again"', *self.ANSWERS, ready=False)
+        self.assertEqual(first["agentLines"], [*self.OLD])
+        self.assertFalse(first["agentAnswering"])
+        self.assertEqual(then["agentLines"][:3], [*self.OLD, AGAIN], then["agentLines"])
+        self.assertEqual(len(then["agentLines"]), 5, then["agentLines"])
+
+    def test_a_turn_of_kimi_waits_after_the_person_closed_the_editor(self):
+        self.waits("kimi")
+
+    def test_a_turn_of_grok_waits_after_the_person_closed_the_editor(self):
+        self.waits("grok")
+
+    def test_a_conversation_that_had_ended_does_not_go_on(self):
+        for provider in ("kimi", "grok"):
+            with self.subTest(provider):
+                start = self.cut(provider, "first words", ENDS)
+                state = start("until text: Old answer.", "wait 200")[-1]
+                self.assertEqual(state["agentLines"], [*self.OLD])
+                self.assertFalse(state["agentAnswering"])
+                remove(self.place / "plans")
+                remove(self.store)
+
+    def test_a_session_that_does_not_open_does_not_go_on(self):
+        for provider, name in (("kimi", "Kimi"), ("grok", "Grok")):
+            with self.subTest(provider):
+                start = self.cut(provider)
+                for words, fake in (("session/load does not work today", {"FAKE_ACP_ERROR": "-32602"}), (f"{name} is not logged in", {})):
+                    lines = start(f"until {words}", "wait 300", "see Try again", FAKE_ACP_FAILS="session/load", FAKE_ACP_SESSION="acp-ses-2", **fake)[-1]["agentLines"]
+                    self.assertEqual(len(lines), 1, lines)
+                    self.assertIn(words, lines[0])
+                # The conversation is not lost with that: the next start has it.
+                lines = start("until text: Old answer.", 'click "Try again"', *self.ANSWERS, ready=False)[-1]["agentLines"]
+                self.assertEqual(lines[:3], [*self.OLD, AGAIN], lines)
+                remove(self.place / "plans")
+                remove(self.store)
 
     def test_a_conversation_of_kimi_comes_back_with_what_was_said(self):
         self.comes_back("kimi")

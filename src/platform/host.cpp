@@ -45,6 +45,7 @@ constexpr LONGLONG kHurriedFrame = 20'000;
 /// Milliseconds between two pictures that a hidden window gives without drawing them: only then the card gives memory back, such as
 /// that of a large picture which was closed.
 constexpr ULONGLONG kUnseenPicture = 250;
+constexpr ULONGLONG kLongestRest = 600000; // the clock of a wait can stand still while the computer sleeps
 constexpr ULONGLONG kAwake = 1000;  // milliseconds
 constexpr ULONGLONG kTryCardAgain = 250; // milliseconds
 /// After this the processor draws the window, as on a computer without a card.
@@ -99,6 +100,7 @@ struct Host::State {
     bool hidden = false;
     bool isPaced = false;
     /// Until when a minimized window draws.
+    ULONGLONG wakesAt = 0; // 0 for never
     std::atomic<ULONGLONG> awakeUntil = 0;
     /// The window is on the screen, and what was asked for.
     bool isShown = false;
@@ -517,8 +519,10 @@ void Host::Run(const std::function<void()>& drawFrame) {
         }
         state.FollowShow();
         const bool isMinimized = IsIconic(state.window); // a check can make a hidden one so too
-        if (isMinimized && !HasOtherWindow(state.hidden) && GetTickCount64() > state.awakeUntil) {
-            WaitMessage();
+        const ULONGLONG now = GetTickCount64();
+        if (state.wakesAt && now >= state.wakesAt) state.wakesAt = 0, state.awakeUntil = now + kAwake;
+        if (isMinimized && !HasOtherWindow(state.hidden) && now > state.awakeUntil) {
+            MsgWaitForMultipleObjectsEx(0, nullptr, state.wakesAt ? static_cast<DWORD>(std::min(state.wakesAt - now, kLongestRest)) : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             continue;
         }
         LARGE_INTEGER least{};
@@ -625,6 +629,11 @@ void Host::Wake() const {
     m_state->awakeUntil = GetTickCount64() + kAwake;
     if (m_state->hidden && GetWindowThreadProcessId(m_state->window, nullptr) == GetCurrentThreadId()) return; // it draws anyway, and a message would take its rest
     PostMessageW(m_state->window, WM_NULL, 0, 0);
+}
+
+void Host::WakeIn(double seconds) const {
+    const ULONGLONG at = GetTickCount64() + static_cast<ULONGLONG>(seconds * 1000);
+    if (!m_state->wakesAt || at < m_state->wakesAt) m_state->wakesAt = at;
 }
 
 void Host::SetPaced(bool on) { m_state->isPaced = on; }

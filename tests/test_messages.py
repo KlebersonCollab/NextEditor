@@ -4,6 +4,7 @@ program that stands for UzEditor.
 Build first (zig build), then: python scripts/test.py messages
 """
 import _winapi
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -16,9 +17,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from editor import ROOT, command, connect, nexteditor, play, wait_until
+from editor import ROOT, command, connect, nexteditor, play, remove, wait_until
 from test_agent import ASKS, ENDS, OPEN, SEND, AgentTest, agent, own, say
 from test_plan_login import use_plans
+from test_providers import AGAIN, READY
+from test_providers import GO_ON as RESTARTED
 
 GO_ON = "continue from where you left off, and remember"
 # What a text can try, to look as if it stood outside of its frame.
@@ -560,6 +563,51 @@ class OtherAgentTest(MessageTest):
         state = self.play(*self.steps("silent "), ENDS, "state", extra=self.options(*use_plans(self, "kimi", logged_in=["kimi"])))[-1]
         self.assertIn("the editor cannot say who the message is from", state["agentLast"])
         self.assertNotIn("A message came", self.log_of(there))
+
+    def test_message_waits_until_the_conversation_is_back(self):
+        """Kimi and Grok tell what was said when they open the conversation again. A message that comes at that time is after it, and goes once."""
+        there, old = self.window(self.other), ["person: old question", "text: Old answer. "]
+        lost = "Kimi could not open its earlier session, so this is a new one: it does not know what was said above"
+        for case, provider, prompt, fake in (("cut", "kimi", "work_slow", {}), ("cut", "grok", "work_slow", {}), ("ended", "kimi", "first words", {}), ("lost", "kimi", "work_slow", {"FAKE_ACP_FAILS": "session/load", "FAKE_ACP_ERROR": "-32602", "FAKE_ACP_SESSION": "acp-ses-2"})):
+            with self.subTest(case, provider=provider):
+                remove(self.place / "plans")
+                self.forget()
+                menu = [*OPEN, 'click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{provider}/"]', "wait 5", 'click "Usual model"', "wait 5"]
+                extra = self.options(*use_plans(self, provider, logged_in=[provider]))
+                self.play(*menu, *say(prompt), ENDS if case == "ended" else 'until "agentLast":"ACP works on it"', "wait 60", extra=extra)
+                given = {"FAKE_ACP_HISTORY": "Old answer. ", "FAKE_ACP_ASKED": RESTARTED, "FAKE_ACP_READS": "8", **fake}
+                waits = [] if case == "lost" else ['until "agentRelayed":1']
+                with patch.dict(os.environ, given), ThreadPoolExecutor() as pool:
+                    back = pool.submit(self.play, *waits, 'until "agentLast":"ACP reply: Another', ENDS, "wait 100", "state", extra=[*extra, *READY])
+                    wait_until(lambda: any(each["folder"] == self.folder.as_posix() for each in there.windows()["others"]))
+                    there.send_message(folder=self.folder.as_posix(), text="read the notes")
+                    lines = back.result()[-1]["agentLines"]
+                self.assertEqual(lines.count("relayed: read the notes"), 1, lines)
+                self.assertEqual(sum(line.startswith("text: ACP reply: Another") for line in lines), 1, lines)
+                self.assertEqual(sum(line.startswith("text: ACP reply: " + RESTARTED) for line in lines), int(case == "cut"), lines)
+                if case == "lost":
+                    self.assertIn("session/load does not work today", lines[0])
+                    self.assertLess(lines.index("notice: " + lost), len(lines) - 1, lines)
+                else:
+                    first = [*old, AGAIN] if case == "cut" else old
+                    self.assertEqual(lines[:len(first)], first, lines)
+                    self.assertEqual(len(lines), len(first) + (5 if case == "cut" else 3), lines)  # each answer has a thought before it
+
+    def test_message_that_was_being_answered_does_not_go_twice(self):
+        """Kimi began to write, so the message is in its conversation, and only the editor speaks after the restart."""
+        there = self.window(self.other)
+        extra = self.options(*use_plans(self, "kimi", logged_in=["kimi"]))
+        menu = self.steps()[:-2]
+        with ThreadPoolExecutor() as pool:
+            cut = pool.submit(self.play, *menu, *say("first words"), ENDS, 'until "agentLast":"ACP works on it"', "wait 60", "state", extra=extra)
+            wait_until(lambda: any(each["state"] == "idle" and each["session"] for window in there.windows()["others"] if window["folder"] == self.folder.as_posix() for each in window["conversations"]), 60)
+            there.send_message(folder=self.folder.as_posix(), text="work_slow")
+            self.assertIn("relayed: work_slow", cut.result()[-1]["agentLines"])
+        with patch.dict(os.environ, {"FAKE_ACP_HISTORY": "Old answer. "}):
+            state = self.play(f"until {AGAIN}", 'until "agentLast":"ACP reply', ENDS, "wait 100", "state", extra=[*extra, *READY])[-1]
+        self.assertEqual((state["agentRelayed"], state["agentQueue"], state["agentDraft"]), (0, 0, ""))
+        self.assertEqual([line for line in state["agentLines"] if line.startswith("relayed")], [])
+        self.assertEqual(sum(line.startswith("text: ACP reply: ") for line in state["agentLines"]), 1, state["agentLines"])
 
 
 class RefuseTest(MessageTest):

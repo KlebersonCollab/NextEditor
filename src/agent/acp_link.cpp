@@ -448,7 +448,10 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                 m_skipsHistory = false;
                 const bool wasLoaded = std::exchange(m_isLoading, false);
                 if (msg.contains("error")) {
-                    if (fallbackStart.goesOn && !fallbackStart.session.empty() && !IsLoginMissing(msg)) {
+                    const bool wasOld = fallbackStart.goesOn && !fallbackStart.session.empty() && !IsLoginMissing(msg);
+                    // Nothing waits for a new one, so the old one stays the one of this conversation, and the next start or message tries it again.
+                    if (wasOld && m_waitingPrompts.empty()) return Fail("This conversation could not be opened again: " + WhyOf(msg));
+                    if (wasOld) {
                         fallbackStart.goesOn = false;
                         fallbackStart.session.clear();
                         OpenSession(fallbackStart, std::move(onSession), std::move(onModels));

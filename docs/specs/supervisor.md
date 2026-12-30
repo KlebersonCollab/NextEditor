@@ -109,6 +109,8 @@ The process is the one of the review of pull requests: `ClaudeStart` with `schem
 | No net, or an answer in a wrong form | One more try, then as above. Never "go on" |
 | The supervisor is wrong | The person opens the step by a click. This is counted against the supervisor |
 
+While a step is checked or waits for the person, the editor does not tell the conversation to go on with what is left: [work.md](work.md).
+
 ### What keeps the next step shut
 
 | The smaller model works in | Lock |

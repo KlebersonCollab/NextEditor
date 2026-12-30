@@ -101,6 +101,8 @@ struct RunningAgent {
     /// It goes on after the answer ends.
     bool isBackground = false;
     bool isStopping = false;
+    /// The last sign of it, by TaskClock: something that it was told, said, used or wrote into its file.
+    int64_t moved = 0;
     /// False for one of Kimi, which has no way to stop it. How it works is not told either.
     bool canStop = true;
 };
@@ -216,6 +218,10 @@ public:
     std::vector<ChatEntry>& Entries() { return m_entries; }
     const std::vector<ChatEntry>& Entries() const { return m_entries; }
     const std::vector<TodoStep>& Todos() const { return m_todos; }
+    /// Counts each change that the model made to its list.
+    int TodoChanges() const { return m_todoChanges; }
+    /// The list of before, for a conversation whose messages do not have it any more.
+    void KeepTodos(std::vector<TodoStep> todos) { m_todos = std::move(todos); }
     /// Each frame asks for this one, and so an agent that nothing wakes goes from it here: no message tells that.
     std::vector<RunningAgent>& Agents() {
         FollowWaiting();
@@ -280,9 +286,12 @@ private:
     /// Ends those that waited, have nothing to wait for any more, and were not woken.
     void FollowWaiting();
     void FollowTodos(const ToolUse& tool);
+    /// The agent that this use of a tool began, or this task is, gave a sign.
+    void SetMoved(const std::string& tool, const std::string& task);
 
     std::vector<ChatEntry> m_entries;
     std::vector<TodoStep> m_todos;
+    int m_todoChanges = 0;
     std::vector<RunningAgent> m_agents;
     std::vector<EndedAgent> m_ended;
     BackgroundTasks m_background;

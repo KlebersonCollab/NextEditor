@@ -9,6 +9,7 @@
 #include "agent/thrift.h"
 #include "agent/timeline.h"
 #include "agent/transcripts.h"
+#include "agent/work.h"
 #include "platform/later.h"
 #include <filesystem>
 #include <functional>
@@ -249,6 +250,8 @@ public:
     /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
     bool IsAwaited() const { return m_comesBack && m_link && m_link->IsRunning() && !m_link->Id(); }
     double WorkingSeconds() const;
+    /// What the editor keeps of its work, whatever model does it.
+    const Work& WorkKept() const { return m_work; }
     /// By the person, in the last turn.
     bool WasStopped() const { return m_wasStopped || m_isInterrupted; }
     /// It changed while the person looked at another one.
@@ -394,6 +397,14 @@ private:
     void Show(const Queued& message);
     /// Sends what came from other windows as one message, when it waited long enough and nothing is in the way. False when it stays.
     bool SendRelayed(App& app);
+    /// Lets it rest only for a reason that the editor sees, and tells it to go on otherwise.
+    void KeepWorking(App& app);
+    /// What the editor sees of it now, for that.
+    Work::Facts FactsOfWork() const;
+    /// What a message of the stream means for the record of the work.
+    void FollowWork(const Json& message);
+    /// The limit of its model ended the request: when it returns, in seconds since 1970.
+    int64_t LimitReturns(const App& app) const;
     /// Shows a message and sends it, or keeps it for the next account.
     void Deliver(App& app, Queued message);
     /// Fetches rulebook briefing asynchronously for non-Claude providers before sending, or sends immediately.
@@ -407,6 +418,8 @@ private:
     void Leave(App& app);
     /// Makes what the editor says for the person the request that is open.
     void TellToGoOn();
+    /// The editor ended in the middle of its work, and the person says if it goes on.
+    void WaitsToGoOn();
     void SendHeld(App& app);
     void AskMeters();
     void AskTitle(const std::string& text);
@@ -456,6 +469,14 @@ private:
     double m_modelBy = 0;
     /// Agents that ended with their process in the middle of the work. The next message tells it to Claude.
     std::vector<LostAgent> m_lostAgents;
+    Work m_work;
+    int m_todosSeen = 0;
+    /// By TaskClock: when it last told something, and when the work was last looked at.
+    int64_t m_lastSign = 0, m_workLooked = 0;
+    /// The last request ended with a problem that can pass by itself.
+    bool m_endedBadly = false;
+    /// The limit of a model of another company, also in Claude Code, for which m_isBlocked is not set.
+    bool m_isAtLimit = false;
     /// Those that the message of this turn tells about. They count as lost until Claude took it, which `m_isTaken` says.
     std::vector<LostAgent> m_toldAgents;
     bool m_isTaken = true;

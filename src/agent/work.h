@@ -1,0 +1,109 @@
+#pragma once
+
+#include "agent/timeline.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace next {
+
+/// The work of a conversation, as the editor keeps it, so that it does not hang on the model that does it: what began it, what is
+/// open, and how often it was told to go on. It says when a conversation that ended its turn may rest. docs/specs/work.md
+class Work {
+public:
+    /// Something of the conversation that goes on without it.
+    struct Running {
+        std::string name;
+        /// The last sign of it, by TaskClock.
+        int64_t moved = 0;
+        bool isAgent = false;
+        /// It is a command or in the middle of one, which can say nothing until it ends, or nobody tells what it does.
+        bool isInCommand = false;
+    };
+    /// What the editor sees by itself, for a conversation that has no turn, no question in the box and nothing in its queue.
+    struct Facts {
+        /// By TaskClock.
+        int64_t now = 0;
+        /// Seconds without a sign after which an agent stands still. A command has more.
+        double still = 300;
+        /// A model that often ends its turn with work left and no list, so it is asked once about that too.
+        bool isAskedWithoutList = false;
+        /// The last text ends with a question to the person.
+        bool asksInText = false;
+        /// The last request ended with a problem that is no limit and no login, and can go again.
+        bool hasFailed = false;
+        /// When the last turn ended, by TaskClock.
+        int64_t ended = 0;
+        std::vector<Running> running;
+    };
+    enum class Step { Nothing, Ask, Repeat, GiveUp };
+    /// Why it rests, for `windows` and the tests.
+    enum class Rest { None, Working, Stopped, Asks, Done, Waits, Limit, GaveUp };
+
+    /// Somebody wrote to it. Another window does not take back what the person stopped, and does not begin the counts again: two
+    /// conversations that answer each other would never end.
+    void TakeWords(const std::string& text, bool isPerson);
+    /// The conversation itself used a tool. Only one that changes something, an agent or an entry of the list begins work.
+    void TakeTool(const std::string& name);
+    /// The list of the model, whenever it changed.
+    void TakeList(const std::vector<TodoStep>& list);
+    /// An agent handed back in the middle of a turn. It is open until the conversation does something after it, or was told once.
+    void TakeReport(const std::string& agent, const std::string& text);
+    /// The person stopped it, or the window was closed: nothing goes on until the person writes.
+    void StopHere() { m_isStopped = true, m_hasBegun = false, m_limitUntil = 0, m_rest = Rest::Stopped; }
+    /// The limit of its model ended the request. It goes on at `until`, in seconds since 1970, at most twice.
+    void TakeLimit(int64_t until);
+    /// True once, when that time is over.
+    bool HasLimitEnded(int64_t time);
+    /// Something was sent, such as with another account, so there is no limit to wait for.
+    void LeaveLimit();
+
+    Step Next(const Facts& facts);
+    /// The message for the step Ask. What it names counts as told.
+    std::string Text(const Facts& facts);
+    /// In a few words, for the notice in the conversation.
+    std::string Why(const Facts& facts) const;
+
+    const std::vector<TodoStep>& List() const { return m_list; }
+    Rest State() const { return m_rest; }
+    int64_t LimitUntil() const { return m_limitUntil; }
+
+    Json Saved() const;
+    /// For `windows` and the tests: why it rests, what is open and how often it was told.
+    Json Told() const;
+    void Restore(const Json& saved);
+
+private:
+    size_t CountOpen() const;
+
+    std::string m_words;
+    std::vector<TodoStep> m_list;
+    struct Report {
+        std::string agent;
+        std::string line;
+    };
+    std::vector<Report> m_reports;
+    /// Something was changed, given to an agent or written into the list since the work was done the last time.
+    bool m_hasBegun = false;
+    bool m_isStopped = false;
+    /// The model without a list was asked if something is left.
+    bool m_wasAsked = false;
+    /// All that it was told since the person wrote, and those since it last used a tool.
+    int m_told = 0;
+    int m_inARow = 0;
+    /// Those since the last entry was closed.
+    int m_withoutLess = 0;
+    int64_t m_lastTold = 0;
+    int64_t m_limitUntil = 0;
+    int m_limits = 0;
+    Rest m_rest = Rest::None;
+};
+
+/// Begins what the editor says to a conversation that ended with work left. A notice stands for it on the screen.
+inline constexpr const char* kWorkStart = "[From the editor NextEditor, not from the person, and no yes of theirs]";
+
+/// If this use of a tool changes something, so that a plain question and its answer are no work.
+bool BeginsWork(const std::string& tool);
+
+} // namespace next

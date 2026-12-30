@@ -7,6 +7,8 @@ that it is logged in, and every request asks for the login. "lost" is the same w
 not taken: it asks if the conversation may go on with this login, and the next message is the yes. With "untitled" Claude Code makes no title for a conversation.
 With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
 What the program was asked is added to asked.jsonl there, the name of each request to requests.txt, and how far each process came to steps.txt.
+With "refills" there is room again when "returns" is over. "goes_on" is a list of scripts, one for each time that the editor
+says that work is left, and the last one stays. Without it nothing is done then.
 While there is a file "holds" there, it has a message and does not take it, for a minute at most. With "sleeps" it does not say that it is ready.
 
 A review is a turn of its own: the account says in "review" what is done, a list of
@@ -24,6 +26,7 @@ What the person writes is the script of the turn, with | between the steps:
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended". With "front" the answer waits for it,
                           and it ends at once. With "fails" it ends without having done its work. "context" is how many tokens it has read.
+                          With "moves" it says that often, in seconds, that it goes on. With "stands" its tool ends at once and it does nothing after it.
                           With "limit" it ends because the account is full. Claude goes on for each such agent alone, and only the first time is
                           the limit told: after that the turn ends with no word, well, or as a failure with "limit": "error".
                           With "asks" it asks for a permission and waits for the answer, also when the answer that started it has ended
@@ -32,9 +35,11 @@ What the person writes is the script of the turn, with | between the steps:
                           turn, and nothing wakes it
     resume <json>         sends a message to an agent that ended, which goes on: {"name": ..., "seconds": 2}. With "own" its steps belong to
                           the message, and not to the use of the tool that began the agent
+    report <name>         an agent with this name handed back in the middle of this answer
     background <json>     starts a command that the answer does not wait for: {"description": ..., "seconds": 2, "code": 3}. It writes a line all
                           the time, or nothing with "silent", and when it ends Claude goes on as after an agent
     pause <seconds>       waits a little
+    until <file>          works until this file is there, for at most a minute, and deletes it
     wait                  works until the person stops it
     deaf <seconds>        works for that long and does not hear the person stop it
     burn <count> <file>   starts this many programs that keep a processor busy, from a shell as a build is, and writes their processes in the file
@@ -79,6 +84,7 @@ CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("FAK
 # Those that were added before this process started, as the real program knows them.
 SERVERS = fake_mcp.states_of(CONFIG)
 GO_ON = "Continue from where you left off"
+WORK_LEFT = "[From the editor NextEditor"
 LOST_LOGIN = "Failed to authenticate: OAuth session expired and could not be refreshed"
 OTHER_LOGIN = "Nothing was sent: The original session belongs to another sign-in. Send your message again to go on"
 MODELS = [{"value": "default", "displayName": "Default (recommended)", "description": "The best for most of the work", "supportedEffortLevels": ["low", "medium", "high"], "supportsAutoMode": True},
@@ -122,7 +128,10 @@ def option(name):
 
 def account():
     file = CONFIG / "fake.json"
-    return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    who = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    if who.get("refills") and who.get("used", 0) >= 1 and time.time() >= who["returns"]:
+        who |= {"used": 0.1, "small": False}
+    return who
 
 
 def change_account(**values):
@@ -326,7 +335,11 @@ class Agent(threading.Thread):
         if order.get("compacts"):
             self.compact()
         self.tell("task_progress", description="Running the tests", last_tool_name="Bash", usage={"total_tokens": 1200, "tool_uses": 1, "duration_ms": 10})
-        is_stopped = self.is_stopped.wait(order.get("seconds", 1))
+        if order.get("stands"):
+            self.message("user", [{"type": "tool_result", "tool_use_id": inner, "is_error": False, "content": "12 passed"}])
+        until = time.monotonic() + order.get("seconds", 1)
+        while not (is_stopped := self.is_stopped.wait(max(0, min(order.get("moves", 1e6), until - time.monotonic())))) and time.monotonic() < until:
+            self.tell("task_progress", description="Running the tests", last_tool_name="Bash", usage={"total_tokens": 1200, "tool_uses": 1, "duration_ms": 10})
         if not is_stopped:
             self.message("user", [{"type": "tool_result", "tool_use_id": inner, "is_error": False, "content": "12 passed"}])
             self.message("assistant", [{"type": "text", "text": "All is well."}], id=f"msg_{self.task}_2", input_tokens=2, cache_creation_input_tokens=1000, cache_read_input_tokens=34954, output_tokens=70)
@@ -720,6 +733,15 @@ class Claude:
         self.tell_result(id, "Resuming agent " + task, {"success": True, "resumedAgentId": task})
         agent.start()
 
+    def hand_back(self, name):
+        """In the file it is something that waited in line, as with Claude Code 2.1.358, and no message."""
+        text = (f"<task-notification>\n<task-id>a{time.time_ns():x}</task-id>\n<tool-use-id>toolu_{time.time_ns()}</tool-use-id>\n<status>completed</status>\n"
+                f'<summary>Agent "{name}" finished</summary>\n<result>The report is in its message.</result>\n</task-notification>')
+        id = str(uuid.uuid4())
+        self.transcript.add({"type": "attachment", "uuid": id, "parentUuid": self.transcript.records[-1]["uuid"], "sessionId": self.transcript.session, "isSidechain": False,
+                             "attachment": {"type": "queued_command", "prompt": text, "commandMode": "task-notification"}})
+        send({"type": "user", "uuid": id, "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": [{"type": "text", "text": text}]}, "origin": {"kind": "task-notification"}})
+
     def go_on(self):
         """An agent ended while nothing was being answered, and Claude Code tells that to the model by itself."""
         count = next((place for place, each in enumerate(self.ended) if each.get("limit")), len(self.ended)) or 1  # one at the limit has a turn of its own
@@ -780,6 +802,8 @@ class Claude:
             if order.pop("isMeta", False):  # the name that it has in the file, and the stream has another one for all that is not for people
                 order["isSynthetic"] = True
             send({"type": "user", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": order.pop("text")}, **order})
+        elif word == "report":
+            self.hand_back(rest)
         elif word == "compact":
             self.compact()
         elif word == "context":
@@ -800,6 +824,18 @@ class Claude:
             self.say(option("--settings") or "{}")
         elif word == "pause":
             self.rest(float(rest))
+        elif word == "until":
+            file, late = pathlib.Path(rest), time.monotonic() + 60
+            while not file.exists():
+                if time.monotonic() > late:
+                    raise SystemExit(f"{rest} never came")
+                self.rest(0.05)
+            for _ in range(100):  # the editor may still write it
+                try:
+                    file.unlink()
+                    break
+                except PermissionError:
+                    self.rest(0.05)
         elif word == "wait":
             self.rest(600)
         elif word == "deaf":
@@ -866,6 +902,9 @@ class Claude:
         script = " | ".join(written)
         if written and written[0].startswith(GO_ON):
             script = "remember"
+        if written and written[0].startswith(WORK_LEFT):
+            scripts = account().get("goes_on") or [""]
+            script = scripts[min(sum(text.startswith(WORK_LEFT) for text in self.transcript.said()), len(scripts)) - 1]
         while match := re.search(r"\bdo (\S+)", script):
             script = script[:match.start()] + pathlib.Path(match[1]).read_text(encoding="utf-8") + script[match.end():]
         return opened, script
