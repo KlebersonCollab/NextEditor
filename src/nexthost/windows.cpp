@@ -74,7 +74,7 @@ void HostWindows::Hello(unsigned long process, HostRole role, const Json& parame
 void HostWindows::Report(unsigned long process, const Json& report) {
     const auto window = std::ranges::find(m_windows, process, &HostWindow::process);
     if (window == m_windows.end()) throw std::runtime_error("Say hello first");
-    HostWindow now{.process = process, .build = window->build, .folder = TextIn(report, "folder"), .project = TextIn(report, "project"), .isInFront = FlagIn(report, "inFront"), .conversations = {}, .report = report};
+    HostWindow now{.process = process, .build = window->build, .folder = TextIn(report, "folder"), .project = TextIn(report, "project"), .conversations = {}, .report = report};
     now.report["process"] = process;
     for (const Json& each : ArrayIn(report, "conversations")) now.conversations.push_back(ConversationFrom(each));
     const std::vector<HostConversation> before = std::exchange(*window, now).conversations;

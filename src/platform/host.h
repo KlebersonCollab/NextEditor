@@ -110,8 +110,6 @@ public:
 
     /// Shows the dialog of Windows that chooses a file, and goes on drawing. The path is empty when the person gives up.
     void PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const;
-    /// The same for the name of a file to write. Asks before one that exists.
-    void PickSaveFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const;
     /// The same for any number of files, with patterns such as "*.png;*.jpg". Empty when the person gives up.
     void PickFiles(Later<std::vector<std::filesystem::path>>& result, const wchar_t* name, const wchar_t* patterns) const;
     /// Files and folders dropped on the window from the Explorer since the last call.

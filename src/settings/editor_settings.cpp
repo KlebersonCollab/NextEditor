@@ -43,7 +43,6 @@ SettingsEditor::SettingsEditor(App&) : m_reloads(GetSettings().Reloads()) { m_hi
 void SettingsEditor::BeginFrame(App&, float) {
     // The steps hold whole copies, so after another program changed a file they would undo that change too.
     if (m_reloads != GetSettings().Reloads()) m_history.emplace(GetSettings().layers), m_reloads = GetSettings().Reloads();
-    m_history->BeginFrame();
 }
 
 std::string SettingsEditor::State() const {

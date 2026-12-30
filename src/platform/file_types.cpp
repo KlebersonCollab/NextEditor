@@ -103,15 +103,6 @@ std::string UnregisterMenu(const std::wstring& classes) {
     return Describe(result);
 }
 
-bool HasMenu(const std::wstring& classes) {
-    for (const Place& place : kPlaces) {
-        wchar_t value[1024] = {};
-        DWORD size = sizeof value;
-        if (RegGetValueW(HKEY_CURRENT_USER, (KeyOf(classes, place) + L"\\command").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS || value != OpenCommand(place)) return false;
-    }
-    return true;
-}
-
 std::string AddToPath(const std::filesystem::path& folder, const std::wstring& variables) {
     const std::wstring name = std::filesystem::path(folder).make_preferred().wstring();
     UserPath path;

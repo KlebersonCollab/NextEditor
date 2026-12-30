@@ -642,8 +642,8 @@ bool Host::IsMaximized() const { return IsZoomed(m_state->window); }
 
 namespace {
 
-/// One path from the dialog of Windows that opens or saves a file.
-std::filesystem::path AskForPath(HWND owner, const std::wstring& filter, bool saves) {
+/// One path from the dialog of Windows that opens a file.
+std::filesystem::path AskForPath(HWND owner, const std::wstring& filter) {
     wchar_t file[32768] = {};
     OPENFILENAMEW request{};
     request.lStructSize = sizeof(request);
@@ -651,8 +651,8 @@ std::filesystem::path AskForPath(HWND owner, const std::wstring& filter, bool sa
     request.lpstrFilter = filter.c_str();
     request.lpstrFile = file;
     request.nMaxFile = ARRAYSIZE(file);
-    request.Flags = (saves ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST) | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-    return (saves ? GetSaveFileNameW(&request) : GetOpenFileNameW(&request)) ? file : L"";
+    request.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    return GetOpenFileNameW(&request) ? file : L"";
 }
 
 std::wstring FilterOf(const wchar_t* name, const wchar_t* pattern) { return std::wstring(name) + L'\0' + pattern + L'\0'; }
@@ -683,11 +683,7 @@ std::vector<std::filesystem::path> AskForItems(HWND owner, FILEOPENDIALOGOPTIONS
 } // namespace
 
 void Host::PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const {
-    result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter, false); });
-}
-
-void Host::PickSaveFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const {
-    result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter, true); });
+    result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter); });
 }
 
 void Host::PickFolder(Later<std::filesystem::path>& result) const {

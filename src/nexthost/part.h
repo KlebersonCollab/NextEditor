@@ -81,7 +81,6 @@ struct HostWindow {
     std::string build = {};
     std::string folder = {};
     std::string project = {};
-    bool isInFront = false;
     std::vector<HostConversation> conversations = {};
     /// All of what it said, also what is not above.
     Json report = Json::object();

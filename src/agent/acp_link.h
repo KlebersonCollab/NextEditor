@@ -25,7 +25,6 @@ public:
     unsigned long ExitCode() const override { return m_process.ExitCode(); }
     unsigned long Id() const override { return m_process.Id(); }
     const std::string& LastWords() const override { return m_lastWords; }
-    const std::string& SessionId() const { return m_sessionId; }
 
     void SendPrompt(const Json& content, const std::string& uuid = {}) override;
     void Interrupt() override;

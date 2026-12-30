@@ -12,9 +12,6 @@ inline constexpr const wchar_t* kUserClasses = L"Software\\Classes";
 std::string RegisterMenu(const std::filesystem::path& icon, const std::wstring& classes = kUserClasses);
 /// Takes back what RegisterMenu did.
 std::string UnregisterMenu(const std::wstring& classes = kUserClasses);
-/// If the menu opens this program, and not a copy of it in another folder.
-bool HasMenu(const std::wstring& classes = kUserClasses);
-
 /// Where Windows keeps the variables of the current user.
 inline constexpr const wchar_t* kUserVariables = L"Environment";
 
