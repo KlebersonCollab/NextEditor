@@ -147,6 +147,13 @@ size_t Board::Waiting(const App& app) {
     return count;
 }
 
+std::vector<Conversation*> Board::Stuck(const App& app) {
+    std::vector<Conversation*> stuck;
+    for (const auto& tab : app.chat.Tabs())
+        if (tab->StandsStill()) stuck.push_back(tab.get());
+    return stuck;
+}
+
 BoardPart& Board::PartFor(const App& app, const Conversation& chat) {
     BoardPart* part = PartOf(app, chat);
     if (!part) {

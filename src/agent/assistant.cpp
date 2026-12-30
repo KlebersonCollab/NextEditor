@@ -881,8 +881,8 @@ std::vector<std::string> Assistant::Works() const {
 Json Assistant::Describe() const {
     Json list = Json::array();
     for (const auto& tab : m_tabs) {
-        const std::string behind = BackgroundText(tab->Lines().Background().Working());
-        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->IsAwaited() ? "waits for its program" : tab->WaitsForModel() ? "waits for the way to its model" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
+        const std::string behind = BackgroundText(tab->Lines().Behind());
+        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->StandsStill() ? "stands still with work left" : tab->IsAwaited() ? "waits for its program" : tab->WaitsForModel() ? "waits for the way to its model" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
         const bool isClaude = tab->ProviderId() == "claude";
         const std::string account = isClaude ? shared.accounts.InUse().name : shared.providerAccounts.Active(tab->ProviderId()).name;
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", account}, {"state", state}};

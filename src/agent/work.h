@@ -50,8 +50,10 @@ public:
     void TakeList(const std::vector<TodoStep>& list);
     /// An agent handed back in the middle of a turn. It is open until the conversation does something after it, or was told once.
     void TakeReport(const std::string& agent, const std::string& text);
-    /// The person stopped it, or the window was closed: nothing goes on until the person writes.
-    void StopHere() { m_isStopped = true, m_hasBegun = false, m_limitUntil = 0, m_rest = Rest::Stopped; }
+    /// The person stopped it or lets it rest: nothing goes on until the person writes.
+    void StopHere() { m_isStopped = true, m_hasBegun = m_waitsForAdvice = false, m_limitUntil = m_stuckSince = 0, m_rest = Rest::Stopped; }
+    /// The person closed the window. One that stood still before is still for the person to see.
+    void LeaveHere() { if (m_rest != Rest::GaveUp) StopHere(); }
     /// The limit of its model ended the request. It goes on at `until`, in seconds since 1970, at most twice.
     void TakeLimit(int64_t until);
     /// True once, when that time is over.
@@ -62,6 +64,17 @@ public:
     Step Next(const Facts& facts);
     /// The message for the step Ask. What it names counts as told.
     std::string Text(const Facts& facts);
+    /// After the step GiveUp, at `time` in seconds since 1970. It stands still until the person writes, it moves, or it may rest.
+    void StandStill(const Facts& facts, int64_t time);
+    /// A larger model is asked at most once for the same words of the person.
+    bool MayAskLarger() const { return !m_wasAdvised; }
+    void WaitForAdvice() { m_wasAdvised = m_waitsForAdvice = true; }
+    /// What the larger model said, empty when it did not answer. True when the conversation gets it, and has three messages more.
+    bool TakeAdvice(const std::string& act, bool needsPerson);
+    bool IsStuck() const { return m_rest == Rest::GaveUp && m_stuckSince && !m_waitsForAdvice; }
+    int64_t StuckSince() const { return m_stuckSince; }
+    /// What is open, or what only the person can do.
+    const std::string& Needs() const { return m_needs; }
     /// In a few words, for the notice in the conversation.
     std::string Why(const Facts& facts) const;
 
@@ -94,6 +107,12 @@ private:
     int m_inARow = 0;
     /// Those since the last entry was closed.
     int m_withoutLess = 0;
+    bool m_wasAdvised = false;
+    /// Not saved: the question ends with the window.
+    bool m_waitsForAdvice = false;
+    /// Since when nothing moves, 0 when it does.
+    int64_t m_stuckSince = 0;
+    std::string m_needs;
     int64_t m_lastTold = 0;
     int64_t m_limitUntil = 0;
     int m_limits = 0;

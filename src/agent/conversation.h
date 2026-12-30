@@ -23,6 +23,11 @@
 namespace next {
 
 class App;
+class Conversation;
+struct Verdict;
+
+/// Since when this conversation stands still, and what it needs.
+std::string StuckText(const Conversation& chat);
 
 /// A command that begins with "/", of Claude Code, of a skill or of the project.
 struct SlashCommand {
@@ -252,6 +257,14 @@ public:
     double WorkingSeconds() const;
     /// What the editor keeps of its work, whatever model does it.
     const Work& WorkKept() const { return m_work; }
+    /// It ended with work left, nothing that the editor did moved it, and only the person can.
+    bool StandsStill() const { return m_work.IsStuck() && !IsWorking() && m_questions.empty(); }
+    /// The end of what it said last, in one line.
+    std::string LastLine() const;
+    /// What a larger model said about it, after AdviseWork.
+    void TakeAdvice(App& app, const Verdict& said);
+    /// Only for a click of the person. It holds until the person writes.
+    void LetRest();
     /// By the person, in the last turn.
     bool WasStopped() const { return m_wasStopped || m_isInterrupted; }
     /// It changed while the person looked at another one.

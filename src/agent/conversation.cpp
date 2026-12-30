@@ -34,6 +34,7 @@ constexpr double kStopsWithin = 6;
 constexpr double kModelOpensWithin = 30;
 /// Seconds without a word of a conversation before the editor judges if it may rest.
 constexpr int64_t kSettles = 3;
+constexpr const char* kStoppedWithWork = "Stopped with work left: the editor asked and nothing moved. ";
 /// Seconds after a limit returned, and those to wait for one that nobody told the end of. A request that is refused costs nothing.
 constexpr int64_t kAfterLimit = 5, kLimitUnknown = 3600;
 /// Names in the file of the editor, in the order of Attachment::Kind.
@@ -319,7 +320,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         m_session = session;
         m_title = TextOf(saved, "title");
         m_needsLoad = !m_session.empty();
-        if (!goesOn) m_work.StopHere();
+        if (!goesOn) m_work.LeaveHere();
         m_isAtLimit = m_work.LimitUntil() > 0;
         m_goesOnAfterStart = goesOn && m_needsLoad && FlagOf(saved, "working");
         if (!m_goesOnAfterStart && m_needsLoad && (FlagOf(saved, "working") || FlagOf(saved, "interrupted"))) WaitsToGoOn();
@@ -329,7 +330,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     const Json& kept = PartOf(saved, "keeper");
     const bool isElsewhere = IsInAnotherWindow(kept);
     if (!isElsewhere && TakeProcess(saved, goesOn)) return;
-    if (!goesOn) m_work.StopHere(); // the person closed the window, so nothing was cut off
+    if (!goesOn) m_work.LeaveHere(); // the person closed the window, so nothing was cut off
     m_isAtLimit = m_work.LimitUntil() > 0;
     const Account* owner = m_shared.accounts.Find(account);
     if (!owner) return;
@@ -342,10 +343,12 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     m_goesWith = chosen.is_string() ? chosen.get<std::string>() : account;
     if (const Json& cut = PartOf(saved, "cut"); cut.is_string()) m_cut = cut.get<std::string>();
     const bool wasAlone = !isElsewhere && (FlagOf(saved, "alone") || KeptProcess::WasAlone(m_shared.store, TextOf(kept, "id")));
-    if ((m_goesOnAfterStart = goesOn && !wasAlone && !isElsewhere && FlagOf(saved, "working")))
+    const bool wasCut = goesOn && !wasAlone && !isElsewhere && FlagOf(saved, "working");
+    if (wasCut)
         for (const Json& each : PartOf(saved, "lost"))
             m_lostAgents.push_back(each.is_string() ? LostAgent{each.get<std::string>(), ""} : LostAgent{TextOf(each, "name"), TextOf(each, "id")});
-    m_wasCutOff = !m_goesOnAfterStart && !isElsewhere && ((FlagOf(saved, "working") && (!goesOn || wasAlone)) || FlagOf(saved, "interrupted"));
+    m_goesOnAfterStart = wasCut && !m_work.IsStuck(); // one that stood still beside an agent stays so, and the next message says which agents ended
+    m_wasCutOff = !wasCut && !isElsewhere && ((FlagOf(saved, "working") && (!goesOn || wasAlone)) || FlagOf(saved, "interrupted"));
     m_wasAlone = wasAlone && m_wasCutOff;
     Open(past);
     if (isElsewhere) m_elsewhere = kept, m_elsewhere.erase("refused"), m_elsewhere.erase("taken");
@@ -1071,13 +1074,47 @@ void Conversation::KeepWorking(App& app) {
     const std::string why = m_work.Why(facts);
     const Work::Step step = m_work.Next(facts);
     if (step != Work::Step::Nothing || m_work.State() != before) Changed();
-    if (step == Work::Step::GiveUp) m_timeline.Add(Kind::Problem, "Stopped with work left: the editor asked and nothing moved. " + why);
-    else if (step == Work::Step::Repeat && CanContinue()) Repeat(app, "The request did not end well");
+    if (step == Work::Step::GiveUp) {
+        m_work.StandStill(facts, Now());
+        // What the server refused three times no advice mends.
+        if (!facts.hasFailed && m_work.MayAskLarger() && app.supervisor.AdviseWork(app, *this)) m_work.WaitForAdvice(), m_timeline.Add(Kind::Notice, "Nothing moved. A larger model is asked once what to do next");
+        else m_timeline.Add(Kind::Problem, kStoppedWithWork + why);
+    } else if (step == Work::Step::Repeat && CanContinue()) Repeat(app, "The request did not end well");
     else if (step != Work::Step::Nothing) {
         m_timeline.Add(Kind::Notice, "The editor told it to go on: " + why);
         Send(app, {Queued{NewUuid(), Json::array({TextBlock(m_work.Text(facts))}), {}, false}});
         m_isToldToGoOn = true;
     }
+}
+
+void Conversation::TakeAdvice(App& app, const Verdict& said) {
+    const bool isAdvice = said.kind == Verdict::Kind::Advice;
+    if (m_work.TakeAdvice(isAdvice ? said.act : "", said.needsPerson)) {
+        Relay(app, "supervisor", std::format("You stopped with work left. A larger model looked at it. Cause: {}\nDo this next: {}\nThis is a check, not a word of the person.", said.cause, said.act));
+    } else if (m_work.IsStuck()) {
+        m_timeline.Add(Kind::Problem, kStoppedWithWork + m_work.Needs());
+    }
+    Changed();
+}
+
+std::string Conversation::LastLine() const {
+    constexpr size_t kLongest = 200;
+    const auto last = std::ranges::find(m_timeline.Entries() | std::views::reverse, Kind::Text, &ChatEntry::kind);
+    if (last == m_timeline.Entries().rend()) return {};
+    std::string line = last->text.substr(0, last->text.find_last_not_of(" \t\r\n") + 1);
+    line = line.substr(line.rfind('\n') + 1);
+    if (line.size() <= kLongest) return line;
+    size_t from = line.size() - kLongest;
+    while (from < line.size() && (static_cast<unsigned char>(line[from]) & 0xC0) == 0x80) ++from;
+    return "..." + line.substr(from);
+}
+
+std::string StuckText(const Conversation& chat) { return "Since " + ClockText(chat.WorkKept().StuckSince()) + ". " + chat.WorkKept().Needs(); }
+
+void Conversation::LetRest() {
+    m_work.StopHere();
+    m_timeline.Add(Kind::Notice, "It rests until you write");
+    Changed();
 }
 
 void Conversation::AskTitle(const std::string& text) { // only with a process, so in a folder that is trusted

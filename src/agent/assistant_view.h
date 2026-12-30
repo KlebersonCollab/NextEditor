@@ -100,6 +100,8 @@ private:
     void DrawLimitCard(App& app, Assistant& assistant);
     void DrawLoginCard(Assistant& assistant);
     void DrawTrustCard(Assistant& assistant);
+    /// Red: only the person moves it now.
+    void DrawStuckCard(Conversation& tab);
     void DrawAgainCard(App& app, Conversation& tab);
     void DrawTodos(const Conversation& tab, Place& place, float width);
     /// The agents and the commands that work now: what each one does, for how long, and a button to stop it.

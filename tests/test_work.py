@@ -11,6 +11,7 @@ from editor import wait_until
 from fake_claude import GO_ON, WORK_LEFT
 from test_agent import ASKS, BASH, ENDS, NOTES, AgentTest, say
 from test_messages import MessageTest
+from test_supervisor import SupervisorBase
 
 STILL = "--set", "agent.keep-going-still=0.05"  # minutes
 READY = "--ready", "nexteditor-test-ready"
@@ -31,6 +32,13 @@ def todo(*open_ones, done=()):
     return "tool TodoWrite " + json.dumps({"todos": [*({"content": each, "status": "pending"} for each in open_ones), *({"content": each, "status": "completed"} for each in done)]})
 
 
+def turns_in(file):
+    """All that came to the model as a message, from the person or from the editor: each one was a turn that is paid. Its answers are not in it."""
+    records = [json.loads(line) for line in file.read_text(encoding="utf-8").split("\n") if line]
+    turns = [[part["text"] for part in record["message"]["content"] if part["type"] == "text"] for record in records if record["type"] == "user"]
+    return [" ".join(part for part in turn if not part.startswith("[Open")) for turn in turns if turn]
+
+
 def command(**values):
     return "background " + json.dumps({"description": "Castle", **values})
 
@@ -44,11 +52,7 @@ class WorkTest(AgentTest):
         return super().options(*STILL, *extra)
 
     def asked_to(self, state, folder=".claude"):
-        """All that came to the model as a message, from the person or from the editor: each one was a turn."""
-        file = next((self.home / folder).glob(f"projects/*/{state['agentSession']}.jsonl"))
-        records = [json.loads(line) for line in file.read_text(encoding="utf-8").split("\n") if line]
-        turns = [[part["text"] for part in record["message"]["content"] if part["type"] == "text"] for record in records if record["type"] == "user"]
-        return [" ".join(part for part in turn if not part.startswith("[Open")) for turn in turns if turn]
+        return turns_in(next((self.home / folder).glob(f"projects/*/{state['agentSession']}.jsonl")))
 
     def is_told(self, state, times, rest):
         """It rests for this reason, and the editor made this many turns."""
@@ -133,6 +137,69 @@ class EndTest(WorkTest):
         self.assertEqual((done["agentKept"]["rests"], sum(each.startswith(GO_ON) for each in self.asked_to(done))), ("done", 1))
 
 
+class StuckTest(SupervisorBase):
+    """When nothing moves, one question to a larger model, and after that the person sees it in red."""
+    ADVICE = {"result": {"cause": "It waits for nobody", "act": "Build the walls with the script", "person": False}}
+    RED = 'until "boardStuck":["'
+
+    def options(self, *extra):
+        return super().options(*STILL, *extra)
+
+    def setUp(self):
+        super().setUp()
+        self.accept()
+
+    def stuck(self, *then, script=None, extra=(), looks=(ADVICE,)):
+        """A smaller model that answers DONE to all, with two entries open."""
+        self.supervisor(*([look] for look in looks))
+        self.scripts(t=script or f"{todo('Walls', 'Roof')}|say DONE")
+        return self.panel("run tools.board", "wait 5", "run agent.focus", "wait 5", *self.choose(), *say("do t"), *then, extra=extra)
+
+    def turns(self, folder=".claude-openrouter"):
+        """How many messages reached the model, how many of them say that work is left, and how often the advice came."""
+        said = [turn for file in self.transcripts(folder) for turn in turns_in(file)]
+        return len(said), sum(each.startswith(WORK_LEFT) for each in said), sum("Build the walls with the script" in each for each in said)
+
+    def test_advice_comes_once_and_then_the_board_is_red(self):
+        done = self.stuck(self.RED, *QUIET)[-1]
+        self.assertEqual((self.turns(), len(self.looks()), self.count()), ((8, 6, 1), 1, 1), done["agentLines"])
+        self.assertRegex(done["boardStuck"][0], r": Since \d\d:\d\d\. 2 open in its list: Walls, Roof$")
+        self.assertEqual((done["agentKept"]["rests"], done["agentKept"]["needs"]), ("stands still with work left", "2 open in its list: Walls, Roof"))
+
+    def test_advice_that_helps_leaves_nothing_in_red(self):
+        act = f"Build them|{todo(done=['Walls', 'Roof'])}|say They stand.|"
+        done = self.stuck('until "agentLast":"They stand', ENDS, *QUIET, looks=[{"result": {**self.ADVICE["result"], "act": act}}])[-1]
+        self.assertEqual((self.turns()[:2], self.count(), done["boardStuck"], done["agentKept"]["rests"]), ((5, 3), 1, [], "done"), done["agentLines"])
+
+    def test_tool_each_time_has_three_messages_after_the_advice(self):
+        self.account(".claude-openrouter", goes_on=[f"{DOES}|say I go on."])
+        self.stuck(*(step for count in range(1, 14) for step in ("later 4", told(count), ENDS)), self.RED, *QUIET)
+        self.assertEqual((self.turns(), self.count()), ((15, 13, 1), 1))
+
+    def test_let_it_rest_holds_until_the_person_writes(self):
+        self.scripts(u="say Hello")
+        rested, done = self.stuck(self.RED, "wait 10", 'click "Let it rest"', *QUIET, "state", "run agent.focus", "wait 5", *say("do u"), 'until "agentLast":"Hello"', ENDS, *QUIET)
+        self.assertEqual((rested["boardStuck"], rested["agentKept"]["rests"]), ([], "stopped by the person"))
+        self.assertEqual((done["boardStuck"], self.turns()[1]), ([], 6))
+
+    def test_without_a_check_left_it_is_red_at_once(self):
+        (self.store / "steps").mkdir(exist_ok=True)
+        (self.store / "steps/day.json").write_text(json.dumps({"day": time.strftime("%Y-%m-%d"), "count": 40}), encoding="utf-8")
+        self.stuck(self.RED, *QUIET)
+        self.assertEqual((self.turns(), self.looks(), self.count()), ((4, 3, 0), [], 40))
+
+    def test_what_only_the_person_can_do_costs_no_turn(self):
+        done = self.stuck(self.RED, *QUIET, looks=[{"result": {"cause": "No login", "act": "Log in to the shop", "person": True}}])[-1]
+        self.assertIn("Only you can do this: Log in to the shop", done["boardStuck"][0])
+        self.assertEqual((self.turns(), self.count()), ((4, 3, 0), 1))
+
+    def test_a_large_model_asks_no_other(self):
+        self.supervisor([self.ADVICE])
+        self.scripts(t=f"{todo('Walls')}|say DONE")
+        self.panel("run tools.board", "wait 5", "run agent.focus", "wait 5", *say("do t"), self.RED, *QUIET)
+        self.assertEqual((self.looks(), self.count(), self.turns(".claude")), ([], 0, (4, 3, 0)))
+
+
 class LeftTest(WorkTest):
     """Work that is left goes on."""
     def test_done_with_an_open_list_goes_on(self):
@@ -214,6 +281,14 @@ class RestartTest(WorkTest):
         done = self.play("wait 20", rests("stands still with work left"), *QUIET, "state", extra=self.options(*READY))[-1]
         self.is_told(done, 3, "stands still with work left")
 
+    def test_one_that_stands_still_beside_an_agent_stays_so_until_the_person_writes(self):
+        before = self.talk(f"{todo('Walls')}|{agent('Castle', stands=True, seconds=600)}|say DONE", *(step for count in (1, 2, 3) for step in ("later 40", told(count), ENDS)), "later 40", rests("stands still with work left"), "wait 90")[-1]
+        turns = len(self.asked_to(before))
+        rested, done = self.play("wait 20", "run tools.board", 'until "boardStuck":["', *QUIET, "state", "run agent.focus", "wait 5", *say("say Hello"), 'until "agentLast":"Hello', ENDS, *QUIET, "state", extra=self.options(*READY))
+        self.assertEqual((rested["agentKept"]["rests"], rested["agentKept"]["told"]), ("stands still with work left", 3))
+        self.assertEqual(len(self.asked_to(done)), turns + 1, "the editor woke it")
+        self.assertEqual((done["agentKept"]["rests"], len(self.told_of_agents(done, ".claude"))), ("done", 1), "it is told then which agent ended")
+
     def test_nothing_goes_on_when_the_person_closed_the_window(self):
         self.talk(f"{todo('Walls')}|say begun|wait", 'until "agentLast":"begun"', "wait 90")
         done = self.play("wait 20", 'until "agentLines":["person', *QUIET, "state", extra=self.options())[-1]
@@ -237,6 +312,19 @@ class WindowsTest(WorkTest, MessageTest):
         asked = self.asked_to({"agentSession": session})
         self.assertEqual([each.startswith(GO_ON) for each in asked], [False, True, False], asked)
 
+    def test_message_to_one_that_stands_still_wakes_it_once(self):
+        self.join(0)
+        (self.other / "t").write_text(f"{todo('Walls')}|say DONE", encoding="utf-8")
+        here, _ = self.window(self.folder), self.window(self.other, "open notes.txt", "run agent.focus", "wait 5", *say("do t"))
+        wait_until(lambda: self.state(here) == "stands still with work left", 40)
+        session = self.described(here)["conversations"][0]["session"]
+        self.assertEqual(len(self.asked_to({"agentSession": session})), 4)
+        here.send_message(folder=str(self.other), text="say theirs")
+        self.has_message(session, "say theirs")
+        wait_until(lambda: self.state(here) == "stands still with work left", 40)
+        time.sleep(8)  # the editor would have spoken after 3
+        self.assertEqual((len(self.asked_to({"agentSession": session})), self.state(here)), (5, "stands still with work left"))
+
     def test_two_that_answer_each_other_end(self):
         """The editor tells the first, that one asks the second, and the answer of the second is no new work of the person."""
         (self.store / "settings.json").write_text(json.dumps({"agent.join-messages": 0, "agent.bypass": True}), encoding="utf-8")
@@ -248,4 +336,4 @@ class WindowsTest(WorkTest, MessageTest):
         self.window(self.other, "run agent.focus", "wait 5", *never_asks, *say("say here"))
         done = self.panel(*never_asks, *say("do t"), ENDS, *self.one_by_one(10), rests("stands still with work left"), *QUIET)[-1]
         self.is_told(done, 10, "stands still with work left")
-        self.assertIn(sum("Thank you." in each for each in self.asked_to(done)), range(3, 11), "at most one answer for each time that it was told")
+        self.assertIn(sum("Thank you." in each for each in self.asked_to(done)), range(1, 11), "at most one answer for each time that it was told, and those that come together are one turn")

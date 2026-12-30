@@ -55,7 +55,7 @@ void DrawSplitter(const char* id, ImVec2 place, ImVec2 size, float& value, float
 // ─── Bar of activities ──────────────────────────────────────────────────────
 
 /// Large icon with an optional count over it.
-bool ActivityButton(const char* id, const char* image, const char* tooltip, bool isActive, size_t count = 0) {
+bool ActivityButton(const char* id, const char* image, const char* tooltip, bool isActive, size_t count = 0, bool isBad = false) {
     const float side = Px(metric::kActivityButton);
     ImGui::SetCursorPosX((ImGui::GetWindowWidth() - side) * 0.5f);
     ImGui::PushID(id);
@@ -77,7 +77,7 @@ bool ActivityButton(const char* id, const char* image, const char* tooltip, bool
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const ImVec2 to(corner.x + Px(1), corner.y + Px(1)), from(to.x - std::max(size.x + Px(8), Px(16)), to.y - Px(16));
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(from, to, color::kBlue, Px(8));
+        draw->AddRectFilled(from, to, isBad ? color::kRed : color::kBlue, Px(8));
         draw->AddText({(from.x + to.x - size.x) * 0.5f, (from.y + to.y - size.y) * 0.5f}, color::kBackground, text.c_str());
         ImGui::PopFont();
     }
@@ -99,7 +99,8 @@ void DrawActivityBar(App& app) {
     if (ActivityButton("tools.plugins", icon::kPuzzle, TitleWithKeys("tools.plugins").c_str(), document == "Plugins")) RunCommand(app, "tools.plugins");
     if (ActivityButton("tools.learning", icon::kLightbulb, TitleWithKeys("tools.learning").c_str(), document == "Learning")) RunCommand(app, "tools.learning");
     if (ActivityButton("tools.agent", icon::kBot, TitleWithKeys("tools.agent").c_str(), app.chat.IsSeen())) RunCommand(app, "tools.agent");
-    if (GetSettings().On("agent.board") && ActivityButton("tools.board", icon::kListTodo, TitleWithKeys("tools.board").c_str(), document == kBoardDocument, app.board.Waiting(app))) RunCommand(app, "tools.board");
+    const size_t stuck = Board::Stuck(app).size();
+    if (GetSettings().On("agent.board") && ActivityButton("tools.board", icon::kListTodo, TitleWithKeys("tools.board").c_str(), document == kBoardDocument, app.board.Waiting(app) + stuck, stuck > 0)) RunCommand(app, "tools.board");
     if (ActivityButton("panel.terminal", icon::kSquareTerminal, TitleWithKeys("panel.terminal").c_str(), IsInFront(app, BottomTab::Terminal))) RunCommand(app, "panel.terminal");
     ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - Px(metric::kActivityButton + metric::kGap + 1)));
     if (ActivityButton("tools.settings", icon::kSettings, TitleWithKeys("tools.settings").c_str(), document == "Settings")) RunCommand(app, "tools.settings");
@@ -223,9 +224,9 @@ void DrawTab(App& app, const std::vector<size_t>& tabs, size_t place, bool isFro
     else if (isHovered) draw->AddRectFilled({from.x + Px(2), from.y + Px(4)}, {to.x - Px(2), to.y - Px(4)}, color::kHover, Px(metric::kCorner));
     const float y = from.y + (height - text.y) * 0.5f;
     const char status = document.path.empty() ? 0 : app.git.StatusOf(app.Resolve(document.path));
-    // A conversation tells by its colour that it works, or a command of it in the background, asks or has news that the person did not see.
+    // A conversation tells by its colour that it works, or a command of it in the background, asks, has news that the person did not see, or stands still with work left.
     const bool isAsking = chat && (!chat->Questions().empty() || chat->IsBlocked()), hasNews = chat && chat->hasNews && !isFront;
-    const ImU32 tint = isAsking ? color::kGold : chat && (chat->IsWorking() || (!behind.empty() && !hasNews)) ? color::kBlue : hasNews || status == '?' || status == 'A' ? color::kGreen : status ? color::kGold : isFocused ? color::kText : color::kMuted;
+    const ImU32 tint = chat && chat->StandsStill() ? color::kRed : isAsking ? color::kGold : chat && (chat->IsWorking() || (!behind.empty() && !hasNews)) ? color::kBlue : hasNews || status == '?' || status == 'A' ? color::kGreen : status ? color::kGold : isFocused ? color::kText : color::kMuted;
     draw->AddText({from.x + padding, y}, document.path.empty() ? color::kMuted : IconOf(document.path).tint, document.icon);
     ImGui::PushStyleColor(ImGuiCol_Text, tint);
     ImGui::RenderTextEllipsis(draw, {from.x + padding + image, y}, {from.x + padding + image + shown, y + text.y}, from.x + padding + image + shown, label.c_str(), nullptr, &text);

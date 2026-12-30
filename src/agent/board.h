@@ -93,6 +93,8 @@ public:
     std::vector<BoardPart*> Parts(const App& app);
     /// How many things have no answer yet.
     size_t Waiting(const App& app);
+    /// The conversations that stand still with work left. The conversations keep that, and the board only shows it.
+    static std::vector<Conversation*> Stuck(const App& app);
 
     // ─── What the editor itself asks ─────────────────────────────────────
     /// A question of the editor beside this conversation. The same id again asks afresh. Its id begins with "step:".

@@ -98,6 +98,10 @@ public:
     /// The tool does not wait any more: the answer goes to the conversation as a message.
     void SendLater(int ticket);
 
+    /// Asks a larger model once what a conversation does next that ended with work left. The conversation gets it by TakeAdvice.
+    /// False when none may be asked: this conversation has a large model, no account has room, or the checks of today are over.
+    bool AdviseWork(App& app, const Conversation& chat);
+
 private:
     struct Ticket {
         std::string work, step;
@@ -121,6 +125,11 @@ private:
         std::optional<std::string> answer;
         double answered = 0;
     };
+    struct Stuck {
+        std::string chat, model;
+        std::unique_ptr<SupervisorWork> asking;
+        double since = 0;
+    };
     void Advance(App& app, Ticket& ticket, double now);
     void Ask(App& app, Ticket& ticket, double now);
     void Wait(Ticket& ticket, int64_t until, double now);
@@ -139,6 +148,10 @@ private:
     void WatchStuck(App& app, double now);
     void LookAtWorker(App& app, const Conversation& chat, double passed, double now);
     void TakeAdvice(App& app, const std::string& work, const std::string& step, double now);
+    void WatchAdvising(App& app, double now);
+    /// Begins the question. False when it did not start, and then it is no check.
+    bool AskAdvice(const App& app, const Conversation& chat, const Account& account, const std::string& text, double now, Stuck& stuck);
+    void CountAdvice(const Stuck& stuck, const std::string& step, double now) const;
     /// Seconds, from the pieces of work that have it already.
     double UsualTime(const std::string& work, const std::string& step) const;
     ClaudeStart StartWith(const App& app, const Account& account) const;
@@ -150,13 +163,10 @@ private:
     double m_next = 0;
     /// Since when a helper does nothing, by its step.
     std::map<std::string, double> m_rests;
-    struct Stuck {
-        std::string chat, model;
-        std::unique_ptr<SupervisorWork> asking;
-        double since = 0;
-    };
     /// By work and step.
     std::map<std::pair<std::string, std::string>, Stuck> m_stuck;
+    /// Those of AdviseWork.
+    std::vector<Stuck> m_advising;
     /// Seconds of work that are not in the record yet, and when to try again after there was no room for a question.
     std::map<std::pair<std::string, std::string>, double> m_worked, m_askAgain;
     double m_looked = 0;

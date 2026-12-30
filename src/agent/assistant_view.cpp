@@ -638,6 +638,13 @@ void AssistantView::DrawTrustCard(Assistant& assistant) {
     if (TextButton(icon::kCheck, "Yes, I trust it", true)) assistant.Trust(folder), assistant.wantsFocus = true;
 }
 
+void AssistantView::DrawStuckCard(Conversation& tab) {
+    const Card card("##stuck", ImGui::GetContentRegionAvail().x, color::kRed);
+    Wrapped("It stands still with work left. " + StuckText(tab), color::kText, metric::kSmallText);
+    if (TextButton(icon::kPause, "Let it rest")) tab.LetRest();
+    Tooltip("The editor leaves it alone until you write to it");
+}
+
 void AssistantView::DrawAgainCard(App& app, Conversation& tab) {
     const Card card("##again", ImGui::GetContentRegionAvail().x);
     Wrapped("The last message did not end well. It is kept, and can go again.", color::kMuted, metric::kSmallText);
@@ -811,6 +818,7 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
             else if (!sendNowId.empty()) tab.SendQueuedNow(app, sendNowId);
             else if (!removeId.empty()) tab.RemoveQueued(removeId);
         }
+        if (tab.StandsStill()) DrawStuckCard(tab);
         if (assistant.HasProgram() && assistant.MustAskTrust(tab)) DrawTrustCard(assistant);
         else if (tab.IsBlocked() && tab.CanContinue()) DrawLimitCard(app, assistant);
         else if (isClaude && !assistant.shared.program.empty() && (used.state == Account::State::Out || used.isLoggingIn)) DrawLoginCard(assistant);
