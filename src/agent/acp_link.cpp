@@ -179,6 +179,23 @@ Json TaskEvent(const char* subtype, const std::string& task, const std::string& 
     return more;
 }
 
+/// A value of the messages that only Grok has. Their names are read from its program and not seen in a true run, so both ways to write one count.
+const Json& GrokPart(const Json& from, const char* name, const char* other) {
+    const Json& found = PartOf(from, name);
+    return found.is_null() ? PartOf(from, other) : found;
+}
+
+std::string GrokText(const Json& from, const char* name, const char* other) {
+    const Json& found = GrokPart(from, name, other);
+    return found.is_string() ? found.get<std::string>() : "";
+}
+
+/// Its own session messages, in the two names that its manual has, with and without the mark of an extension.
+bool IsGrokUpdate(std::string_view method) {
+    if (method.starts_with('_')) method.remove_prefix(1);
+    return method == "x.ai/session/update" || method == "x.ai/session_notification";
+}
+
 /// The rest of the line with this start, only among the first ones: after them come the words of an agent.
 std::string LineAfter(const std::string& text, std::string_view start) {
     int seen = 0;
@@ -189,6 +206,18 @@ std::string LineAfter(const std::string& text, std::string_view start) {
         if (line.starts_with(start)) return std::string(line.substr(start.size()));
     }
     return "";
+}
+
+/// An id that Kimi made: the name of the tool and eight letters, such as "bash-a1b2c3d4".
+bool IsTaskId(std::string_view text) {
+    const size_t mark = text.rfind('-');
+    return mark != std::string_view::npos && mark > 0 && text.size() - mark == 9 && std::ranges::all_of(text, [](char letter) { return (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || letter == '-'; });
+}
+
+/// The result says that its tool goes on in the background. Kimi moves a command there by itself when its time is over, and the
+/// person can do it, so its input does not always say it.
+bool WentToBackground(const std::string& answer) {
+    return answer.contains("\nautomatic_notification: true") || answer.ends_with(" moved to the background.") || (!LineAfter(answer, "task_id: ").empty() && LineAfter(answer, "status: ") == "running");
 }
 
 /// What /tasks of Kimi answers.
@@ -215,10 +244,10 @@ std::optional<TaskList> TasksIn(const std::string& text) {
     for (const auto part : std::views::split(std::string_view(after, end), '\n')) {
         std::string_view line(part.begin(), part.end());
         if (line.starts_with("- question-")) ++seen; // of Kimi to the person
-        if (!line.starts_with("- agent-") && !line.starts_with("- bash-")) continue; // another line of what one is for
+        if (!line.starts_with("- ") || line.starts_with("- question-")) continue;
         line.remove_prefix(2);
         const size_t to = line.find(": ");
-        if (to == std::string_view::npos) continue;
+        if (to == std::string_view::npos || !IsTaskId(line.substr(0, to))) continue; // another line of what one is for
         ++seen;
         std::string_view about = line.substr(to + 2);
         const std::string_view state = about.substr(0, about.find(kApart));
@@ -686,7 +715,7 @@ void AcpLink::TellTool(const std::string& id, const std::string& name, const Jso
 void AcpLink::BeginWork(const std::string& id, const std::string& name, const Json& input, std::vector<Json>& out) {
     const bool isAgent = name == "Agent";
     if (id.empty() || m_works.contains(id) || (isAgent ? input.empty() : name != "Bash" || !FlagOf(input, "run_in_background"))) return;
-    m_works[id].isAgent = isAgent;
+    m_works[id] = {.isAgent = isAgent, .about = TextOf(input, "description"), .command = TextOf(input, "command")};
     if (!isAgent) return; // it gets its row when it truly went to the background
     out.push_back(TaskEvent("task_started", id, id, {{"task_type", "local_agent"}, {"description", TextOf(input, "description")}, {"subagent_type", TextOf(input, "subagent_type")}}));
     out.push_back(TaskEvent("task_progress", id, id, {{"description", "Working"}}));
@@ -694,7 +723,7 @@ void AcpLink::BeginWork(const std::string& id, const std::string& name, const Js
 
 void AcpLink::FollowWork(const std::string& id, const std::string& answer, bool hasFailed, std::vector<Json>& out) {
     const auto found = m_works.find(id);
-    if (found == m_works.end()) return;
+    if (found == m_works.end()) return void(m_seeksTasks |= m_isKimi && !m_isLoading && !hasFailed && WentToBackground(answer)); // its list says what it is
     Work& work = found->second;
     const std::string task = LineAfter(answer, "task_id: ");
     if (!hasFailed && task.starts_with(work.isAgent ? "agent-" : "bash-")) {
@@ -703,15 +732,109 @@ void AcpLink::FollowWork(const std::string& id, const std::string& answer, bool 
         out.push_back(TaskEvent("task_progress", id, id, {{"description", "In the background"}, {"is_backgrounded", true}}));
         return;
     }
-    if (work.isAgent) out.push_back(TaskEvent("task_notification", id, id, {{"status", hasFailed || LineAfter(answer, "status: ") == "failed" ? "failed" : "completed"}}));
+    if (work.isAgent || work.isBehind) out.push_back(TaskEvent("task_notification", id, id, {{"status", hasFailed || LineAfter(answer, "status: ") == "failed" ? "failed" : "completed"}}));
     m_works.erase(found);
+}
+
+void AcpLink::KeepOpenWork(bool isCut, std::vector<Json>& out) {
+    for (const auto& [id, tool] : std::exchange(m_openTools, {})) {
+        if (!FlagOf(tool.input, "run_in_background") && (isCut || !m_listsTasks)) { // its list tells if one of these is there after all
+            m_seeksTasks |= isCut;
+            continue;
+        }
+        if (isCut && !m_listsTasks) continue;
+        Work& work = m_works[id];
+        work = {.isAgent = tool.name == "Agent", .isBehind = true, .wasCut = isCut, .about = TextOf(tool.input, "description"), .command = TextOf(tool.input, "command")};
+        m_seeksTasks = true;
+        if (!work.isAgent) out.push_back(TaskEvent("task_started", id, id, {{"task_type", "local_bash"}, {"description", work.about.empty() ? work.command.empty() ? tool.name : work.command : work.about}, {"is_backgrounded", true}}));
+        out.push_back(TaskEvent("task_progress", id, id, {{"description", "In the background"}, {"is_backgrounded", true}}));
+    }
+    std::erase_if(m_works, [](const auto& each) { return each.second.task.empty() && !each.second.isBehind; }); // the turn took them with it
+}
+
+void AcpLink::MatchWorks(const std::map<std::string, std::string>& tasks, std::vector<Json>& out) {
+    const auto isAgentTask = [](const std::string& task) { return task.starts_with("agent-"); };
+    const auto isOpen = [&](const auto& each) { return each.second.isBehind && each.second.task.empty() && m_askedTasks.contains(each.first); };
+    const auto isFree = [&](const auto& listed) { return std::ranges::none_of(m_works, [&](const auto& each) { return each.second.task == listed.first; }); };
+    const auto firstLine = [](const std::string& text) { return text.substr(0, text.find_first_of("\r\n")); };
+    for (auto& each : m_works) {
+        if (!isOpen(each)) continue;
+        Work& work = each.second;
+        const auto found = std::ranges::find_if(tasks, [&](const auto& listed) {
+            return !listed.second.empty() && isAgentTask(listed.first) == work.isAgent && (listed.second == firstLine(work.about) || listed.second == firstLine(work.command)) && isFree(listed);
+        });
+        if (found != tasks.end()) work.task = found->first;
+    }
+    for (const bool isAgent : {true, false}) { // the list can name it in other words, and then only one that is alone is sure
+        const auto isOfKind = [&](const auto& each) { return isOpen(each) && each.second.isAgent == isAgent; };
+        const auto isTaskOfKind = [&](const auto& listed) { return isAgentTask(listed.first) == isAgent && isFree(listed); };
+        if (std::ranges::count_if(m_works, isOfKind) == 1 && std::ranges::count_if(tasks, isTaskOfKind) == 1)
+            std::ranges::find_if(m_works, isOfKind)->second.task = std::ranges::find_if(tasks, isTaskOfKind)->first;
+    }
+    std::erase_if(m_works, [&](const auto& each) {
+        if (!isOpen(each)) return false;
+        out.push_back(TaskEvent("task_notification", each.first, each.first, {{"status", each.second.wasCut ? "stopped" : "ended"}}));
+        return true;
+    });
+}
+
+void AcpLink::TakeSubagent(const Json& update, std::vector<Json>& out) {
+    const std::string kind = GrokText(update, "sessionUpdate", "session_update"), id = GrokText(update, "subagent_id", "subagentId");
+    const bool begins = kind == "subagent_spawned" || kind == "SubagentSpawned", ends = kind == "subagent_finished" || kind == "SubagentFinished";
+    if (id.empty() || (!begins && !ends && kind != "subagent_progress" && kind != "SubagentProgress")) return;
+    const auto tell = [&](const char* subtype, Json more) {
+        more["tells_moves"] = true;
+        out.push_back(TaskEvent(subtype, id, id, std::move(more)));
+    };
+    const bool isKnown = m_subagents.contains(id);
+    if (!isKnown && ends) return;
+    Subagent& agent = m_subagents[id];
+    if (!isKnown || (begins && agent.isOver)) { // one that goes on has the same id. Its first message can be missing too
+        agent = {};
+        tell("task_started", {{"task_type", "local_agent"}, {"description", TextOf(update, "description")}, {"subagent_type", GrokText(update, "subagent_type", "subagentType")}, {"is_backgrounded", true}});
+        tell("task_progress", {{"description", "Working"}});
+    }
+    if (agent.isOver || begins) return;
+    if (ends) {
+        const std::string status = TextOf(update, "status");
+        const bool isStopped = status == "cancelled" || status == "canceled" || status == "stopped" || status == "killed", hasFailed = status == "failed" || status == "error" || (status.empty() && !TextOf(update, "error").empty());
+        agent.isOver = true;
+        return tell("task_notification", {{"status", isStopped ? "stopped" : hasFailed ? "failed" : "completed"}});
+    }
+    // It may tell this by the clock, and only what it used more is a sign of it.
+    const Json &tools = GrokPart(update, "tool_call_count", "toolCallCount"), &turns = GrokPart(update, "turn_count", "turnCount"), &tokens = GrokPart(update, "tokens_used", "tokensUsed");
+    std::string numbers = Json::array({tools, turns, tokens}).dump();
+    if (numbers == std::exchange(agent.numbers, numbers) && !(tools.is_null() && turns.is_null() && tokens.is_null())) return;
+    const int64_t used = tools.is_number() ? tools.get<int64_t>() : 0;
+    tell("task_progress", {{"description", used > 0 ? std::format("Working, {} {} used", used, used == 1 ? "tool" : "tools") : "Working"}});
+}
+
+void AcpLink::TakeCommand(const Json& update, std::vector<Json>& out) {
+    const std::string kind = GrokText(update, "sessionUpdate", "session_update");
+    const bool begins = kind == "task_backgrounded" || kind == "TaskBackgrounded";
+    if (!begins && kind != "task_completed" && kind != "TaskCompleted") return;
+    const Json& snapshot = GrokPart(update, "task_snapshot", "taskSnapshot");
+    const Json& told = begins || !snapshot.is_object() ? update : snapshot;
+    const std::string id = GrokText(told, "task_id", "taskId");
+    if (id.empty() || m_subagents.contains(id)) return;
+    if (begins) {
+        if (!m_commands.insert(id).second) return;
+        std::string about = TextOf(told, "description");
+        for (const auto& [name, other] : {std::pair{"monitor_description", "monitorDescription"}, std::pair{"command", "command"}})
+            if (about.empty()) about = GrokText(told, name, other);
+        out.push_back(TaskEvent("task_started", id, GrokText(told, "tool_call_id", "toolCallId"), {{"task_type", "local_bash"}, {"description", about}, {"is_backgrounded", true}, {"output_file", GrokText(told, "output_file", "outputFile")}}));
+    } else if (m_commands.erase(id)) {
+        const Json& code = GrokPart(told, "exit_code", "exitCode");
+        const bool isStopped = FlagOf(told, "explicitly_killed") || FlagOf(told, "explicitlyKilled"), hasFailed = code.is_number() && code.get<double>() != 0;
+        out.push_back(TaskEvent("task_notification", id, "", {{"status", isStopped ? "stopped" : hasFailed ? "failed" : "completed"}}));
+    }
 }
 
 void AcpLink::AskTasks() {
     if (!m_isReady || m_hasFailed || m_turnActive || m_changes > 0 || !m_listsTasks || m_tasksPromptId != -1) return;
     m_askedTasks.clear();
     for (const auto& [id, work] : m_works)
-        if (!work.task.empty()) m_askedTasks.insert(work.task);
+        if (!work.task.empty() || work.isBehind) m_askedTasks.insert(id);
     if (!m_seeksTasks && (m_askedTasks.empty() || std::chrono::steady_clock::now() - m_tasksSeen < m_asksTasksEvery)) return;
     m_isTasksHeard = false;
     m_tasksPromptId = m_nextRpcId;
@@ -723,9 +846,10 @@ bool AcpLink::TakeTasks(const std::string& text, std::vector<Json>& out) {
     if (!list) return false;
     m_isTasksHeard = true;
     if (!list->isKnown) return true;
+    MatchWorks(list->tasks, out);
     std::erase_if(m_works, [&](const auto& each) {
         const auto& [id, work] = each;
-        if (!m_askedTasks.contains(work.task) || list->tasks.contains(work.task)) return false;
+        if (work.task.empty() || !m_askedTasks.contains(id) || list->tasks.contains(work.task)) return false;
         out.push_back(TaskEvent("task_notification", id, id == work.task ? "" : id, {{"status", "ended"}})); // nobody tells how
         return true;
     });
@@ -735,7 +859,7 @@ bool AcpLink::TakeTasks(const std::string& text, std::vector<Json>& out) {
     for (const auto& [task, about] : list->tasks) {
         if (std::ranges::any_of(m_works, [&](const auto& each) { return each.second.task == task; })) continue;
         const bool isAgent = task.starts_with("agent-");
-        m_works[task] = {task, isAgent};
+        m_works[task] = {.task = task, .isAgent = isAgent};
         out.push_back(TaskEvent("task_started", task, "", {{"task_type", isAgent ? "local_agent" : "local_bash"}, {"description", about}, {"is_backgrounded", true}}));
         out.push_back(TaskEvent("task_progress", task, "", {{"description", "In the background"}}));
     }
@@ -747,10 +871,10 @@ void AcpLink::FillTool(const std::string& id, const Json& update, std::vector<Js
     if (found == m_openTools.end()) return;
     OpenTool& tool = found->second;
     const Json& input = PartOf(update, "rawInput");
-    if (tool.hasInput || !input.is_object() || input.empty()) return;
+    if (!tool.input.empty() || !input.is_object() || input.empty()) return;
     // The title of an update is mostly a sentence about the work, so a name that is known stays.
     if (const std::string title = EditorNameOf(TextOf(update, "title")); !title.empty() && (!tool.isNamed || title.starts_with("mcp__"))) tool.name = EditorNameOf(ToolNameOf(update));
-    tool.hasInput = true;
+    tool.input = input;
     TellTool(id, tool.name, input, out); // the same id, so the entry on the screen takes it
 }
 
@@ -794,7 +918,7 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
             input = Json(PartOf(input, "tool_input"));
         }
         TellTool(id, name, input, out);
-        if (!id.empty()) m_openTools[id] = {name, !TextOf(update, "title").empty() || !TextOf(update, "name").empty(), !input.empty()};
+        if (!id.empty()) m_openTools[id] = {name, !TextOf(update, "title").empty() || !TextOf(update, "name").empty(), std::move(input)};
         return;
     }
 
@@ -842,7 +966,10 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
     }
 
     if (kind == "usage_update") {
-        if (!m_turnActive) CloseLiveBlock(out); // a turn that Kimi began by itself has no other end
+        if (!m_turnActive) { // a turn that Kimi began by itself has no other end
+            CloseLiveBlock(out);
+            if (m_isKimi && !m_isLoading) KeepOpenWork(false, out);
+        }
         const Json& usage = PartOf(update, "usage").is_object() ? PartOf(update, "usage") : update;
         out.push_back({{"type", "system"}, {"subtype", "context_usage"}, {"usage", usage}});
         return;
@@ -935,7 +1062,7 @@ void AcpLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
             CloseLiveBlock(out);
             m_turnActive = false;
             m_activePromptId = -1;
-            std::erase_if(m_works, [](const auto& each) { return each.second.task.empty(); }); // the turn took them with it
+            if (m_isKimi) KeepOpenWork(message.contains("error") || TextOf(PartOf(message, "result"), "stopReason") == "cancelled", out);
             if (message.contains("error")) {
                 out.push_back({{"type", "result"}, {"is_error", true}, {"result", WhyOf(message)}});
             } else {
@@ -961,7 +1088,20 @@ void AcpLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
     }
 
     if (method == "session/update") {
-        HandleSessionUpdate(PartOf(PartOf(message, "params"), "update"), out);
+        const Json& params = PartOf(message, "params");
+        const size_t before = out.size();
+        HandleSessionUpdate(PartOf(params, "update"), out);
+        if (!m_isLoading) return;
+        const auto time = static_cast<int64_t>(NumberOf(PartOf(params, "_meta"), "agentTimestampMs") / 1000); // only Grok tells it
+        for (size_t i = before; i < out.size(); ++i) out[i]["past_time"] = time;
+        return;
+    }
+
+    if (m_isGrok && IsGrokUpdate(method) && !message.contains("id")) {
+        const Json &params = PartOf(message, "params"), &update = PartOf(params, "update");
+        const bool isPast = m_isLoading || FlagOf(PartOf(params, "_meta"), "isReplay") || FlagOf(PartOf(update, "_meta"), "isReplay");
+        const Json& told = update.is_object() ? update : params;
+        if (!isPast) TakeSubagent(told, out), TakeCommand(told, out); // those of before ended with their program
         return;
     }
 

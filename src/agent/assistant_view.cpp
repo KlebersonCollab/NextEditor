@@ -680,6 +680,7 @@ void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent
     const std::string& name = agent.name;
     constexpr const char* kEnds[] = {"Done", "Failed", "Stopped", "Ended"};
     const std::string doing = ended ? kEnds[static_cast<int>(ended->end)] : DoingOf(app, agent, entry), time = TimeText(static_cast<double>(std::max<int64_t>(0, (ended ? ended->time : Now()) - agent.started)));
+    const std::string still = ended ? "" : StillText(agent, entry ? &entry->tool : nullptr);
     const bool isShown = place && place->workOwner == name;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImGui::BeginDisabled(!entry && !place);
@@ -691,7 +692,7 @@ void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent
     const std::string tokens = use.input + use.output + use.cache > 0 ? TokenText(use) : "";
     const int64_t context = tab.Lines().ContextOf(agent.tool), most = HandOverAt();
     const bool isLong = most > 0 && context >= most;
-    Tooltip((agent.name + (agent.kind.empty() || agent.kind == agent.name ? "" : "  (" + agent.kind + ")") + "\n" + doing + (tokens.empty() ? "" : "\n" + TokenTip(use)) + (isLong ? "\nIts context has " + ShortCount(context) + " tokens, and each step reads all of it again. It was asked to hand over to a new agent" : "") + click).c_str());
+    Tooltip((agent.name + (agent.kind.empty() || agent.kind == agent.name ? "" : "  (" + agent.kind + ")") + "\n" + doing + (still.empty() ? "" : "\nIt gave " + still) + (tokens.empty() ? "" : "\n" + TokenTip(use)) + (isLong ? "\nIts context has " + ShortCount(context) + " tokens, and each step reads all of it again. It was asked to hand over to a new agent" : "") + click).c_str());
     if (ImGui::IsItemHovered() || isShown) draw->AddRectFilled({from.x - side, from.y}, {to.x + side, to.y}, isShown ? color::kSelection : color::kHover, Px(metric::kSmallCorner));
     if (isPressed && place) place->workOwner = isShown ? std::nullopt : std::optional<std::string>(name), place->workIsAtEnd = true;
     else if (isPressed) m_agent = agent.tool, m_agentPlace = {}, m_page = Page::Agent;
@@ -708,8 +709,10 @@ void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent
     const float timeFrom = right - ImGui::CalcTextSize(time.c_str()).x;
     draw->AddText({timeFrom, first + ImFloor((Px(metric::kLine) - ImGui::GetFontSize()) / 2)}, color::kFaint, time.c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, doing.starts_with("Waits") ? color::kGold : color::kMuted);
-    const float tokensFrom = right - ImGui::CalcTextSize(tokens.c_str()).x, doingTo = tokens.empty() ? right : tokensFrom - Px(metric::kGap);
+    const float tokensFrom = right - ImGui::CalcTextSize(tokens.c_str()).x, stillTo = tokens.empty() ? right : tokensFrom - Px(metric::kGap);
+    const float stillFrom = stillTo - ImGui::CalcTextSize(still.c_str()).x, doingTo = still.empty() ? stillTo : stillFrom - Px(metric::kGap);
     ImGui::RenderTextEllipsis(draw, {from.x + text, second}, {doingTo, to.y}, doingTo, doing.c_str(), nullptr, nullptr);
+    draw->AddText({stillFrom, second}, IsStillLong(agent) ? color::kGold : color::kFaint, still.c_str());
     draw->AddText({tokensFrom, second}, isLong ? color::kGold : color::kFaint, tokens.c_str());
     ImGui::PopStyleColor();
     ImGui::PopFont();

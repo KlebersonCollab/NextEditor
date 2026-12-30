@@ -353,6 +353,15 @@ class RunningAgentsTest(AgentTest):
     TWO = agent("castle", seconds=60) + "|" + agent("farm", seconds=60) + "|say begun"
     BOTH = 'until "agentRunning":["castle: Running the tests","farm: Running the tests"]'
 
+    def test_the_row_says_how_long_one_gave_no_sign(self):
+        """Not of one that is inside of a command, which can be silent until its end. The wait is for its file, which is read every few seconds."""
+        two = agent("castle", seconds=60, stands=True) + "|" + agent("farm", seconds=60) + "|say begun"
+        shot = [f"shot {os.environ['ROW_PICTURE']}"] if os.environ.get("ROW_PICTURE") else []
+        early, still, long = self.talk(two, self.BOTH, ENDS, "hang 4", "wait 5", "later 60", "wait 5", "state", "later 100", "wait 5", "state", "later 560", "wait 5", *shot, extra=("--set", "agent.keep-going=false"))
+        self.assertEqual(early["agentStill"], [])
+        self.assertEqual(still["agentStill"], ["castle: no sign for 2 min"])
+        self.assertEqual(long["agentStill"], ["castle: no sign for 12 min!"])
+
     def test_they_are_listed_after_the_answer_and_each_one_can_be_stopped(self):
         both, one = self.talk(self.TWO, self.BOTH, ENDS, "state", 'click "Stop this agent"', 'until "agentLast":"castle ended"', ENDS)
         self.assertEqual((both["agentAnswering"], both["agentLast"], both["agentSteps"]), (False, "begun", ["Agent done", "Agent done"]))

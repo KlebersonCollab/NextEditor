@@ -14,6 +14,7 @@
 #include "rulebook/rulebook_program.h"
 #include "settings/settings.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <format>
 #include <imgui.h>
@@ -68,6 +69,26 @@ std::string LostText(const std::vector<LostAgent>& lost, const std::filesystem::
     if (!kept.empty()) text += kept + ". They will not report, and their transcripts are kept: resume each one that is still needed by sending it a message with its id, telling it to look at the state and go on, instead of starting it again.";
     if (!gone.empty()) text += (kept.empty() ? "" : " Also: ") + gone + ". They will not report and cannot be resumed, because their transcripts are not here: look at the state of their work before you start one again.";
     return text + "</system-reminder>";
+}
+
+/// What Kimi and Grok are told once, about 80 tokens: they have agents and do all the work in the main conversation instead.
+/// Empty for the others, and in a folder without directives, where nobody asked for a way of working.
+std::string ShareText(const std::string& provider, const std::filesystem::path& folder) {
+    const bool isGrok = provider == "grok";
+    std::error_code problem;
+    if ((!isGrok && provider != "kimi") || folder.empty()) return "";
+    if (std::ranges::none_of(std::array{"AGENTS.md", "CLAUDE.md", "AGENTS.override.md", ".rulebook"}, [&](const char* name) { return std::filesystem::exists(folder / name, problem); })) return "";
+    return std::format("<system-reminder>You coordinate here. Give each part of the work that can stand alone to a subagent of its own with {}, several at once when they do not touch the same files. {}, check it, and go on until all is done. Do only small things yourself.</system-reminder>",
+                       isGrok ? "spawn_subagent" : "Agent", isGrok ? "Fetch each report with get_command_or_subagent_output" : "Read each report");
+}
+
+/// One short line that asks for an answer and for no work. "Can you correct it?" is work, so only the words of a question count.
+bool IsPlainQuestion(std::string text) {
+    while (!text.empty() && std::string_view(" \r\n").contains(text.back())) text.pop_back();
+    if (!text.ends_with('?') || text.size() > 160 || text.contains('\n')) return false;
+    for (char& letter : text) letter = letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter + 32) : letter;
+    constexpr std::string_view kWords[] = {"what ", "why ", "who ", "when ", "where ", "which ", "how ", "is ", "are ", "does ", "did ", "o que ", "que ", "qual ", "quais ", "quem ", "quando ", "onde ", "por que ", "porque ", "como ", "quanto ", "quantos ", "quantas "};
+    return std::ranges::any_of(kWords, [&](std::string_view word) { return text.starts_with(word); });
 }
 
 Json ContentOf(const Draft& draft) {
@@ -229,6 +250,7 @@ Json Conversation::Saved() const {
     if (m_cost > 0) saved["cost"] = m_cost;
     if (!m_briefId.empty()) saved["briefId"] = m_briefId;
     if (m_hasBriefStart) saved["hasBriefStart"] = true;
+    if (m_isToldToShare) saved["toldToShare"] = true;
     if (m_work.State() != Work::Rest::None) saved["work"] = m_work.Saved();
     // What was sent and not read yet is lost with the process, so it is kept as something still to be sent.
     std::string text;
@@ -303,7 +325,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         if (each.is_string()) m_earlier.push_back(each.get<std::string>());
     m_otherModel = TextOf(saved, "otherModel"), m_cost = NumberOf(saved, "cost");
     if (const std::string briefId = TextOf(saved, "briefId"); !briefId.empty()) m_briefId = briefId;
-    m_hasBriefStart = FlagOf(saved, "hasBriefStart");
+    m_hasBriefStart = FlagOf(saved, "hasBriefStart"), m_isToldToShare = FlagOf(saved, "toldToShare");
     m_work.Restore(PartOf(saved, "work"));
     draft.text = TextOf(saved, "draft");
     for (const Json& each : PartOf(saved, "attachments")) {
@@ -902,6 +924,8 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
             continue;
         }
         message.isHeld = false;
+        if (isThere && !m_isToldToShare && !m_isHelper && message.content.is_array() && !message.draft.text.starts_with('/') && !IsPlainQuestion(message.draft.text))
+            if (const std::string share = ShareText(m_providerId, m_folder); !share.empty()) message.content.insert(message.content.begin(), TextBlock(share)), m_isToldToShare = true, Changed();
         if (isThere && !m_handoff.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(std::exchange(m_handoff, {})));
         if (isThere && m_link) {
             if (m_lostAgents.empty() || !message.content.is_array()) {
@@ -1039,8 +1063,7 @@ Work::Facts Conversation::FactsOfWork() const {
     }
     for (const RunningAgent& agent : m_timeline.Agents()) {
         const ChatEntry* begun = m_timeline.FindTool(agent.tool);
-        const auto isOpen = [](const ChatEntry& step) { return step.kind == Kind::Tool && step.tool.state == ToolUse::State::Working; };
-        const bool isInCommand = !begun || begun->tool.steps.empty() || std::ranges::any_of(begun->tool.steps, isOpen); // the makers without steps do not tell it
+        const bool isInCommand = !begun || begun->tool.steps.empty() || IsInStep(begun->tool); // the makers without steps do not tell it
         facts.running.push_back({agent.name, std::max(agent.moved, agent.waited), true, isInCommand});
     }
     for (const BackgroundTask* task : m_timeline.Background().Shown())
@@ -1645,7 +1668,7 @@ void Conversation::SetProvider(const std::string& providerId) {
     m_session.clear();
     m_file.clear();
     m_cut.reset();
-    m_hasBriefStart = false;
+    m_hasBriefStart = m_isToldToShare = false;
     Changed();
 }
 
@@ -1890,7 +1913,7 @@ std::unique_ptr<Conversation> Conversation::ForkAt(size_t index) const {
     fork->m_mode = m_mode, fork->m_model = m_model, fork->m_effort = m_effort;
     fork->m_title = m_title, fork->m_isNamed = m_isNamed;
     fork->m_briefId = m_briefId;
-    fork->m_hasBriefStart = m_hasBriefStart;
+    fork->m_hasBriefStart = m_hasBriefStart, fork->m_isToldToShare = m_isToldToShare;
     fork->m_timeline.LeaveAgents();
     if (index >= m_timeline.Entries().size()) {
         fork->m_cut = m_timeline.Last();

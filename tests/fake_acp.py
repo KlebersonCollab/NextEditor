@@ -17,9 +17,12 @@ of Kimi that does not ask about usual commands (yolo, auto) it says RAN and the 
 So have ask_command, ask_change and ask_changes, questions with no rawInput as those of Kimi, and show_usage, which tells the tokens as Grok.
 FAKE_ACP_TASKS makes it know the command /tasks, as Kimi: a list of its answers, one for each question, and the last one stays. Each is {"text"}, with "before" and "after",
 updates of a turn that it began by itself, and "late" when the answer comes in the middle of the next prompt. show_tasks says how often /tasks was asked.
+use_tools and a list of updates sends them, but not the result of a tool that goes on in its background, as Kimi 2.11: only its model hears that. A result comes when the task is
+over, and one after {"ends": <why>}, which ends the turn, is dropped. With FAKE_ACP_AT_ONCE the result that a task goes on is sent, which no true run was seen to do.
 With `login`, `logout`, `models` or `provider list` it is the program in a terminal: FAKE_ACP_LOGIN is what it says, FAKE_ACP_LOGIN_ENDS its exit code, and it adds
 [arguments, variables] as a line to the file `asked` in the folder of the account.
 FAKE_ACP_BILLING is a file with what `_x.ai/billing` of Grok answers. Without that file there is no such method. Each question adds a line to the file with "-asked" after its name.
+FAKE_ACP_TIME is the time in milliseconds that it tells with each line of the history, as Grok. Without it there is none, as with Kimi.
 As the protocol wants, a turn that is cancelled ends only when all its questions have an answer.
 """
 import json
@@ -36,7 +39,16 @@ def send(obj):
 
 
 def notify_update(session_id, update):
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}})
+    """With "method" it goes as that one, as Grok tells its subagents. No true run was seen, the names are from its manual and its program."""
+    update = dict(update)
+    meta = {"_meta": update.pop("_meta")} if "_meta" in update else {}
+    send({"jsonrpc": "2.0", "method": update.pop("method", "session/update"), "params": {"sessionId": session_id, "update": update, **meta}})
+
+
+def goes_on_behind(update):
+    """The result that Kimi gives only to its model, because the task is not over."""
+    said = json.dumps(update.get("content", ""))
+    return update.get("status") == "completed" and ("status: running" in said or "moved to the background." in said) and not os.environ.get("FAKE_ACP_AT_ONCE")
 
 
 def variables():
@@ -180,13 +192,14 @@ def main():
             if params.get("sessionId"):
                 session_id = params["sessionId"]
             if method == "session/load" and os.environ.get("FAKE_ACP_HISTORY"):
-                notify_update(session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
-                notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "Read", "rawInput": {}})
-                notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "old-1", "status": "completed"})
+                told = {"_meta": {"agentTimestampMs": int(os.environ["FAKE_ACP_TIME"])}} if os.environ.get("FAKE_ACP_TIME") else {}
+                notify_update(session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}, **told})
+                notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "Read", "rawInput": {}, **told})
+                notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "old-1", "status": "completed", **told})
                 if os.environ.get("FAKE_ACP_ASKED"):
                     notify_update(session_id, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": os.environ["FAKE_ACP_ASKED"]}})
                 time.sleep(float(os.environ.get("FAKE_ACP_READS", "0")))
-                notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": os.environ["FAKE_ACP_HISTORY"]}})
+                notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": os.environ["FAKE_ACP_HISTORY"]}, **told})
             send({
                 "jsonrpc": "2.0",
                 "id": msg_id,
@@ -274,7 +287,7 @@ def main():
                 pending_prompt_id = msg_id
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP works on it. "}})
                 continue
-            if "ask_c" in pending_text:
+            if "ask_c" in pending_text and "use_tools" not in pending_text:  # "task_completed" has it too
                 pending_prompt_id = msg_id
                 open_questions = 1
                 changes = [{"type": "diff", "path": f"{name}.txt", "oldText": f"old {name}", "newText": f"new {name}"} for name in ("one", "two")]
@@ -315,11 +328,16 @@ def main():
                     ask_way(9002 + at, call, options)
                 continue
             if "use_tools" in pending_text:  # after it a list of updates, each with the id of its tool
+                why = "end_turn"
                 for update in json.JSONDecoder().raw_decode(pending_text.split("use_tools ", 1)[1])[0]:
-                    notify_update(session_id, update)
+                    if "ends" in update:
+                        why = update["ends"]
+                        break
+                    if not goes_on_behind(update):
+                        notify_update(session_id, update)
                 tell_tasks(late_tasks)
                 late_tasks = None
-                send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": why}})
                 continue
             if "editor_tool" in pending_text:  # after it "silent" when it does not tell the use, the name of a tool of the editor and its input
                 silent, name, arguments = re.search(r"editor_tool (silent )?(\w+) (\{.*\})", pending_text).groups()

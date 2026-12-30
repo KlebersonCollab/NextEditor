@@ -583,6 +583,8 @@ private:
     /// Stable conversation ID for rulebook brief journal tracking across provider switches.
     std::string m_briefId = NewUuid();
     bool m_hasBriefStart = false;
+    /// It was told to give work to agents of its own. Only Kimi and Grok, which do not do it by themselves.
+    bool m_isToldToShare = false;
     Later<std::string> m_briefing;
     std::optional<Queued> m_briefPending;
     bool m_briefCancelled = false;

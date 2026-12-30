@@ -20,6 +20,8 @@ constexpr std::string_view kHidden[] = {"<system-reminder>", "<ide_", "<local-co
 constexpr std::string_view kInterrupted = "[Request interrupted by user";
 /// The seconds in which Claude Code wakes an agent whose command ended. It takes 0.1, and its row stays as long.
 constexpr int64_t kWakesIn = 2;
+/// Seconds without a sign of an agent before its row says so, and before it says so in the colour of a warning.
+constexpr int64_t kStillAfter = 120, kStillLong = 600;
 
 /// What is between <name> and </name>, empty when it is not there.
 std::string Between(const std::string& text, const std::string& name) {
@@ -95,11 +97,12 @@ ChatEntry* FindIn(std::vector<ChatEntry>& entries, const std::string& id) {
 }
 
 /// What the agents that still work do is left alone.
-void Finish(std::vector<ChatEntry>& entries, const std::vector<RunningAgent>& agents) {
+void Finish(std::vector<ChatEntry>& entries, const std::vector<RunningAgent>& agents, const std::vector<const BackgroundTask*>& tasks) {
     for (ChatEntry& entry : entries) {
         if (entry.isLive) entry.isLive = false, ++entry.revision;
         if (entry.kind != Kind::Tool || std::ranges::contains(agents, entry.tool.id, &RunningAgent::tool)) continue;
-        Finish(entry.tool.steps, agents);
+        if (std::ranges::any_of(tasks, [&](const BackgroundTask* task) { return !task->ended && task->tool == entry.tool.id; })) continue;
+        Finish(entry.tool.steps, agents, tasks);
         const State state = entry.tool.state;
         if (state == State::Writing || state == State::Working || state == State::Asking) entry.tool.state = State::Refused, ++entry.revision;
     }
@@ -123,6 +126,18 @@ void AddOrder(ToolUse& tool, const std::string& order) {
 } // namespace
 
 bool IsOfAgent(const ToolUse& tool) { return tool.name == "Agent" || tool.name == "Task" || !tool.agent.empty(); }
+
+bool IsInStep(const ToolUse& tool) {
+    return std::ranges::any_of(tool.steps, [](const ChatEntry& step) { return step.kind == ChatEntry::Kind::Tool && step.tool.state == ToolUse::State::Working; });
+}
+
+std::string StillText(const RunningAgent& agent, const ToolUse* tool) {
+    const int64_t still = TaskClock() - agent.moved;
+    if (still <= kStillAfter || !agent.tellsMoves || agent.isWaiting || agent.isStopping || (tool && IsInStep(*tool))) return "";
+    return std::format("no sign for {} min", still / 60);
+}
+
+bool IsStillLong(const RunningAgent& agent) { return TaskClock() - agent.moved > kStillLong; }
 
 std::string AgentNameOf(const ToolUse& tool) {
     if (!tool.agent.empty()) return tool.agent;
@@ -192,7 +207,7 @@ std::vector<ChatEntry>& Timeline::PlaceOf(const Json& message) {
 
 // ─── The answer while it is written ─────────────────────────────────────────
 
-void Timeline::TakePiece(const Json& event) {
+void Timeline::TakePiece(const Json& event, int64_t now) {
     const std::string type = TextOf(event, "type");
     const int index = static_cast<int>(NumberOf(event, "index"));
     if (type == "message_start") {
@@ -208,7 +223,7 @@ void Timeline::TakePiece(const Json& event) {
         ChatEntry& entry = Add(kind == "text" ? Kind::Text : kind == "thinking" ? Kind::Thinking : Kind::Tool, "");
         entry.isLive = true;
         entry.tool.id = TextOf(block, "id"), entry.tool.name = TextOf(block, "name");
-        entry.tool.started = Now();
+        entry.time = entry.tool.started = now;
         m_live.emplace_back(index, m_entries.size() - 1);
         return;
     }
@@ -223,7 +238,7 @@ void Timeline::TakePiece(const Json& event) {
     const Json& delta = PartOf(event, "delta");
     entry.text += TextOf(delta, "text") + TextOf(delta, "thinking");
     entry.tool.arriving += TextOf(delta, "partial_json");
-    entry.seconds = static_cast<double>(Now() - entry.time);
+    entry.seconds = entry.time ? static_cast<double>(now - entry.time) : 0;
     ++entry.revision;
 }
 
@@ -259,7 +274,7 @@ void Timeline::TakeAssistant(const Json& message, std::vector<ChatEntry>& place,
             entry.tool.input = PartOf(part, "input").is_object() ? PartOf(part, "input") : Json::object();
             entry.tool.arriving.clear();
             if (entry.tool.state == State::Writing) entry.tool.state = State::Working;
-            if (!entry.tool.started) entry.tool.started = Now();
+            if (!entry.tool.started && !message.contains("past_time")) entry.tool.started = Now();
             news.didSomething = true;
         }
     }
@@ -450,7 +465,7 @@ void Timeline::TakeAgent(const Json& message, const std::string& subtype, bool i
         std::erase_if(m_ended, isIt);
         RunningAgent& made = agent == m_agents.end() ? m_agents.emplace_back() : (*agent = {}); // one that waited keeps its place
         made.task = task, made.tool = begun, made.started = Now(), made.moved = TaskClock(), made.owner = TextOf(message, "parent_task_id");
-        made.canStop = !FlagOf(message, "cannot_stop");
+        made.canStop = !FlagOf(message, "cannot_stop"), made.tellsMoves = made.canStop || FlagOf(message, "tells_moves");
         made.about = TextOf(input, "description").empty() ? told : TextOf(input, "description");
         made.kind = TextOf(message, "subagent_type").empty() ? TextOf(input, "subagent_type") : TextOf(message, "subagent_type");
         // A message to it has no name in its input, only the words that Claude Code tells.
@@ -477,6 +492,10 @@ void Timeline::TakeTask(const Json& message, const std::string& subtype) {
         if (!entry && each.kind == Kind::Tool && !task.empty() && each.tool.task == task) entry = &each;
     if (!entry) return;
     entry->tool.task = isOver || FlagOf(message, "cannot_stop") ? "" : task;
+    if (isOver && FlagOf(message, "cannot_stop") && entry->tool.state == State::Working) { // Kimi gives no result of what ends after its turn
+        const std::string end = TextOf(message, "status");
+        entry->tool.state = end == "failed" ? State::Failed : end == "stopped" ? State::Refused : State::Done;
+    }
     if (const std::string said = TextOf(message, isOver ? "summary" : "description"); !said.empty()) entry->tool.progress = said;
     ++entry->revision;
 }
@@ -501,11 +520,14 @@ Timeline::News Timeline::Take(const Json& message, bool isPast) {
     News news;
     const std::string type = TextOf(message, "type");
     const bool isInner = !TextOf(message, "parent_tool_use_id").empty();
+    const size_t before = m_entries.size();
+    // What another maker says again of a conversation that it opens. Without a time the entry has none.
+    const bool isRepeated = message.contains("past_time");
+    const auto repeated = static_cast<int64_t>(NumberOf(message, "past_time"));
     if (type == "stream_event") {
-        if (!isInner) TakePiece(PartOf(message, "event"));
+        if (!isInner) TakePiece(PartOf(message, "event"), isRepeated ? repeated : Now());
         return news;
     }
-    const size_t before = m_entries.size();
     if (isInner) SetMoved(BegunBy(TextOf(message, "parent_tool_use_id")), "");
     if (type == "assistant") {
         CountTokens(BegunBy(TextOf(message, "parent_tool_use_id")), PartOf(message, "message"));
@@ -518,6 +540,8 @@ Timeline::News Timeline::Take(const Json& message, bool isPast) {
         m_background.Take(message, find, TaskClock());
         FollowWaiting();
     }
+    if (isRepeated)
+        for (size_t i = before; i < m_entries.size(); ++i) m_entries[i].time = m_entries[i].tool.started = repeated;
     if (const int64_t time = isPast ? TimeOf(TextOf(message, "timestamp")) : 0)
         for (size_t i = before; i < m_entries.size(); ++i) m_entries[i].time = m_entries[i].tool.started = time;
     if ((type == "assistant" || type == "user") && !isInner)
@@ -533,7 +557,7 @@ void Timeline::EndTurn() {
         if (agent.isBackground || (entry && entry->tool.state == State::Done)) return std::nullopt;
         return entry && entry->tool.state == State::Failed ? End::Failed : End::Stopped;
     });
-    Finish(m_entries, m_agents);
+    Finish(m_entries, m_agents, m_background.Shown());
 }
 
 std::vector<LostAgent> Timeline::EndProcess() {

@@ -76,6 +76,8 @@ struct ToolUse {
 bool IsOfAgent(const ToolUse& tool);
 /// The name of that agent. Its face comes from it, so the list, the chips, the steps and the filter all take it from here.
 std::string AgentNameOf(const ToolUse& tool);
+/// One of the tools of that agent runs now, which can say nothing until it ends.
+bool IsInStep(const ToolUse& tool);
 
 /// An agent that Claude started and that works now, in front of the answer or behind it.
 struct RunningAgent {
@@ -103,13 +105,19 @@ struct RunningAgent {
     bool isStopping = false;
     /// The last sign of it, by TaskClock: something that it was told, said, used or wrote into its file.
     int64_t moved = 0;
-    /// False for one of Kimi, which has no way to stop it. How it works is not told either.
+    /// False for one of Kimi and Grok, which have no way to stop it.
     bool canStop = true;
     /// False for one of Kimi, which tells only its call and its result, so that it is silent says nothing.
     bool tellsMoves = true;
     /// The next process can resume it. One that the person stops stays stopped, also when the process ends before it did.
     bool ComesAlong() const { return canStop && !isStopping; }
 };
+
+/// How long an agent that works gave no sign, such as "no sign for 7 min". Empty before 2 minutes, while one of its tools runs or
+/// it waits for something of its own, and for one that never tells what it does.
+std::string StillText(const RunningAgent& agent, const ToolUse* tool);
+/// So long that it may have stopped.
+bool IsStillLong(const RunningAgent& agent);
 
 /// An agent that was working when its process ended.
 struct LostAgent {
@@ -240,6 +248,8 @@ public:
     /// The commands that work behind the answer, and nothing of them for a conversation that is only read.
     BackgroundTasks& Background() { return m_background; }
     const BackgroundTasks& Background() const { return m_background; }
+    /// How many of both work, without the agents that only wait for something of their own.
+    size_t Behind() const { return m_background.Working() + static_cast<size_t>(std::ranges::count(m_agents, false, &RunningAgent::isWaiting)); }
     /// What the conversation used, and each agent by the use of the tool that started it. "" is the conversation itself.
     const std::map<std::string, TokenCount>& Tokens() const { return m_tokens; }
     TokenUse TokensOf(const std::string& tool) const;
@@ -274,7 +284,7 @@ public:
 
 private:
     std::vector<ChatEntry>& PlaceOf(const Json& message);
-    void TakePiece(const Json& event);
+    void TakePiece(const Json& event, int64_t now);
     void TakeAssistant(const Json& message, std::vector<ChatEntry>& place, News& news);
     void TakeUser(const Json& message, bool isInner, News& news);
     void TakeResult(const Json& part, const Json& message, News& news);

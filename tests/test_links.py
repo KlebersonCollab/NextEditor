@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from editor import remove
 from test_rulebook import ROOT, zig
@@ -662,9 +663,69 @@ def said(text):
     return {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
 
 
+def grok_agent(id, *then, method="_x.ai/session/update", **given):
+    """What Grok tells of a subagent: that it began, and each of the others with its own values."""
+    told = {"method": method, "subagent_id": id}
+    begun = {**told, "sessionUpdate": "subagent_spawned", "child_session_id": f"child-{id}", "subagent_type": "explore", "description": f"Look at {id}", **given}
+    return [begun, *({**told, "sessionUpdate": f"subagent_{kind}", **values} for kind, values in then)]
+
+
 A, B, JOB = "agent-aaaaaaaa", "agent-bbbbbbbb", "bash-cccccccc"
 NONE = {"text": "No background tasks."}
 ENDED = {"until": '"status":"ended"'}
+
+
+class GrokSubagentsTest(unittest.TestCase):
+    """Grok tells its subagents in messages of its own. The names are from its manual and its program, and no true run was seen."""
+
+    def events(self, *updates, **wanted):
+        seen = ask("run", ACP, wanted={"provider": "grok", "steps": steps_of(use(*updates)), **wanted})
+        return [event for event in seen["events"] if event.get("subtype", "").startswith("task_")]
+
+    def told(self, *updates, **wanted):
+        rows = {}
+        for event in self.events(*updates, **wanted):
+            rows.setdefault(event["task_id"], []).append(event.get("task_type") or event.get("status") or event["description"])
+        return rows
+
+    def test_one_has_a_row_from_its_beginning_to_its_end(self):
+        went = ("progress", {"duration_ms": 10, "turn_count": 1, "tool_call_count": 2, "tokens_used": 900}), ("finished", {"status": "completed", "tool_calls": 2})
+        for method in ("_x.ai/session/update", "x.ai/session/update", "_x.ai/session_notification", "x.ai/session_notification"):
+            with self.subTest(method):
+                self.assertEqual(self.told(grok_agent("one", *went, method=method)), {"one": ["local_agent", "Working", "Working, 2 tools used", "completed"]})
+        begun = self.events(grok_agent("one"))[0]
+        self.assertEqual([begun["description"], begun["subagent_type"], begun["is_backgrounded"], begun["tells_moves"], begun["cannot_stop"]], ["Look at one", "explore", True, True, True])
+
+    def test_the_other_way_to_write_the_names_is_known(self):
+        method = "_x.ai/session/update"
+        updates = [{"method": method, "sessionUpdate": kind, "subagentId": "one", **more} for kind, more in (("SubagentSpawned", {"description": "Look", "subagentType": "explore"}), ("SubagentProgress", {"toolCallCount": 1}), ("SubagentFinished", {"status": "failed"}))]
+        self.assertEqual(self.told(updates), {"one": ["local_agent", "Working", "Working, 1 tool used", "failed"]})
+
+    def test_a_message_by_the_clock_is_no_sign(self):
+        same = [("progress", {"duration_ms": at, "turn_count": 1, "tool_call_count": 3}) for at in (10, 20, 30)]
+        self.assertEqual(self.told(grok_agent("one", *same)), {"one": ["local_agent", "Working", "Working, 3 tools used"]})
+
+    def test_each_end_has_its_name(self):
+        for values, end in (({"status": "cancelled"}, "stopped"), ({"status": "failed", "error": "x"}, "failed"), ({"error": "It broke"}, "failed"), ({}, "completed")):
+            with self.subTest(end=end, values=values):
+                self.assertEqual(self.told(grok_agent("one", ("finished", values)))["one"][-1], end)
+
+    def test_what_comes_after_the_end_or_without_a_beginning_makes_no_wrong_row(self):
+        late = grok_agent("one", ("finished", {"status": "completed"}), ("progress", {"tool_call_count": 9}))
+        self.assertEqual(self.told(late, grok_agent("two", ("finished", {}))[1:]), {"one": ["local_agent", "Working", "completed"]})
+        self.assertEqual(self.told(grok_agent("two", ("progress", {"tool_call_count": 9}))[1:]), {"two": ["local_agent", "Working", "Working, 9 tools used"]})
+
+    def test_a_command_in_the_background_has_a_row_until_its_end(self):
+        told = {"method": "_x.ai/session/update"}
+        begun = {**told, "sessionUpdate": "task_backgrounded", "tool_call_id": "call", "task_id": "job", "command": "build", "description": "Build it"}
+        for values, end in (({"exit_code": 0}, "completed"), ({"exit_code": 2}, "failed"), ({"exit_code": None, "explicitly_killed": True}, "stopped")):
+            with self.subTest(end):
+                self.assertEqual(self.told([begun, {**told, "sessionUpdate": "task_completed", "task_snapshot": {"task_id": "job", **values}, "will_wake": True}]), {"job": ["local_bash", end]})
+        self.assertEqual([self.events([begun])[0][key] for key in ("tool_use_id", "description")], ["call", "Build it"])
+        self.assertEqual(self.told([{**told, "sessionUpdate": "task_completed", "task_snapshot": {"task_id": "job"}}]), {})
+
+    def test_the_messages_of_another_maker_are_not_taken(self):
+        self.assertEqual(self.told(grok_agent("one"), provider="kimi"), {})
 
 
 class KimiTasksTest(unittest.TestCase):
@@ -692,7 +753,8 @@ class KimiTasksTest(unittest.TestCase):
     def test_the_words_of_version_0_29_are_known(self):
         """Seen with 0.29.2: it lists those that ended too, and has another text for none."""
         def lines(*states):
-            return {"text": f"Background tasks ({len(states)}):\n" + "\n".join(f"- {task}: {state} \u00b7 About {task} \u00b7 subagent=explore" for task, state in states)}
+            return {"text": f"Background tasks ({len(states)}):\n" + "\n".join(f"- {task}: {state} \u00b7 {words.get(task, task)} \u00b7 subagent=explore" for task, state in states)}
+        words = {A: "Look at one", B: "Look at two"}
         both = [agent_of("one", A), agent_of("two", B)]
         listed_first = [lines((A, "running"), (B, "running"), ("question-dddddddd", "running")), lines((A, "completed"), (B, "running"))]
         seen = self.talk(use(*both), ENDED, {"rest": 0.5}, tasks=listed_first)
@@ -701,7 +763,7 @@ class KimiTasksTest(unittest.TestCase):
         self.assertEqual([self.rows(seen)["one"][-1], text_of(seen)], ["ended", ""])
 
     def test_words_that_nobody_knows_are_on_the_screen_only_once(self):
-        seen = self.talk(use(agent_of("one", A)), {"rest": 1}, "show_tasks", tasks=[{"text": "Nothing at work."}])
+        seen = self.talk(use(agent_of("one", A, run_in_background=True)), {"rest": 1}, "show_tasks", tasks=[{"text": "Nothing at work."}])
         self.assertEqual([text_of(seen), self.rows(seen)["one"][-1]], ["Nothing at work.TASKS 1", "In the background"])
 
     def test_one_that_the_answer_waits_for_ends_as_its_result_says(self):
@@ -712,17 +774,32 @@ class KimiTasksTest(unittest.TestCase):
                 self.assertEqual(text_of(seen), "TASKS 0")
 
     def test_a_command_has_a_row_only_in_the_background(self):
-        there = call_of("Bash", "job", f"task_id: {JOB}\nstatus: running", command="build", description="Build", run_in_background=True)
+        there = call_of("Bash", "job", "", command="build", description="Build", run_in_background=True)
         seen = self.talk(use(call_of("Bash", "now", f"task_id: {JOB}", command="echo"), call_of("Bash", "bad", "No", True, command="x", run_in_background=True), there), ENDED)
         self.assertEqual(self.rows(seen), {"job": ["local_bash", "In the background", "ended"]})
 
+    def test_what_goes_to_the_background_by_itself_has_a_row_too(self):
+        """As 2.12 says it: a command whose time is over is moved there. Its first title can be a sentence, and then the editor does not know the tool."""
+        result = f"task_id: {JOB}\npid: 7\ndescription: Make the model\nstatus: running\nautomatic_notification: true\nnext_step: The task now runs in the background."
+        for moved in (call_of("Bash", "job", result, command="make", timeout=60), call_of("Running: make", "job", result, command="make"), call_of("Bash", "job", 'Tool "Bash" moved to the background.', command="make")):
+            with self.subTest(moved[0]["title"]):
+                seen = self.talk(use(moved), ENDED, "show_tasks", tasks=[listed(JOB), listed(JOB), NONE])
+                self.assertEqual([self.rows(seen), text_of(seen)], [{"job": ["local_bash", "In the background", "ended"]}, "TASKS 3"])
+        begun = next(event for event in seen["events"] if event.get("subtype") == "task_started")
+        self.assertEqual(begun["description"], "make")
+
+    def test_a_task_of_another_tool_is_understood(self):
+        other = "mcp-tools-make-dddddddd"
+        moved = call_of("mcp__tools__make", "x", 'Tool "mcp__tools__make" moved to the background.', thing="tree")
+        self.assertEqual(self.rows(self.talk(use(moved), ENDED, tasks=[listed(other), NONE])), {"x": ["local_bash", "In the background", "ended"]})
+
     def test_nothing_is_asked_when_nothing_runs_or_kimi_does_not_know_it(self):
         self.assertEqual(text_of(self.talk("hello", {"rest": 0.6}, "show_tasks")), "ACP reply: helloTASKS 0")
-        old = self.talk(use(agent_of("one", A)), {"rest": 0.6}, "show_tasks", tasks=[])
+        old = self.talk(use(agent_of("one", A, run_in_background=True)), {"rest": 0.6}, "show_tasks", tasks=[])
         self.assertEqual([text_of(old), self.rows(old)], ["TASKS 0", {"one": ["local_agent", "Working", "In the background"]}])
 
-    def test_the_question_waits_its_time(self):
-        self.assertEqual(text_of(self.talk(use(agent_of("one", A)), {"rest": 0.6}, "show_tasks", every=15)), "TASKS 0")
+    def test_the_question_goes_at_once_and_then_waits_its_time(self):
+        self.assertEqual(text_of(self.talk(use(agent_of("one", A)), {"rest": 0.6}, "show_tasks", every=15, tasks=[listed(A)])), "TASKS 1")
 
     def test_an_answer_that_is_not_understood_ends_nothing(self):
         for text in ("/tasks failed: it is busy", "Background tasks (2):\n- agent-zzzzzzzz: Other (running)"):
@@ -737,6 +814,59 @@ class KimiTasksTest(unittest.TestCase):
         self.assertEqual(text_of(seen), "The agent is done.ACP reply: again")
         self.assertEqual(blocks[:4], ["content_block_start", "content_block_delta", "content_block_delta", "content_block_stop"])
         self.assertEqual([self.rows(seen)["one"][-1], len(results(seen))], ["ended", 2])
+
+    def test_a_resumed_agent_a_new_one_and_a_command_are_each_there_until_its_own_end(self):
+        """As the person saw on 2026-12-30: the row of an agent that was resumed went away while it worked."""
+        calls = [agent_of("again", A, resume="agent-9", run_in_background=True), agent_of("new", B, run_in_background=True), call_of("Bash", "job", "", command="make", description="Make it", run_in_background=True)]
+        def lines(**tasks):
+            return {"text": f"Background tasks ({len(tasks)}):\n" + "\n".join(f"- {name.replace('_', '-')}: {about} (running)" for name, about in tasks.items())}
+        first = lines(agent_bbbbbbbb="Look at new", bash_cccccccc="Make it", agent_aaaaaaaa="Look at again")
+        seen = self.talk(use(*calls), ENDED, "show_tasks", {"rest": 0.8}, tasks=[first, first, lines(agent_bbbbbbbb="Look at new", bash_cccccccc="Make it"), lines(agent_bbbbbbbb="Look at new")])
+        self.assertEqual(self.rows(seen), {"again": ["local_agent", "Working", "In the background", "ended"], "new": ["local_agent", "Working", "In the background"], "job": ["local_bash", "In the background", "ended"]})
+
+    def test_two_with_the_same_words_are_two(self):
+        same = [call_of("Agent", call, "", description="Look", prompt=call, run_in_background=True) for call in ("one", "two")]
+        both, one = ({"text": f"Background tasks ({len(tasks)}):\n" + "\n".join(f"- {task}: Look (running)" for task in tasks)} for tasks in ((A, B), (B,)))
+        seen = self.talk(use(*same), ENDED, {"rest": 0.6}, tasks=[both, one])
+        self.assertEqual(sorted(rows[-1] for rows in self.rows(seen).values()), ["In the background", "ended"])
+
+    def test_one_that_ends_inside_the_turn_ends_with_its_result(self):
+        done = [{"sessionUpdate": "tool_call_update", "toolCallId": call, "status": state, "content": [{"type": "content", "content": {"type": "text", "text": f"agent_id: agent-1\nstatus: {end}"}}]} for call, state, end in (("one", "completed", "completed"), ("two", "completed", "failed"))]
+        seen = self.talk(use(agent_of("one", A, run_in_background=True), agent_of("two", B, run_in_background=True), done), {"rest": 0.5}, "show_tasks")
+        self.assertEqual([self.rows(seen), text_of(seen)], [{"one": ["local_agent", "Working", "completed"], "two": ["local_agent", "Working", "failed"]}, "TASKS 0"])
+
+    def test_the_result_that_comes_after_the_turn_is_dropped_and_the_list_tells_the_end(self):
+        late = [{"ends": "end_turn"}, *call_of("Agent", "one", "agent_id: agent-1\nstatus: completed")[2:]]
+        seen = self.talk(use(agent_of("one", A, run_in_background=True), late), ENDED, tasks=[listed(A), NONE])
+        self.assertEqual(self.rows(seen), {"one": ["local_agent", "Working", "In the background", "ended"]})
+
+    def test_a_result_that_comes_late_all_the_same_ends_it(self):
+        for call, name, kind in (("one", "Agent", ["local_agent", "Working"]), ("job", "Bash", ["local_bash"])):
+            with self.subTest(name):
+                calls = call_of(name, call, "agent_id: x\nstatus: failed", description="It", run_in_background=True)
+                seen = self.talk(use(calls[:2]), {"until": '"status":"failed"'}, tasks=[{**listed(A, JOB), "after": calls[2:]}])
+                self.assertEqual(self.rows(seen)[call], [*kind, "In the background", "failed"])
+
+    def test_a_call_that_the_list_has_not_is_over(self):
+        seen = self.talk(use(agent_of("one", A), agent_of("two", B)), ENDED, {"rest": 0.5}, tasks=[{"text": f"Background tasks (1):\n- {JOB}: Other (running)"}])
+        self.assertEqual(self.rows(seen), {**{each: ["local_agent", "Working", "In the background", "ended"] for each in ("one", "two")}, JOB: ["local_bash", "In the background"]})
+
+    def test_a_stop_leaves_what_the_list_still_has(self):
+        """One that was asked for in the background goes on after the turn is cancelled. Of one that is not there nobody says that it was done."""
+        for tasks, end in (([listed(A)], "In the background"), ([NONE], "stopped")):
+            with self.subTest(end):
+                seen = self.talk(use(agent_of("one", A, run_in_background=True), [{"ends": "cancelled"}]), {"rest": 0.8}, tasks=tasks)
+                self.assertEqual([self.rows(seen)["one"][-1], ends(seen)], [end, ["cancelled"]])
+
+    def test_one_of_a_turn_that_kimi_began_by_itself(self):
+        own = {**listed(A), "after": [*agent_of("two", B, run_in_background=True)[:2], {"sessionUpdate": "usage_update", "used": 10, "size": 100}]}
+        seen = self.talk(use(agent_of("one", A, run_in_background=True)), ENDED, {"rest": 0.5}, tasks=[own, listed(B)])
+        self.assertEqual([rows[-1] for rows in self.rows(seen).values()], ["ended", "In the background"])
+
+    def test_a_result_that_says_at_once_that_it_goes_on_is_understood_too(self):
+        with mock.patch.dict(os.environ, FAKE_ACP_AT_ONCE="1"):
+            seen = self.talk(use(agent_of("one", A), call_of("Bash", "job", 'Tool "Bash" moved to the background.', command="make")), {"rest": 0.8}, tasks=[listed(A, JOB), listed(JOB)])
+        self.assertEqual(self.rows(seen), {"one": ["local_agent", "Working", "In the background", "ended"], JOB: ["local_bash", "In the background"]})
 
     def test_a_message_of_the_person_does_not_wait_for_the_answer(self):
         seen = self.talk(use(agent_of("one", A)), {"rest": 0.6}, "hello", tasks=[{**NONE, "late": True}])
@@ -754,8 +884,16 @@ class KimiTasksTest(unittest.TestCase):
         self.assertEqual(self.rows(self.talk({"rest": 0.5}, "hello", session="ses-1")), {})
 
     def test_a_stop_ends_what_the_answer_waited_for(self):
-        seen = self.talk(use(agent_of("one")), {"rest": 0.5}, "show_tasks")
-        self.assertEqual([self.rows(seen), text_of(seen)], [{"one": ["local_agent", "Working"]}, "TASKS 0"])
+        seen = self.talk(use(agent_of("one"), [{"ends": "cancelled"}]), {"rest": 0.5}, "show_tasks")
+        self.assertEqual([self.rows(seen), text_of(seen)], [{"one": ["local_agent", "Working"]}, "TASKS 1"])
+
+    def test_what_was_said_before_has_the_time_that_was_told_or_none(self):
+        """Kimi tells no time, and the time of Grok is that of the first telling."""
+        for provider, told, time in (("kimi", "", 0), ("grok", "1700000000123", 1700000000)):
+            with self.subTest(provider):
+                seen = ask("run", ACP, wanted={"provider": provider, "steps": steps_of("hello"), "session": "ses-1"}, FAKE_ACP_HISTORY="old answer", FAKE_ACP_TIME=told)
+                self.assertEqual({event["past_time"] for event in seen["events"] if "past_time" in event}, {time})
+                self.assertEqual([event.get("past_time") for event in seen["events"] if "old answer" in json.dumps(event) or "ACP reply" in json.dumps(event)], [time, None])
 
 
 if __name__ == "__main__":

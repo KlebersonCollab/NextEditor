@@ -409,7 +409,7 @@ void Assistant::FollowNews(App& app) {
         const bool asks = isAsking && !watched.wasAsking, ends = watched.wasWorking && !isWorking;
         if ((asks || ends) && GetSettings().On("agent.call")) app.host.CallPerson();
         if (!isSeen && asks) app.Notify(LogLevel::Warning, "Agent", name + " needs an answer from you");
-        const std::string behind = BackgroundText(tab.Lines().Background().Working()), done = behind.empty() ? " is done" : " is done, with " + behind;
+        const std::string behind = BackgroundText(tab.Lines().Behind()), done = behind.empty() ? " is done" : " is done, with " + behind;
         if (!isSeen && ends) app.Notify(tab.CanContinue() ? LogLevel::Warning : LogLevel::Info, "Agent", name + (tab.CanContinue() ? " stopped with a problem" : done));
         if (isSeen) tab.hasNews = false;
         watched = {isWorking, isAsking};
@@ -994,10 +994,16 @@ std::string Assistant::State() const {
         return faces;
     }() + "}";
     text += ",\"agentRunning\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) { return Quoted(agent.name + ": " + agent.doing); });
+    text += ",\"agentStill\":" + list(tab.Lines().Agents(), [&](const RunningAgent& agent) {
+        const ChatEntry* entry = tab.Lines().FindTool(agent.tool);
+        const std::string still = StillText(agent, entry ? &entry->tool : nullptr);
+        return still.empty() ? still : Quoted(agent.name + ": " + still + (IsStillLong(agent) ? "!" : ""));
+    });
     text += ",\"agentBackground\":" + list(tab.Lines().Background().Shown(), [](const BackgroundTask* task) { return Quoted(task->about + ": " + StateText(*task)); });
     text += ",\"agentTokens\":" + Tokens().dump(-1, ' ', false, Json::error_handler_t::replace);
     text += std::format(",\"agentSize\":{}", tab.Size());
     text += ",\"agentSteps\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? Quoted(entry.tool.name + " " + kTools[static_cast<int>(entry.tool.state)]) : std::string(); });
+    text += ",\"agentTimes\":" + list(entries, [](const ChatEntry& entry) { return std::to_string(entry.time); });
     text += ",\"agentLines\":" + list(entries, [&](const ChatEntry& entry) { return entry.kind == Kind::Tool ? std::string() : Quoted(std::string(kKinds[static_cast<int>(entry.kind)]) + ": " + entry.text); });
     text += ",\"agentAccount\":" + Quoted(shared.accounts.InUse().name) + ",\"agentStatus\":" + Quoted(StatusText(shared.accounts.InUse())) + ",\"agentAutomatic\":" + (shared.accounts.isAutomatic ? "true" : "false");
     text += ",\"agentOther\":" + Quoted(tab.HasOtherModel() ? OtherModelText(tab) : "") + ",\"agentOtherKey\":" + (shared.others.HasKey() ? "true" : "false") + ",\"agentRouter\":" + Quoted(shared.others.RouterText());

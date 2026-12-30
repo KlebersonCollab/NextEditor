@@ -6,11 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import shutil
+import subprocess
 import time
 import unittest
 from unittest import mock
 
-from editor import ROOT, FolderTest, remove
+from editor import ROOT, FolderTest, command, connect, remove, wait_until
 from test_plan_login import use_plans
 
 ACP = ROOT / "tests/fake_acp.py"
@@ -485,14 +486,48 @@ class AgentsOfKimiTest(FolderTest):
         self.assertIn("show_prompt", prompt)
         self.assertNotIn("keep diffs small", prompt)
 
-    def comes_back(self, provider):
-        """The program tells what was said only when it opens the conversation, so the editor opens it without a message."""
+    def shares(self, provider, tool):
+        """It is told once to give work to agents of its own, in the first message that is no plain question."""
+        self.write("AGENTS.md", "keep diffs small\n")
+        menu = ('click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{provider}/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, provider, logged_in=[provider]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        def prompts(state):
+            return [json.loads(line.removeprefix("text: PROMPT ")) for line in state["agentLines"] if line.startswith("text: PROMPT ")]
+        first = self.play(*OPEN, *menu, "type what is show_prompt?", SEND, ENDS, "type correct show_prompt", SEND, ENDS, "type again show_prompt", SEND, ENDS, "state", extra=extra, seconds=90)[-1]
+        self.assertEqual([tool in each for each in prompts(first)], [False, True, False], first["agentLines"])
+        self.assertLess(len(prompts(first)[1].split("</system-reminder>")[0]) / 4, 90, "it costs its tokens in each conversation")
+
+        def after():
+            return prompts(self.play("wait 5", "run agent.focus", "wait 100", "type more show_prompt", SEND, 'until "agentLast":"PROMPT', ENDS, "state", extra=extra, seconds=90)[-1])[-1]
+
+        self.assertNotIn(tool, after(), "it has it already")
+        file = self.store / "assistant.json"
+        kept = file.read_text(encoding="utf-8")
+        self.assertIn('"toldToShare"', kept)
+        file.write_text(kept.replace('"toldToShare"', '"before"'), encoding="utf-8")  # as an editor of before kept it
+        self.assertIn(tool, after())
+
+    def test_kimi_is_told_once_to_give_work_to_agents(self):
+        self.shares("kimi", "with Agent, several")
+
+    def test_grok_is_told_once_to_give_work_to_agents(self):
+        self.shares("grok", "with spawn_subagent, several")
+
+    def test_without_directives_nobody_is_told(self):
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["grok/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "grok", logged_in=["grok"]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        state = self.play(*OPEN, *menu, "type correct show_prompt", SEND, ENDS, "state", extra=extra, seconds=90)[-1]
+        self.assertNotIn("spawn_subagent", json.dumps(state["agentLines"]))
+
+    def comes_back(self, provider, time=0):
+        """The program tells what was said only when it opens the conversation, so the editor opens it without a message. "time" is what it tells with each line, in seconds."""
         menu = ('click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{provider}/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
         extra = [*use_plans(self, provider, logged_in=[provider]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
         self.play(*OPEN, *menu, "type first words", SEND, ENDS, extra=extra, seconds=90)
-        with mock.patch.dict(os.environ, FAKE_ACP_HISTORY="Old answer. "):
+        with mock.patch.dict(os.environ, FAKE_ACP_HISTORY="Old answer. ", FAKE_ACP_TIME=str(time * 1000) if time else ""):
             state = self.play("wait 5", "run agent.focus", "until text: Old answer.", "wait 5", "state", extra=extra, seconds=60)[-1]
         self.assertEqual(state["agentLines"], ["person: old question", "text: Old answer. "])
+        self.assertEqual(state["agentTimes"], [time] * 3, "a tool is between them, and none of the three was said now")
         self.assertFalse(state["agentAnswering"])
 
     def cut(self, provider, prompt="work_slow", until='until "agentLast":"ACP works on it"'):
@@ -565,7 +600,7 @@ class AgentsOfKimiTest(FolderTest):
         self.comes_back("kimi")
 
     def test_a_conversation_of_grok_comes_back_with_what_was_said(self):
-        self.comes_back("grok")
+        self.comes_back("grok", 1798000000)
 
     def test_the_panel_has_them_while_they_run_and_when_they_ended(self):
         self.write(NOTES, "alpha\n")
@@ -575,13 +610,60 @@ class AgentsOfKimiTest(FolderTest):
             updates += [{**told, "sessionUpdate": "tool_call", "title": "Agent"}, {**told, "rawInput": {"description": about, "subagent_type": "explore", "prompt": "Look.", "run_in_background": True}},
                         {**told, "status": "completed", "content": f"task_id: agent-{call * 8}\nstatus: running"}]
         use = "use_tools " + json.dumps(updates)
-        tasks = json.dumps([{"text": "Background tasks (1):\n- agent-bbbbbbbb: Map the tests (running)"}])
+        tasks = json.dumps([{"text": "Background tasks (2):\n- agent-bbbbbbbb: Map the tests (running)\n- agent-aaaaaaaa: Read the settings (running)"}, {"text": "Background tasks (1):\n- agent-bbbbbbbb: Map the tests (running)"}])
         menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
         extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
         both, one = ('until "agentRunning":[' + ",".join(f'"{about}: In the background"' for about in names) + "]" for names in (("Read the settings", "Map the tests"), ("Map the tests",)))
         with mock.patch.dict(os.environ, FAKE_ACP_TASKS=tasks):
             state = self.play(*OPEN, *menu, f"type {use}", SEND, both, ENDS, one, "wait 5", *self.LOOKS, "state", extra=extra, seconds=90)[-1]
         self.assertEqual([state["agentRunning"], state["agentAnswering"]], [["Map the tests: In the background"], False])
+        self.assertEqual(state["agentSteps"], ["Agent done", "Agent working"])
+
+    def behind(self, **given):
+        """What plays Kimi giving a task to an agent, which goes on after the answer."""
+        told = {"toolCallId": "a", "sessionUpdate": "tool_call_update"}
+        updates = [{**told, "sessionUpdate": "tool_call", "title": "Agent"}, {**told, "rawInput": {"description": "Map the tests", "prompt": "Look.", "run_in_background": True, **given}}, {**told, "status": "completed", "content": f"task_id: {self.TASK}\nstatus: running"}]
+        return "use_tools " + json.dumps(updates)
+
+    TASK = "agent-bbbbbbbb"
+    RUNS = {"text": f"Background tasks (1):\n- {TASK}: Map the tests (running)"}
+    NONE = {"text": "No background tasks."}
+    IN_PANEL = 'until "agentRunning":["Map the tests: In the background"]'
+
+    def test_windows_tell_an_agent_that_goes_on_until_its_end(self):
+        """One that was resumed, as the person saw on 2026-12-30: its row went away with the answer, and the window said "idle"."""
+        self.write(NOTES, "alpha\n")
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        with mock.patch.dict(os.environ, FAKE_ACP_TASKS=json.dumps([self.RUNS, self.RUNS, self.NONE])):
+            line = command(*OPEN, *menu, f"type {self.behind(resume='agent-9')}", SEND, self.IN_PANEL, ENDS, "wait 1000000", folder=self.folder, extra=extra)
+            process = subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        here = connect(process.pid, self)
+        for state in ("1 running in the background", "idle"):
+            wait_until(lambda state=state: [each["state"] for each in here.windows()["this"]["conversations"]] == [state], 60, f"it never said: {state}")
+
+    def test_after_a_restart_the_list_of_kimi_says_what_still_runs(self):
+        start = self.cut("kimi", self.behind(), self.IN_PANEL)
+        there = start("until text: Old answer.", self.IN_PANEL, FAKE_ACP_TASKS=json.dumps([self.RUNS]))[-1]
+        self.assertEqual([there["agentRunning"], there["agentAnswering"]], [["Map the tests: In the background"], False])
+        gone = start("until text: Old answer.", "wait 200", FAKE_ACP_TASKS=json.dumps([self.NONE]))[-1]
+        self.assertEqual([gone["agentRunning"], gone["agentAnswering"]], [[], False])
+
+    def test_a_command_that_went_to_the_background_is_there_and_it_is_not_asked_for_more(self):
+        """As the person saw on 2026-12-30: Kimi made a 3D model in its background, the window said "idle", and the editor asked if something was left."""
+        self.write(NOTES, "alpha\n")
+        told = {"toolCallId": "a", "sessionUpdate": "tool_call_update"}
+        result = "task_id: bash-aaaaaaaa\npid: 7\ndescription: Make the model\nstatus: running\nautomatic_notification: true"
+        use = "use_tools " + json.dumps([{**told, "sessionUpdate": "tool_call", "title": "Bash"}, {**told, "rawInput": {"command": "make", "description": "Make the model", "timeout": 60}}, {**told, "status": "completed", "content": result}])
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        with mock.patch.dict(os.environ, FAKE_ACP_TASKS=json.dumps([{"text": "Background tasks (1):\n- bash-aaaaaaaa: Make the model (running)"}])):
+            early, late = self.play(*OPEN, *menu, f"type {use}", SEND, 'until "agentBackground":["Make the model: In the background"]', ENDS, "later 60", "wait 100", "state", "later 1800", "wait 5", 'until "agentMessages">=4', ENDS, "state", extra=extra, seconds=90)
+        self.assertNotIn("The editor", json.dumps(early["agentLines"]), early["agentLines"])
+        self.assertEqual([early["agentBackground"], early["agentSteps"]], [["Make the model: In the background"], ["Bash working"]])
+        self.assertGreater(len(late["agentLines"]), len(early["agentLines"]), "after half an hour without a word it is asked")
 
 
 class ProvidersOfTwoWindowsTest(FolderTest):

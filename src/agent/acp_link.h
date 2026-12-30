@@ -57,20 +57,33 @@ private:
     /// A tool that did not end yet.
     struct OpenTool {
         std::string name;
-        bool isNamed = false;  ///< by the agent, and not only by its kind
-        bool hasInput = false;
+        bool isNamed = false; ///< by the agent, and not only by its kind
+        Json input;           ///< empty until the agent tells it
     };
 
     /// An agent or a command of Kimi that has a row in the list of agents.
     struct Work {
-        std::string task; ///< the id that Kimi gave it, once it is in the background
+        std::string task{}; ///< the id that Kimi gave it, once it is known
         bool isAgent = false;
+        bool isBehind = false; ///< its turn is over and it had no result, so it goes on in the background
+        bool wasCut = false;   ///< that turn was stopped or broke, so nothing says that it goes on until /tasks lists it
+        std::string about{}, command{}; ///< of its input, by which /tasks names it
+    };
+
+    /// A subagent of Grok, by its own id.
+    struct Subagent {
+        std::string numbers; ///< what it had used at its last sign
+        bool isOver = false;
     };
 
     void SendRpc(const std::string& method, Json params, std::function<void(const Json& msg)> onReply = {});
     void SendNotification(const std::string& method, Json params);
     void HandleRpcMessage(const Json& message, std::vector<Json>& out);
     void HandleSessionUpdate(const Json& update, std::vector<Json>& out);
+    /// Grok tells its subagents in messages of its own: that one began, what it used until now, and its end.
+    void TakeSubagent(const Json& update, std::vector<Json>& out);
+    /// The same of a command in its background.
+    void TakeCommand(const Json& update, std::vector<Json>& out);
     void TellTool(const std::string& id, const std::string& name, const Json& input, std::vector<Json>& out);
     /// Some agents, as Kimi, tell a tool first and its input in an update.
     void FillTool(const std::string& id, const Json& update, std::vector<Json>& out);
@@ -79,6 +92,11 @@ private:
     /// Kimi tells no steps of its agents, only their call and its result, so the rows of the list come from these two.
     void BeginWork(const std::string& id, const std::string& name, const Json& input, std::vector<Json>& out);
     void FollowWork(const std::string& id, const std::string& answer, bool hasFailed, std::vector<Json>& out);
+    /// At the end of a turn of Kimi. It gives the result of a tool in the background only when that is over, and not at all after its turn, so
+    /// a tool without a result goes on. After a turn that was cut, only one that was asked for in the background can.
+    void KeepOpenWork(bool isCut, std::vector<Json>& out);
+    /// Finds the works that have no id yet among the tasks that run, and ends those that are not there.
+    void MatchWorks(const std::map<std::string, std::string>& tasks, std::vector<Json>& out);
     /// Asks Kimi from time to time what still works in its background, as it does not tell the end. Its program answers that and no model, so it costs no tokens.
     void AskTasks();
     /// True for the answer to that question, which is not for the screen.
@@ -116,7 +134,9 @@ private:
     std::map<std::string, PendingPermission> m_permissions;
     std::map<std::string, OpenTool> m_openTools; ///< by their ids
     std::map<std::string, Work> m_works;         ///< by the ids of their rows
-    std::set<std::string> m_askedTasks;          ///< those that worked when the question went
+    std::map<std::string, Subagent> m_subagents;
+    std::set<std::string> m_commands; ///< of Grok, that work in the background
+    std::set<std::string> m_askedTasks;          ///< those that worked when the question went, by their rows
     std::vector<Json> m_waitingPrompts;
     std::vector<Json> m_events; ///< that no message of the agent brought
     std::vector<ProviderModeInfo> m_availableModes;
@@ -152,7 +172,7 @@ private:
     bool m_isLoading = false;    ///< what comes now happened before
     bool m_listsTasks = false;   ///< it knows the command /tasks; one that does not would give it to the model
     bool m_isTasksHeard = false; ///< the answer to the question came
-    bool m_seeksTasks = false;   ///< of a session that goes on, whose tasks have no rows yet
+    bool m_seeksTasks = false;   ///< of a session that goes on, or of a tool that went to the background by itself, whose tasks have no rows yet
     bool m_isReady = false;
     bool m_turnActive = false;
     bool m_wasCancelled = false;
