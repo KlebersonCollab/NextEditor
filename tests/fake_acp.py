@@ -12,6 +12,8 @@ FAKE_ACP_FAILS names a method that answers with an error, FAKE_ACP_SESSION is th
 session/load says again. The prompts show_prompt, show_variables, show_mode, show_session, show_servers, go_<mode>, ask_perm, ask_ways, ask_always, ask_box, ask_two (two questions
 at once), ask_late (a question after session/cancel) and ask_unknown (a request that no client knows) have answers of their own.
 editor_tool uses a tool of the editor for real, through the server of the session.
+run_tools and a list asks about each {"title", "rawInput"} at once; with "ways" as ask_ways, and with "told" the question has only the id of the tool. In a mode
+of Kimi that does not ask about usual commands (yolo, auto) it says RAN and the title. show_tools says the names of the tools of the editor.
 So have ask_command, ask_change and ask_changes, questions with no rawInput as those of Kimi, and show_usage, which tells the tokens as Grok.
 FAKE_ACP_TASKS makes it know the command /tasks, as Kimi: a list of its answers, one for each question, and the last one stays. Each is {"text"}, with "before" and "after",
 updates of a turn that it began by itself, and "late" when the answer comes in the middle of the next prompt. show_tasks says how often /tasks was asked.
@@ -57,6 +59,14 @@ def use_editor(server, name, arguments):
     answers = [json.loads(line) for line in done.stdout.splitlines()]
     result = next(each["result"] for each in answers if each.get("id") == 2)
     return result["isError"], result["content"][0]["text"]
+
+
+def tools_of(server):
+    """The names of the tools that this server offers."""
+    env = {**os.environ, **{each["name"]: each["value"] for each in server.get("env") or []}}
+    asked = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}) + "\n"
+    done = subprocess.run([server["command"], *server["args"]], input=asked, capture_output=True, encoding="utf-8", env=env, timeout=60)
+    return [each["name"] for each in json.loads(done.stdout.splitlines()[0])["result"]["tools"]]
 
 
 def main():
@@ -265,6 +275,20 @@ def main():
                 ask_way(9001, {"toolCallId": "acp-tc-1", "title": "Bash" if "ask_command" in pending_text else "Edit", "content": content},
                         [{"optionId": "approve_once", "kind": "allow_once", "name": "Approve once"}, {"optionId": "approve_always", "kind": "allow_always", "name": "Approve for this session"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}])
                 continue
+            if "run_tools" in pending_text:
+                wanted = json.JSONDecoder().raw_decode(pending_text.split("run_tools ", 1)[1])[0]
+                if modes["now"] in ("yolo", "auto"):
+                    notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "".join(f"RAN {each['title']}. " for each in wanted)}})
+                    send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+                    continue
+                pending_prompt_id = msg_id
+                open_questions = len(wanted)
+                for at, each in enumerate(wanted):
+                    call = {"toolCallId": f"run-{at}", "title": each["title"], "rawInput": each["rawInput"]}
+                    notify_update(session_id, {"sessionUpdate": "tool_call", **call})
+                    kinds = ["allow_once", "allow_once", "reject_once"] if each.get("ways") else ["allow_once", "allow_always", "reject_once"]
+                    ask_way(9100 + at, {"toolCallId": call["toolCallId"]} if each.get("told") else call, [{"optionId": f"{kind}-{way}", "kind": kind, "name": f"{kind} {way}"} for way, kind in enumerate(kinds)])
+                continue
             if "ask_unknown" in pending_text:
                 pending_prompt_id = msg_id
                 send({"jsonrpc": "2.0", "id": 9004, "method": "fs/read_text_file", "params": {"sessionId": session_id, "path": "notes.txt"}})
@@ -291,12 +315,12 @@ def main():
                 continue
             if "editor_tool" in pending_text:  # after it "silent" when it does not tell the use, the name of a tool of the editor and its input
                 silent, name, arguments = re.search(r"editor_tool (silent )?(\w+) (\{.*\})", pending_text).groups()
-                call = {"toolCallId": "acp-tc-1", "title": f"mcp__nexteditor__{name}", "kind": "other", "rawInput": json.loads(arguments)}
+                call = {"toolCallId": f"editor-{msg_id}", "title": f"mcp__nexteditor__{name}", "kind": "other", "rawInput": json.loads(arguments)}
                 if not silent:
                     notify_update(session_id, {"sessionUpdate": "tool_call", **call})
                 failed, said = use_editor(servers[0], name, call["rawInput"])
                 if not silent:
-                    notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "acp-tc-1", "status": "failed" if failed else "completed", "content": [{"type": "text", "text": said}]})
+                    notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": f"editor-{msg_id}", "status": "failed" if failed else "completed", "content": [{"type": "text", "text": said}]})
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"TOOL {'failed' if failed else 'done'}: {said}"}})
                 send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
                 continue
@@ -328,6 +352,8 @@ def main():
                 reply = f"SESSION {params.get('sessionId')}"
             elif "show_servers" in pending_text:
                 reply = f"SERVERS {json.dumps([[each['name'], *each['args'][1:]] for each in servers])}"
+            elif "show_tools" in pending_text:
+                reply = f"TOOLS {' '.join(tools_of(servers[0]))}"
             elif "show_variables" in pending_text:
                 reply = f"VARIABLES {json.dumps(variables())}"
             elif "show_start" in pending_text:

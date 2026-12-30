@@ -2,6 +2,7 @@
 #include "app/app.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
+#include <algorithm>
 #include <stdexcept>
 
 /// A smaller model hands in a finished step, and waits here for what the supervisor says. See docs/specs/supervisor.md.
@@ -12,6 +13,8 @@ namespace {
 constexpr double kLongestLook = 5;
 /// Of the longest wait for an answer, the part after which the answer comes as a message.
 constexpr double kPatience = 0.75;
+/// The same for Kimi and Grok, in seconds: how long they wait for a tool is not known.
+constexpr double kPatienceOfOthers = 45;
 
 std::optional<Json> HandIn(App& app, RemoteCall& call) {
     if (!call.notes.contains("ticket")) {
@@ -20,10 +23,12 @@ std::optional<Json> HandIn(App& app, RemoteCall& call) {
         if (!asker) throw std::runtime_error("Only a conversation of this window hands in a step, with its own tool and not with a script");
         if (!app.supervisor.Applies(app, *asker)) throw std::runtime_error("This conversation has no steps that are checked. Go on without it");
         call.notes["ticket"] = app.supervisor.HandIn(app, *asker, call.parameters);
+        call.notes["other"] = asker->ProviderId() != "claude";
     }
     const int ticket = call.notes["ticket"].get<int>();
     if (const std::optional<std::string> answer = app.supervisor.TakeAnswer(ticket)) return Json(*answer);
-    if (call.seconds < GetSettings().Number("remote.patience") * kPatience) return std::nullopt;
+    const double patience = GetSettings().Number("remote.patience") * kPatience;
+    if (call.seconds < (call.notes["other"].get<bool>() ? std::min(patience, kPatienceOfOthers) : patience)) return std::nullopt;
     app.supervisor.SendLater(ticket);
     return Json("It is still being checked. The answer comes as a message by itself: do not hand in again and do not wait with a command. Do what does not need it, or end your answer.");
 }

@@ -389,7 +389,7 @@ void Conversation::GoOnWithout(bool goesOn) {
     saved["alone"] = FlagOf(saved, "alone") || KeptProcess::WasAlone(m_shared.store, TextOf(PartOf(saved, "keeper"), "id"));
     saved.erase("keeper"); // one that refuses this window is still there
     CloseProcess();
-    m_earlier.clear(), m_relayed.clear(), m_queue.clear(), m_answered.clear(), m_lostAgents.clear();
+    m_earlier.clear(), m_relayed.clear(), m_toldShut.clear(), m_queue.clear(), m_answered.clear(), m_lostAgents.clear();
     m_session.clear(), m_account.clear(), m_file.clear(), m_title.clear();
     m_cut.reset(), m_goesWith.reset(), draft = {};
     m_leaves = m_goesOnThere = false;
@@ -628,6 +628,7 @@ bool Conversation::Start(App& app) {
     start.account = m_processHome = m_shared.providerAccounts.ActiveFolder(m_providerId);
     start.session = m_session;
     start.goesOn = !m_session.empty();
+    start.handsIn = m_handsIn = app.supervisor.Applies(app, *this);
 
     m_link = MakeAgentLink(protocol);
     const std::string providerId = m_providerId;
@@ -869,6 +870,7 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
 }
 
 void Conversation::Say(App& app, Draft said) {
+    m_toldShut.clear();
     Json content = ContentOf(said);
     const std::string text = said.text;
     std::vector<std::pair<std::string, std::string>> relayed;
@@ -1298,6 +1300,18 @@ std::string Conversation::WordOfThrift(const std::string& agent) {
     return running == m_timeline.Agents().end() ? "" : m_thrift.TakeWord(agent, m_timeline.ContextOf(running->tool));
 }
 
+std::string Conversation::WhatShutsOther(App& app, const Json& asked) const {
+    if (!m_handsIn) return {};
+    const auto shuts = [&](std::string tool, const Json& input) {
+        if (tool.contains("__") && !tool.starts_with("mcp__")) tool = "mcp__" + tool; // as the list of steps names it
+        const std::string why = app.supervisor.WhatShuts(app, *this, tool, input, "");
+        return !why.empty() || TextOf(input, "command").empty() ? why : app.supervisor.WhatShuts(app, *this, "", input, ""); // each agent has its own name for a shell
+    };
+    if (std::string why = shuts(TextOf(asked, "called"), PartOf(asked, "input")); !why.empty()) return why;
+    const ChatEntry* told = m_timeline.FindTool(TextOf(asked, "tool_use_id")); // a question can say less than the use before it
+    return told ? shuts(told->tool.name, told->tool.input) : "";
+}
+
 void Conversation::TakeRequest(App& app, const Json& message) {
     if (!m_link) return;
     const std::string request = TextOf(message, "request_id");
@@ -1335,9 +1349,15 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     question.request = request;
     question.id = TextOf(asked, "tool_use_id"), question.tool = TextOf(asked, "tool_name");
     question.input = PartOf(asked, "input"), question.rules = PartOf(asked, "permission_suggestions"), question.reason = TextOf(asked, "decision_reason");
-    if (m_providerId != "claude") SaveForTool(app, question.input);
+    const std::string shut = m_providerId != "claude" ? WhatShutsOther(app, asked) : "";
+    if (m_providerId != "claude" && shut.empty()) SaveForTool(app, question.input);
     m_timeline.ToolOf(question.id, question.tool, question.input).tool.state = ToolUse::State::Asking;
     m_questions.push_back(question);
+    if (!shut.empty()) {
+        Refuse(m_questions.size() - 1, shut);
+        if (m_toldShut.insert(shut).second) Relay(app, "supervisor", "Refused: " + shut); // these agents hear a no without its words
+        return;
+    }
     if (m_providerId != "claude") { // Claude Code allows by itself in this mode, and what it asks all the same is for the person
         if (m_mode == "bypassPermissions" && m_canBypass && GetSettings().On("agent.bypass") && question.tool != "AskUserQuestion") Allow(m_questions.size() - 1, nullptr, nullptr);
         return; // the name of a tool comes from the agent, so it proves nothing about whose tool it is
@@ -1461,7 +1481,11 @@ void Conversation::SetModeOfOther(std::string mode) {
         m_timeline.Add(Kind::Notice, std::format("Interrupted: {} worked without asking, and stopped to go to the mode {}", ProviderName(), name));
         return;
     }
-    if (mode == "bypassPermissions") return void(m_mode = mode); // the editor says yes, and the agent stays in the mode that it is in
+    if (mode == "bypassPermissions") { // the editor says yes, and the agent stays in the mode that it is in
+        m_mode = mode;
+        if (m_handsIn && m_providerId == "kimi") m_link->SetMode(mode); // its Auto does not ask about usual commands, which the lock has to see
+        return;
+    }
     if (m_mode == "bypassPermissions") m_mode = m_link->Mode().empty() ? "default" : m_link->Mode();
     m_link->SetMode(mode); // it tells the mode that it is in after that
 }

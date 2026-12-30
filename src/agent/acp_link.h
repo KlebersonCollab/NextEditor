@@ -145,6 +145,7 @@ private:
     bool m_isOpenCode = false;
     bool m_isKimi = false;
     bool m_isGrok = false;
+    bool m_handsIn = false; ///< its steps are checked, so it has to ask
     bool m_canBypass = false;
     bool m_startedFree = false;
     bool m_hasFailed = false;

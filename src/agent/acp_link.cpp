@@ -15,13 +15,15 @@ namespace {
 
 namespace fs = std::filesystem;
 
-Json BuildMcpServers(const fs::path& server, const fs::path& python) {
+Json BuildMcpServers(const fs::path& server, const fs::path& python, bool handsIn) {
     if (server.empty() || python.empty()) return Json::array();
+    Json variables = Json::array({{{"name", "NEXTEDITOR"}, {"value", std::to_string(OwnId())}}});
+    if (handsIn) variables.push_back({{"name", "NEXTEDITOR_STEPS"}, {"value", "1"}});
     return Json::array({{
         {"name", "nexteditor"},
         {"command", PathText(python)},
         {"args", Json::array({PathText(server), "--inside", "--looks"})}, // only the agent knows which of its tools it asks about
-        {"env", Json::array({{{"name", "NEXTEDITOR"}, {"value", std::to_string(OwnId())}}})},
+        {"env", std::move(variables)},
     }});
 }
 
@@ -148,6 +150,11 @@ std::string EditorNameOf(std::string name) {
     return start == std::string::npos ? name : "mcp__nexteditor__" + name.substr(start);
 }
 
+/// Grok calls the tools of MCP servers through one of its own. The one that it means, empty for any other.
+std::string ToolInside(const std::string& name, const Json& input) {
+    return name == "use_tool" && PartOf(input, "tool_input").is_object() ? EditorNameOf(TextOf(input, "tool_name")) : "";
+}
+
 /// What an agent asks about when it tells that only as content: a change of a file, or its command and then the words about it.
 Json InputFrom(const Json& content) {
     std::vector<Json> changes;
@@ -247,6 +254,9 @@ bool AcpLink::IsFree(const std::string& mode) const {
 }
 
 std::optional<std::string> AcpLink::ModeFor(const std::string& mode) const {
+    // The lock of the steps needs the questions of Kimi. The editor says yes to all others by itself, so the person has none more.
+    if (m_handsIn && m_isKimi && mode == "bypassPermissions")
+        if (const std::optional<std::string> asks = ModeFor("default")) return asks;
     if (std::ranges::contains(m_availableModes, mode, &ProviderModeInfo::id) && !IsForbidden(mode)) return mode;
     // Every agent has a way of its own to work, and which of its modes that is only the agent knows.
     const bool isFree = mode == "bypassPermissions";
@@ -372,6 +382,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     m_isOpenCode = start.providerId == "opencode";
     m_isKimi = start.providerId == "kimi";
     m_isGrok = start.providerId == "grok";
+    m_handsIn = start.handsIn;
     m_effortConfigId = UnlistedEffort();
     m_canBypass = start.canBypass;
     m_startedFree = (m_isAntigravity || m_isOpenCode) && start.canBypass && start.mode == "bypassPermissions";
@@ -421,7 +432,7 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
     const fs::path python = FindPython();
     Json params = {
         {"cwd", PathText(start.folder)},
-        {"mcpServers", BuildMcpServers(start.server, python)},
+        {"mcpServers", BuildMcpServers(start.server, python, start.handsIn)},
     };
     if (m_isAntigravity) params["_meta"] = {{"antigravity", {{"systemPrompt", {{"append", EditorAgentRole()}}}}}};
     if (m_isGrok) params["_meta"] = {{"yoloMode", false}}; // whatever its own settings say
@@ -775,9 +786,8 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
         Json input = PartOf(update, "rawInput").is_object() ? PartOf(update, "rawInput")
                      : PartOf(update, "args").is_object()   ? PartOf(update, "args")
                                                             : Json::object();
-        // Grok calls the tools of MCP servers through one of its own.
-        if (m_isGrok && name == "use_tool" && !TextOf(input, "tool_name").empty() && PartOf(input, "tool_input").is_object()) {
-            name = EditorNameOf(TextOf(input, "tool_name"));
+        if (const std::string inside = m_isGrok ? ToolInside(name, input) : ""; !inside.empty()) {
+            name = inside;
             input = Json(PartOf(input, "tool_input"));
         }
         TellTool(id, name, input, out);
@@ -860,6 +870,7 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
     const bool isTold = rawInput.is_object() && !rawInput.empty();
     Json input = isTold ? rawInput : InputFrom(PartOf(toolCall, "content"));
     if (!isTold && input.contains("changes")) toolName = "Changes of files"; // the box of an edit shows only one
+    const std::string inside = m_isGrok ? ToolInside(toolName, input) : "", called = inside.empty() ? toolName : inside;
     // A yes means the one option that allows it this time. With more of them, or none, the person chooses among all.
     if (options.is_array() && !options.empty() && std::ranges::count(options, "allow_once", [](const Json& option) { return TextOf(option, "kind"); }) != 1) {
         pending.question = toolName;
@@ -889,6 +900,7 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
              {"subtype", "can_use_tool"},
              {"tool_use_id", toolUseId},
              {"tool_name", toolName},
+             {"called", called}, // for the lock of the steps, whatever box the question gets
              {"input", input},
              {"permission_suggestions", Json::array()},
              {"decision_reason", TextOf(params, "reason")},

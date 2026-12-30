@@ -77,8 +77,8 @@ public:
     /// Off, only advise, or on, by the setting.
     enum class Level { Off, Advise, On };
     static Level LevelNow();
-    /// The tool and the lock are for this conversation: Claude Code with a model of another company, or a helper, in a trusted folder
-    /// with a list of steps.
+    /// The tool and the lock are for this conversation: Claude Code with a model of another company, Kimi, Grok, or a helper, in a
+    /// trusted folder with a list of steps.
     bool Applies(const App& app, const Conversation& chat) const;
     /// The tools besides commands that the hook has to see, for its matcher.
     std::vector<std::string> LockedTools() const;

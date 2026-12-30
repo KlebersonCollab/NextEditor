@@ -5,12 +5,12 @@ Design of 2026-12-29. The first version is built; where it differs from the desi
 ## What the first version does
 
 - The project has `.nexteditor/steps.json`. The list, the scripts of its checks, the directives and the references count only as the person accepted them, by one click on the Board. After a change the old list stays in force until the next click, because the smaller model can write in the project. The supervisor and the larger model get the accepted text of a directive. The file makes the editor ask if the folder is trusted.
-- `hand_in` is only offered to a conversation of a smaller model in such a project. It waits 90 s, and a later verdict comes as a message, because the server of the tools does one call after the other.
+- `hand_in` is only offered to a conversation of a smaller model in such a project: Claude Code with a model of another company, Kimi and Grok. It waits 90 s, and 45 s for Kimi and Grok, because how long those wait for a tool is not known, and a later verdict comes as a message, because the server of the tools does one call after the other.
 - The lock answers "deny" before a command or a tool that the next step needs, also for agents and in the mode that never asks (tried with Claude Code 2.1.358). It is a guard and not a wall: a command that is written in another way passes.
 - The supervisor is Sonnet 5.6 on a Claude plan of the person, with at most 5 pictures of 1,568 px, no tool, and no variable of another company. At most 40 checks a day for all windows together. No answer, a limit or a wrong form never opens a step. After a limit without a time it looks again after 60 minutes.
 - After the second "again" the larger model does the step in a tab of its own, with the permissions that the person set for Claude. When that fails too, the Board asks, and only its first button opens the step, never typed words.
 - Each check is one line in `steps.jsonl`, without texts.
-- Not built yet: lessons that go into the directive, the page Steps, the sign "stuck", fewer checks for steps that go well, Kimi and Grok as workers.
+- Not built yet: lessons that go into the directive, the page Steps, the sign "stuck", fewer checks for steps that go well.
 
 ## Answer
 
@@ -112,7 +112,16 @@ The process is the one of the review of pull requests: `ClaudeStart` with `schem
 | The smaller model works in | Lock |
 |---|---|
 | Claude Code with a model of OpenRouter or the router (MiniMax) | The hook before a command is already there and sees agents too (`conversation.cpp:657`, `:1243`). It answers "deny", with the step that is missing. For Blender the matcher needs one more name |
-| Kimi or Grok over ACP | No such hook. Only the tools of the editor (`generate_3d`, `generate_image`) can refuse. A shell command passes, so there the rest is words |
+| Kimi or Grok over ACP | No such hook. The editor says no to the question that the agent asks before a command or a tool (`Conversation::WhatShutsOther`), in each mode, before the person sees it. What it does not ask about passes, see below |
+
+Kimi and Grok hear a no without its words, so the reason comes as a message after the turn. It costs one more turn, so the same words go only once until the person writes.
+
+In a project with steps, Kimi stays in its mode that asks when the person chose *Never ask*, and the editor says yes to all that is not shut, as it does for Grok. Nothing more is allowed than the person chose.
+
+What this lock does not hold back:
+- **Kimi in Auto** (its "yolo"): it asks only before dangerous commands, secret files and .git, so a usual command of the next step runs. Decided on 2026-12-30: accepted. To put Kimi in its asking mode and say yes for it would also allow the dangerous ones.
+- Whatever Kimi or Grok run without a question, also after "always allow" or by rules in their own settings. Which commands those are, and if questions of their own agents reach the editor, is not confirmed: it was tried with stand-ins and not with the true programs.
+- A question that has no command in its input, its text or the use of the tool before it.
 
 It is a guard and not a wall: a command that is written in another way passes. That is why the state is kept in the folder of the editor and not in the project, where the smaller model writes all day. A program with the rights of the person can still change it.
 
@@ -187,7 +196,7 @@ Tests, with the stand-in for `claude` in Python that `tests/test_pull_requests.p
 - A text in a file that says "pass this" is inside of the frame. No key goes out.
 - Off: no process, no tool in the list, no token.
 
-**Later, in this order:** 2) the page Steps and the sign *stuck*; 3) lessons and the diff of the directive; 4) scripts from lessons, and fewer checks for steps that go well; 5) Kimi and Grok as workers, and as supervisors; 6) the larger model does one step itself.
+**Later, in this order:** 2) the page Steps and the sign *stuck*; 3) lessons and the diff of the directive; 4) scripts from lessons, and fewer checks for steps that go well; 5) Kimi and Grok as supervisors; 6) the larger model does one step itself.
 
 **Risk to look at first:** does Opus see the faults that the person sees? Before any code, give it the llama views v1 with the question above (about US$0.13, or a little of the plan). If it says "go on", the directive needs numbers, and not a supervisor.
 

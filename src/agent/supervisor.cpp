@@ -332,7 +332,7 @@ Supervisor::Level Supervisor::LevelNow() { return static_cast<Level>(std::clamp(
 
 bool Supervisor::Applies(const App& app, const Conversation& chat) const {
     if (LevelNow() == Level::Off || !steps.HasList() || !app.chat.shared.isTrusted(steps.Folder())) return false;
-    return chat.HasOtherModel() || chat.IsHelper();
+    return chat.HasOtherModel() || chat.IsHelper() || chat.ProviderId() == "kimi" || chat.ProviderId() == "grok";
 }
 
 std::vector<std::string> Supervisor::LockedTools() const {
@@ -465,6 +465,7 @@ int Supervisor::HandIn(App& app, Conversation& chat, const Json& parameters) {
         throw std::runtime_error("The state of the steps could not be written, because another window holds it. Hand it in again.");
     Ticket& ticket = m_tickets[++m_last];
     ticket.work = work, ticket.step = material.step.name, ticket.caller = caller, ticket.isOfHelper = isHelper, ticket.model = chat.HasOtherModel() ? chat.ModelOfOthers() : chat.Model();
+    if (ticket.model.empty()) ticket.model = chat.ProviderName(); // it works with the one that its maker chose
     ticket.note = Cut(TextOf(parameters, "note"), kLongestNote), ticket.since = ImGui::GetTime();
     ticket.preparing.Start([material = std::move(material)] { return Prepare(material); });
     return m_last;

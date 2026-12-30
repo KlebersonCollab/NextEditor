@@ -11,12 +11,14 @@ import os
 import shutil
 import time
 import unittest
+from unittest import mock
 
 from editor import play
 from test_agent import ACCOUNT_ROW, ENDS, AgentTest, own, say
 from test_board import BOARD, OPEN_CHAT
 from test_kept_chat import KeptTest
 from test_other_models import FakeOpenRouter, write_key
+from test_plan_login import use_plans
 from test_services import new_key
 from test_steps_lock import before
 
@@ -215,6 +217,106 @@ class OpenTest(SupervisorBase):
         said, = self.work(hand_in(), then=later)
         self.assertIn("still being checked", said)
         self.assertEqual(self.told("views of Creatures/Llama: Accepted"), 1)
+
+
+class GrokTest(SupervisorBase):
+    """Grok as a worker, and Kimi below: they have no hook before a command, so the lock is in the answers to their questions."""
+    NAME, FREELY, TOOL, GIVEN = "grok", "Bypass permissions", "use_tool", {"tool_name": "nexteditor__generate_3d", "tool_input": {"prompt": WORK}}
+    MODES = {"now": "default", "all": ["default", "plan"], "unlisted": True}
+    ASKS_FREELY = ("--set", "agent.bypass=true")
+    COMMAND = {"title": "Shell", "rawInput": {"command": "python tools/generate.py Creatures/Llama"}}
+    FREE = {"title": "Shell", "rawInput": {"command": "git status"}}
+
+    def setUp(self):
+        super().setUp()
+        steps = copy.deepcopy(STEPS)
+        steps["steps"][0]["opens"]["tools"] = ["mcp__nexteditor__generate_3d"]
+        self.steps(steps)
+        self.accept(steps)
+        self.plans = use_plans(self, self.NAME, logged_in=[self.NAME])
+        modes = mock.patch.dict(os.environ, FAKE_ACP_MODES=json.dumps(self.MODES))
+        modes.start()
+        self.addCleanup(modes.stop)
+
+    def talk(self, *messages, mode="", extra=(), then=()):
+        """The lines of the conversation after these messages, each in a turn of its own."""
+        menu = 'click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{self.NAME}/"]', "wait 5", 'click "Usual model"', "wait 5"
+        # The modes are known after the first answer.
+        chosen = (*say("hello"), ENDS, 'click "What it can do by itself"', "wait 5", f'click "{mode}"', "wait 5") if mode else ()
+        turns = [step for each in messages for step in (*say(each), "wait 5", ENDS, "wait 5")]
+        self.state = self.panel(*BOARD, *OPEN_CHAT, *menu, *chosen, *turns, *then, "later 40", "wait 40", ENDS, extra=[*self.plans, *self.ASKS_FREELY, *extra])[-1]
+        self.assertEqual(self.state["agentProvider"], self.NAME)
+        return "\n".join(self.state["agentLines"])
+
+    def runs(self, *tools):
+        return "run_tools " + json.dumps(tools)
+
+    def hands_in(self, name="front"):
+        return "editor_tool hand_in " + json.dumps({"step": "views", "work": WORK, "files": [f"{WORK}/{name}.txt"]})
+
+    def assert_refused(self, lines, count=1, told=1):
+        self.assertEqual(lines.count("CHOICE reject_once-2"), count, lines)
+        self.assertEqual(lines.count("relayed: Refused: views of Creatures/Llama is not accepted yet"), told, lines)
+
+    def test_the_tool_is_there_only_with_steps(self):
+        self.assertIn("hand_in", self.talk("show_tools"))
+        self.forget()
+        self.assertNotIn("hand_in", self.talk("show_tools", extra=("--set", "agent.supervisor=Off")))
+        self.forget()
+        (self.folder / ".nexteditor/steps.json").unlink()
+        shutil.rmtree(self.store / "steps")
+        self.assertNotIn("hand_in", self.talk("show_tools"))
+
+    def test_again_brings_the_faults_and_go_opens_the_step(self):
+        self.supervisor(AGAIN, GO)
+        lines = self.talk(self.hands_in(), self.hands_in("front2"), self.runs(self.COMMAND), mode=self.FREELY)
+        self.assertIn("the head is too wide", lines)
+        self.assertIn(ACCEPTED, lines)
+        self.assertIn("CHOICE allow_once-0", lines)
+        self.assertNotIn("CHOICE reject", lines)
+        self.assertEqual((self.record()["state"], len(self.looks())), ("open", 2))
+        numbers = [json.loads(line) for line in (self.store / "steps.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(each["worker"].lower(), each["verdict"]) for each in numbers], [(self.NAME, "again"), (self.NAME, "go")])
+
+    def test_a_late_answer_does_not_let_it_wait_long(self):
+        self.supervisor([{"pause": 3}, *GO])
+        later = *say(self.hands_in()), 'until "boardSteps":["Views, Creatures/Llama: is checked', "later 50", ENDS, 'until "boardSteps":["Views, Creatures/Llama: accepted', "later 40", "wait 40", ENDS
+        lines = self.talk(then=later)
+        self.assertIn("still being checked", lines)
+        self.assertIn("views of Creatures/Llama: Accepted", lines)
+
+    def test_the_lock_in_the_mode_that_asks(self):
+        lines = self.talk(self.runs(self.COMMAND))
+        self.assert_refused(lines)
+        self.assertIs(self.state["agentHears"], False, "the person is not asked")
+
+    def test_the_lock_in_the_mode_that_never_asks(self):
+        shut = self.COMMAND, {**self.COMMAND, "ways": True}, {**self.COMMAND, "told": True}, {"title": self.TOOL, "rawInput": self.GIVEN}
+        lines = self.talk(self.runs(*shut, self.FREE), self.runs(self.COMMAND), mode=self.FREELY)
+        self.assert_refused(lines, count=5, told=2)  # once for each message of the person
+        self.assertEqual(lines.count("CHOICE allow_once-0"), 1, lines)
+
+    def test_off_and_only_advise_shut_nothing(self):
+        for level in ("Off", "Only advise"):
+            with self.subTest(level):
+                self.forget()
+                lines = self.talk(self.runs(self.COMMAND), mode=self.FREELY, extra=("--set", f"agent.supervisor={level}"))
+                self.assertNotIn("CHOICE reject", lines)
+                self.assertRegex(lines, "CHOICE allow_once-0|RAN Shell")
+
+
+class KimiTest(GrokTest):
+    NAME, FREELY, TOOL, GIVEN = "kimi", "Never ask", "mcp__nexteditor__generate_3d", {"prompt": WORK}
+    MODES = {"now": "default", "all": ["default", "auto", "yolo"]}
+
+    def test_its_auto_mode_runs_usual_commands_without_a_question(self):
+        """What the lock cannot hold back, as docs/specs/supervisor.md says."""
+        self.assertIn("RAN Shell", self.talk(self.runs(self.COMMAND), mode="Auto"))
+
+    def test_never_ask_after_auto_asks_again(self):
+        never = 'click "What it can do by itself"', "wait 5", 'click "Never ask"', "wait 5", *say(self.runs(self.COMMAND)), "wait 5", ENDS
+        lines = self.talk(mode="Auto", then=never)
+        self.assert_refused(lines)
 
 
 class NoAnswerTest(SupervisorBase):

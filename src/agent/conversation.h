@@ -375,6 +375,8 @@ private:
     void SetTaken();
     void TakeLimit(const Json& info);
     void TakeRequest(App& app, const Json& message);
+    /// Why the lock of the steps refuses what an agent of another maker asks about, empty when it does not.
+    std::string WhatShutsOther(App& app, const Json& asked) const;
     /// What to tell this agent about its long context. Usually empty.
     std::string WordOfThrift(const std::string& agent);
     void TakeResult(const Json& result);
@@ -430,6 +432,8 @@ private:
     std::string m_modelOfProcess;
     /// The process of now has the tool that hands in a step, so the steps are locked for it.
     bool m_handsIn = false;
+    /// Why something was shut, as an agent of another maker was told. Each message costs it a turn, so the same words go once until the person writes.
+    std::set<std::string> m_toldShut;
     bool m_isHelper = false;
     bool m_canBypass = false;
     /// The next process goes on only from this message, and from nothing when it is empty.
