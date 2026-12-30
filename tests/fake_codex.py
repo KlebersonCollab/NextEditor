@@ -243,6 +243,8 @@ def main():
                 reply = f"TRUST {json.dumps([tomllib.loads(value) for name, value in itertools.pairwise(sys.argv) if name == '-c'])}"
             elif "show_env" in text:
                 reply = f"CODEX_ENV={os.environ.get('CODEX_HOME', '')}"
+            elif "show_prompt" in text:
+                reply = f"PROMPT {json.dumps(text)}"
             elif "[Conversation handoff from" in text:
                 reply = f"CODEX_HANDOFF_OK: {text.splitlines()[0]}"
             else:

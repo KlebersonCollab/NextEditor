@@ -135,7 +135,7 @@ void Assistant::FindProgram() {
     };
     shared.store = m_places.store, shared.keepersOwner = m_places.keepersOwner, shared.keepersIdle = m_places.keepersIdle;
     shared.program = m_places.hasNoClaude ? fs::path() : m_places.program.empty() ? ClaudeLink::Find() : m_places.program;
-    shared.agyProgram = m_places.hasNoAgy || (!kOthersAreReady && m_places.agyProgram.empty()) ? fs::path() : m_places.agyProgram.empty() ? AgyLink::Find() : m_places.agyProgram;
+    shared.agyProgram = m_places.hasNoAgy || (!IsReadyProvider("Antigravity") && m_places.agyProgram.empty()) ? fs::path() : m_places.agyProgram.empty() ? AgyLink::Find() : m_places.agyProgram;
     const fs::path opencodeProgram = m_places.hasNoAcp || (!kOthersAreReady && m_places.acpProgram.empty()) ? fs::path() : m_places.acpProgram.empty() ? AcpLink::FindOpenCode() : m_places.acpProgram;
     const fs::path geminiProgram = m_places.hasNoAcp || !kOthersAreReady ? fs::path() : AcpLink::FindGemini();
     const fs::path kimiProgram = found(m_places.hasNoKimi, "Kimi", m_places.kimiProgram, AcpLink::FindKimi);

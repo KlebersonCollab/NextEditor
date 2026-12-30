@@ -234,7 +234,7 @@ public:
     /// Ends the process. The next message starts another one.
     void Rest() { CloseProcess(); }
 
-    bool IsWorking() const { return m_isWorking; }
+    bool IsWorking() const { return m_isWorking || m_briefing.IsWorking(); }
     bool IsStopping() const { return m_stopBy > 0; }
     /// Ends its answer before it goes on with the account in use.
     bool WillLeave() const { return m_leaves; }
@@ -243,7 +243,7 @@ public:
     /// It is the login that was lost.
     bool IsLoggedOut() const { return m_isBlocked && m_isLoggedOut; }
     /// The last request ended with a problem and can be sent again.
-    bool CanContinue() const { return !m_isWorking && !m_open.empty(); }
+    bool CanContinue() const { return !IsWorking() && !m_open.empty(); }
     /// The editor ended in the middle of its work, and nothing was sent since then.
     bool WasCutOff() const { return m_wasCutOff; }
     /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
@@ -390,6 +390,8 @@ private:
     bool SendRelayed(App& app);
     /// Shows a message and sends it, or keeps it for the next account.
     void Deliver(App& app, Queued message);
+    /// Fetches rulebook briefing asynchronously for non-Claude providers before sending, or sends immediately.
+    void SendOrBrief(App& app, Queued message);
     /// Continue, with a word about what changed.
     void Repeat(App& app, const std::string& notice);
     /// Leaves the process of the old account and does what waited for that.
@@ -532,6 +534,12 @@ private:
     bool m_needsLoad = false;
     /// It started for that, and did not say anything yet.
     bool m_isLoading = false;
+    /// Stable conversation ID for rulebook brief journal tracking across provider switches.
+    std::string m_briefId = NewUuid();
+    bool m_hasBriefStart = false;
+    Later<std::string> m_briefing;
+    std::optional<Queued> m_briefPending;
+    bool m_briefCancelled = false;
 };
 
 /// The way in which the permissions work, for people.

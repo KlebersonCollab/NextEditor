@@ -168,11 +168,17 @@ def project_name(folder):
     return f"{name[:200]}-{end or 0}"
 
 
+def long_path(path):
+    """On Windows, paths past MAX_PATH need the \\\\?\\ prefix when LongPathsEnabled is off."""
+    text = os.path.abspath(str(path))
+    return pathlib.Path(f"\\\\?\\{text}") if os.name == "nt" and len(text) >= 240 and not text.startswith("\\\\") else pathlib.Path(text)
+
+
 class Transcript:
     """The file of the conversation, as Claude Code writes it."""
     def __init__(self):
         self.session = option("--session-id") or option("--resume") or str(uuid.uuid4())
-        folder = CONFIG / "projects" / project_name(os.getcwd())
+        folder = long_path(CONFIG / "projects" / project_name(os.getcwd()))
         self.file = folder / f"{self.session}.jsonl"
         self.records = []
         if source := option("--resume"):

@@ -108,12 +108,12 @@ bool NeverAsks(std::string_view id, std::string_view name, std::string_view desc
 
 std::vector<ProviderSpec> KnownProviders() {
     return {
-        {"claude", "Claude Code", AgentProtocol::Claude, {}, {}, "CLAUDE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, {}, false},
-        {"antigravity", "Antigravity", AgentProtocol::Acp, {}, {"acp", "--stdio"}, "", {"login"}, {"logout"}, {}, false},
-        {"opencode", "OpenCode", AgentProtocol::Acp, {}, {"acp"}, "OPENCODE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, {}, false},
-        {"gemini", "Gemini", AgentProtocol::Acp, {}, {"--acp"}, "GEMINI_CLI_HOME", {}, {}, {}, false},
-        {"kimi", "Kimi", AgentProtocol::Acp, {}, {"acp"}, "KIMI_CODE_HOME", {"login"}, {}, {"provider", "list"}, false},
-        {"codex", "Codex", AgentProtocol::Codex, {}, {"app-server"}, "CODEX_HOME", {"login"}, {"logout"}, {"login", "status"}, false},
+        {"claude", "Claude Code", AgentProtocol::Claude, {}, {}, "CLAUDE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, {}, false, false},
+        {"antigravity", "Antigravity", AgentProtocol::Acp, {}, {"acp", "--stdio"}, "", {"login"}, {"logout"}, {}, false, false},
+        {"opencode", "OpenCode", AgentProtocol::Acp, {}, {"acp"}, "OPENCODE_CONFIG_DIR", {"auth", "login"}, {"auth", "logout"}, {}, false, true},
+        {"gemini", "Gemini", AgentProtocol::Acp, {}, {"--acp"}, "GEMINI_CLI_HOME", {}, {}, {}, false, false},
+        {"kimi", "Kimi", AgentProtocol::Acp, {}, {"acp"}, "KIMI_CODE_HOME", {"login"}, {}, {"provider", "list"}, false, false},
+        {"codex", "Codex", AgentProtocol::Codex, {}, {"app-server"}, "CODEX_HOME", {"login"}, {"logout"}, {"login", "status"}, false, true},
         GrokProvider(),
     };
 }

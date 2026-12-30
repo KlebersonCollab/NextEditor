@@ -24,15 +24,16 @@ struct Document;
 /// then the lists of settings leave out what is only for them.
 constexpr bool kOthersAreReady = false;
 /// These alone, before the others.
+constexpr bool kIsAntigravityReady = true;
 constexpr bool kIsCodexReady = true;
 constexpr bool kIsKimiReady = true;
 constexpr bool kIsGrokReady = true;
 /// By the name of the provider, which is its option too.
 constexpr bool IsReadyProvider(std::string_view name) {
-    return kOthersAreReady || name == "Claude Code" || (name == "Codex" && kIsCodexReady) || (name == "Kimi" && kIsKimiReady) || (name == "Grok" && kIsGrokReady);
+    return kOthersAreReady || name == "Claude Code" || (name == "Antigravity" && kIsAntigravityReady) || (name == "Codex" && kIsCodexReady) || (name == "Kimi" && kIsKimiReady) || (name == "Grok" && kIsGrokReady);
 }
 constexpr bool IsHiddenSetting(std::string_view id) {
-    return (id == "agent.acp-agents" && !kOthersAreReady) || (id == "agent.provider" && !IsReadyProvider("Codex") && !IsReadyProvider("Kimi") && !IsReadyProvider("Grok"));
+    return (id == "agent.acp-agents" && !kOthersAreReady) || (id == "agent.provider" && !IsReadyProvider("Antigravity") && !IsReadyProvider("Codex") && !IsReadyProvider("Kimi") && !IsReadyProvider("Grok"));
 }
 constexpr bool IsHiddenOption(std::string_view id, std::string_view option) { return id == "agent.provider" && !IsReadyProvider(option); }
 

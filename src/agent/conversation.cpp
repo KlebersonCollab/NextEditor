@@ -11,6 +11,7 @@
 #include "platform/guard.h"
 #include "platform/host.h"
 #include "remote/keepers.h"
+#include "rulebook/rulebook_program.h"
 #include "settings/settings.h"
 #include <algorithm>
 #include <chrono>
@@ -220,6 +221,8 @@ Json Conversation::Saved() const {
     if (m_cut) saved["cut"] = *m_cut;
     if (!m_otherModel.empty()) saved["otherModel"] = m_otherModel;
     if (m_cost > 0) saved["cost"] = m_cost;
+    if (!m_briefId.empty()) saved["briefId"] = m_briefId;
+    if (m_hasBriefStart) saved["hasBriefStart"] = true;
     // What was sent and not read yet is lost with the process, so it is kept as something still to be sent.
     std::string text;
     Json attachments = Json::array();
@@ -237,6 +240,7 @@ Json Conversation::Saved() const {
             add(message.draft), addRelayed(message.relayed);
     };
     if (!m_isTaken) addAll(m_open);
+    if (m_briefPending) add(m_briefPending->draft), addRelayed(m_briefPending->relayed);
     addAll(m_queue);
     addRelayed(m_relayed);
     if (!relayed.empty()) saved["relayed"] = std::move(relayed);
@@ -291,6 +295,8 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     for (const Json& each : PartOf(saved, "earlier"))
         if (each.is_string()) m_earlier.push_back(each.get<std::string>());
     m_otherModel = TextOf(saved, "otherModel"), m_cost = NumberOf(saved, "cost");
+    if (const std::string briefId = TextOf(saved, "briefId"); !briefId.empty()) m_briefId = briefId;
+    m_hasBriefStart = FlagOf(saved, "hasBriefStart");
     draft.text = TextOf(saved, "draft");
     for (const Json& each : PartOf(saved, "attachments")) {
         const auto kind = std::ranges::find(kAttachments, TextOf(each, "kind"));
@@ -520,7 +526,7 @@ bool Conversation::IsProcessOfOthers() const {
 
 bool Conversation::IsModelStarting() const { return HasOtherModel() && m_shared.others.IsStarting(GoesOnWith().service); }
 
-double Conversation::WorkingSeconds() const { return m_isWorking || IsAwaited() ? ImGui::GetTime() - m_workingSince : 0; }
+double Conversation::WorkingSeconds() const { return IsWorking() || IsAwaited() ? ImGui::GetTime() - m_workingSince : 0; }
 
 // ─── The process ────────────────────────────────────────────────────────────
 
@@ -689,6 +695,7 @@ void Conversation::KeepFile() {
 }
 
 void Conversation::CloseProcess() {
+    if (m_briefing.IsWorking()) m_briefCancelled = true;
     if (m_providerId == "claude") KeepFile();
     if (!m_isTaken) std::ranges::move(std::exchange(m_toldAgents, {}), std::back_inserter(m_lostAgents));
     std::ranges::move(m_timeline.EndProcess(), std::back_inserter(m_lostAgents));
@@ -701,6 +708,20 @@ void Conversation::CloseProcess() {
 
 void Conversation::Update(App& app) {
     if (m_providerId != "claude" && IsFree(m_mode) && !GetSettings().On("agent.bypass")) SetMode("default"); // the person took the setting back
+    if (std::optional<std::string> brief = m_briefing.Take()) {
+        Queued msg = std::move(*std::exchange(m_briefPending, std::nullopt));
+        if (std::exchange(m_briefCancelled, false)) {
+            EndTurn();
+            m_timeline.Add(Kind::Notice, "Interrupted");
+        } else {
+            m_hasBriefStart = true;
+            const std::string titleText = msg.draft.IsEmpty() && !msg.relayed.empty() ? SentText(msg.relayed.front().second) : msg.draft.text;
+            if (!brief->empty() && msg.content.is_array())
+                msg.content.insert(msg.content.begin(), TextBlock("<system-reminder>" + *brief + "</system-reminder>"));
+            Send(app, {std::move(msg)});
+            if (m_title.empty() && !titleText.empty() && m_link && m_link->IsRunning()) AskTitle(titleText);
+        }
+    }
     if (m_needsLoad && m_shared.isTrusted(m_folder)) {
         m_needsLoad = false;
         CloseProcess();
@@ -746,8 +767,8 @@ void Conversation::Update(App& app) {
     }
     if (!m_isWorking && !m_nextMode.empty()) SetMode(std::exchange(m_nextMode, {}));
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
-    if (m_leaves && !m_isWorking && !IsReading() && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
-    else if (!m_leaves && !m_isWorking && isHeld && !m_asksPerson && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
+    if (m_leaves && !IsWorking() && !IsReading() && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
+    else if (!m_leaves && !IsWorking() && isHeld && !m_asksPerson && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
     if (m_isAskingAgyServers) {
         const bool isAlive = m_agyServers.IsRunning();
         for (const std::string& line : m_agyServers.ReadLines()) m_agyServersBuffer += line + "\n";
@@ -796,7 +817,7 @@ void Conversation::Update(App& app) {
             if (!generated.empty() && !m_isNamed) m_title = generated, m_hasAskedTitle = true, Changed();
         }
     }
-    if (m_isWorking || IsReading() || (m_link && m_link->IsRunning()) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle || (!m_relayed.empty() && ImGui::GetTime() < m_relayedUntil)) app.host.Wake();
+    if (IsWorking() || IsReading() || (m_link && m_link->IsRunning()) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle || (!m_relayed.empty() && ImGui::GetTime() < m_relayedUntil)) app.host.Wake();
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -862,7 +883,31 @@ void Conversation::Deliver(App& app, Queued message) {
     if (m_comesBack) return message.isHeld = true, m_queue.push_back(std::move(message)); // it is shown after what was said before it
     Show(message);
     if (m_leaves) return m_queue.push_back(std::move(message)); // the next account gets it
-    if (m_isWorking && std::ranges::any_of(m_queue, &Queued::isHeld)) return message.isHeld = true, m_queue.push_back(std::move(message)); // after those that wait
+    if (m_briefing.IsWorking() || (m_isWorking && (m_providerId != "claude" || std::ranges::any_of(m_queue, &Queued::isHeld))))
+        return message.isHeld = true, m_queue.push_back(std::move(message)); // after those that wait
+    SendOrBrief(app, std::move(message));
+}
+
+void Conversation::SendOrBrief(App& app, Queued message) {
+    if (m_providerId != "claude" && !m_folder.empty() && message.content.is_array() && !m_briefCancelled) {
+        const ProviderSpec* spec = m_shared.FindProvider(m_providerId);
+        std::string requestText = message.draft.text;
+        if (requestText.empty() && !message.relayed.empty()) requestText = SentText(message.relayed.front().second);
+        BriefRequest req{
+            .folder = m_folder,
+            .conversation = m_briefId,
+            .request = std::move(requestText),
+            .isStart = !m_hasBriefStart,
+            .readsAgentsFile = spec ? spec->readsAgentsFile : false,
+        };
+        m_briefPending = std::move(message);
+        m_workingSince = ImGui::GetTime();
+        m_briefing.Start([program = app.rulebook.Program(), req = std::move(req)] {
+            const RulebookProgram active = program.IsFound() ? program : FindRulebook();
+            return AgentBrief(active, req);
+        });
+        return;
+    }
     Send(app, {std::move(message)});
 }
 
@@ -911,6 +956,10 @@ void Conversation::Interrupt() {
 
 void Conversation::Stop() {
     if (IsAwaited()) return GoOnWithout(false);
+    if (m_briefing.IsWorking()) {
+        m_briefCancelled = true;
+        return;
+    }
     if (!m_isWorking || (IsStopping() && !m_isStuck)) return;
     m_goesOnThere = false;
     if (!IsStopping()) return Interrupt();
@@ -1007,7 +1056,16 @@ void Conversation::Leave(App& app) {
 
 void Conversation::TellToGoOn() { m_open.push_back({NewUuid(), Json::array({TextBlock(kGoOn)}), {}, false}), m_didSomething = true; }
 
-void Conversation::SendHeld(App& app) { Send(app, std::exchange(m_queue, {})); }
+void Conversation::SendHeld(App& app) {
+    if (m_queue.empty()) return;
+    if (m_providerId != "claude") {
+        Queued next = std::move(m_queue.front());
+        m_queue.erase(m_queue.begin());
+        SendOrBrief(app, std::move(next));
+        return;
+    }
+    Send(app, std::exchange(m_queue, {}));
+}
 
 void Conversation::RemoveQueued(const std::string& id) {
     const auto found = std::ranges::find(m_queue, id, &Queued::id);
@@ -1359,6 +1417,7 @@ void Conversation::SetProvider(const std::string& providerId) {
     m_session.clear();
     m_file.clear();
     m_cut.reset();
+    m_hasBriefStart = false;
     Changed();
 }
 
@@ -1598,6 +1657,8 @@ std::unique_ptr<Conversation> Conversation::ForkAt(size_t index) const {
     fork->m_file = m_file, fork->m_account = m_account, fork->m_goesWith = m_goesWith;
     fork->m_mode = m_mode, fork->m_model = m_model, fork->m_effort = m_effort;
     fork->m_title = m_title, fork->m_isNamed = m_isNamed;
+    fork->m_briefId = m_briefId;
+    fork->m_hasBriefStart = m_hasBriefStart;
     fork->m_timeline.LeaveAgents();
     if (index >= m_timeline.Entries().size()) {
         fork->m_cut = m_timeline.Last();
@@ -1620,6 +1681,8 @@ std::unique_ptr<Conversation> Conversation::HandOffAt(size_t index, const std::s
     next->m_mode = m_mode == "plan" ? m_mode : "default";
     next->m_title = m_title;
     next->m_isNamed = m_isNamed;
+    next->m_briefId = m_briefId;
+    next->m_hasBriefStart = false;
     next->m_timeline = m_timeline;
     next->m_timeline.EndTurn();
     if (index < next->m_timeline.Entries().size()) next->m_timeline.CutFrom(index + 1);

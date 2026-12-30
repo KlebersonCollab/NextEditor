@@ -115,7 +115,7 @@ Claude Code reads `CLAUDE.md` and runs the hooks by itself. For the others, `Age
 | First | `AGENTS.md` and `AGENTS.override.md` (left out for an AI that reads them), the rules of the person, the techniques of the project, the name of the conversation in the journal |
 | Every one | The lessons of the techniques that it names, once per conversation, and what is open or was not written down |
 
-It runs the hook of the rulebook (`hook-main.js session`) with the events `SessionStart` and `UserPromptSubmit`, as Claude Code does. So the choice of lessons and the journal are the same for every AI, and a conversation that moves from one provider to another keeps its name there. The directives are read from the files, because the program has no command that prints them.
+It runs the hook of the rulebook (`hook-main.js session`) with the events `SessionStart` and `UserPromptSubmit`, as Claude Code does. So the choice of lessons and the journal are the same for every AI, and a conversation that moves from one provider to another keeps its name there. The directives are read from the files, because the program has no command that prints them. `Conversation` runs `AgentBrief` asynchronously before sending the message and wraps any non-empty result in `<system-reminder>`, while `ProviderSpec::readsAgentsFile` marks providers (`codex`, `opencode`) that read `AGENTS.md` themselves.
 
 ## The notes of Claude Code
 

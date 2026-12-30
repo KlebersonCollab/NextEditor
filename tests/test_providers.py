@@ -5,6 +5,7 @@ Build first (zig build), then in this folder: python -m unittest test_providers 
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shutil
 import time
 import unittest
 from unittest import mock
@@ -291,7 +292,7 @@ class MultiProviderTest(FolderTest):
         editor = self.start("--accounts", str(self.home))
         listed = {setting["id"]: setting for section in editor.settings().values() for setting in section}
         self.assertIn("agent.permission", listed)
-        self.assertEqual(listed.get("agent.provider", {}).get("options"), ["Claude Code", "Kimi", "Codex", "Grok"])
+        self.assertEqual(listed.get("agent.provider", {}).get("options"), ["Claude Code", "Antigravity", "Kimi", "Codex", "Grok"])
         self.assertNotIn("agent.acp-agents", listed)
 
     def test_page_of_the_settings_does_not_show_what_is_only_for_the_others(self):
@@ -365,6 +366,49 @@ class MultiProviderTest(FolderTest):
         self.assertIn("Log in", [each[1] for each in asks["names"]])
         self.assertEqual(state["agentProvider"], "codex")
         self.assertNotIn("Log in", [each[1] for each in other["names"]])
+
+    def test_provider_without_agents_file_gets_directives_once(self):
+        self.write("AGENTS.md", "<!-- hidden -->\nkeep diffs small\n")
+        self.write("AGENTS.override.md", "never force push\n")
+        custom = f"MyBot={ACP.as_posix()} acp"
+        extra = ["--set", "rulebook.install=Never", "--set", f"agent.acp-agents={custom}", "--accounts", str(self.home), "--settings", str(self.store)]
+        state = self.play(*OPEN, "type show_prompt", SEND, ENDS, "type show_prompt", SEND, ENDS, "state", extra=extra, seconds=60)[-1]
+        prompts = [json.loads(line.removeprefix("text: PROMPT ")) for line in state["agentLines"] if line.startswith("text: PROMPT ")]
+        self.assertEqual(len(prompts), 2, state["agentLines"])
+        self.assertIn("<system-reminder>", prompts[0])
+        self.assertIn("</system-reminder>", prompts[0])
+        self.assertIn("keep diffs small", prompts[0])
+        self.assertIn("never force push", prompts[0])
+        self.assertNotIn("hidden", prompts[0])
+        self.assertNotIn("keep diffs small", prompts[1])
+        self.assertNotIn("never force push", prompts[1])
+
+    def test_provider_with_agents_file_skips_duplicate_directives(self):
+        self.write("AGENTS.md", "keep diffs small\n")
+        self.write("AGENTS.override.md", "never force push\n")
+        extra = ["--set", "rulebook.install=Never", "--codex", str(CODEX), "--accounts", str(self.home), "--settings", str(self.store)]
+        state = self.play(*OPEN, "type show_prompt", SEND, ENDS, "state", extra=extra, seconds=60)[-1]
+        prompt = json.loads(next(line for line in state["agentLines"] if line.startswith("text: PROMPT ")).removeprefix("text: PROMPT "))
+        self.assertNotIn("keep diffs small", prompt)
+        self.assertNotIn("never force push", prompt)
+        self.assertNotIn("<system-reminder>", prompt)
+
+    def test_provider_gets_rulebook_brief_when_installed(self):
+        if not shutil.which("rulebook"):
+            self.skipTest("this computer has no rulebook")
+        self.write(".rulebook/rulebook.json", '{"version": "8.0.0"}')
+        self.write(".rulebook/learnings/a.metadata.json", json.dumps({
+            "id": "a", "title": "Lockfile left behind", "content": "x", "source": "manual",
+            "tags": [], "createdAt": "2026-01-01T00:00:00Z", "technique": "release", "check": "clean install passes",
+        }))
+        custom = f"MyBot={ACP.as_posix()} acp"
+        extra = ["--set", f"agent.acp-agents={custom}", "--accounts", str(self.home), "--settings", str(self.store)]
+        state = self.play(*OPEN, "type prepare the release show_prompt", SEND, ENDS, "type and now the release again show_prompt", SEND, ENDS, "state", extra=extra, seconds=60)[-1]
+        prompts = [json.loads(line.removeprefix("text: PROMPT ")) for line in state["agentLines"] if line.startswith("text: PROMPT ")]
+        self.assertEqual(len(prompts), 2, state["agentLines"])
+        self.assertIn("<system-reminder>", prompts[0])
+        self.assertIn("clean install passes", prompts[0])
+        self.assertNotIn("clean install passes", prompts[1])
 
 
 class AgentsOfKimiTest(FolderTest):
