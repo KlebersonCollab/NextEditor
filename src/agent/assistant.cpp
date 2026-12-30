@@ -220,7 +220,7 @@ bool Assistant::Save(bool isLast) {
     Json open = Json::array();
     size_t active = 0;
     for (size_t i = 0; i < m_tabs.size(); ++i) {
-        if (m_tabs[i]->IsNew() && m_tabs[i]->draft.IsEmpty()) continue;
+        if (m_tabs[i]->IsNew() && !m_tabs[i]->own && m_tabs[i]->draft.IsEmpty()) continue;
         if (i <= m_active) active = open.size();
         Json saved = m_tabs[i]->Saved();
         saved["tab"] = std::stoi(TabName(*m_tabs[i]).substr(kAgentDocument.size()));
@@ -338,6 +338,7 @@ void Assistant::Update(App& app) {
     FollowTabs(app);
     if (const Document* document = app.ActiveDocument(); document && !document->IsChat() && !document->IsPanel()) m_document = document->IsPreview() ? document->Previewed() : document->Name();
     for (const auto& tab : m_tabs) tab->Update(app);
+    OwnAgents::Update(app);
     FollowPlans(app);
     m_change.Update(app, *this);
     FollowNews(app);
@@ -407,6 +408,12 @@ void Assistant::FollowNews(App& app) {
         const bool isWorking = GoesOn(tab);
         const std::string name = tab.Title().empty() ? "The conversation" : "\"" + tab.Title() + "\"";
         const bool asks = isAsking && !watched.wasAsking, ends = watched.wasWorking && !isWorking;
+        if (tab.own) { // its end is for the one that started it, and only a question is for the person
+            if (asks && GetSettings().On("agent.call")) app.host.CallPerson();
+            if (!isSeen && asks) app.Notify(LogLevel::Warning, "Agent", name + " needs an answer from you");
+            watched = {isWorking, isAsking};
+            continue;
+        }
         if ((asks || ends) && GetSettings().On("agent.call")) app.host.CallPerson();
         if (!isSeen && asks) app.Notify(LogLevel::Warning, "Agent", name + " needs an answer from you");
         const std::string behind = BackgroundText(tab.Lines().Behind()), done = behind.empty() ? " is done" : " is done, with " + behind;
@@ -515,7 +522,7 @@ void Assistant::FollowTabs(App& app) {
         const std::string front = app.HasDocument() ? app.ActiveDocument()->Name() : "";
         const size_t active = m_active;
         for (const auto& tab : m_tabs)
-            if ((!tab->IsNew() || !tab->draft.IsEmpty()) && !std::ranges::contains(app.documents, TabName(*tab), &Document::Name)) Reveal(app, *tab);
+            if (!tab->own && (!tab->IsNew() || !tab->draft.IsEmpty()) && !std::ranges::contains(app.documents, TabName(*tab), &Document::Name)) Reveal(app, *tab);
         if (!front.empty()) app.OpenDocument(front);
         m_active = active;
     }
@@ -620,6 +627,13 @@ Conversation& Assistant::OpenHelper(App& app, const Account& account, const std:
     m_active = active, m_reveals = wasRevealing;
     helper.Say(app, {text, {}, ""});
     return helper;
+}
+
+Conversation& Assistant::AddQuiet() {
+    const size_t active = m_active;
+    Conversation& agent = Add();
+    m_active = active;
+    return agent;
 }
 
 Conversation& Assistant::Add() {
@@ -882,7 +896,7 @@ Json Assistant::Describe() const {
     Json list = Json::array();
     for (const auto& tab : m_tabs) {
         const std::string behind = BackgroundText(tab->Lines().Behind());
-        const std::string state = !tab->Questions().empty() ? "waits for the person" : tab->IsWorking() ? "working" : tab->StandsStill() ? "stands still with work left" : tab->IsAwaited() ? "waits for its program" : tab->WaitsForModel() ? "waits for the way to its model" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
+        const std::string state = !tab->Questions().empty() || tab->WaitsForPerson() ? "waits for the person" : tab->IsWorking() ? "working" : tab->StandsStill() ? "stands still with work left" : tab->IsAwaited() ? "waits for its program" : tab->WaitsForModel() ? "waits for the way to its model" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
         const bool isClaude = tab->ProviderId() == "claude";
         const std::string account = isClaude ? shared.accounts.InUse().name : shared.providerAccounts.Active(tab->ProviderId()).name;
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", account}, {"state", state}};
@@ -975,6 +989,9 @@ std::string Assistant::State() const {
     text += std::format(",\"agentAwaited\":{},\"agentWaitsForModel\":{}", tab.IsAwaited(), tab.WaitsForModel());
     text += std::format(",\"agentMode\":{},\"agentModel\":{},\"agentEffort\":{},\"agentProvider\":{},\"agentBlocked\":{},\"agentLeaving\":{},\"agentDraft\":{},\"agentQueue\":{},\"agentRelayed\":{},\"agentContext\":{:.0f},\"agentTodos\":{}", Quoted(tab.Mode()),
                         Quoted(tab.Model()), Quoted(tab.Effort()), Quoted(tab.ProviderId()), tab.IsBlocked(), tab.WillLeave(), Quoted(tab.draft.text), tab.Queue().size(), tab.CountRelayed(), tab.Context().Share() * 100, tab.Lines().Todos().size());
+    text += ",\"agentOwn\":" + list(m_tabs, [](const auto& each) { // those that the editor runs
+        return each->own ? Quoted(std::format("{}: {} {} asks {}", each->own->name, TextOf(each->own->Saved(), "state"), each->Mode(), each->Questions().size())) : "";
+    });
     text += ",\"agentProviders\":" + list(shared.InstalledProviders(), [](const ProviderSpec* spec) { return Quoted(spec->id); });
     std::vector<std::string> in;
     for (const auto& [id, login] : shared.logins)

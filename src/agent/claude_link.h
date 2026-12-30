@@ -68,6 +68,10 @@ struct ClaudeStart {
     std::string tools = kReviewTools;
     /// Its work is checked by a larger model, so the server offers the tool for it.
     bool handsIn = false;
+    /// Another conversation started it, and only that one hands in. The lock of the steps counts for it all the same.
+    bool isAgent = false;
+    /// Id of the conversation, for one that starts agents of the editor: its server offers the tools for them. Empty is none.
+    std::string conversation;
     /// More variables, as NAME=value: those of a model of another company, which win over the login of the account.
     std::vector<std::wstring> variables;
     /// Last message of the history that counts, empty for all of it.

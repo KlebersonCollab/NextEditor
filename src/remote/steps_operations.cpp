@@ -21,6 +21,7 @@ std::optional<Json> HandIn(App& app, RemoteCall& call) {
         Conversation* asker = AskerOf(app, "mcp__nexteditor__hand_in", call.parameters);
         if (!asker && call.seconds < kLongestLook) return std::nullopt;
         if (!asker) throw std::runtime_error("Only a conversation of this window hands in a step, with its own tool and not with a script");
+        if (asker->own) throw std::runtime_error("An agent hands in no step. Say in your report what is ready, and the conversation that started you hands it in");
         if (!app.supervisor.Applies(app, *asker)) throw std::runtime_error("This conversation has no steps that are checked. Go on without it");
         call.notes["ticket"] = app.supervisor.HandIn(app, *asker, call.parameters);
         call.notes["other"] = asker->ProviderId() != "claude";

@@ -18,6 +18,8 @@ namespace {
 constexpr double kSendsAfter = 4;
 /// What the ids of the questions of the editor begin with.
 constexpr std::string_view kOfEditor = "step:";
+/// The same for a question with which a conversation rests.
+constexpr std::string_view kOfWork = "work:";
 constexpr double kSavesAfter = 0.5;
 constexpr size_t kMostParts = 20, kMostRows = 50, kMostOptions = 8;
 constexpr size_t kLongestText = 300, kLongestDetail = 2000, kLongestOption = 120;
@@ -43,7 +45,7 @@ BoardItem ItemOf(const Json& given) {
     if (!given.is_object()) throw std::runtime_error("Each one that waits is an object with id and text");
     BoardItem item;
     item.id = Short(given.value("id", Json()), "id", kLongestOption);
-    if (item.id.starts_with(kOfEditor)) throw std::runtime_error("ids that begin with step: are of the editor");
+    if (item.id.starts_with(kOfEditor) || item.id.starts_with(kOfWork)) throw std::runtime_error("ids that begin with step: or work: are of the editor");
     item.text = Short(given.value("text", Json()), "text", kLongestText);
     if (given.contains("detail")) item.detail = Short(given["detail"], "detail", kLongestDetail);
     if (given.contains("look")) item.look = Short(given["look"], "look", kLongestText);
@@ -53,6 +55,8 @@ BoardItem ItemOf(const Json& given) {
     for (const Json& option : options) item.options.push_back(Short(option, "An option", kLongestOption));
     return item;
 }
+
+bool IsOfWork(const BoardItem& item) { return item.id.starts_with(kOfWork); }
 
 BoardWork WorkOf(const Json& given) {
     if (!given.is_object()) throw std::runtime_error("Each one of work is an object with title and text");
@@ -165,6 +169,23 @@ BoardPart& Board::PartFor(const App& app, const Conversation& chat) {
     return *part;
 }
 
+void Board::AskOfWork(const App& app, const Conversation& chat, Json question) {
+    question["id"] = "question";
+    BoardItem item = ItemOf(question);
+    BoardPart& part = PartFor(app, chat);
+    if (std::ranges::any_of(part.waiting, [&](const BoardItem& each) { return IsOfWork(each) && each.answer.empty() && IsSameQuestion(each, item); })) return;
+    int number = 1;
+    while (std::ranges::contains(part.waiting, std::format("{}{}", kOfWork, number), &BoardItem::id)) ++number;
+    if (number > static_cast<int>(kMostOptions)) throw std::runtime_error("Too many questions wait. Join them");
+    item.id = std::format("{}{}", kOfWork, number), item.since = ImGui::GetTime();
+    part.waiting.push_back(std::move(item));
+    m_hasChanged = true;
+}
+
+void Board::WithdrawOfWork(const App& app, const Conversation& chat) {
+    if (BoardPart* part = PartOf(app, chat); part && std::erase_if(part->waiting, IsOfWork)) m_hasChanged = true;
+}
+
 void Board::AskOfEditor(const App& app, const Conversation& chat, BoardItem item) {
     Withdraw(item.id);
     item.isOfEditor = true, item.since = ImGui::GetTime();
@@ -222,7 +243,7 @@ std::string Board::Change(const App& app, const Conversation& chat, const Json& 
             item.draft = before->draft;
             if (IsSameQuestion(*before, item)) item.answer = before->answer, item.isSent = before->isSent, item.since = before->since;
         }
-        const auto ofEditor = std::ranges::stable_partition(part->waiting, &BoardItem::isOfEditor);
+        const auto ofEditor = std::ranges::stable_partition(part->waiting, [](const BoardItem& item) { return item.isOfEditor || IsOfWork(item); });
         part->waiting.erase(ofEditor.begin(), ofEditor.end());
         std::ranges::move(waiting, std::back_inserter(part->waiting));
     }
@@ -265,7 +286,8 @@ void Board::Send(App& app) {
         }
         for (BoardItem& item : part->waiting)
             if (!item.isOfEditor) item.isSent = !item.answer.empty();
-        tab->Say(app, {"My answers on the board:" + text, {}, ""});
+        std::erase_if(part->waiting, [](const BoardItem& item) { return IsOfWork(item) && item.isSent; });
+        tab->Say(app, {std::string(kBoardAnswers) + text, {}, ""});
         m_hasChanged = true;
     }
     m_sendAt = isLeft ? ImGui::GetTime() + 1 : 0;

@@ -23,6 +23,9 @@ With `login`, `logout`, `models` or `provider list` it is the program in a termi
 [arguments, variables] as a line to the file `asked` in the folder of the account.
 FAKE_ACP_BILLING is a file with what `_x.ai/billing` of Grok answers. Without that file there is no such method. Each question adds a line to the file with "-asked" after its name.
 FAKE_ACP_TIME is the time in milliseconds that it tells with each line of the history, as Grok. Without it there is none, as with Kimi.
+FAKE_ACP_PLAY is a file with what it does for a message of the person ("begins"), for each one of the editor that work is left ("goes_on", a list of them, the last one
+stays), for an answer from the board ("answered") and after a turn that was cut ("again"). Each is a list of {"do": <tool>, "input"}, {"editor": <tool of the editor>, "input"}
+and {"say": <text>}. Each message and each answer of the editor is a line in the file with "-seen" after its name.
 As the protocol wants, a turn that is cancelled ends only when all its questions have an answer.
 """
 import json
@@ -80,6 +83,39 @@ def tools_of(server):
     asked = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}) + "\n"
     done = subprocess.run([server["command"], *server["args"]], input=asked, capture_output=True, encoding="utf-8", env=env, timeout=60)
     return [each["name"] for each in json.loads(done.stdout.splitlines()[0])["result"]["tools"]]
+
+
+def play(session_id, prompt, servers):
+    """Does what FAKE_ACP_PLAY has for this message. False when that has nothing for it."""
+    path = os.environ.get("FAKE_ACP_PLAY")
+    if not path:
+        return False
+    with open(path, encoding="utf-8") as file:
+        plays = json.load(file)
+
+    def seen(kind, text):
+        with open(path + "-seen", "a", encoding="utf-8") as file:
+            file.write(json.dumps([kind, text]) + "\n")
+
+    seen("message", prompt)
+    if "[From the editor NextEditor" in prompt:
+        with open(path + "-seen", encoding="utf-8") as file:
+            times = sum(json.loads(line)[0] == "message" and "[From the editor NextEditor" in json.loads(line)[1] for line in file)
+        goes_on = plays.get("goes_on") or [[{"say": "DONE"}]]
+        steps = goes_on[min(times, len(goes_on)) - 1]
+    else:
+        steps = plays.get("answered" if "answers on the board" in prompt else "again" if "Continue from where you left off" in prompt else "begins")
+    for number, step in enumerate(steps or [{"say": "Nothing to do"}]):
+        if "say" in step:
+            notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": step["say"]}})
+            continue
+        call = {"toolCallId": f"play-{time.monotonic_ns()}-{number}", "title": f"mcp__nexteditor__{step['editor']}" if "editor" in step else step["do"], "kind": "other", "rawInput": step.get("input", {})}
+        notify_update(session_id, {"sessionUpdate": "tool_call", **call})
+        failed, said = use_editor(servers[0], step["editor"], call["rawInput"]) if "editor" in step else (False, "ok")
+        if "editor" in step:
+            seen("failed" if failed else "answer", said)
+        notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call["toolCallId"], "status": "failed" if failed else "completed", "content": [{"type": "text", "text": said}]})
+    return True
 
 
 def main():
@@ -275,6 +311,9 @@ def main():
                     else:
                         tell_tasks((msg_id, told))
                     continue
+            if play(session_id, pending_text, servers):
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+                continue
             if "work_slow" in pending_text:
                 pending_prompt_id = msg_id
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP works on it"}})

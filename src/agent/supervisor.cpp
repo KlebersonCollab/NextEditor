@@ -413,7 +413,9 @@ std::vector<std::string> Supervisor::LockedTools() const {
 
 std::string Supervisor::WhatShuts(const App& app, const Conversation& chat, const std::string& tool, const Json& input, const std::string& folder) {
     if (LevelNow() != Level::On || !Applies(app, chat)) return {};
-    return steps.WhatShuts(tool, input, folder.empty() ? PathText(chat.Folder()) : folder);
+    std::string why = steps.WhatShuts(tool, input, folder.empty() ? PathText(chat.Folder()) : folder);
+    if (chat.own && !why.empty()) why += " You cannot hand it in yourself: say in your report that it is left.";
+    return why;
 }
 
 Account* Supervisor::AccountFor(App& app, int64_t& until) {

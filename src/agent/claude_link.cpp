@@ -132,7 +132,8 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
     }
     Json variables = {{"NEXTEDITOR", std::to_string(OwnId())}};
     if (start.keeper) variables[kSession] = start.session;
-    if (start.handsIn) variables["NEXTEDITOR_STEPS"] = "1";
+    if (start.handsIn && !start.isAgent) variables["NEXTEDITOR_STEPS"] = "1";
+    if (!start.conversation.empty()) variables["NEXTEDITOR_CONVERSATION"] = start.conversation;
     const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({PathText(start.server), "--inside"})}, {"env", std::move(variables)}}}}}};
     arguments.insert(arguments.end(), {"--mcp-config", servers.dump(), "--append-system-prompt", std::string(kRole) + (start.savesTokens ? kThrift : ""), "--settings", OneLine(SettingsOf(start, python))});
     Add(arguments, "--model", start.model);

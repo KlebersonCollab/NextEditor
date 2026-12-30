@@ -18,6 +18,8 @@ struct RemoteCall {
     std::string client;
     /// Its process, 0 when it is not known.
     unsigned long process = 0;
+    /// Id of the conversation whose own server asks, empty for anybody else.
+    std::string conversation;
     /// Frames and seconds since the first call.
     int frames = 0;
     double seconds = 0;
@@ -77,6 +79,8 @@ std::vector<RemoteOperation> PushOperations();
 std::vector<RemoteOperation> ReportOperations();
 std::vector<RemoteOperation> BoardOperations();
 std::vector<RemoteOperation> StepsOperations();
+std::vector<RemoteOperation> WorkOperations();
+std::vector<RemoteOperation> AgentOperations();
 
 // ─── Shared by them ─────────────────────────────────────────────────────────
 

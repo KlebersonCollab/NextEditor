@@ -248,6 +248,8 @@ Json Conversation::Saved() const {
     if (m_cut) saved["cut"] = *m_cut;
     if (!m_otherModel.empty()) saved["otherModel"] = m_otherModel;
     if (m_cost > 0) saved["cost"] = m_cost;
+    saved["id"] = m_id;
+    if (own) saved["agent"] = own->Saved();
     if (!m_briefId.empty()) saved["briefId"] = m_briefId;
     if (m_hasBriefStart) saved["hasBriefStart"] = true;
     if (m_isToldToShare) saved["toldToShare"] = true;
@@ -325,6 +327,8 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         if (each.is_string()) m_earlier.push_back(each.get<std::string>());
     m_otherModel = TextOf(saved, "otherModel"), m_cost = NumberOf(saved, "cost");
     if (const std::string briefId = TextOf(saved, "briefId"); !briefId.empty()) m_briefId = briefId;
+    if (const std::string id = TextOf(saved, "id"); !id.empty()) m_id = id;
+    if (const Json& agent = PartOf(saved, "agent"); agent.is_object()) own = OwnAgent::From(agent);
     m_hasBriefStart = FlagOf(saved, "hasBriefStart"), m_isToldToShare = FlagOf(saved, "toldToShare");
     m_work.Restore(PartOf(saved, "work"));
     draft.text = TextOf(saved, "draft");
@@ -334,7 +338,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     }
     for (const Json& each : PartOf(saved, "relayed")) { // an editor of before may have written it, so it gets the frame of now
         const std::string from = NameFromOutside(TextOf(each, "from")), whole = TextOf(each, "text");
-        m_relayed.emplace_back(from, whole.starts_with(kFromAgent) ? whole : RelayText(from, SentText(whole))); // no editor of before wrote one of another agent
+        m_relayed.emplace_back(from, whole.starts_with(kFromAgent) || IsOfOwnAgent(whole) ? whole : RelayText(from, SentText(whole))); // no editor of before wrote one of another agent
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
     if (m_providerId != "claude") {
@@ -623,7 +627,9 @@ bool Conversation::Start(App& app) {
     start.effort = m_effort;
     start.mode = m_mode;
     start.canBypass = m_canBypass = settings.On("agent.bypass");
-    start.suggests = settings.On("agent.suggestions");
+    start.suggests = settings.On("agent.suggestions") && !own;
+    if (OwnAgents::AreFor(*this)) start.conversation = m_id;
+    start.isAgent = own.has_value();
 
     if (protocol == AgentProtocol::Claude) {
         const Account& account = GoesOnWith();
@@ -917,6 +923,8 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
     const bool serialTurns = m_providerId != "claude" || (isInLine && m_link && m_link->Kept() && !m_link->Kept()->TakesInput());
     // A command that worked behind the answer has no result that could tell it.
     if (const std::string word = isThere && m_link && !(serialTurns && isInLine) && messages[0].content.is_array() ? GetGuard().TakeWord(m_link->Id(), "") : ""; !word.empty()) messages[0].content.insert(messages[0].content.begin(), TextBlock("<system-reminder>" + word + "</system-reminder>"));
+    if (isThere && !own && messages[0].content.is_array())
+        if (const std::string stopped = OwnAgents::TakeStopped(app, *this); !stopped.empty()) messages[0].content.insert(messages[0].content.begin(), TextBlock(stopped));
     for (Queued& message : messages) {
         if (serialTurns && (isInLine || sentTurn)) {
             message.isHeld = true;
@@ -924,7 +932,7 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
             continue;
         }
         message.isHeld = false;
-        if (isThere && !m_isToldToShare && !m_isHelper && message.content.is_array() && !message.draft.text.starts_with('/') && !IsPlainQuestion(message.draft.text))
+        if (isThere && !m_isToldToShare && !m_isHelper && !own && message.content.is_array() && !message.draft.text.starts_with('/') && !IsPlainQuestion(message.draft.text))
             if (const std::string share = ShareText(m_providerId, m_folder); !share.empty()) message.content.insert(message.content.begin(), TextBlock(share)), m_isToldToShare = true, Changed();
         if (isThere && !m_handoff.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(std::exchange(m_handoff, {})));
         if (isThere && m_link) {
@@ -947,6 +955,7 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
 void Conversation::Say(App& app, Draft said) {
     m_toldShut.clear();
     m_work.TakeWords(said.text, true);
+    if (!said.text.starts_with(kBoardAnswers) && !said.text.starts_with('/')) app.board.WithdrawOfWork(app, *this); // these words are the answer
     Json content = ContentOf(said);
     const std::string text = said.text;
     std::vector<std::pair<std::string, std::string>> relayed;
@@ -992,10 +1001,15 @@ void Conversation::SendOrBrief(App& app, Queued message) {
 }
 
 bool Conversation::Relay(App& app, const std::string& project, const std::string& text, const std::string& agent) {
-    if (m_relayed.empty()) m_relayedUntil = ImGui::GetTime() + GetSettings().Number("agent.join-messages");
+    return RelayFramed(app, SenderName(project, agent), RelayText(project, text, agent), true);
+}
+
+bool Conversation::RelayFramed(App& app, const std::string& from, std::string framed, bool joins) {
+    if (!joins) m_relayedUntil = 0;
+    else if (m_relayed.empty()) m_relayedUntil = ImGui::GetTime() + GetSettings().Number("agent.join-messages");
     m_wasAlone = false; // somebody asks it for something now
-    m_work.TakeWords(text, false);
-    m_relayed.emplace_back(SenderName(project, agent), RelayText(project, text, agent));
+    m_work.TakeWords(SentText(framed), false);
+    m_relayed.emplace_back(from, std::move(framed));
     Changed();
     return !SendRelayed(app) || m_leaves || IsWorking(); // also while the lessons of the project are read for it
 }
@@ -1068,7 +1082,43 @@ Work::Facts Conversation::FactsOfWork() const {
     }
     for (const BackgroundTask* task : m_timeline.Background().Shown())
         if (task->state == BackgroundTask::State::Working) facts.running.push_back({task->about, std::max(task->started, task->wrote), false, true});
+    if (!m_work.Own().name.empty()) facts.running.push_back(m_work.Own());
     return facts;
+}
+
+std::string Conversation::TakeWorkSaid(App& app, const Json& said) {
+    const auto textsOf = [&](const char* name) {
+        std::vector<std::string> texts;
+        for (const Json& each : PartOf(said, name))
+            if (each.is_string()) texts.push_back(each.get<std::string>());
+        return texts;
+    };
+    std::string answer;
+    for (const std::string& each : m_work.TakeEntries(textsOf("open"), textsOf("done"))) answer += (answer.empty() ? "Not in the list: " : ", ") + each;
+    if (!answer.empty()) answer += ". ";
+    m_timeline.KeepTodos(m_work.List());
+    Changed();
+    const std::string rest = TextOf(said, "rest"), question = TextOf(said, "question");
+    if (rest == "done") {
+        const std::string open = m_work.SayDone();
+        return answer + (open.empty() ? "ok" : "Not done, still open: " + open + ". Do it now, or close it with done.");
+    }
+    if (rest == "person") {
+        if (question.empty()) throw std::runtime_error("Give the question");
+        if (!GetSettings().On("agent.board")) return answer + "The Board is off. End your text with the question.";
+        Json asked = {{"text", question}};
+        for (const char* name : {"options", "look"})
+            if (said.contains(name) && !said[name].is_null() && (!said[name].is_string() || !TextOf(said, name).empty())) asked[name] = said[name];
+        app.board.AskOfWork(app, *this, std::move(asked));
+        m_work.SayAsked();
+        return answer + "Asked on the Board. The answer comes as a message. Do now what does not need it.";
+    }
+    if (rest == "own") {
+        if (!m_timeline.Agents().empty() || m_timeline.Background().Working()) return answer + "ok. You go on when it ends.";
+        m_work.SayOwn(question.empty() ? "What you started" : question, TaskClock());
+        return answer + "ok. The editor does not see it, and asks again later.";
+    }
+    return answer + (NumberOf(m_work.Told(), "open") > 0 ? "ok" : "ok. Nothing is open. If all is done, say rest \"done\".");
 }
 
 void Conversation::KeepWorking(App& app) {
@@ -1080,8 +1130,10 @@ void Conversation::KeepWorking(App& app) {
     if (!m_relayed.empty() && !m_isBlocked) return; // at a limit it waits for the end of that, and goes in after it
     if (m_leaves || m_goesOnAfterStart || m_asksPerson || m_wasAlone || (m_wasCutOff && !m_work.LimitUntil()) || m_needsLoad || m_isLoading || m_rewinds || !m_status.empty() || !m_elsewhere.is_null()) return;
     if (m_providerId != "claude" && !m_shared.isTrusted(m_folder)) return; // Claude Code is asked about a folder only when that has programs of its own
-    if (IsLoggedOut() || app.board.Waits(app, *this) || app.supervisor.HoldsUp(app, *this)) return;
+    const bool waitsForPerson = app.board.Waits(app, *this);
+    if (IsLoggedOut() || app.supervisor.HoldsUp(app, *this)) return;
     if (m_isAtLimit || m_isBlocked) {
+        if (waitsForPerson) return;
         if (m_isBlocked && app.chat.IsLookingForAccount()) return; // it may go on with another one in a moment
         if (m_work.State() != Work::Rest::Limit && m_work.State() != Work::Rest::Stopped) {
             m_work.TakeLimit(LimitReturns(app));
@@ -1093,11 +1145,15 @@ void Conversation::KeepWorking(App& app) {
         m_timeline.Add(Kind::Notice, "The limit is over. Going on from where it stopped"); // the editor started again meanwhile
         return Send(app, {Queued{NewUuid(), Json::array({TextBlock(kGoOn)}), {}, false}});
     }
-    const Work::Facts facts = FactsOfWork();
+    if (own || OwnAgents::AreAtWork(app, *this)) return; // OwnAgents sees the end of an agent and sends again what failed, and a report wakes the other
+    Work::Facts facts = FactsOfWork();
+    facts.waitsForPerson = waitsForPerson;
     const Work::Rest before = m_work.State();
     const std::string why = m_work.Why(facts);
     const Work::Step step = m_work.Next(facts);
     if (step != Work::Step::Nothing || m_work.State() != before) Changed();
+    // A question of these in a text alone was not seen for hours, and this costs no turn.
+    if (m_work.State() == Work::Rest::Asks && facts.isAskedWithoutList && GetSettings().On("agent.board")) return app.board.AskOfWork(app, *this, {{"text", LastLine()}});
     if (step == Work::Step::GiveUp) {
         m_work.StandStill(facts, Now());
         // What the server refused three times no advice mends.
@@ -1634,10 +1690,12 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     question.request = request;
     question.id = TextOf(asked, "tool_use_id"), question.agent = TextOf(asked, "agent_id"), question.tool = TextOf(asked, "tool_name");
     question.input = PartOf(asked, "input"), question.rules = PartOf(asked, "permission_suggestions"), question.reason = TextOf(asked, "decision_reason");
+    if (own) question.rules = OwnAgents::RulesFor(question.rules);
     const std::string shut = m_providerId != "claude" ? WhatShutsOther(app, asked) : "";
     if (m_providerId != "claude" && shut.empty()) SaveForTool(app, question.input);
     m_timeline.ToolOf(question.id, question.tool, question.input).tool.state = ToolUse::State::Asking;
     m_questions.push_back(question);
+    if (own && question.tool == "ExitPlanMode" && OwnAgents::OnlyPlans(app, *this)) return Refuse(m_questions.size() - 1, "You only plan here. End your turn with the plan as your report.");
     if (!shut.empty()) {
         Refuse(m_questions.size() - 1, shut);
         if (m_toldShut.insert(shut).second) Relay(app, "supervisor", "Refused: " + shut); // these agents hear a no without its words
@@ -1655,8 +1713,9 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     else if (isFree) Allow(m_questions.size() - 1, nullptr, nullptr);
 }
 
-void Conversation::Allow(size_t index, const Json& rules, const Json& input) {
+void Conversation::Allow(size_t index, const Json& given, const Json& input) {
     if (index >= m_questions.size()) return;
+    const Json rules = own ? OwnAgents::RulesFor(given) : given;
     const Question question = std::move(m_questions[index]);
     m_questions.erase(m_questions.begin() + static_cast<std::ptrdiff_t>(index));
     if (m_link) {

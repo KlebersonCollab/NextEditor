@@ -16,6 +16,8 @@ struct RunningAgent;
 
 /// Name of the tab.
 inline constexpr std::string_view kBoardDocument = "Board";
+/// Begins the message with the answers of the person.
+inline constexpr std::string_view kBoardAnswers = "My answers on the board:";
 
 /// Something that goes on now, in words that the person understands.
 struct BoardWork {
@@ -95,6 +97,12 @@ public:
     size_t Waiting(const App& app);
     /// The conversations that stand still with work left. The conversations keep that, and the board only shows it.
     static std::vector<Conversation*> Stuck(const App& app);
+
+    // ─── A question with which a conversation rests ──────────────────────
+    /// Puts it here, with "text" and what else one of `waiting` has. The same one again stays as it is. Throws as Change.
+    /// The list of the conversation does not take it away: its answer does, or other words of the person.
+    void AskOfWork(const App& app, const Conversation& chat, Json question);
+    void WithdrawOfWork(const App& app, const Conversation& chat);
 
     // ─── What the editor itself asks ─────────────────────────────────────
     /// A question of the editor beside this conversation. The same id again asks afresh. Its id begins with "step:".

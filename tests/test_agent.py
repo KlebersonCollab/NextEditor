@@ -221,7 +221,8 @@ class ModeTest(AgentTest):
 
     def test_nobody_outside_can_answer(self):
         operations = subprocess.run([str(PROGRAM), "--operations"], capture_output=True, encoding="utf-8", timeout=60, check=True).stdout
-        self.assertNotIn("agent", " ".join(each["name"] for each in json.loads(operations)))
+        its_own = {"agent_start", "agent_status", "agent_message", "agent_stop"}  # test_own_agents.py checks that they refuse everybody outside
+        self.assertNotIn("agent", " ".join(each["name"] for each in json.loads(operations) if each["name"] not in its_own))
 
 
 class PatienceTest(AgentTest):

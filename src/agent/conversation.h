@@ -4,6 +4,7 @@
 #include "agent/agy_link.h"
 #include "agent/claude_link.h"
 #include "agent/model_service.h"
+#include "agent/own_agents.h"
 #include "agent/provider_accounts.h"
 #include "agent/provider_login.h"
 #include "agent/thrift.h"
@@ -189,6 +190,10 @@ public:
     // ─── What it is ──────────────────────────────────────────────────────
     const std::filesystem::path& Folder() const { return m_folder; }
     const std::string& Session() const { return m_session; }
+    /// The same from its beginning on, with every account and maker. A fork and a handoff are other conversations.
+    const std::string& Id() const { return m_id; }
+    /// Set when another conversation started it. It has no tab until the person wants to see it.
+    std::optional<OwnAgent> own;
     const std::string& Title() const { return m_title; }
     /// The first message, whole, for where the title is too short to tell it.
     std::string Prompt() const;
@@ -227,6 +232,8 @@ public:
     /// the screen it is not one of the person. It waits up to `agent.join-messages` for more, and goes
     /// in line as those do. `agent` is the name of the one that sent it, empty for Claude. False when Claude Code does not start.
     bool Relay(App& app, const std::string& project, const std::string& text, const std::string& agent = "");
+    /// The same with a message that has its frame already. One that does not join others goes at once.
+    bool RelayFramed(App& app, const std::string& from, std::string framed, bool joins);
     /// Messages of other windows that are here and not sent yet.
     size_t CountRelayed() const { return m_relayed.size(); }
     /// Ends the turn, and what the person wrote meanwhile is read after it. When Claude Code does not listen in time, a second
@@ -252,6 +259,12 @@ public:
     bool IsLoggedOut() const { return m_isBlocked && m_isLoggedOut; }
     /// The last request ended with a problem and can be sent again.
     bool CanContinue() const { return !IsWorking() && !m_open.empty(); }
+    /// The last request ended with a problem that can pass by itself.
+    bool HasEndedBadly() const { return m_endedBadly; }
+    /// It goes on when a limit ends, or when the login is back.
+    bool IsAtLimit() const { return m_isAtLimit || m_isBlocked; }
+    /// When it last told something, by TaskClock.
+    int64_t LastSign() const { return m_lastSign; }
     /// The editor ended in the middle of its work, and nothing was sent since then.
     bool WasCutOff() const { return m_wasCutOff; }
     /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
@@ -259,6 +272,10 @@ public:
     double WorkingSeconds() const;
     /// What the editor keeps of its work, whatever model does it.
     const Work& WorkKept() const { return m_work; }
+    /// What it says with the tool `work`, and the answer to that. Throws std::runtime_error with what is wrong.
+    std::string TakeWorkSaid(App& app, const Json& said);
+    /// It rests until the person answers on the Board.
+    bool WaitsForPerson() const { return m_work.State() == Work::Rest::Person && !IsWorking(); }
     /// It ended with work left, nothing that the editor did moved it, and only the person can.
     bool StandsStill() const { return m_work.IsStuck() && !IsWorking() && m_questions.empty(); }
     /// The end of what it said last, in one line.
@@ -592,6 +609,7 @@ private:
     bool m_needsLoad = false;
     /// It started for that, and did not say anything yet.
     bool m_isLoading = false;
+    std::string m_id = NewUuid();
     /// Stable conversation ID for rulebook brief journal tracking across provider switches.
     std::string m_briefId = NewUuid();
     bool m_hasBriefStart = false;

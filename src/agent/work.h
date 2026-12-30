@@ -27,8 +27,10 @@ public:
         int64_t now = 0;
         /// Seconds without a sign after which an agent stands still. A command has more.
         double still = 300;
-        /// A model that often ends its turn with work left and no list, so it is asked once about that too.
+        /// A model that often ends its turn with work left and no list. It rests as done only when it said so, with the tool or with its list.
         bool isAskedWithoutList = false;
+        /// Something of it is on the Board and has no answer.
+        bool waitsForPerson = false;
         /// The last text ends with a question to the person.
         bool asksInText = false;
         /// The last request ended with a problem that is no limit and no login, and can go again.
@@ -39,7 +41,7 @@ public:
     };
     enum class Step { Nothing, Ask, Repeat, GiveUp };
     /// Why it rests, for `windows` and the tests.
-    enum class Rest { None, Working, Stopped, Asks, Done, Waits, Limit, GaveUp };
+    enum class Rest { None, Working, Stopped, Asks, Done, Waits, Limit, GaveUp, Person };
 
     /// Somebody wrote to it. Another window does not take back what the person stopped, and does not begin the counts again: two
     /// conversations that answer each other would never end.
@@ -48,6 +50,16 @@ public:
     void TakeTool(const std::string& name);
     /// The list of the model, whenever it changed.
     void TakeList(const std::vector<TodoStep>& list);
+    /// What the model says with the tool `work`: entries that are open, and those that are done, by their words. Gives the ones that are not in the list.
+    std::vector<std::string> TakeEntries(const std::vector<std::string>& open, const std::vector<std::string>& done);
+    /// It says that all is done. Gives what is open, and only when that is empty it counts.
+    std::string SayDone();
+    /// It asked the person on the Board.
+    void SayAsked() { m_mayGoOnMeanwhile = true; }
+    /// Something of its own runs that the editor does not see, since `now` by TaskClock. It has the patience of a command.
+    void SayOwn(const std::string& name, int64_t now) { m_own = {name, now, true, true}; }
+    /// That, with an empty name for nothing.
+    const Running& Own() const { return m_own; }
     /// An agent handed back in the middle of a turn. It is open until the conversation does something after it, or was told once.
     void TakeReport(const std::string& agent, const std::string& text);
     /// The person stopped it or lets it rest: nothing goes on until the person writes.
@@ -89,8 +101,11 @@ public:
 
 private:
     size_t CountOpen() const;
+    /// The entries of the list that are open, at most `most` of them.
+    std::string Named(size_t most) const;
 
     std::string m_words;
+    /// Of the model, and those that it gave with the tool, whose ids begin with "work:".
     std::vector<TodoStep> m_list;
     struct Report {
         std::string agent;
@@ -100,8 +115,13 @@ private:
     /// Something was changed, given to an agent or written into the list since the work was done the last time.
     bool m_hasBegun = false;
     bool m_isStopped = false;
-    /// The model without a list was asked if something is left.
-    bool m_wasAsked = false;
+    /// The model said that all is done, and changed nothing after that.
+    bool m_saidDone = false;
+    /// It asked the person and did nothing since then, so it is told once to do what does not need the answer.
+    bool m_mayGoOnMeanwhile = false;
+    /// Not saved: a restart of the editor may have ended it.
+    Running m_own;
+    int m_entries = 0;
     /// All that it was told since the person wrote, and those since it last used a tool.
     int m_told = 0;
     int m_inARow = 0;
@@ -121,6 +141,9 @@ private:
 
 /// Begins what the editor says to a conversation that ended with work left. A notice stands for it on the screen.
 inline constexpr const char* kWorkStart = "[From the editor NextEditor, not from the person, and no yes of theirs]";
+
+/// The tool with which a model says what is open and why it rests.
+inline constexpr const char* kWorkTool = "mcp__nexteditor__work";
 
 /// If this use of a tool changes something, so that a plain question and its answer are no work.
 bool BeginsWork(const std::string& tool);

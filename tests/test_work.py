@@ -5,12 +5,15 @@ Build first (zig build), then in this folder: python -m unittest test_work
 Each message of the editor is one turn that the person pays, so what counts is the file of the conversation, and not only the screen.
 """
 import json
+import os
 import time
+from unittest import mock
 
 from editor import wait_until
 from fake_claude import GO_ON, WORK_LEFT
-from test_agent import ASKS, BASH, ENDS, NOTES, AgentTest, say
+from test_agent import ASKS, BASH, ENDS, NOTES, OPEN, AgentTest, own, say
 from test_messages import MessageTest
+from test_plan_login import use_plans
 from test_supervisor import SupervisorBase
 
 STILL = "--set", "agent.keep-going-still=0.05"  # minutes
@@ -337,3 +340,125 @@ class WindowsTest(WorkTest, MessageTest):
         done = self.panel(*never_asks, *say("do t"), ENDS, *self.one_by_one(10), rests("stands still with work left"), *QUIET)[-1]
         self.is_told(done, 10, "stands still with work left")
         self.assertIn(sum("Thank you." in each for each in self.asked_to(done)), range(1, 11), "at most one answer for each time that it was told, and those that come together are one turn")
+
+
+def work(**given):
+    return {"editor": "work", "input": given}
+
+
+BUILDS = {"do": "Bash", "input": {"command": "python tools/parts.py"}}
+PICTURE = {"question": "Is this head right?", "options": ["Yes, go on", "Make it longer"], "look": "head.png"}
+BOARD = ("run tools.board", "later 1", "wait 5")
+TRUST = 'click "Yes, I trust it"', "wait 5"
+
+
+class ReasonTest(WorkTest):
+    """A model of another maker rests as done only when it said so with the tool of the editor. Its text is no reason."""
+    LEFT = [BUILDS, {"say": "The wings stand. The sheet of the parts is not made yet."}]
+    MAKES_IT = [BUILDS, work(rest="done"), {"say": "The sheet is made."}]
+    RED = 'until "boardStuck":["'
+
+    def others(self, *then, maker="Grok", opens=None, extra=(), **plays):
+        """What it does for each message is in `plays`, see FAKE_ACP_PLAY."""
+        self.plays = self.place / "plays.json"
+        if opens is None:
+            opens = *OPEN, *TRUST, *say("Make the dragon")
+            self.plans = use_plans(self, maker.lower(), logged_in=[maker.lower()])
+        if plays:
+            self.plays.write_text(json.dumps(plays), encoding="utf-8")
+        with mock.patch.dict(os.environ, FAKE_ACP_PLAY=str(self.plays)):
+            return self.play(*opens, *then, "state", extra=[*self.options("--set", f"agent.provider={maker}", *self.plans), *extra])
+
+    def seen(self, kind="message"):
+        lines = (self.place / "plays.json-seen").read_text(encoding="utf-8").splitlines()
+        return [text for each, text in map(json.loads, lines) if each == kind]
+
+    def is_at_rest(self, state, why, told, turns):
+        kept, messages = state["agentKept"], self.seen()
+        self.assertEqual((kept["rests"], kept["told"], len(messages), state["agentAnswering"]), (why, told, turns, False), (state["agentLines"], messages, self.seen("answer"), self.seen("failed")))
+
+    def goes_on(self, maker):
+        done = self.others('until "agentLast":"The sheet is made', ENDS, *QUIET, maker=maker, begins=self.LEFT, goes_on=[self.LEFT, self.MAKES_IT])[-1]
+        self.is_at_rest(done, "done", 2, 3)
+        words = next(each for each in self.seen() if WORK_LEFT in each)
+        self.assertLess(len(words) / 4, 120, "it is a long message")
+
+    def test_grok_with_a_next_step_in_its_text_goes_on(self):
+        """As on 30/12 at 18:39: it named what was not made yet, ended its turn and stood still for an hour."""
+        self.goes_on("Grok")
+
+    def test_kimi_with_a_next_step_in_its_text_goes_on(self):
+        self.goes_on("Kimi")
+
+    def test_done_that_it_said_with_the_tool_costs_no_turn(self):
+        done = self.others('until "agentLast":"The sheet is made', ENDS, *QUIET, begins=self.MAKES_IT)[-1]
+        self.is_at_rest(done, "done", 0, 1)
+        self.assertLess(max(len(each) for each in self.seen("answer")) / 4, 30)
+
+    def test_work_after_that_needs_the_word_again(self):
+        done = self.others('until "agentLast":"The sheet is made', ENDS, *QUIET, begins=[BUILDS, work(rest="done"), *self.LEFT], goes_on=[self.MAKES_IT])[-1]
+        self.is_at_rest(done, "done", 1, 2)
+
+    def test_done_with_something_open_is_answered_with_it(self):
+        closes = [BUILDS, work(done=["sheet of the parts", "Colours"], rest="done"), {"say": "All of it stands."}]
+        done = self.others('until "agentLast":"All of it', ENDS, *QUIET, begins=[BUILDS, work(open=["Sheet of the parts", "Colours"]), work(rest="done"), {"say": "Done."}], goes_on=[closes])[-1]
+        self.is_at_rest(done, "done", 1, 2)
+        self.assertIn("Sheet of the parts, Colours", self.seen("answer")[1])
+        self.assertIn("\n- Sheet of the parts\n- Colours\n", self.seen()[1])
+        self.assertEqual(done["agentKept"]["open"], 0)
+
+    def test_a_question_and_its_answer_stay_free(self):
+        done = self.others('until "agentLast":"42', ENDS, *QUIET, begins=[{"do": "Read", "input": {}}, {"say": "42"}])[-1]
+        self.is_at_rest(done, "done", 0, 1)
+
+    def test_three_without_a_reason_are_red(self):
+        done = self.others("run tools.board", "wait 5", self.RED, *QUIET, begins=self.LEFT, goes_on=[[{"say": "The sheet is not made yet."}]])[-1]
+        self.is_at_rest(done, "stands still with work left", 3, 4)
+
+    def test_what_runs_out_of_sight_is_waited_for(self):
+        waits, done = self.others('until "agentLast":"It renders', ENDS, *QUIET, "state", "later 1900", told(1), ENDS, rests("done"), extra=("--set", "agent.keep-going-still=5"),
+                                  begins=[BUILDS, work(rest="own", question="the render"), {"say": "It renders."}], goes_on=[self.MAKES_IT])
+        self.assertEqual((waits["agentKept"]["rests"], waits["agentKept"]["told"]), ("waits for what it started", 0))
+        self.is_at_rest(done, "done", 1, 2)
+
+    # ─── What only the person decides ────────────────────────────────────
+
+    ASKS_PERSON = [BUILDS, work(rest="person", **PICTURE), {"say": "I wait for your word."}]
+    ANSWERS = f'click "{PICTURE["question"]}"', "wait 5", "later 1", "wait 5", 'click "Yes, go on"', "wait 5"
+
+    def test_question_with_a_picture_is_on_the_board_and_a_click_goes_on(self):
+        self.write("head.png", "")
+        waits, done = self.others('until "agentLast":"I wait', ENDS, *BOARD, *QUIET, "later 7200", "wait 40", "state", *self.ANSWERS, 'until "agentLast":"The sheet', ENDS, *QUIET, begins=self.ASKS_PERSON, answered=self.MAKES_IT)
+        self.assertEqual((waits["boardWaiting"], waits["agentKept"]["rests"], waits["agentKept"]["told"]), (1, "waits for the person on the Board", 0))
+        self.is_at_rest(done, "done", 0, 2)
+        self.assertIn("Is this head right?: Yes, go on", self.seen()[1])
+        self.assertEqual(done["boardItems"], 0)
+
+    def test_what_needs_no_answer_is_asked_for_once(self):
+        waits = self.others('until "agentLast":"The rest waits', ENDS, *BOARD, *QUIET, begins=[work(open=["Colours", "Head"]), *self.ASKS_PERSON], goes_on=[[BUILDS, work(done=["Colours"]), {"say": "The rest waits."}]])[-1]
+        self.is_at_rest(waits, "waits for the person on the Board", 1, 2)
+        self.assertEqual((waits["boardWaiting"], waits["agentKept"]["open"]), (1, 1))
+
+    def test_question_lives_through_a_restart(self):
+        self.others('until "agentLast":"I wait', ENDS, *BOARD, "wait 90", begins=self.ASKS_PERSON, answered=self.MAKES_IT)
+        waits, done = self.others("wait 20", *BOARD, *QUIET, "state", *self.ANSWERS, 'until "agentLast":"The sheet', ENDS, *QUIET, opens=(), extra=READY)
+        self.assertEqual((waits["boardWaiting"], waits["agentKept"]["rests"]), (1, "waits for the person on the Board"))
+        self.is_at_rest(done, "done", 0, 2)
+
+    def test_words_of_the_person_answer_it_too(self):
+        done = self.others('until "agentLast":"I wait', ENDS, *BOARD, "run agent.focus", "wait 5", *say("It is right"), "wait 20", ENDS, *BOARD, begins=self.ASKS_PERSON)[-1]
+        self.assertIn("It is right", self.seen()[1])
+        self.assertEqual((len(self.seen("answer")), done["boardWaiting"]), (2, 1), "it asked again, and the first one is gone")
+
+    def test_question_in_its_text_is_on_the_board_without_a_turn(self):
+        waits = self.others('until "agentLast":"The head is ready', ENDS, *BOARD, *QUIET, begins=[BUILDS, {"say": "The head is ready.\n\nIs it right?"}])[-1]
+        self.is_at_rest(waits, "waits for the person on the Board", 0, 1)
+        self.assertEqual(waits["boardWaiting"], 1)
+
+
+class ReasonOfClaudeTest(WorkTest):
+    def test_it_uses_the_same_tool(self):
+        self.account(".claude", used=0.1, goes_on=[own("work", done=["Walls"], rest="done") + "|say They stand."])
+        done = self.talk(f"{own('work', open=['Walls'])}|say DONE", 'until "agentLast":"They stand', ENDS, *QUIET)[-1]
+        words, = self.is_told(done, 1, "done")
+        self.assertIn("\n- Walls\n", words)

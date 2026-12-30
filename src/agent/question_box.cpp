@@ -109,7 +109,8 @@ bool Row(int number, const std::string& text, const std::string& detail, bool is
 
 // ─── What it is about ───────────────────────────────────────────────────────
 
-void QuestionBox::Prepare(const App& app, const Question& question) {
+void QuestionBox::Prepare(const App& app, const Conversation& tab) {
+    const Question& question = tab.Questions().front();
     if (m_shown == question.request) return;
     m_shown = question.request, m_since = ImGui::GetTime(), m_isOnField = false, m_detailHeight = 0;
     m_previewShown = m_restsOn = -1, m_previewWidth = 0, m_hasMoved = m_isReading = false;
@@ -152,13 +153,13 @@ void QuestionBox::Prepare(const App& app, const Question& question) {
         }
         m_title = std::move(shortTitle);
     }
-    if (question.tool == "ExitPlanMode") {
+    if (question.tool == "ExitPlanMode" && !tab.own) {
         m_choices = {{Choice::Kind::Yes, "Yes, and edit automatically", ModeRule("acceptEdits")}, {Choice::Kind::Yes, "Yes, and ask before each edit", ModeRule("default")}, {Choice::Kind::No, "No, keep planning", {}}, {Choice::Kind::Tell, "", {}}};
         return;
     }
     m_choices.push_back({Choice::Kind::Yes, "Yes", {}});
     const bool isOwnChange = IsOwnTool(question.tool) && EffectOf(question.tool, question.input) == AgentEffect::Changes;
-    const Json rules = isOwnChange ? ModeRule("acceptEdits") : question.rules;
+    const Json rules = !isOwnChange ? question.rules : tab.own ? Json() : ModeRule("acceptEdits"); // an agent gets no other mode by an answer
     if (std::string text = RulesText(app, rules); !text.empty()) m_choices.push_back({Choice::Kind::Yes, std::move(text), rules});
     m_choices.push_back({Choice::Kind::No, "No", {}});
     m_choices.push_back({Choice::Kind::Tell, "", {}});
@@ -450,7 +451,7 @@ void QuestionBox::Draw(App& app, Conversation& tab, float width, bool hasKeys) {
     m_previewState.clear();
     if (tab.Questions().empty()) return void(m_shown.clear());
     const bool isAsked = tab.Questions().front().tool == "AskUserQuestion";
-    Prepare(app, tab.Questions().front());
+    Prepare(app, tab);
     const ImVec2 from = ImGui::GetCursorScreenPos();
     const float left = ImGui::GetCursorPosX(), padding = Px(kPadding);
     ImDrawList* draw = ImGui::GetWindowDrawList();

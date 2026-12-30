@@ -474,7 +474,7 @@ class McpTest(ControlTest):
         self.tell('{"jsonrpc": "2.0", "method": "notifications/initialized"}')
         tools = {tool["name"]: tool for tool in self.ask("tools/list")["result"]["tools"]}
         operations = json.loads(subprocess.run([PROGRAM, "--operations"], capture_output=True, encoding="utf-8", check=True, timeout=30).stdout)
-        self.assertEqual(set(tools), {"editor_open", "python"} | {each["name"] for each in operations} - {"hand_in"}, "only a smaller model with steps that are checked has hand_in")
+        self.assertEqual(set(tools), {"editor_open", "python"} | {each["name"] for each in operations} - {"hand_in", "agent_start", "agent_status", "agent_message", "agent_stop"}, "only a smaller model has these")
         self.assertEqual((tools["status"]["annotations"], tools["change_code"]["annotations"]), ({"readOnlyHint": True}, {"readOnlyHint": False}))
         self.assertEqual(self.open_hidden()["folder"], self.folder.as_posix())
         self.good("change_code", path="a.txt", changes=[{"old": "red", "new": "blue"}])

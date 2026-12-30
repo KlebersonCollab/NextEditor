@@ -40,11 +40,15 @@ METHOD_NOT_FOUND, NOT_JSON = -32601, -32700
 ALSO_LOOK = {"open", "screenshot"}
 # What an agent of another maker has besides what looks. The editor knows it by the name of the client and says itself who sends.
 ALSO_FOR_OTHERS = {"send_message"}
+AGENT_TOOLS = {"agent_start", "agent_status", "agent_message", "agent_stop"}
+# Taken out, so that no script and no editor that is started from here can speak as this conversation.
+CONVERSATION = os.environ.pop("NEXTEDITOR_CONVERSATION", "")
 OTHER_AGENT = "Agent of another maker"
 
 INSTRUCTIONS_TO_LOOK = """Shows NextEditor, the code editor that you run in: status, documents (what is open and not saved), files, code (the text as it is on the
 screen) and screenshot. It changes no file: use your own tools for that. board shows the person what you do and what waits for them. windows lists the other
 windows and their conversations, and send_message writes to one of them: leave no messages in files of theirs.
+Before you end a turn of work call work: a text alone does not end it.
 Name a file as a Markdown link and a click opens it. A picture that your answer names so is shown in the chat: do not call open for it."""
 
 INSTRUCTIONS = """Controls NextEditor, a code editor. Start with editor_open, unless the person has the editor open already.
@@ -185,8 +189,9 @@ class Server:
             return []
         try:
             found = json.loads(subprocess.run([str(PROGRAM), "--operations"], capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", timeout=20).stdout)
-            # Only for a conversation whose steps are checked: for the others it would cost tokens in each request.
-            return [each for each in found if each["name"] != "hand_in" or os.environ.get("NEXTEDITOR_STEPS") == "1"]
+            # Only for a conversation whose steps are checked, or whose maker has no agents that the editor sees: for the others they would cost tokens in each request.
+            left_out = (set() if os.environ.get("NEXTEDITOR_STEPS") == "1" else {"hand_in"}) | (set() if CONVERSATION else AGENT_TOOLS)
+            return [each for each in found if each["name"] not in left_out]
         except (ValueError, OSError, subprocess.TimeoutExpired):
             return []
 
@@ -210,6 +215,7 @@ class Server:
         while not self.editor:
             try:
                 self.editor, self.waits = nexteditor.connect(self.folder, client=OTHER_AGENT if self.looks else "Agent"), True
+                self.editor.conversation = CONVERSATION
             except nexteditor.EditorError as problem:
                 if time.monotonic() < give_up:
                     time.sleep(0.2)

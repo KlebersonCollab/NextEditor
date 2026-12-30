@@ -1,6 +1,6 @@
 # The work of a conversation is kept by the editor
 
-Status: steps 1 and 3 of 3. The code is in `src/agent/work.h` and `Conversation::KeepWorking`. What is still to come is at the end.
+Status: built. The code is in `src/agent/work.h`, `Conversation::KeepWorking` and `src/remote/work_operations.cpp`.
 
 A model ends its turn with work left, and nothing wakes it. The editor keeps the work, whatever model does it, and decides if a conversation may rest.
 
@@ -11,12 +11,22 @@ A model ends its turn with work left, and nothing wakes it. The editor keeps the
 **It may rest** when the person stopped it; a question is open (in the box, on the Board, or its last text ends with "?"); a step is checked or waits for the person; something of its own moves; its login is lost; a limit has not returned; or nothing is open. Otherwise the editor tells it to go on, 3 seconds after the last sign, with at most 5 open entries.
 
 - **Agents**: one without a sign for `agent.keep-going-still` (5 minutes) stands still. In the middle of a tool, or from a maker that does not tell what its agents do, it has six times that, 30 minutes: a build says nothing until its end. The wait doubles with each message for nothing.
-- **A command in the background** has the same 30 minutes since it last wrote, and counts only while the list has something open, or while a model without a list was not asked yet if something is left. So a silent build of 25 minutes costs no turn, and one that hangs costs one after 30 minutes, then one after 60 and one after 120.
+- **A command in the background** has the same 30 minutes since it last wrote, and counts only while the list has something open, or while such a model did not say that all is done. So a silent build of 25 minutes costs no turn, and one that hangs costs one after 30 minutes, then one after 60 and one after 120.
 - **A report** that came after the first answer of a turn, with no use of a tool after it, is open and is named once.
-- **A model without a list** is asked once if something is left. Not Claude and not Codex: they mostly end for a good reason.
+- **A model of another maker** (not Claude and not Codex, which mostly end for a good reason) rests as done only when it said so: with the tool below, or by closing the last entry of its own list. A tool that changes something after that takes the word back. A text alone is no reason, whatever it says.
 - **A request that failed** goes again after a fifth of that time, then doubled.
 - **A limit**: it goes on when the plan says that the limit returned, or after an hour when nobody said when, at most twice. A message of another window that waits there goes in after that, and one that comes during the limit is refused.
 - **No progress**: after 3 messages without a tool that does something, 10 without an entry less, or 50 since the person wrote, there are no more, and it stands still.
+
+**The tool `work`** is there for every model. It Reads, so nobody is asked, and an agent inside a conversation cannot use it.
+
+- `open` adds steps and `done` closes them, by their words. They are in the same list as the todos of the model.
+- `rest: "done"`. With something open it is answered with that, and does not count.
+- `rest: "person"` with `question`, `options` and `look` (a picture or a file). The question is on the Board, with a click for each answer, and the tab is gold. The answer is a message of the person, and the work goes on. Other words of the person take the question away. When entries are open and the model did nothing after it asked, it is told once to do what does not need the answer. After that no turn is paid, however long it waits, also after a restart.
+- `rest: "own"` for something that the editor does not see. It has the 30 minutes of a command, and then the model is asked.
+- A question at the end of a text of such a model goes on the Board too, without a turn.
+
+**What it costs**: the description of the tool, about 200 tokens in each request of a model that has all tools in it, mostly from the cache, and under 30 for an answer. One turn when the model forgot to say its reason, and at most 3 for nothing. One turn for each question with other entries open. A question, its answer and the wait cost none.
 
 **It stands still.** The order is: 3 messages for nothing, one advice, at most 3 more, red, silence.
 
@@ -36,5 +46,3 @@ A model ends its turn with work left, and nothing wakes it. The editor keeps the
 **The row of an agent** says "no sign for 7 min" after 2 minutes, in gold after 10. Not while one of its tools runs, while it waits for something of its own, or for one of Kimi, which tells only the call and the result.
 
 **Cost**: one turn of that model for each message, about 120 new tokens and the conversation read again, mostly from the cache. The most for one that stands still: 3 turns; with advice 3, one question to the larger model with at most 2000 bytes each of the request and the answer (it counts in `agent.supervisor-most`), one turn for the advice and 3 more, so 7 turns. One that uses a tool each time and closes nothing: 10, and with advice 14. The red costs nothing. Off: `agent.keep-going`.
-
-**To come**: the tool with which the model gives its reason.

@@ -156,11 +156,15 @@ public:
     /// Where the conversations work: the open folder, or the one of the person when none is open.
     const std::filesystem::path& Folder() const { return m_folder; }
     Conversation& New();
+    /// One without a tab, for an agent of another conversation. The one that is shown stays.
+    Conversation& AddQuiet();
     /// A conversation of Claude with this account that begins with `text`, in a tab of its own that does not come to the front. Its
     /// permissions are the ones that the person set, never more.
     Conversation& OpenHelper(App& app, const Account& account, const std::string& title, const std::string& text);
     /// Closes a tab. Its conversation stays in the list.
     void Close(size_t index);
+    void Close(const Conversation& conversation) { Close(IndexOf(conversation)); }
+    size_t IndexOf(const Conversation& conversation) const;
     /// The same by the name of its tab in the workbench.
     void Close(std::string_view tab);
     bool CanReopen() const { return !m_closed.empty(); }
@@ -276,7 +280,6 @@ private:
     void AskAgyModels();
     /// A conversation that is not shown in the list of the tabs yet. New() is this one shown.
     Conversation& Add();
-    size_t IndexOf(const Conversation& conversation) const;
     /// Keeps the tabs of the workbench and the conversations in step.
     void FollowTabs(App& app);
     /// Opens the tab of a conversation, beside the other conversations, and brings it to the front.

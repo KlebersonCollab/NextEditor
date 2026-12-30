@@ -1,6 +1,6 @@
 # Agents that belong to the editor, for any model
 
-Status: decided, nothing built. From reading the code; what was not tried is marked (?).
+Status: the tools, the report and the queue are built (`agent/own_agents`, `remote/agent_operations.cpp`). Not yet: the rows, closing and reopening the parent, and all from step 2 on. From reading the code; what was not tried is marked (?).
 
 Today each maker runs its own agents and tells of them in its own way, or not at all. Here the editor runs them: the model asks with a tool, and the editor starts, shows, keeps, resumes and stops the agent, and delivers its report. First for Kimi, Grok and MiniMax.
 
@@ -8,7 +8,7 @@ Today each maker runs its own agents and tells of them in its own way, or not at
 
 An agent is a normal `Conversation` in `m_tabs`, with a parent (`m_parent`) and no open document. Anything smaller would build resuming, limits, questions, tokens and stopping again.
 
-- **There already:** `OpenHelper` opens one without taking the focus; `Saved`/`Restore` bring it back after a restart; `Relay`/`SendRelayed` deliver and wake; `m_briefId` ties it to its parent; `AskerOf` proves who called.
+- **There already:** `OpenHelper` opens one without taking the focus; `Saved`/`Restore` bring it back after a restart; `Relay`/`SendRelayed` deliver and wake; its `Id()` (`m_id`) ties it to its parent. `m_briefId` cannot: a fork and a handoff copy it. The same id, which only the server of that conversation has, proves who called.
 - **Not `m_isHelper`:** that belongs to the steps of the supervisor and switches `KeepWorking` off, the return of a limit too.
 - **Rows in the panel** are worked out from the tabs and not written in the timeline of the parent, which ends the rows it does not know. `FollowTabs` leaves agents out.
 
@@ -40,7 +40,7 @@ An agent is a normal `Conversation` in `m_tabs`, with a parent (`m_parent`) and 
 ## Rights
 
 - The mode is that of the parent and follows it when it becomes stricter. `read_only` is `plan`. A mode that another maker does not know becomes `default`.
-- **To close:** `Allow` applies `setMode`, so a yes in an agent could give it more than its parent has. An agent never gets that rule.
+- A yes never changes the mode of an agent: `setMode` is taken out of its rules, for the buttons and in `Allow`. One that only plans gets a no when it wants to leave its plan, and one with `read_only` whose maker does not take `plan` is ended as failed.
 - A question shows as a gold row in the parent. Same folder as the parent; the folder has to be trusted, whatever maker.
 - An agent starts no agents: the editor refuses and does not list the tools. Only the parent hands in a step.
 - `agent.most-agents` counts per window; the rest waits in a queue.
