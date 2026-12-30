@@ -95,9 +95,10 @@ class RestTest(WorkTest):
                 self.is_told(done, 0, "waits for what it started")
 
     def test_silent_build_costs_no_turn_in_half_an_hour(self):
-        for script in agent("Castle"), command(silent=True, seconds=90):
+        # The clock jumps only after the editor read the file of the agent, which counts as a sign: only there it has all of its tokens.
+        for script, seen in (agent("Castle", seconds=600), ('until "agentRunning":["Castle: Running the tests', 'until "out":1230')), (command(silent=True, seconds=600), ('until "agentBackground":["Castle',)):
             with self.subTest(script):
-                quiet, done = self.talk(f"{todo('Walls')}|{script}|say begun", 'until "agentLast":"begun"', ENDS, "wait 60", "later 1500", "wait 200", "state", "later 400", told(1), ENDS, "later 1900", "wait 200", extra=("--set", "agent.keep-going-still=5"))
+                quiet, done = self.talk(f"{todo('Walls')}|{script}|say begun", 'until "agentLast":"begun"', ENDS, *seen, "later 1500", "wait 200", "state", "later 400", told(1), ENDS, "later 1900", "wait 200", extra=("--set", "agent.keep-going-still=5"))
                 self.assertEqual((quiet["agentKept"]["rests"], quiet["agentKept"]["told"]), ("waits for what it started", 0))
                 self.assertRegex(self.is_told(done, 1, "waits for what it started")[0], r"\n- Castle: no sign for 3\d min, does it wait for you\?")
 
