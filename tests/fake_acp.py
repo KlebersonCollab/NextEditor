@@ -353,14 +353,17 @@ def main():
             if "ask_perm" in pending_text:
                 pending_prompt_id = msg_id
                 open_questions = 1
-                notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "acp-tc-1", "title": "Bash", "rawInput": {"command": "echo hi"}})
+                is_bare = "ask_perm_bare" in pending_text  # OpenCode 1.15.5 tells the command only with the tool, not with the question
+                notify_update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "acp-tc-1", "title": "Bash", "rawInput": {} if is_bare else {"command": "echo hi"}})
+                if is_bare:
+                    notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "acp-tc-1", "title": "Bash", "status": "in_progress", "rawInput": {"command": "echo hi"}})
                 send({
                     "jsonrpc": "2.0",
                     "id": 9001,
                     "method": "session/request_permission",
                     "params": {
                         "sessionId": session_id,
-                        "toolCall": {"toolCallId": "acp-tc-1", "title": "Bash", "rawInput": {"command": "echo hi"}},
+                        "toolCall": {"toolCallId": "acp-tc-1", "title": "Bash", "rawInput": {} if is_bare else {"command": "echo hi"}},
                         "options": [
                             {"optionId": "allow_once", "kind": "allow_once", "name": "Allow"},
                             {"optionId": "reject_once", "kind": "reject_once", "name": "Reject"},

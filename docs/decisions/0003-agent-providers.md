@@ -32,7 +32,7 @@ Seen on 2026-12-29 with the true programs, only by the start of their protocol, 
   - `opencode agent list` shows that these win over the settings of a project, also over `"*": "allow"`.
   - What the person forbade for `edit` or `bash` becomes a question too, and a value of that variable from the person does not count.
   - Not covered: an agent that the project or the person defined, with rules of its own. As a mode it does what those rules say. As a helper it starts only after a question. MCP tools and web pages are not asked about.
-  - Not proven, because it needs a message: that the question comes at the moment of the edit. Only the rules were seen.
+  - Proven on 2026-12-30 with 1.15.5 through its protocol, where a small local server stood for the model: the question comes before the edit and before the command, and after a no neither happened. The question about a command does not have the command, only the tool told before does, so the editor takes it from there. Not tried: version 2, and a model of a company.
 - **Codex 0.180.0** leaves out the field `jsonrpc`. It tells the tokens in `thread/tokenUsage/updated`, where `last` is what the context holds now. A question that was closed elsewhere (`serverRequest/resolved`) goes away, and its `error` is told, also when it tries again.
 
 Seen on 2026-12-29 with conversations through the link: Codex CLI 0.180.0, a ChatGPT plan, the model gpt-5.6-luna and `windows.sandbox="unelevated"` (11 short prompts):

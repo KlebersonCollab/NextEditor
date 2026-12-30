@@ -500,6 +500,11 @@ class AcpTest(unittest.TestCase):
                     self.assertEqual([each["result"] for each in results(seen)], [f'{name} is not logged in with this account. Log in on the page "Accounts and limits", and send the message again'])
         self.assertEqual(text_of(self.run_acp("hello", fails="session/load", session="old-7")), "ACP reply: hello", "the others begin a new session")
 
+    def test_the_question_has_the_command_also_when_only_the_tool_told_it(self):
+        for prompt in ("ask_perm", "ask_perm_bare"):
+            with self.subTest(prompt):
+                self.assertEqual([each["input"] for each in requests(self.run_acp(prompt, answer={"behavior": "allow"}))], [{"command": "echo hi"}])
+
     def test_opencode_asks_before_edits_and_commands(self):
         for wanted in ({}, {"mode": "plan"}, {"mode": "bypassPermissions"}, {"canBypass": True}):
             with self.subTest(wanted=wanted):

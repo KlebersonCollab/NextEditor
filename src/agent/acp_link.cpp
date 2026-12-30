@@ -1001,6 +1001,7 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
     const Json& rawInput = PartOf(toolCall, "rawInput");
     const bool isTold = rawInput.is_object() && !rawInput.empty();
     Json input = isTold ? rawInput : InputFrom(PartOf(toolCall, "content"));
+    if (const auto told = m_openTools.find(toolUseId); !isTold && input.empty() && told != m_openTools.end()) input = told->second.input; // OpenCode asks for a command without it
     if (!isTold && input.contains("changes")) toolName = "Changes of files"; // the box of an edit shows only one
     const std::string inside = m_isGrok ? ToolInside(toolName, input) : "", called = inside.empty() ? toolName : inside;
     // A yes means the one option that allows it this time. With more of them, or none, the person chooses among all.
