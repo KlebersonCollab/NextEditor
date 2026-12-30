@@ -609,7 +609,7 @@ int DrawAttachments(App& app, PictureShelf& pictures, const std::vector<Attachme
 
 void EntryView::DrawPersonTools(const ChatEntry& entry, ImVec2 from, ImVec2 to, size_t index) {
     using Do = EntryAction::Kind;
-    const bool isOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(from, to);
+    const bool isOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(from, to);
     if (isOver || ImGui::IsPopupOpen("##back")) {
         const ImVec2 corner{to.x - Px((canGoBack ? 2 : 1) * metric::kAction + 6), from.y + Px(metric::kGap)};
         ImGui::SetCursorScreenPos(corner);
