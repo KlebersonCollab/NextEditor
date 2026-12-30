@@ -148,6 +148,8 @@ struct Question {
     std::string request;
     /// The use of the tool that it is about.
     std::string id;
+    /// The agent that asks. Empty for the answer itself.
+    std::string agent;
     std::string tool;
     Json input;
     /// What "do not ask again" would allow, as Claude Code gave it.
@@ -402,7 +404,12 @@ private:
     void TakeResult(const Json& result);
     /// If this process wrote its file, that file is the conversation from now on.
     void KeepFile();
+    /// Ends the answer and what it waits for, and no agent.
     void Interrupt();
+    /// Has Claude read a message that waits: what the answer waits for goes on behind it, and only without that the answer is cut.
+    void ReadNow(App& app, const std::string& id);
+    /// Ends the answer so that this message is next.
+    void CutFor(const std::string& id);
     void EndTurn();
     /// Ends the process, with its file as the conversation of now.
     void CloseProcess();
@@ -428,7 +435,8 @@ private:
     bool HasToWaitForModel();
     void SendWaited(App& app);
     /// Leaves the process of the old account and does what waited for that.
-    void Leave(App& app);
+    /// With `hasWord` the message that waits says what to do there, so what was cut off is not taken up again.
+    void Leave(App& app, bool hasWord = false);
     /// Makes what the editor says for the person the request that is open.
     void TellToGoOn();
     /// The editor ended in the middle of its work, and the person says if it goes on.
@@ -519,6 +527,10 @@ private:
     /// The turn of now is about an agent that ended at the limit.
     bool m_isBehindLimited = false;
     bool m_isInterrupted = false;
+    /// The answer of now ends early for a message that the person sent. That is no stop: the work goes on with it.
+    bool m_endsForMessage = false;
+    /// This Claude Code can cut an answer for a message and leave the agents alone.
+    bool m_canSendNow = false;
     bool m_isBlocked = false;
     bool m_isLimited = false;
     bool m_isLoggedOut = false;

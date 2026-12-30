@@ -530,6 +530,73 @@ class BackgroundTest(AgentTest):
         self.assertEqual(self.panel("wait 30")[-1]["agentBackground"], [], "none after a restart")
 
 
+class SendNowTest(AgentTest):
+    """What the person sends now, and what they stop, leaves the agents alone."""
+    TWO, BOTH = RunningAgentsTest.TWO, RunningAgentsTest.BOTH
+    NOW = 'click "Send this now. Its agents go on"'
+    LATER = *say("say later"), "wait 5", NOW, 'until "agentLast":"later"'
+
+    def marks(self):
+        """The agents that no process resumes, because Claude Code took it for the word of the person."""
+        return list((self.home / ".claude").glob("projects/*/*/subagents/*.meta.json"))
+
+    def test_an_agent_that_the_answer_waits_for_goes_behind_it(self):
+        read = self.talk(agent("castle", seconds=60, front=True), 'until "agentRunning":["castle: Running the tests"]', *self.LATER, ENDS)[-1]
+        self.assertEqual((read["agentRunning"], read["agentQueue"]), (["castle: Running the tests"], 0))
+        self.assertEqual([line for line in read["agentLines"] if not line.startswith("tool")], ["person: do t", "person: say later", "text: later"])
+        self.assertEqual((len(self.asked("background_tasks")), self.asked("interrupt"), self.marks()), (1, [], []))
+
+    def test_a_command_that_the_answer_waits_for_goes_behind_it(self):
+        read = self.talk(background("Long check", seconds=60, front=True) + "|pause 3|say begun", 'until "agentSteps":["Bash', "wait 30", *self.LATER, 'until "agentLast":"begun"', ENDS)[-1]
+        self.assertEqual((read["agentBackground"], self.asked("interrupt")), (["Long check: Working"], []))
+
+    def test_an_answer_is_cut_and_nothing_else(self):
+        done = self.talk(self.TWO + "|wait", self.BOTH, 'until "agentLast":"begun"', *self.LATER, ENDS)[-1]
+        self.assertEqual((len(done["agentRunning"]), done["agentQueue"], done["agentLines"][-3:]), (2, 0, ["text: begun", "person: say later", "text: later"]))
+        self.assertEqual(([each.get("send_now") for each in self.asked("interrupt")], self.marks()), ([True], []))
+
+    def test_a_command_in_its_first_seconds_is_cut(self):
+        done = self.talk(self.TWO + "|" + background("Long check", seconds=60, front=True, unknown=50), self.BOTH, 'until "agentSteps":["Agent done","Agent done","Bash', *self.LATER, ENDS)[-1]
+        self.assertEqual((len(done["agentRunning"]), done["agentBackground"], done["agentLines"][-1]), (2, [], "text: later"))
+        self.assertEqual((len(self.asked("background_tasks")), len(self.asked("interrupt")), self.marks()), (1, 1, []))
+
+    def test_an_agent_that_asks_while_the_answer_is_cut_keeps_its_question(self):
+        done = self.talk(agent("castle", asks="cut", seconds=60) + "|say begun|wait", 'until "agentLast":"begun"', *self.LATER, 'until "agentWaiting":1', ENDS)[-1]
+        self.assertEqual((done["agentWaiting"], len(done["agentRunning"]), self.marks()), (1, 1, []))
+
+    def test_an_old_version_waits_for_the_end_when_agents_work(self):
+        self.account(".claude", used=0.1, old=True)
+        waits, done = self.talk(self.TWO + "|pause 8", self.BOTH, 'until "agentLast":"begun"', *say("say later"), "wait 5", self.NOW, "wait 20", "state", 'until "agentLast":"later"', ENDS)
+        self.assertEqual((waits["agentAnswering"], waits["agentQueue"], waits["agentLast"]), (True, 1, "Claude reads it when this answer ends. This version of Claude Code would stop the agents to read it now"))
+        self.assertEqual((len(done["agentRunning"]), self.asked("interrupt"), self.marks()), (2, [], []))
+
+    def test_an_old_version_is_interrupted_when_no_agent_works(self):
+        self.account(".claude", used=0.1, old=True)
+        done = self.talk("say begun|wait", 'until "agentLast":"begun"', *self.LATER, ENDS)[-1]
+        self.assertEqual(done["agentLines"], ["person: do t", "text: begun", "person: say later", "notice: Interrupted", "text: later"])
+
+    def test_escape_ends_the_answer_and_no_agent(self):
+        stopped = self.talk(self.TWO + "|" + agent("inn", seconds=60, front=True), 'until "agentRunning":["castle: Running the tests","farm: Running the tests","inn: Running the tests"]', "key escape", ENDS, "wait 10")[-1]
+        self.assertEqual((len(stopped["agentRunning"]), stopped["agentLast"], self.marks()), (3, "Interrupted", []))
+        self.assertEqual((len(self.asked("background_tasks")), [each.get("spare_background_tasks") for each in self.asked("interrupt")]), (1, [True]))
+
+    def test_escape_leaves_the_question_of_an_agent(self):
+        asks, done = self.talk(agent("castle", asks="cut", seconds=1) + "|say begun|wait", 'until "agentLast":"begun"', "key escape", 'until "agentWaiting":1', ENDS, "wait 10", "state", 'click "Yes"', 'until "agentLast":"castle ended"', ENDS)
+        self.assertEqual((asks["agentWaiting"], asks["agentLast"], len(asks["agentRunning"])), (1, "Interrupted", 1))
+        self.assertEqual(done["agentWaiting"], 0)
+
+    def test_all_agents_stop_with_one_click(self):
+        done = self.talk(self.TWO, self.BOTH, ENDS, 'click "Stop all agents"', 'until "agentRunning":[]', ENDS)[-1]
+        self.assertEqual((done["agentRunning"], len(self.asked("stop_task")), len(self.marks())), ([], 2, 2))
+
+    def test_what_waits_for_another_account_goes_there_now(self):
+        self.two_accounts(small=False)
+        self.scripts(t=self.TWO)
+        done = self.panel(*say("do t"), self.BOTH, ENDS, ACCOUNT_ROW, "wait 5", 'click "Studio"', "wait 20", "run agent.focus", "wait 3", *self.LATER, ENDS)[-1]
+        self.assertEqual((done["agentAccount"], done["agentQueue"], self.told_to_go_on()), ("Studio", 0, 0))
+        self.assertIn('"castle", "farm". They will not report', " ".join(self.told_of_agents(done)))
+
+
 class OwnWindowTest(AgentTest):
     """A conversation in a window of its own. The Claude that works there is the same one, before and after each move."""
     OUT, BACK, CLOSE = "run view.move-new-window", "run view.move-main-window", "run view.close-window"
@@ -1221,7 +1288,7 @@ class GoesOnThereTest(SeveralAccounts):
     def test_what_the_person_stopped_stays_quiet_also_with_agents(self):
         self.accounts(is_automatic=False, studio={})
         script = "background " + json.dumps({"description": "Long check", "seconds": 60}) + "|" + self.WORK + "|wait"
-        self.stood_still(self.talk(script, self.AT_WORK, 'until "agentLast":"begun"', "run agent.focus", "wait 3", "key escape", ENDS, 'until "agentRunning":[]', *self.TO_STUDIO, "wait 300")[-1])
+        self.stood_still(self.talk(script, self.AT_WORK, 'until "agentLast":"begun"', "run agent.focus", "wait 3", "key escape", ENDS, *self.TO_STUDIO, 'click "Change now"', "wait 300")[-1])
 
     def test_the_question_of_an_agent_does_not_hold_it_back(self):
         """The agent that asked is gone, so nobody could take the answer."""

@@ -109,7 +109,7 @@ private:
     /// With a place, a click on an agent shows only its steps in the work, and a button opens its conversation.
     void DrawAgents(App& app, Conversation& tab, float width, float rows = 0, Place* place = nullptr);
     void DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width, Place* place, const EndedAgent* ended = nullptr);
-    void DrawTaskRow(Conversation& tab, const BackgroundTask& task, float width, float height);
+    void DrawTaskRow(Conversation& tab, const BackgroundTask& task, float width, float height, bool isInColumn);
 
     void DrawPageTitle(const char* title);
     void DrawContext(App& app, Assistant& assistant);

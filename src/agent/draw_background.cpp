@@ -23,16 +23,18 @@ ImU32 TintOf(const BackgroundTask& task) { return task.state == State::Failed ? 
 
 } // namespace
 
-void AssistantView::DrawTaskRow(Conversation& tab, const BackgroundTask& task, float width, float height) {
-    const float side = Px(6), stop = Px(metric::kAction), text = Px(24);
+void AssistantView::DrawTaskRow(Conversation& tab, const BackgroundTask& task, float width, float height, bool isInColumn) {
+    const bool hasStop = !task.ended && task.canStop;
+    // The same room as in the row of an agent, so that the times stand in one line.
+    const float side = Px(6), stop = Px(metric::kAction), text = Px(24), buttons = (isInColumn ? stop : 0) + (hasStop ? stop : 0) + (isInColumn && hasStop ? Px(2) : 0);
     const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + width, from.y + height};
     const std::string name = NameOf(task), state = StateText(task), time = LongText(SecondsOf(task));
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    if (ImGui::InvisibleButton("##open", {width - stop - Px(metric::kGap), height})) m_task = task, m_taskText.clear(), m_taskSize = 0, m_taskLooks = 0, m_taskPlace = {}, m_page = Page::Task;
+    if (ImGui::InvisibleButton("##open", {width - buttons - Px(metric::kGap), height})) m_task = task, m_taskText.clear(), m_taskSize = 0, m_taskLooks = 0, m_taskPlace = {}, m_page = Page::Task;
     NameItem(name);
     Tooltip((name + "\n" + state + ", " + time + "\nClick to see what it writes").c_str());
     if (ImGui::IsItemHovered()) draw->AddRectFilled({from.x - side, from.y}, {to.x + side, to.y}, color::kHover, Px(metric::kSmallCorner));
-    const float right = to.x - stop - Px(metric::kGap), first = from.y + Px(2), second = first + Px(metric::kLine);
+    const float right = to.x - buttons - Px(metric::kGap), first = from.y + Px(2), second = first + Px(metric::kLine);
     const char* const image = task.state == State::Done ? icon::kCircleCheck : task.state == State::Failed ? icon::kCircleX : task.state == State::Stopped ? icon::kSquare : icon::kTerminal;
     const ImVec2 center{from.x + Px(9), first + Px(metric::kLine) / 2};
     PushText(nullptr, task.ended ? metric::kText : metric::kTinyText);
@@ -54,7 +56,7 @@ void AssistantView::DrawTaskRow(Conversation& tab, const BackgroundTask& task, f
     const float nameTo = timeFrom - Px(metric::kMargin);
     ImGui::RenderTextEllipsis(draw, {from.x + text, first + ImFloor((Px(metric::kLine) - ImGui::GetFontSize()) / 2)}, {nameTo, second}, nameTo, name.c_str(), nullptr, nullptr);
     ImGui::SetCursorScreenPos({to.x - stop, from.y + ImFloor((height - stop) / 2)});
-    if (!task.ended && task.canStop && IconButton("stop", icon::kSquare, "Stop this command", false, !task.isStopping)) tab.StopTask(std::string(task.id));
+    if (hasStop && IconButton("stop", icon::kSquare, "Stop this command", false, !task.isStopping)) tab.StopTask(std::string(task.id));
     ImGui::SetCursorScreenPos({from.x, to.y});
 }
 

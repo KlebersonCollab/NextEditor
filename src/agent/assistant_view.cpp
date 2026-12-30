@@ -738,8 +738,20 @@ void AssistantView::DrawAgents(App& app, Conversation& tab, float width, float r
     PushText(nullptr, metric::kSmallText);
     std::string title = agents.empty() ? "" : agents.size() == 1 ? "1 agent is working" : std::format("{} agents are working", agents.size());
     if (const std::string behind = BackgroundText(tab.Lines().Background().Working()); !behind.empty()) title += (title.empty() ? "" : ", ") + behind;
+    const ImVec2 head = ImGui::GetCursorScreenPos();
     Tinted(!title.empty() ? title.c_str() : tasks.empty() ? "Agents that ended" : "Ended in the background", color::kMuted);
     ImGui::PopFont();
+    std::vector<std::string> canStop;
+    for (const RunningAgent& agent : agents)
+        if (agent.canStop && !agent.isStopping) canStop.push_back(agent.task);
+    if (tab.Provider() == AgentProvider::Claude && canStop.size() > 1) { // above those of the rows, and the line stays as low as without it
+        const ImVec2 below = ImGui::GetCursorScreenPos();
+        const float button = Px(metric::kAction);
+        ImGui::SetCursorScreenPos({head.x + ImGui::GetContentRegionAvail().x - button, head.y + ImFloor((below.y - head.y - button) / 2)});
+        if (IconButton("stop-all", icon::kSquare, "Stop all agents"))
+            for (const std::string& task : canStop) tab.StopTask(task);
+        ImGui::SetCursorScreenPos(below);
+    }
     ImGui::Dummy({0, Px(metric::kGap)});
     // The rows go as far as the edge of the card at both sides, for the color under the mouse.
     const float side = Px(6), inner = ImGui::GetContentRegionAvail().x;
@@ -756,7 +768,7 @@ void AssistantView::DrawAgents(App& app, Conversation& tab, float width, float r
     }
     for (const BackgroundTask* task : tasks) {
         ImGui::PushID(task->id.c_str());
-        DrawTaskRow(tab, *task, room, Px(kAgentRow));
+        DrawTaskRow(tab, *task, room, Px(kAgentRow), place != nullptr);
         ImGui::PopID();
     }
     for (const EndedAgent* each : ended) {
@@ -812,7 +824,7 @@ void AssistantView::DrawBottom(App& app, Assistant& assistant, Place& place) {
                 if (IconButton("edit", icon::kPencil, "Edit queued message")) editId = queued.id;
                 ImGui::EndDisabled();
                 ImGui::SameLine(0, Px(2));
-                if (IconButton("now", icon::kArrowUp, "Stop current turn and send this now")) sendNowId = queued.id;
+                if (IconButton("now", icon::kArrowUp, isClaude ? "Send this now. Its agents go on" : "Stop current turn and send this now")) sendNowId = queued.id;
                 ImGui::SameLine(0, Px(2));
                 if (IconButton("drop", icon::kX, "Remove from queue")) removeId = queued.id;
                 ImGui::PopID();

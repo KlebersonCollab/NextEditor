@@ -1082,6 +1082,7 @@ void Conversation::KeepWorking(App& app) {
     if (m_providerId != "claude" && !m_shared.isTrusted(m_folder)) return; // Claude Code is asked about a folder only when that has programs of its own
     if (IsLoggedOut() || app.board.Waits(app, *this) || app.supervisor.HoldsUp(app, *this)) return;
     if (m_isAtLimit || m_isBlocked) {
+        if (m_isBlocked && app.chat.IsLookingForAccount()) return; // it may go on with another one in a moment
         if (m_work.State() != Work::Rest::Limit && m_work.State() != Work::Rest::Stopped) {
             m_work.TakeLimit(LimitReturns(app));
             if (const int64_t until = m_work.LimitUntil()) m_timeline.Add(Kind::Notice, "At the limit of its model. The editor goes on by itself at " + ClockText(until));
@@ -1157,7 +1158,11 @@ void Conversation::AskTitle(const std::string& text) { // only with a process, s
 }
 
 void Conversation::Interrupt() {
-    for (size_t i = m_questions.size(); i-- > 0;) Refuse(i, "");
+    if (m_providerId == "claude" && m_link) // an agent that the answer waits for would end with it
+        for (const RunningAgent& agent : m_timeline.Agents())
+            if (!agent.isBackground && agent.owner.empty()) m_link->AskControl({{"subtype", "background_tasks"}, {"tool_use_id", agent.tool}});
+    for (size_t i = m_questions.size(); i-- > 0;)
+        if (m_questions[i].agent.empty()) Refuse(i, "");
     m_isInterrupted = true;
     m_stopBy = ImGui::GetTime() + kStopsWithin;
     if (m_link) m_link->Interrupt();
@@ -1189,7 +1194,7 @@ void Conversation::EndTurn() {
         return !entry || entry->tool.state != ToolUse::State::Asking;
     });
     m_status.clear();
-    m_isWorking = m_isStuck = false;
+    m_isWorking = m_isStuck = m_endsForMessage = false;
     m_stopBy = 0;
 }
 
@@ -1249,10 +1254,10 @@ void Conversation::FollowAccount(App& app, bool now, bool isByItself) {
     }
 }
 
-void Conversation::Leave(App& app) {
+void Conversation::Leave(App& app, bool hasWord) {
     // What works behind the answer ends with the process, so Claude has to take it up again there. A conversation that is done has nothing to pay for.
     const bool hasBehind = m_wasCutOff || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::ComesAlong) || std::ranges::any_of(m_timeline.Background().Shown(), [](const BackgroundTask* task) { return !task->ended && task->canStop; });
-    const bool goesOn = m_isWorking || m_isBlocked || (hasBehind && !m_wasStopped && !m_asksPerson && m_queue.empty()); // a message that waits goes there itself
+    const bool goesOn = !hasWord && (m_isWorking || m_isBlocked || (hasBehind && !m_wasStopped && !m_asksPerson && m_queue.empty())); // a message that waits goes there itself
     const std::string& notice = m_shared.accountNews;
     m_leaves = m_isBlocked = m_wasStopped = false;
     CloseProcess();
@@ -1326,6 +1331,7 @@ void Conversation::EditQueued(const std::string& id) {
 void Conversation::SendQueuedNow(App& app, const std::string& id) {
     const auto found = std::ranges::find(m_queue, id, &Queued::id);
     if (found == m_queue.end()) return;
+    if (m_providerId == "claude" && m_isWorking && !m_leaves) return ReadNow(app, id);
     Queued chosen = std::move(*found);
     chosen.isHeld = true;
     m_queue.erase(found);
@@ -1335,9 +1341,54 @@ void Conversation::SendQueuedNow(App& app, const std::string& id) {
         other.isHeld = true;
     }
     m_queue.insert(m_queue.begin(), std::move(chosen));
-    if (m_isWorking) Interrupt();
+    if (m_leaves) {
+        if (!IsReading() && !IsStopping()) Leave(app, true);
+    } else if (m_isWorking) Interrupt();
     else if (!m_comesBack) SendHeld(app);
     Changed();
+}
+
+void Conversation::ReadNow(App& app, const std::string& id) {
+    if (m_comesBack || IsStopping()) return;
+    const auto find = [&] { return std::ranges::find(m_queue, id, &Queued::id); };
+    if (find()->isHeld) {
+        std::vector<Queued> chosen, held;
+        for (Queued& message : m_queue)
+            if (message.isHeld) (message.id == id ? chosen : held).push_back(std::move(message));
+        std::erase_if(m_queue, [](const Queued& message) { return message.isHeld; });
+        Send(app, std::move(chosen));
+        std::ranges::move(held, std::back_inserter(m_queue));
+        Changed();
+        if (const auto sent = find(); sent == m_queue.end() || sent->isHeld) return;
+    }
+    if (!m_link) return;
+    std::vector<std::string> tools;
+    for (const ChatEntry& entry : m_timeline.Entries())
+        if (entry.kind == Kind::Tool && (entry.tool.state == ToolUse::State::Working || entry.tool.state == ToolUse::State::Asking)) tools.push_back(entry.tool.id);
+    if (tools.empty()) return CutFor(id);
+    struct Answers {
+        size_t missing;
+        bool allMoved = true;
+    };
+    const auto answers = std::make_shared<Answers>(tools.size());
+    for (const std::string& tool : tools)
+        m_link->AskControl({{"subtype", "background_tasks"}, {"tool_use_id", tool}}, [this, id, answers](const Json& answer, const std::string& problem) {
+            answers->allMoved &= problem.empty() && FlagOf(answer, "backgrounded");
+            if (--answers->missing == 0 && !answers->allMoved) CutFor(id);
+        });
+}
+
+void Conversation::CutFor(const std::string& id) {
+    if (!m_isWorking || IsStopping() || !m_link || std::ranges::find(m_queue, id, &Queued::id) == m_queue.end()) return;
+    if (!m_canSendNow && m_timeline.HasAgentAtWork()) {
+        m_timeline.Add(Kind::Notice, "Claude reads it when this answer ends. This version of Claude Code would stop the agents to read it now");
+        return Changed();
+    }
+    if (!m_canSendNow) return Interrupt();
+    m_endsForMessage = true;
+    m_link->AskControl({{"subtype", "interrupt"}, {"send_now", true}, {"message_uuid", id}}, [this](const Json& answer, const std::string& problem) {
+        if (!problem.empty() || TextOf(answer, "send_now") == "nothing_waiting") m_endsForMessage = false;
+    });
 }
 
 // ─── What Claude Code says ──────────────────────────────────────────────────
@@ -1354,7 +1405,10 @@ void Conversation::Take(App& app, const Json& message) {
     if (!m_isWorking && ((type == "system" && subtype == "init") || (type == "stream_event" && TextOf(PartOf(message, "event"), "type") == "message_start"))) BeginTurn();
     if (type == "user" && FlagOf(message, "isReplay")) TakeReplay(message);
     if (type == "user") m_isBehindLimited |= IsLimitText(TextOf(PartOf(PartOf(message, "origin"), "failure"), "message"));
-    if (type == "system" && subtype == "init") m_modelInUse = TextOf(message, "model");
+    if (type == "system" && subtype == "init") {
+        m_modelInUse = TextOf(message, "model");
+        m_canSendNow = std::ranges::any_of(PartOf(message, "capabilities"), [](const Json& each) { return each == "interrupt_send_now_v1"; });
+    }
     if (type == "system" && subtype == "session_title_changed" && !m_isNamed && !m_hasAskedTitle) m_title = TextOf(message, "title"), Changed();
     if (type == "system" && subtype == "status") {
         m_status = TextOf(message, "status");
@@ -1447,7 +1501,8 @@ void Conversation::TakeResult(const Json& result) {
     SetTaken();
     KeepFile();
     const std::string text = ResultText(result);
-    const bool failed = FlagOf(result, "is_error"), wasInterrupted = std::exchange(m_isInterrupted, false);
+    const bool wasInterrupted = std::exchange(m_isInterrupted, false), wasCut = std::exchange(m_endsForMessage, false);
+    const bool failed = FlagOf(result, "is_error") && !(wasCut && TextOf(result, "subtype") == "error_during_execution");
     EndTurn();
     const auto endsWith = [&](Kind kind, std::string_view text = {}) { return !m_timeline.Entries().empty() && m_timeline.Entries().back().kind == kind && (text.empty() || m_timeline.Entries().back().text == text); };
     Account* account = m_providerId != "claude" ? nullptr : m_shared.accounts.Find(m_processAccount);
@@ -1460,7 +1515,7 @@ void Conversation::TakeResult(const Json& result) {
     }
     const bool isLoggedOut = failed && !wasInterrupted && account && IsLostLogin(m_error, text);
     // For each agent that ends at the limit Claude Code begins a turn, and after the first it ends them without a request and without a word.
-    const bool isSilent = std::exchange(m_isBehindLimited, false) && !m_hasAnswered && !wasInterrupted && account;
+    const bool isSilent = std::exchange(m_isBehindLimited, false) && !m_hasAnswered && !wasInterrupted && !wasCut && account;
     const bool isBlocked = isLoggedOut || isSilent || (failed && !wasInterrupted && (m_providerId != "claude" ? IsLimitOfOthers(text) : account && (m_isLimited || IsLimitText(text))));
     if (isBlocked) m_isBlocked = true, m_isLoggedOut = isLoggedOut;
     else if (wasInterrupted || (!failed && m_hasAnswered)) m_isBlocked = m_isLoggedOut = false; // any other end leaves it as it was
@@ -1577,7 +1632,7 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     }
     Question question;
     question.request = request;
-    question.id = TextOf(asked, "tool_use_id"), question.tool = TextOf(asked, "tool_name");
+    question.id = TextOf(asked, "tool_use_id"), question.agent = TextOf(asked, "agent_id"), question.tool = TextOf(asked, "tool_name");
     question.input = PartOf(asked, "input"), question.rules = PartOf(asked, "permission_suggestions"), question.reason = TextOf(asked, "decision_reason");
     const std::string shut = m_providerId != "claude" ? WhatShutsOther(app, asked) : "";
     if (m_providerId != "claude" && shut.empty()) SaveForTool(app, question.input);

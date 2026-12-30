@@ -7,6 +7,7 @@ that it is logged in, and every request asks for the login. "lost" is the same w
 not taken: it asks if the conversation may go on with this login, and the next message is the yes. With "untitled" Claude Code makes no title for a conversation.
 With "waits" a login never ends, as when the person closed the page, and it writes its process in logins.txt for as long as it is alive.
 What the program was asked is added to asked.jsonl there, the name of each request to requests.txt, and how far each process came to steps.txt.
+With "old" it is a version that cannot begin a message in the middle of an answer, and that stops the agents at every interrupt.
 With "refills" there is room again when "returns" is over. "goes_on" is a list of scripts, one for each time that the editor
 says that work is left, and the last one stays. Without it nothing is done then.
 While there is a file "holds" there, it has a message and does not take it, for a minute at most. With "sleeps" it does not say that it is ready.
@@ -25,11 +26,13 @@ What the person writes is the script of the turn, with | between the steps:
                           its failure, and with the picture of the file "picture"
     agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended". With "front" the answer waits for it,
-                          and it ends at once. With "fails" it ends without having done its work. "context" is how many tokens it has read.
+                          and it ends at once, or after its "seconds" when it has them. The editor can move it behind the answer then,
+                          and what the person wrote meanwhile is read together with its result. With "fails" it ends without having done its work. "context" is how many tokens it has read.
                           With "moves" it says that often, in seconds, that it goes on. With "stands" its tool ends at once and it does nothing after it.
                           With "limit" it ends because the account is full. Claude goes on for each such agent alone, and only the first time is
                           the limit told: after that the turn ends with no word, well, or as a failure with "limit": "error".
-                          With "asks" it asks for a permission and waits for the answer, also when the answer that started it has ended
+                          With "asks" it asks for a permission and waits for the answer, also when the answer that started it has ended,
+                          and with "asks": "cut" only at the moment when the person ends that answer
                           With "job", the same as after "background", it starts that command itself and ends its turn, and goes on when the
                           command ends, or never with "unheard" in the job. With "agent", the same as here, it starts that agent and ends its
                           turn, and nothing wakes it
@@ -37,7 +40,8 @@ What the person writes is the script of the turn, with | between the steps:
                           the message, and not to the use of the tool that began the agent
     report <name>         an agent with this name handed back in the middle of this answer
     background <json>     starts a command that the answer does not wait for: {"description": ..., "seconds": 2, "code": 3}. It writes a line all
-                          the time, or nothing with "silent", and when it ends Claude goes on as after an agent
+                          the time, or nothing with "silent", and when it ends Claude goes on as after an agent. With "front" the answer
+                          waits for it as for such an agent, and for the "unknown" first seconds it cannot be moved
     pause <seconds>       waits a little
     until <file>          works until this file is there, for at most a minute, and deletes it
     wait                  works until the person stops it
@@ -87,6 +91,7 @@ GO_ON = "Continue from where you left off"
 WORK_LEFT = "[From the editor NextEditor"
 LOST_LOGIN = "Failed to authenticate: OAuth session expired and could not be refreshed"
 OTHER_LOGIN = "Nothing was sent: The original session belongs to another sign-in. Send your message again to go on"
+CAPABILITIES = ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "interrupt_send_now_v1", "interrupt_requeue_taken_v1"]
 MODELS = [{"value": "default", "displayName": "Default (recommended)", "description": "The best for most of the work", "supportedEffortLevels": ["low", "medium", "high"], "supportsAutoMode": True},
           {"value": "opus", "displayName": "Opus", "description": "For the hardest work", "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"], "supportsAutoMode": True},
           {"value": "haiku", "displayName": "Haiku", "description": "The fastest"}]
@@ -298,7 +303,8 @@ class Agent(threading.Thread):
         self.caller = id
         self.parent = {}
         self.is_stopped = threading.Event()
-        self.is_interrupted = False
+        self.is_interrupted = self.is_front = False
+        self.is_known = True
 
     def stop(self):
         """The mark stays with its file, and no process resumes it after that. One that is `deaf` works on for now."""
@@ -327,7 +333,7 @@ class Agent(threading.Thread):
     def may_use(self, inner, name, arguments):
         """Claude Code asks the person for a tool of an agent too, also when the answer that started it has ended."""
         request = str(uuid.uuid4())
-        send({"type": "control_request", "request_id": request, "request": {"subtype": "can_use_tool", "tool_name": name, "input": arguments, "tool_use_id": inner}})
+        send({"type": "control_request", "request_id": request, "request": {"subtype": "can_use_tool", "tool_name": name, "input": arguments, "tool_use_id": inner, "agent_id": self.task}})
         while request not in self.claude.answers and not self.is_stopped.is_set():
             time.sleep(0.02)
         return self.claude.answers.pop(request, {"behavior": "deny", "message": "Stopped"})
@@ -338,6 +344,8 @@ class Agent(threading.Thread):
         tool, arguments = order.get("tool", "Bash"), order.get("input", {"command": "npm test", "description": "Runs the tests"})
         self.message("assistant", [{"type": "text", "text": "I look first."}], **first)
         self.message("assistant", [{"type": "tool_use", "id": inner, "name": tool, "input": arguments}], **first)
+        while order.get("asks") == "cut" and not self.claude.was_cut and not self.is_stopped.is_set():
+            time.sleep(0.01)
         if order.get("asks") and self.may_use(inner, tool, arguments)["behavior"] != "allow":
             self.message("user", [{"type": "tool_result", "tool_use_id": inner, "is_error": True, "content": "The person refused it."}])
             self.is_stopped.set()
@@ -391,10 +399,11 @@ class Agent(threading.Thread):
         return job
 
     def end(self, status):
-        self.tell("task_updated", patch={"status": "killed" if status == "stopped" else status})
-        if "job" in self.order or "agent" in self.order:
-            self.claude.list_tasks(self.task)
-        self.tell("task_notification", status=status, summary="All is well.")
+        if not self.is_front or status == "stopped":  # the result of the tool says the end of one that the answer waited for
+            self.tell("task_updated", patch={"status": "killed" if status == "stopped" else status})
+            if "job" in self.order or "agent" in self.order:
+                self.claude.list_tasks(self.task)
+            self.tell("task_notification", status=status, summary="All is well.")
         self.claude.lines.put({"type": "ended", "agent": self})
 
 
@@ -407,8 +416,10 @@ class Command(threading.Thread):
         self.file.parent.mkdir(exist_ok=True)
         self.file.write_text("", encoding="utf-8")
         self.is_stopped = threading.Event()
+        self.is_interrupted = self.is_front = False
+        self.is_known = True
         self.owner, self.parent = owner, {"parent_task_id": owner.task} if owner else {}
-        self.told = {"command": "npm run check", "description": order["description"], "run_in_background": True}
+        self.told = {"command": "npm run check", "description": order["description"], **({} if order.get("front") else {"run_in_background": True})}
         self.begun = f"Command running in background with ID: {self.task}. Output is being written to: {self.file}. You will be notified when it completes."
         self.details = {"stdout": "", "stderr": "", "backgroundTaskId": self.task}
 
@@ -448,7 +459,7 @@ class Claude:
         self.model = option("--model")
         self.effort = option("--effort")
         self.allowed = set()
-        self.is_stopped = self.is_answering = False
+        self.is_stopped = self.is_answering = self.was_cut = False
         self.transcript = Transcript()
         self.tools = None
         self.has_begun = False
@@ -484,7 +495,7 @@ class Claude:
             send({"type": "command_lifecycle", "command_uuid": line["command"], "state": "queued"})
         elif line["type"] == "ended":
             self.agents.pop(line["agent"].task)
-            if not getattr(line["agent"], "is_interrupted", False):
+            if not line["agent"].is_interrupted and not line["agent"].is_front:
                 self.ended.append(line["agent"].order)
         elif line["type"] == "control_response":
             self.answers[line["response"]["request_id"]] = line["response"]["response"]
@@ -505,13 +516,28 @@ class Claude:
         return {"commands": COMMANDS, "models": MODELS, "account": {"email": who.get("email"), "subscriptionType": who.get("plan", "max")}}
 
     def on_interrupt(self, request):
-        self.is_stopped = True
-        for agent in list(self.agents.values()):  # Claude Code 2.1.358 takes it for the word of the person about its agents too
-            if isinstance(agent, Agent):
+        """Claude Code 2.1.358 takes a plain one for the word of the person about its agents too. The two other forms end only what the answer waits for."""
+        is_old, waiting = account().get("old"), [each["uuid"] for each in self.messages]
+        if request.get("send_now") and not is_old and request["message_uuid"] not in waiting:
+            return {"still_queued": waiting, "send_now": "nothing_waiting"}
+        is_spared = not is_old and (request.get("send_now") or request.get("spare_background_tasks"))
+        self.is_stopped = self.was_cut = True
+        for agent in list(self.agents.values()):
+            if agent.is_front or (isinstance(agent, Agent) and not is_spared):
                 agent.is_interrupted = True
-                agent.stop()
+                agent.is_stopped.set() if is_spared or isinstance(agent, Command) else agent.stop()
         if request.get("cancel_queued"):
             self.messages.clear()
+        return {"still_queued": waiting, **({"send_now": "stopped"} if request.get("send_now") and not is_old else {})}
+
+    def on_background_tasks(self, request):
+        """Moves the tool with this id behind the answer. False for one that is not there, and for a command in its first seconds."""
+        its = next((each for each in self.agents.values() if each.id == request["tool_use_id"] and each.is_front and each.is_known), None)
+        if its:
+            its.is_front = False
+            self.list_tasks()
+            its.tell("task_updated", patch={"is_backgrounded": True})
+        return {"backgrounded": its is not None}
 
     def on_set_permission_mode(self, request):
         self.mode = request["mode"]
@@ -649,6 +675,7 @@ class Claude:
         while request not in self.answers:
             self.take(0.05)
             if self.is_stopped and request not in self.answers:
+                send({"type": "control_cancel_request", "request_id": request})
                 raise Stopped
         answer = self.answers.pop(request)
         for rule in answer.get("updatedPermissions") or []:
@@ -705,22 +732,57 @@ class Claude:
         id, told = f"toolu_{time.time_ns()}", {"name": order["name"], "description": "Checks the " + order["name"], "subagent_type": "Explore", "prompt": "Look at all of it."}
         self.answer([{"type": "tool_use", "id": id, "name": "Agent", "input": told}])
         agent = Agent(self, id, order)
+        ended, moved = ("All is well.", {"status": "completed", "agentId": agent.task}), ("It works in the background.", {"isAsync": True, "status": "async_launched", "agentId": agent.task, "description": told["description"]})
         if order.get("front"):  # the answer waits for it, and only its result says that it ended
-            agent.tell("task_started", description=told["description"], task_type="local_agent", subagent_type="Explore", prompt=told["prompt"])
+            agent.tell("task_started", description=told["description"], task_type="local_agent", subagent_type="Explore", prompt=told["prompt"], is_backgrounded=False)
+            if "seconds" in order:
+                return self.work_in_front(agent, ended, moved)
             agent.message("assistant", [{"type": "text", "text": "All is well."}])
-            return self.tell_result(id, "All is well.", {"status": "completed", "agentId": agent.task})
+            return self.tell_result(id, *ended)
         self.agents[agent.task] = agent
         agent.tell("task_started", description=told["description"], task_type="local_agent", subagent_type="Explore", prompt=told["prompt"], is_backgrounded=True)
-        self.tell_result(id, "It works in the background.", {"isAsync": True, "status": "async_launched", "agentId": agent.task, "description": told["description"]})
+        self.tell_result(id, *moved)
         agent.start()
+
+    def work_in_front(self, its, ended, moved, **late):
+        """The answer waits for it until it ends or goes behind the answer. `late` is how a command tells that it runs, after its first seconds."""
+        its.is_front, its.is_known = True, not late
+        self.agents[its.task] = its
+        its.start()
+        known = time.monotonic() + its.order.get("unknown", 0)
+        while its.is_front and its.is_alive():
+            if not its.is_known and time.monotonic() >= known:
+                its.is_known = True
+                its.tell("task_started", **late)
+            self.rest(0.02)
+        self.tell_result(its.id, *(ended if its.is_front else moved))
+        self.read_waiting()
+
+    def read_waiting(self):
+        """The model gets what the person wrote meanwhile together with the result of a tool, in the same turn."""
+        messages, self.messages = self.messages, []
+        for message in messages:
+            self.transcript.say("user", message["message"]["content"], message["uuid"])
+            send({"type": "user", "uuid": message["uuid"], "isReplay": True, "parent_tool_use_id": None, "session_id": self.transcript.session, "message": message["message"]})
+            send({"type": "command_lifecycle", "command_uuid": message["command"], "state": "started"})
+        if messages:
+            opened, script = self.script_of(messages)
+            for line in script.split("|"):
+                self.step(opened, line)
+                self.rest(0)
+        for message in messages:
+            send({"type": "command_lifecycle", "command_uuid": message["command"], "state": "completed"})
 
     def list_tasks(self, *without):
         kinds = {Agent: "local_agent", Command: "local_bash"}
-        send({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": task, "task_type": kinds[type(each)], "description": each.order["name"], **getattr(each, "parent", {})} for task, each in list(self.agents.items()) if task not in without]})
+        send({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": task, "task_type": kinds[type(each)], "description": each.order["name"], **each.parent} for task, each in list(self.agents.items()) if task not in without and not each.is_front]})
 
     def start_command(self, order):
         command = Command(self, order)
         self.answer([{"type": "tool_use", "id": command.id, "name": "Bash", "input": command.told}])
+        if order.get("front"):
+            return self.work_in_front(command, ("It ended.", {"stdout": "", "stderr": ""}), (command.begun.replace("running in background", "was manually backgrounded by user"), command.details),
+                                      description=order["description"], task_type="local_bash", is_backgrounded=False)
         self.agents[command.task] = command
         command.tell("task_started", description=order["description"], task_type="local_bash")
         self.list_tasks()
@@ -764,7 +826,7 @@ class Claude:
         """An agent ended while nothing was being answered, and Claude Code tells that to the model by itself."""
         count = next((place for place, each in enumerate(self.ended) if each.get("limit")), len(self.ended)) or 1  # one at the limit has a turn of its own
         ended, self.ended = self.ended[:count], self.ended[count:]
-        send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": []})
+        send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": [], "capabilities": self.capabilities()})
         result = {"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": self.transcript.session}
         limit = ended[0].get("limit")
         if limit:
@@ -984,6 +1046,9 @@ class Claude:
         keep()
         send(result)
 
+    def capabilities(self):
+        return [] if account().get("old") else CAPABILITIES
+
     def turn(self):
         messages, self.messages, self.is_stopped = self.messages, [], False
         if option("--json-schema"):
@@ -993,7 +1058,7 @@ class Claude:
             self.has_begun, self.tools = True, Tools()
         wait_while("holds")
         note("takes the message")
-        send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": [{"name": "nexteditor", "status": "connected"}]})
+        send({"type": "system", "subtype": "init", "model": "claude-fake", "session_id": self.transcript.session, "tools": [], "mcp_servers": [{"name": "nexteditor", "status": "connected"}], "capabilities": self.capabilities()})
         for message in messages:
             send({"type": "command_lifecycle", "command_uuid": message["command"], "state": "started"})
         content = [part for message in messages for part in message["message"]["content"]]
@@ -1016,7 +1081,7 @@ class Claude:
                 self.step(opened, line)
                 self.rest(0)
         except Stopped:
-            result = {**result, "subtype": "error_during_execution", "is_error": True, "result": None}
+            result = {**result, "subtype": "error_during_execution", "is_error": True, "result": None, "terminal_reason": "aborted_streaming"}
         except Ended as problem:
             result = {**result, "is_error": True, "result": str(problem)}
         for message in messages:

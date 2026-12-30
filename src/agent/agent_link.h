@@ -130,7 +130,7 @@ public:
     const std::string& LastWords() const override { return m_link.LastWords(); }
 
     void SendPrompt(const Json& content, const std::string& uuid = {}) override;
-    void Interrupt() override { m_link.Ask({{"subtype", "interrupt"}}); }
+    void Interrupt() override { m_link.Ask({{"subtype", "interrupt"}, {"spare_background_tasks", true}}); }
     void SetModel(const std::string& model) override { m_link.Ask({{"subtype", "set_model"}, {"model", model.empty() ? "default" : model}}); }
     void SetMode(const std::string& mode) override { m_link.Ask({{"subtype", "set_permission_mode"}, {"mode", mode}}); }
     void SetEffort(const std::string& effort) override { m_link.Ask({{"subtype", "apply_flag_settings"}, {"settings", {{"effortLevel", effort.empty() ? Json() : Json(effort)}}}}); }
