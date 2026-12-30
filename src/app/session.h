@@ -1,4 +1,5 @@
 #pragma once
+#include "app/large_texts.h"
 #include "platform/host.h"
 #include <filesystem>
 #include <optional>
@@ -27,7 +28,7 @@ public:
     const std::filesystem::path& File() const { return m_file; }
     std::optional<WindowPlace> Window() const { return m_window; }
     /// Brings back the blocks, the tabs, their cursors and the text that was not saved.
-    void Restore(App& app) const;
+    void Restore(App& app);
     /// Writes the session when it changed, about once per second. `now` writes it at once. Returns if the file has all of it,
     /// so that nothing is lost when the window closes.
     bool Follow(App& app, double time, bool now = false);
@@ -35,6 +36,7 @@ public:
 private:
     std::filesystem::path m_store;
     std::filesystem::path m_file;
+    LargeTexts m_large;
     /// As it is in the file.
     std::string m_text;
     /// Why it was not written the last time.

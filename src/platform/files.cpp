@@ -56,7 +56,10 @@ std::string WriteWhole(const std::filesystem::path& file, const std::string& tex
         std::ofstream stream(unfinished, std::ios::binary);
         stream << text;
         stream.close();
-        if (!stream) return "the file cannot be written";
+        if (!stream) {
+            std::filesystem::remove(unfinished, problem); // on a full disk the half of it would only take more of it
+            return "the file cannot be written";
+        }
     }
     for (int i = 0; i < kTries; ++i) {
         std::filesystem::rename(unfinished, file, problem);

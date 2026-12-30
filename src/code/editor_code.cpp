@@ -28,6 +28,11 @@ constexpr const char* kPythonCheck = "import sys\n"
                                      "try: compile(sys.stdin.read(), 'file', 'exec')\n"
                                      "except SyntaxError as error: print(error.lineno, error.msg, sep='\\t')\n";
 
+uint64_t NextNumber() {
+    static uint64_t last = 0;
+    return ++last;
+}
+
 bool IsPython(const Language& language) { return std::string_view(language.name) == "Python"; }
 
 long long Letters(std::string_view text) {
@@ -57,7 +62,7 @@ CodeDiffMarks MarksOf(std::string_view head, std::string_view text, int tab) {
 
 } // namespace
 
-CodeEditor::CodeEditor(App& app, std::string path) : m_path(std::move(path)), m_language(LanguageOf(m_path)), m_view(m_buffer, m_language) { Load(app.Resolve(m_path)); }
+CodeEditor::CodeEditor(App& app, std::string path) : m_path(std::move(path)), m_number(NextNumber()), m_language(LanguageOf(m_path)), m_view(m_buffer, m_language) { Load(app.Resolve(m_path)); }
 
 // ─── The file ───────────────────────────────────────────────────────────────
 
@@ -123,9 +128,9 @@ void CodeEditor::FollowFile(App& app) {
     app.Log(LogLevel::Info, "Code", File() + " was changed by another program and was read again");
 }
 
-CodeState CodeEditor::Keep() const {
+CodeState CodeEditor::Keep(bool withText) const {
     CodeState state{m_buffer.cursor, m_buffer.anchor, m_view.FirstLine(), {}, {}};
-    if (IsDirty()) state.unsaved = m_buffer.Text(), state.version = m_disk.Version();
+    if (withText && IsDirty()) state.unsaved = m_buffer.Text(), state.version = m_disk.Version();
     return state;
 }
 

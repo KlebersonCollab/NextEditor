@@ -4,6 +4,7 @@
 #include "platform/disk_text.h"
 #include "platform/later.h"
 #include "platform/process.h"
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -50,7 +51,12 @@ public:
     std::string Status() const override;
     std::string State() const override;
 
-    CodeState Keep() const;
+    /// Without the text it is quick for a file of any size.
+    CodeState Keep(bool withText = true) const;
+    /// Its own among all the editors that this window ever had.
+    uint64_t Number() const { return m_number; }
+    /// The text of the file that this one was written over.
+    std::shared_ptr<const std::string> OnDisk() const { return m_disk.Shared(); }
     /// Takes a state of before. A place that is no longer in the file goes to the nearest one. `unsaved` becomes the text, not
     /// saved yet.
     void Restore(const CodeState& state);
@@ -95,6 +101,7 @@ private:
     void DrawGoToLine(ImVec2 top);
 
     std::string m_path;
+    uint64_t m_number;
     const Language& m_language;
     DiskText m_disk;
     TextBuffer m_buffer{""};

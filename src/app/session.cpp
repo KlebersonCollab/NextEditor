@@ -121,7 +121,27 @@ Json TerminalsOfOthers(const std::string& text, const Json& own) {
     return others;
 }
 
-Json Describe(App& app, const std::optional<WindowPlace>& window) {
+/// The files of large texts that this session names.
+std::set<std::string> LargeTextsOf(const Json& session) {
+    std::set<std::string> named;
+    if (!session.is_object() || !session.contains("tabs")) return named;
+    for (const Json& tab : session["tabs"])
+        if (tab.is_object() && tab.contains("unsavedFile")) named.insert(tab.value("unsavedFile", ""));
+    return named;
+}
+
+/// What the session of before has of a text that is not saved, for one that has no file of its own yet: its older copy is not lost with the session.
+void KeepOlder(Json& tab, const std::string& before) {
+    const Json session = Json::parse(before, nullptr, false);
+    if (!session.is_object() || !session.contains("tabs")) return;
+    for (const Json& each : session["tabs"])
+        if (each.is_object() && each.value("name", "") == tab.value("name", ""))
+            for (const char* key : {"unsaved", "unsavedFile", "version"})
+                if (each.contains(key)) tab[key] = each[key];
+}
+
+/// `before` is the session that this one replaces.
+Json Describe(App& app, const LargeTexts& large, const std::optional<WindowPlace>& window, const std::string& before) {
     Json session;
     if (window) session["window"] = {{"place", {window->left, window->top, window->right, window->bottom}}, {"maximized", window->isMaximized}};
     const Panels& panels = app.panels;
@@ -141,11 +161,14 @@ Json Describe(App& app, const std::optional<WindowPlace>& window) {
     for (const Document& document : app.documents) {
         Json tab{{"name", document.Name()}, {"group", document.group}};
         if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(document.editor.get())) {
-            const CodeState state = code->Keep();
+            const bool isLarge = code->IsDirty() && LargeTexts::IsLarge(*code);
+            const CodeState state = code->Keep(!isLarge);
             tab["cursor"] = PlaceOf(state.cursor);
             if (state.anchor != state.cursor) tab["anchor"] = PlaceOf(state.anchor);
             tab["scroll"] = ShortNumber(state.scroll);
             if (state.unsaved) tab["unsaved"] = *state.unsaved, tab["version"] = state.version;
+            if (const LargeTexts::Kept kept = isLarge ? large.Of(*code) : LargeTexts::Kept{}; !kept.name.empty()) tab["unsavedFile"] = kept.name, tab["version"] = kept.version;
+            else if (isLarge) KeepOlder(tab, before);
         } else if (const PreviewEditor* preview = dynamic_cast<const PreviewEditor*>(document.editor.get())) {
             tab["scroll"] = ShortNumber(preview->FirstLine());
         } else if (const PictureEditor* picture = dynamic_cast<const PictureEditor*>(document.editor.get())) {
@@ -189,6 +212,7 @@ void SessionStore::Open(const fs::path& folder) {
     m_file = m_store / "sessions" / PathFrom(FileOf(folder));
     m_text = ReadFile(m_file);
     const Json session = Json::parse(m_text, nullptr, false);
+    m_large.Open(m_file, LargeTextsOf(session));
     if (!session.is_object() || !session.contains("window")) return;
     try {
         const Json &window = session["window"], &place = window.at("place");
@@ -198,7 +222,7 @@ void SessionStore::Open(const fs::path& folder) {
     }
 }
 
-void SessionStore::Restore(App& app) const {
+void SessionStore::Restore(App& app) {
     const Json session = Json::parse(m_text, nullptr, false);
     if (!session.is_object()) return;
     try {
@@ -224,16 +248,22 @@ void SessionStore::Restore(App& app) const {
         const size_t active = session.value("active", size_t{0});
         std::string activeName;
         for (size_t i = 0; i < session.at("tabs").size(); ++i) {
-            const Json& tab = session["tabs"][i];
+            Json tab = session["tabs"][i];
+            if (tab.contains("unsavedFile")) {
+                const fs::path file = m_large.Find(app, tab["unsavedFile"].get<std::string>());
+                tab["unsavedFile"] = PathText(file);
+                if (file.empty()) tab.erase("unsavedFile");
+            }
+            const bool isUnsaved = tab.contains("unsaved") || tab.contains("unsavedFile");
             const std::string name = tab.at("name").get<std::string>();
             const int before = tab.value("group", groups.front()), group = std::ranges::contains(groups, before) ? before : groups.front();
             // A file that is gone still has its text when that was not saved.
-            if (!app.OpenDocument(name, group) && !(tab.contains("unsaved") && app.OpenMissing(name, group))) continue;
+            if (!app.OpenDocument(name, group) && !(isUnsaved && app.OpenMissing(name, group))) continue;
             if (i == active) activeName = name;
             Json kept = tab;
             kept.erase("name"), kept.erase("group"); // it can go to another one before it is looked at
             app.ActiveDocument()->kept = kept.dump();
-            if (tab.contains("unsaved")) app.ActiveEditor(); // it has to be known as not saved
+            if (isUnsaved) app.ActiveEditor(); // it has to be known as not saved
         }
         if (!session.contains("groups")) fronts[groups.front()] = activeName; // a session from before the groups has only the place of its front tab
         // Each group shows the tab that it showed, and the groups whose tabs are all gone go away.
@@ -255,14 +285,16 @@ void SessionStore::Restore(App& app) const {
 }
 
 bool SessionStore::Follow(App& app, double time, bool now) {
-    if (m_file.empty() || (!now && time < m_nextLook)) return false;
+    if (m_file.empty()) return false;
+    const bool isComplete = m_large.Follow(app, time, now);
+    if (!now && time < m_nextLook) return false;
     m_nextLook = time + kLookEvery;
     if (const std::optional<WindowPlace> place = app.host.Place()) m_window = place;
     // Where the window is when the editor closes or restarts, so that the log tells if the next start put it in the same place.
     if (now && m_window && m_window != m_logged) WriteLog("info", "Session", "Window kept at " + PlaceText(*m_window)), m_logged = m_window;
-    Json session = Describe(app, m_window);
+    Json session = Describe(app, m_large, m_window, m_text);
     std::string text = JsonText(session);
-    if (text == m_text) return true;
+    if (text == m_text) return m_large.DropOthers(LargeTextsOf(session)), isComplete;
     std::optional<FileTurn> turn;
     if (Json& own = session["terminals"]; GetSettings().On("keep.programs") || own.contains("born")) {
         // Another window with this folder writes the same file. When it is not the turn of this one, it tries again in a second.
@@ -277,7 +309,8 @@ bool SessionStore::Follow(App& app, double time, bool now) {
     }
     m_problem.clear();
     m_text = std::move(text);
-    return true;
+    m_large.DropOthers(LargeTextsOf(session));
+    return isComplete;
 }
 
 std::string PlaceText(const WindowPlace& place) {
@@ -298,6 +331,7 @@ void RestoreEditor(const std::string& kept, Editor& editor) {
         if (tab.contains("anchor")) state.anchor = PlaceFrom(tab["anchor"]);
         state.scroll = tab.value("scroll", 0.0f);
         if (tab.contains("unsaved")) state.unsaved = tab["unsaved"].get<std::string>(), state.version = tab.value("version", "");
+        if (tab.contains("unsavedFile")) state.unsaved = ReadFile(PathFrom(tab["unsavedFile"].get<std::string>())), state.version = tab.value("version", "");
         code->Restore(state);
     } catch (const Json::exception&) {
         // Only the place in the file is lost.

@@ -702,6 +702,20 @@ class WrapTest(FolderTest):
         self.assertTrue(self.LONG.endswith(cut[width:]) and len(cut) < len(self.LONG) - 50, cut)
         self.assertRegex(states[3]["lineText"][width:], r"  |^ ")
 
+    def test_a_column_goes_over_the_rows_of_one_line(self):
+        """The same columns of the screen in the second and the third row, which are two places far from each other in the text."""
+        x, top, height = self.rows_of_the_screen()
+        width = self.width()
+        column = f"click {x + 60:.0f} {top + 2 * height:.0f}", "hold alt", "hold shift", f"drag {x + 60:.0f} {top + 2 * height:.0f} {x + 160:.0f} {top + 3 * height:.0f}", "release shift", "release alt"
+        marked, typed, back = self.after(*column, *self.LOOK, "type |", *self.LOOK, "key ctrl+z", *self.LOOK)
+        self.assertEqual((marked["cursors"], typed["cursors"], back["lineText"]), (2, 2, self.LONG))
+        before, between, after = typed["lineText"].split("|")
+        size = (len(self.LONG) - len(before + between + after)) // 2
+        self.assertGreater(size, 5)
+        self.assertEqual(self.LONG, before + self.LONG[len(before):][:size] + between + self.LONG[-len(after) - size:][:size] + after)
+        self.assertGreater(len(before), width)
+        self.assertGreater(size + len(between), width / 2)
+
     def test_find_goes_to_a_row_far_in_one_line(self):
         words = " ".join(f"word{i}" for i in range(9000))
         states = self.after("key ctrl+f", "wait 5", "type word8000", "wait 10", "state", "key escape", *self.LOOK, text=words + "\nend\n")

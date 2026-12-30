@@ -115,9 +115,21 @@ Off at first, as in VS Code. Alt+Z, `view.word-wrap` in the palette or the setti
 - `Folds` knows the rows, as it does for closed blocks. With wrap off none of it runs.
 - All lines are wrapped again when the width or the size of the letters changes. When that took more than 4 ms, the next time waits until the width has rested for 0.15 s: about 20 ms for 100 thousand lines of three rows. A change of the text wraps only its own lines.
 
+## Large files
+
+A file up to 50 MB opens (`kLargestFile` in `src/code/editor_code.cpp`).
+
+**A text that is not saved comes back after a crash.** The session, which another start reads, has the text of each tab that is not saved, and gets it about once per second. A text over 1 MB has a file of its own beside the session, because to write it again with the session each second froze the window for more than a second (`src/app/large_texts.h`):
+
+- The copy begins when the person rests for 0.3 s, or after 10 s without a rest. It takes 3 ms of each frame, and another thread writes it. The session names it within a second after that. So a crash loses what was written since the last rest and in about the two seconds before it, for 20 MB, and more only when the person does not rest for 10 s.
+- Each copy is a new file. The session goes on naming the older one until the new one is whole, and only then the older one goes away. The file of a text that was saved or closed goes away too.
+- When a file cannot be written, as on a full disk, the older copy stays, the log says why, and the window tries again every 5 s. A window that closes then asks first.
+- Closing the window writes at once what is missing.
+- An editor from before this (1 MB and more was in the session too) does not know these files. It opens the tab with the text that is saved and says nothing. The text that was not saved stays in `sessions/<folder>-<number>.<process>-<birth>-<number>.text` of the store, as plain text. A file that this window did not know goes away only after 14 days.
+
 ## Names of the settings
 
-They are names of this editor, `code.*`, and not the ones of VS Code. No document gives the reason. What the code shows:
+Decided: the settings keep the names of this editor, `code.*`, and the import from VS Code translates the ones of VS Code. The reasons:
 
 - Every page of the settings has its own names in the same way (`appearance.text-size`, `terminal.kept-lines`), and all came in one change (`cbb2bdd`) with the import from VS Code, `src/settings/vscode_import.cpp`, which translates.
 - Some have another unit: `code.line-height` is a percentage of the text, and `editor.lineHeight` is pixels or a multiple.
@@ -130,4 +142,4 @@ They are names of this editor, `code.*`, and not the ones of VS Code. No documen
 
 ## Checks
 
-`tests/test_code.py` checks the text without a window: `CursorTest`, `CaretTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `CaretTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`, `WrapTest`.
+`tests/test_code.py` checks the text without a window: `CursorTest`, `CaretTest`, `PairTest`, `GuideTest`, `FoldTest`, `LineTest`, `FindInTextTest`, `TextTest`. `tests/test_workbench.py` does it as a person does: `FindInFileTest`, `LineCommandTest`, `CaretTest`, `PairTest`, `FoldTest`, `LeadTest`, `SpaceTest`, `WrapTest`. `tests/test_session.py` ends the editor in the middle of a copy and refuses its files: `LargeTextTest`.

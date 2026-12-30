@@ -147,10 +147,19 @@ void Driver::Start(App& app, const std::string& step) {
     else if (verb == "watch") m_watched = rest, m_hasSeenIt = false;
     else if (verb == "see") m_see = rest, m_changed = ImGui::GetTime(), m_giveUp = m_changed + kLongestWait;
     else if (verb == "state") std::printf("%s\n", StateOf(app).c_str());
+    else if (verb == "frames") PrintFrames();
     else if (verb == "names") std::printf("{\"names\":%s}\n", ItemNames().c_str());
     else problem = "unknown step: " + step;
     if (!problem.empty()) PrintError(problem);
     std::fflush(stdout);
+}
+
+void Driver::PrintFrames() {
+    std::ranges::sort(m_took);
+    const double now = ImGui::GetTime();
+    std::printf("{\"frames\":%zu,\"seconds\":%.2f,\"longest\":%.1f,\"middle\":%.2f}\n", m_took.size(), now - m_tookSince, m_took.empty() ? 0 : m_took.back(), m_took.empty() ? 0 : m_took[m_took.size() / 2]);
+    m_took.clear();
+    m_tookSince = now;
 }
 
 void Driver::Advance(App& app) {

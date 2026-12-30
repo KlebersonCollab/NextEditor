@@ -23,6 +23,7 @@
 #include "ui/theme.h"
 #include "update/update.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <format>
@@ -476,6 +477,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     if (!arguments.steps.empty()) driver.emplace(arguments.steps);
     watch.Open(recorder, host.Window());
     host.Run([&] {
+        const auto start = std::chrono::steady_clock::now();
         watch.Beat();
         if (const std::optional<int> still = watch.TakeStill()) app.Notify(next::LogLevel::Warning, "Reports", std::format("The window did not answer for {} s. \"Show the Reports\" has what it was doing", *still));
         if (const auto found = past.Take()) ShowPast(app, *found);
@@ -489,6 +491,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
         app.link.Update(app);
         if (driver) driver->Advance(app), host.SetPaced(driver->Rests());
         sessions.Follow(app, ImGui::GetTime());
+        if (driver) driver->NoteFrame(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count());
         if (!isReady && ImGui::GetFrameCount() >= kFramesToReady) {
             isReady = true;
             next::SayReady(arguments.ready);
