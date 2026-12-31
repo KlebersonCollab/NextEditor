@@ -1583,6 +1583,16 @@ class StartTest(FolderTest):
         self.assertIn("Open Folder", names(shown, "side"))
         self.assertEqual((page["folder"], page["document"]), ("", "Settings"))
 
+    def test_windows_without_a_folder_are_in_the_menu_and_on_the_start_page(self):
+        page, menu = self.play("wait 5", "names", 'click "File"', "wait 5", "names")
+        self.assertLessEqual({"##file.open", "##file.open-folder", "##file.new-window"}, {name for _, name, _, _ in page["names"]})
+        self.assertLessEqual({"New Window", "Close Folder"}, {name for _, name, _, _ in menu["names"]})
+
+    def test_keys_of_two_steps_close_the_folder(self):
+        self.write("a.txt", "a\n")
+        state = self.play("wait 5", "open a.txt", "wait 5", "type x", "wait 5", "key ctrl+k", "key f", "wait 5", "state")[0]
+        self.assertEqual((state["asks"], state["lineText"]), (True, "xa"))
+
     def test_what_cannot_be_opened_is_refused_with_the_reason(self):
         for reason, arguments in (("There is no file or folder at", [self.folder / "none"]), ("Only one folder", [self.folder, self.place]), ("--jump was not understood", ["--jump"])):
             with self.subTest(reason=reason):
@@ -1591,7 +1601,7 @@ class StartTest(FolderTest):
 
     def test_help_names_every_option(self):
         text = self.run_program("--help").stdout
-        for option in ("--empty", "--register", "--operations", "--set", "--settings", "--step", "--github", "--claude"):
+        for option in ("--empty", "--new-window", "--register", "--operations", "--set", "--settings", "--step", "--github", "--claude"):
             self.assertIn(option, text)
 
     def test_window_is_the_same_after_a_reset_of_the_graphics_card(self):

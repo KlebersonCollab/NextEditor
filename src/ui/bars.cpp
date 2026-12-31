@@ -7,6 +7,7 @@
 #include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "settings/settings.h"
 #include "terminal/terminal.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
@@ -90,9 +91,9 @@ void DrawRecentMenu(App& app) {
 void DrawMenus(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(2 * metric::kMargin) - Px(metric::kGap), ImGui::GetStyle().ItemSpacing.y));
     if (BeginBarMenu("File")) {
-        Entries(app, {"file.open", "file.open-folder", "file.open-workspace"});
+        Entries(app, {"file.new-window", "", "file.open", "file.open-folder", "file.open-workspace"});
         DrawRecentMenu(app);
-        Entries(app, {"", "file.save-workspace", "", "file.save", "file.save-all", "", "file.close", "file.reopen", "", "tools.settings", "", "app.restart", "file.exit"});
+        Entries(app, {"", "file.save-workspace", "", "file.save", "file.save-all", "", "file.close", "file.close-folder", "file.reopen", "", "tools.settings", "", "app.restart", "file.exit"});
         ImGui::EndMenu();
     }
     if (BeginBarMenu("Edit")) {
@@ -361,6 +362,25 @@ void DrawPluginStatus(App& app, float room) {
     }
 }
 
+/// The one program for all the windows. Nothing while the person does not want it.
+void DrawHostStatus(App& app) {
+    const HostLink::State state = app.link.Now();
+    if (state == HostLink::State::Stopped) {
+        const bool starts = StatusButton("host", Labeled(icon::kTriangleAlert, "Host stopped"), app.link.Problem() + ". The assistant and the AI services wait for it. Click to start it again");
+        NameItem("Host stopped");
+        if (starts) app.link.StartAgain();
+    } else if (state == HostLink::State::Looking) {
+        StatusButton("host", Labeled(icon::kSparkles, "Host starts"), "The host is being started. The assistant and the AI services wait for it");
+        NameItem("Host starts");
+    } else if (state == HostLink::State::On) {
+        const bool hasBar = GetSettings().On("assistant.enabled");
+        const bool isPressed = StatusButton("host", Labeled(icon::kSparkles, hasBar ? "Assistant" : "Host"), hasBar ? "The host runs. Click for the bar of the assistant" : "The host runs, for the AI services of all the windows. The bar of the assistant is off. Click for the settings, which have it under Assistant");
+        NameItem(hasBar ? "Show the assistant" : "Host runs");
+        if (isPressed && hasBar) app.link.ShowBar();
+        else if (isPressed) RunCommand(app, "tools.settings");
+    }
+}
+
 void DrawStatusBar(App& app) {
     const float height = Px(metric::kStatusBar), row = Px(metric::kRow);
     if (BeginBar("##status", ImGuiDir_Down, height, {Px(metric::kMargin), 0})) {
@@ -387,11 +407,7 @@ void DrawStatusBar(App& app) {
             NameItem(used);
             if (opens) RunCommand(app, "tools.settings");
         }
-        if (app.link.Now() == HostLink::State::Stopped) {
-            const bool starts = StatusButton("host", Labeled(icon::kTriangleAlert, "Host stopped"), app.link.Problem() + ". The assistant and the AI services wait for it. Click to start it again");
-            NameItem("Host stopped");
-            if (starts) app.link.StartAgain();
-        }
+        DrawHostStatus(app);
         if (const int programs = app.remote.Clients())
             StatusButton("programs", Labeled(icon::kPlug, programs == 1 ? "1 program" : std::format("{} programs", programs)), "Scripts and agents that can control this editor now");
         if (app.updates.HasNew()) {
@@ -427,7 +443,7 @@ void DrawStartPage(App& app) {
         ImGui::Image(reinterpret_cast<ImTextureID>(logo->view), {side, side});
         ImGui::Dummy({0, Px(16)});
     }
-    constexpr const char* kCommands[] = {"view.commands", "view.files", "file.open-folder", "panel.terminal", "agent.focus"};
+    constexpr const char* kCommands[] = {"file.open", "file.open-folder", "file.new-window", "view.commands", "view.files", "panel.terminal", "agent.focus"};
     for (const char* id : kCommands) {
         const Command* command = FindCommand(id);
         const std::string keys = KeysText(*command);

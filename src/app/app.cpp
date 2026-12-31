@@ -121,14 +121,23 @@ std::string App::ProjectName() const {
     return folder.has_filename() ? PathText(folder.filename()) : PathText(folder); // a drive has no name of its own
 }
 
-void App::OpenFolder(const fs::path& next) {
-    Leave([next](App& app) {
-        std::vector<std::string> arguments = app.updates.Carried();
-        arguments.push_back(PathText(next));
-        if (OpenProgram(OwnProgram(), arguments)) app.host.CloseNow();
-        else app.Notify(LogLevel::Error, "Editor", "Another window of the editor could not be opened");
+bool App::OpenNext(const std::string& argument) {
+    std::vector<std::string> arguments = updates.Carried();
+    arguments.push_back(argument);
+    if (OpenProgram(OwnProgram(), arguments)) return true;
+    Notify(LogLevel::Error, "Editor", "Another window of the editor could not be opened");
+    return false;
+}
+
+void App::LeaveFor(const std::string& argument) {
+    Leave([argument](App& app) {
+        if (app.OpenNext(argument)) app.isReplaced = true, app.host.CloseNow();
     });
 }
+
+void App::OpenFolder(const fs::path& next) { LeaveFor(PathText(next)); }
+
+void App::CloseFolder() { LeaveFor("--new-window"); }
 
 void App::OpenWorkspace(const fs::path& file) {
     if (const WorkspaceFile workspace = ReadWorkspace(file); !workspace.problem.empty()) return Notify(LogLevel::Error, "Workspace", workspace.problem);

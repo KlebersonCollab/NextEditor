@@ -11,6 +11,7 @@ import signal
 import subprocess
 import time
 import unittest
+import winreg
 
 from editor import PROGRAM, FolderTest, wait_until
 from host import HostTest
@@ -201,6 +202,63 @@ class BarLifeTest(HostTest):
         wait_until(lambda: self.host_process() not in (0, before), 30, "nobody started the host again")
         self.line_of_host = self.line()
         self.assertEqual(self.bar_process(), bar)
+
+    def test_the_status_bar_of_a_window_shows_the_bar(self):
+        self.want(False)
+        window, editor = self.window(idle=1)
+        self.line_of_host = self.line()
+        editor.window_input(steps=["until Host runs"])
+        self.want(True)
+        self.addCleanup(self.end_bar)
+        user.PostMessageW(window_of(self.bar_process()), WM_CLOSE, 0, 0)
+        wait_until(lambda: not self.line_of_host.call("status")["bar"]["isShown"], 10, "the bar was not hidden")
+        editor.window_input(steps=["until Show the assistant", 'click "Show the assistant"'])
+        wait_until(lambda: self.line_of_host.call("status")["bar"]["isShown"], 10, "the button did not show the bar")
+        window.kill()
+        time.sleep(3)
+        self.assertTrue(self.line_of_host.call("status")["bar"]["process"], "the host left the bar alone without a window")
+
+
+class SignInTest(HostTest):
+    """The start with Windows, in a key of the registry of this test. The one of the person is only read."""
+    KEY = f"Software\\NextEditor checks\\{os.getpid()}"
+
+    def setUp(self):
+        super().setUp()
+        winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.KEY)
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.KEY)
+        self.addCleanup(self.want, **{"assistant.enabled": False})  # the host takes its line back before the key goes
+
+    def want(self, **settings):
+        self.store.mkdir(exist_ok=True)
+        (self.store / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    def line_in(self, key):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as opened:
+            try:
+                return winreg.QueryValueEx(opened, "NextEditor")[0]
+            except FileNotFoundError:
+                return None
+
+    def test_only_with_the_assistant_and_its_setting(self):
+        run = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        of_person = self.line_in(run)
+        self.want(**{"assistant.enabled": True, "host.with-windows": False})
+        host = self.start_host("--sign-in", self.KEY)
+        wait_until(lambda: self.line().call("status")["bar"]["process"], 20, "the host opened no bar")
+        self.assertIsNone(self.line_in(self.KEY))
+        self.want(**{"assistant.enabled": True})
+        line = wait_until(lambda: self.line_in(self.KEY), 10, "Windows would not start the host")
+        self.assertIn("nexthost.exe", line)
+        self.assertIn(self.store.name, line)
+        self.assertIn(PROGRAM.name, line)
+        self.want(**{"assistant.enabled": False})
+        wait_until(lambda: not self.line_in(self.KEY), 10, "it starts without the assistant")
+        self.assertEqual(self.line_in(run), of_person)
+        self.assertIsNone(host.poll())
+
+    def test_a_check_does_not_name_another_key(self):
+        self.assertEqual(self.start_host("--sign-in", r"Software\Microsoft\Windows\CurrentVersion\Run").wait(20), 2)
 
 
 if __name__ == "__main__":

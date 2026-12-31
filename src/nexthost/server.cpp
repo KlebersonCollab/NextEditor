@@ -253,9 +253,12 @@ bool HostServer::CanLeave() const {
 
 void HostServer::FollowSignIn() {
     const Settings& settings = GetSettings();
-    if (m_options.owner || m_options.isHidden || std::exchange(m_settingsVersion, settings.Version()) == settings.Version()) return; // a check changes nothing of Windows
+    const bool isCheck = m_options.owner || m_options.isHidden;
+    if ((isCheck && m_options.signIn.empty()) || std::exchange(m_settingsVersion, settings.Version()) == settings.Version()) return; // a check changes nothing of Windows
     const auto isOn = [&](const char* name) { return settings.Find(name) && settings.On(name); };
-    const std::string wrong = StartWithWindows(isOn("host.enabled") && isOn("assistant.enabled") && isOn("host.with-windows"), OwnProgram(), {"--store", PathText(m_options.store), "--editor", PathText(m_options.editor)});
+    const bool starts = isOn("host.enabled") && isOn("assistant.enabled") && isOn("host.with-windows");
+    const std::vector<std::string> arguments = {"--store", PathText(m_options.store), "--editor", PathText(m_options.editor)};
+    const std::string wrong = isCheck ? StartWithWindows(starts, OwnProgram(), arguments, m_options.signIn) : StartWithWindows(starts, OwnProgram(), arguments);
     if (!wrong.empty()) Log(LogLevel::Warning, "Host", "Windows did not take the start at the sign-in: " + wrong);
 }
 

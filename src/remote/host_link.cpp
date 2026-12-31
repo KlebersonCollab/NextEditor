@@ -428,4 +428,11 @@ void HostLink::Ask(std::string method, Json parameters, std::function<void(Json 
     }).detach();
 }
 
+void HostLink::ShowBar() {
+    AllowSetForegroundWindow(ASFW_ANY); // the bar may not run yet, so its process is not known
+    Ask("show_bar", Json::object(), [](const Json&, const std::string& problem) {
+        if (!problem.empty()) WriteLog("warning", "Host", "The bar of the assistant was not shown: " + problem);
+    });
+}
+
 } // namespace next

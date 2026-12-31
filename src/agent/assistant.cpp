@@ -118,6 +118,8 @@ Assistant::~Assistant() {
 void Assistant::Open(const App& app, const AssistantPlaces& places) {
     m_places = places;
     m_folder = app.HasFolder() ? app.folder : places.home;
+    m_key = KeyOf(m_folder);
+    if (!app.HasFolder() && places.number > 1) m_key += std::format(" ({})", places.number);
     shared.isTrusted = [this](const fs::path& folder) { return IsTrusted(folder); };
     FindProgram();
     ReadStore();
@@ -190,11 +192,12 @@ void Assistant::ReadStore() {
         if (folder.is_string()) m_trusted.insert(folder.get<std::string>());
     if (const Json& notes = PartOf(store, "conversations"); notes.is_object())
         for (const auto& [session, note] : notes.items()) m_notes[session] = {TextOf(note, "name"), FlagOf(note, "archived"), FlagOf(note, "replaced")};
-    const Json& open = PartOf(PartOf(store, "projects"), KeyOf(m_folder).c_str());
+    const Json& open = PartOf(PartOf(store, "projects"), m_key.c_str());
     UseAccountOf(open, store);
     // The numbers of the tabs stay, so that the session of the window finds its conversations again.
     for (const Json& saved : PartOf(open, "open")) m_nextKey = std::max(m_nextKey, static_cast<int>(NumberOf(saved, "tab")) + 1);
     for (const Json& saved : PartOf(open, "open")) {
+        if (m_places.isNew && TextOf(saved, "draft").empty() && PartOf(saved, "attachments").empty()) continue;
         Add().Restore(saved, m_places.goesOn);
         if (Active().IsNew() && !Active().own && Active().draft.IsEmpty()) {
             m_tabs.pop_back(); // its file is gone
@@ -253,7 +256,7 @@ bool Assistant::Save(bool isLast) {
         const Note& note = m_notes[session];
         store["conversations"][session] = {{"name", note.name}, {"archived", note.isArchived}, {"replaced", note.isReplaced}};
     }
-    store["projects"][KeyOf(m_folder)] = kept;
+    store["projects"][m_key] = kept;
     if (const std::string text = JsonText(store); text != there && !WriteWhole(file, text).empty()) return false; // it tries again later
     if (store["accounts"] == accounts["accounts"] && store["automatic"] == accounts["automatic"]) m_storeSeen = StampOf(file); // else FollowAccounts takes what is new there
     m_kept = std::move(kept), m_accounts = std::move(accounts), m_providers = std::move(providers);

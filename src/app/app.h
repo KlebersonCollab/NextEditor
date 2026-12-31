@@ -168,6 +168,10 @@ public:
     std::string ProjectName() const;
     /// Opens another folder in a new window and closes this one. Asks first about what is not saved.
     void OpenFolder(const std::filesystem::path& next);
+    /// Opens one more window, without a folder. This one stays.
+    void NewWindow() { OpenNext("--new-window"); }
+    /// Opens a window without a folder and closes this one. Asks first about what is not saved.
+    void CloseFolder();
     /// The same for the project of a workspace file. One that cannot be used leaves this window as it is, and says why.
     void OpenWorkspace(const std::filesystem::path& file);
     /// A file that the person chose outside of the editor: a workspace opens its project, and any other a tab.
@@ -372,6 +376,8 @@ public:
     /// Folders of the explorer whose insides are shown.
     std::set<std::string> openFolders;
 
+    /// Another window took the place of this one, so this one does not say what the next start opens.
+    bool isReplaced = false;
     /// Set while the person has to decide about unsaved work, or about work that goes on.
     std::optional<Leaving> leaving;
     /// What the person is choosing in the dialogs of Windows.
@@ -396,6 +402,10 @@ public:
     bool focusSearch = false;
 
 private:
+    /// Starts another window like this one, with this argument. Returns if it started, and says it when not.
+    bool OpenNext(const std::string& argument);
+    /// The same, and it takes the place of this one.
+    void LeaveFor(const std::string& argument);
     void AddDocument(Document document, std::optional<int> group = {});
     /// Takes an empty group out, unless it is the last one.
     void DropGroup(int group);

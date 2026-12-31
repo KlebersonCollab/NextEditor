@@ -175,6 +175,8 @@ void SaveAll(App& app) {
 std::vector<Command> BuildCommands() {
     constexpr int kCtrl = ImGuiMod_Ctrl, kShift = ImGuiMod_Shift, kAlt = ImGuiMod_Alt;
     return {
+        {"file.new-window", "New Window", icon::kPlus, kCtrl | kShift | ImGuiKey_N, [](App& app) { app.NewWindow(); }, {}, {}},
+        {"file.close-folder", "Close Folder", icon::kX, kCtrl | ImGuiKey_K, [](App& app) { app.CloseFolder(); }, [](const App& app) { return app.HasFolder(); }, {}, ImGuiKey_F},
         {"file.open", "Open File...", icon::kFileText, kCtrl | ImGuiKey_O, [](App& app) { app.host.PickFile(app.pickedFile, L"All files", L"*.*"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
         {"file.open-folder", "Open Folder...", icon::kFolderOpen, kCtrl | kShift | ImGuiKey_O, [](App& app) { app.host.PickFolder(app.pickedFolder); }, [](const App& app) { return !app.pickedFolder.IsWorking() && !app.host.IsHidden(); }, {}},
         {"file.open-workspace", "Open Workspace...", icon::kFolderOpen, 0, [](App& app) { app.host.PickFile(app.pickedFile, L"Workspaces", L"*.next-workspace;*.code-workspace"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
@@ -250,6 +252,8 @@ std::vector<Command> BuildCommands() {
         {"mods.reload", "Mods: Reload All", icon::kRefreshCw, 0, [](App& app) { app.mods.ReloadAll(); }, [](const App& app) { return !app.mods.all.empty(); }, {}},
         {"tools.board", "Board", icon::kListTodo, 0, [](App& app) { app.OpenDocument(kBoardDocument); }, [](const App&) { return GetSettings().On("agent.board"); }, {}},
         {"tools.learning", "Learning and Memory", icon::kLightbulb, 0, [](App& app) { app.OpenDocument("Learning"); }, {}, {}},
+        {"code.go-to-definition", "Go to Definition", icon::kCornerDownRight, ImGuiKey_F12, [](App& app) { static_cast<CodeEditor*>(app.ActiveEditor())->View().GoToDefinition(); },
+         [](const App& app) { const CodeEditor* code = TextInFront(app); return code && code->View().GoesToDefinitions(); }, {}, 0, true},
         {"code.restart-servers", "Language Servers: Restart", icon::kRefreshCw, 0, [](App& app) { app.servers.Restart(); }, [](const App&) { return GetSettings().On("code.language-servers"); }, {}},
         {"tools.settings", "Settings", icon::kSettings, kCtrl | ImGuiKey_Comma, [](App& app) { app.OpenDocument("Settings"); }, {}, {}},
         {"tools.import-vscode", "Import Settings from VS Code", icon::kDownload, 0, ImportFromVsCode, [](const App&) { return !GetSettings().Path(SettingLayer::Editor).empty(); }, {}},

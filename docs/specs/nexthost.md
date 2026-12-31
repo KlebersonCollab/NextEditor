@@ -1,6 +1,6 @@
 # The host: one process for all the windows
 
-Built in part: the base (the pipe, its messages, its life and `replace`), the first AI services and the keepers. The assistant, with its bar and its voice, is not built, so `take_order` is not either. The reasons are in [0007](../decisions/0007-one-host-for-the-user.md).
+Built in part: the base (the pipe, its messages, its life and `replace`), the first AI services and the keepers. Of the [assistant](assistant.md) the bar is built. Its talk and its voice are not, so `take_order` is not either. The reasons are in [0007](../decisions/0007-one-host-for-the-user.md).
 
 ## Goal
 
@@ -22,6 +22,8 @@ Something of the editor is alive while no window is: it knows what every window 
 | The person signs in to Windows | The host starts, when the assistant and `host.with-windows` are on: a value in `HKCU\...\Run`, and no scheduled task |
 
 A frame of the window never waits for the host. `HostLink` works on a thread of its own.
+
+The status bar of each window shows the host: **Host starts**, **Host** or, with the assistant on, **Assistant**, which puts the bar on the screen, and **Host stopped**, which starts it again. With `host.enabled` off there is nothing.
 
 ## Files
 
@@ -253,7 +255,7 @@ Today they end with the window, and the next one starts them again with `session
 
 ## Tests
 
-- `--store <folder>` gives a host of its own, `--owner <process>` ends it with the test, `--hidden` is for the bar, `--break <file>` breaks it for real when that file is there, to look at its report. A hidden editor starts a host only when it has `--settings`, with itself as the owner.
+- `--store <folder>` gives a host of its own, `--owner <process>` ends it with the test, `--hidden` is for the bar, `--break <file>` breaks it for real when that file is there, to look at its report, `--sign-in <key>` writes the start with Windows in a key of the registry of the check, under `Software\NextEditor checks\`. A hidden editor starts a host only when it has `--settings`, with itself as the owner.
 - A part is tested through the pipe by `tests/test_host.py` and one file for each part. `tests/fake_claude.py` stands for Claude, `tests/fake_services.py` for the services, and a file of sound for the microphone.
 - Nothing of a test looks for the folder of the person, so without `--store` a hidden program refuses to start.
 

@@ -68,6 +68,10 @@ struct AssistantPlaces {
     bool isOwnHome = false;
     /// Folder of what the editor remembers. Empty remembers nothing.
     std::filesystem::path store;
+    /// Which of the windows without a folder this is. Each one has its own conversations.
+    int number = 1;
+    /// A new window without a folder: of the conversations of the last one only those come back whose message was not sent.
+    bool isNew = false;
     /// The editor started again after a restart or a crash, so the conversations that were working go on.
     bool goesOn = false;
     /// The keepers of its programs end with this process, 0 for none. Only the window of a check has one.
@@ -306,6 +310,8 @@ private:
     std::map<const Conversation*, int> m_drawn;
     AssistantPlaces m_places;
     std::filesystem::path m_folder;
+    /// Name of the conversations of this window in the store.
+    std::string m_key;
     std::vector<std::unique_ptr<Conversation>> m_tabs;
     size_t m_active = 0;
     /// Name of the last document that was not a conversation.

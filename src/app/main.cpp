@@ -51,9 +51,10 @@ constexpr const wchar_t* kTitle = L"NextEditor";
 constexpr const char* kDefaults = "settings/editor-default.json";
 constexpr const char* kHelp = R"(NextEditor
 
-  nexteditor                           open the folder of the last time
+  nexteditor                           open what the last window had, a folder or none
   nexteditor <folder or file>...       open a folder, and files in tabs. A .next-workspace or .code-workspace opens its folder
-  nexteditor --empty                   open without a folder
+  nexteditor --empty                   open without a folder. --empty=2 is the second of such windows, with what it had
+  nexteditor --new-window              open one more window without a folder
   nexteditor --register                put "Open with NextEditor" in the menu of the Explorer, and the command "next" in
                                        new terminals, and open .next-workspace with a double click, for your user
   nexteditor --unregister              take that back
@@ -105,6 +106,9 @@ struct Arguments {
     bool hasSize = false;
     /// Without a folder, and not the one of the last time.
     bool isEmpty = false;
+    /// Which of the windows without a folder, or one more of them.
+    int number = 1;
+    bool isNew = false;
     /// The window goes on when the editor ends whose agent or terminal opened it.
     bool isApart = false;
     /// The bar of the assistant, and what it shows in a check.
@@ -161,12 +165,13 @@ struct Arguments {
     std::string wrong;
 };
 
-std::string Utf8(const wchar_t* text) { return next::PathText(fs::path(text)); }
+std::string Utf8(std::wstring_view text) { return next::PathText(fs::path(text)); }
 
 /// Options without a value. Returns false when the name is not one of them.
 bool TakeSwitch(Arguments& arguments, std::wstring_view name) {
     if (name == L"--hidden") return arguments.window.hidden = true;
-    if (name == L"--empty") return arguments.isEmpty = true;
+    if (const int number = next::EmptyNumber(Utf8(name))) return arguments.number = number, arguments.isEmpty = true;
+    if (name == L"--new-window") return arguments.isNew = arguments.isEmpty = true;
     if (name == L"--windows") return arguments.window.hasWindows = true;
     if (name == L"--apart") return arguments.isApart = true;
     if (name == L"--bar") return arguments.isBar = true;
@@ -223,8 +228,8 @@ bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* valu
 
 /// What belongs to this window alone, and not to the ones that it opens.
 bool IsOnlyHere(std::wstring_view name) {
-    constexpr std::wstring_view kNames[] = {L"--empty", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash", L"--crash-report", L"--hang-report", L"--log"};
-    return std::ranges::contains(kNames, name);
+    constexpr std::wstring_view kNames[] = {L"--new-window", L"--apart", L"--step", L"--ready", L"--update-problem", L"--after-crash", L"--crash-report", L"--hang-report", L"--log"};
+    return std::ranges::contains(kNames, name) || next::EmptyNumber(Utf8(name));
 }
 
 Arguments Parse() {
@@ -307,7 +312,7 @@ int RunAction(const Arguments& arguments) {
 }
 
 /// The folder to open, the workspace file that named it, and the files for its tabs. Returns what is wrong with them.
-std::string ChooseTargets(const Arguments& arguments, const next::SessionStore& sessions, fs::path& folder, next::WorkspaceFile& workspace, std::vector<fs::path>& files) {
+std::string ChooseTargets(Arguments& arguments, const next::SessionStore& sessions, fs::path& folder, next::WorkspaceFile& workspace, std::vector<fs::path>& files) {
     std::error_code problem;
     for (const fs::path& target : arguments.targets) {
         fs::path whole = fs::weakly_canonical(fs::absolute(target), problem);
@@ -325,8 +330,10 @@ std::string ChooseTargets(const Arguments& arguments, const next::SessionStore& 
             return "There is no file or folder at " + next::PathText(target);
         }
     }
-    if (arguments.targets.empty() && !arguments.isEmpty)
-        if (const std::vector<fs::path> recent = sessions.Recent(); !recent.empty()) folder = recent.front();
+    if (arguments.targets.empty() && !arguments.isEmpty) {
+        const next::LastWindow last = sessions.Last();
+        folder = last.folder, arguments.number = last.number;
+    }
     return "";
 }
 
@@ -354,7 +361,7 @@ std::string PrepareSettings(const Arguments& arguments, const fs::path& store, c
 }
 
 /// An editor that nobody sees works for a check or for an agent, and never with the accounts of the person.
-next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& store, bool wasCutOff) {
+next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& store, const next::WindowEntry& entry) {
     next::AssistantPlaces places;
     const wchar_t* home = _wgetenv(L"USERPROFILE");
     places.isOwnHome = !arguments.window.hidden && arguments.accounts.empty();
@@ -375,6 +382,7 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
     if (!places.hasNoGrok) places.grokProgram = next::PathFrom(arguments.grok);
     if (!places.hasNoNpm) places.npmProgram = next::PathFrom(arguments.npm);
     places.store = store;
+    places.number = entry.Number(), places.isNew = entry.IsNew();
     if (arguments.window.hidden) {
         const auto given = [&](const char* name) { // by the check, whose windows come and go
             const auto found = std::ranges::find(arguments.host, name);
@@ -383,7 +391,7 @@ next::AssistantPlaces AgentPlaces(const Arguments& arguments, const fs::path& st
         places.keepersOwner = *given("--owner") ? std::strtoul(given("--owner"), nullptr, 10) : next::OwnId();
         places.keepersIdle = std::strtod(given("--idle"), nullptr);
     }
-    places.goesOn = wasCutOff || !arguments.afterCrash.empty() || !arguments.ready.empty();
+    places.goesOn = entry.WasCutOff() || !arguments.afterCrash.empty() || !arguments.ready.empty();
     return places;
 }
 
@@ -466,7 +474,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     else if (!arguments.github.empty()) app.plugins.github = {arguments.github, arguments.github, false};
     const bool hasNoForge = arguments.forge == "off" || ((arguments.window.hidden || !arguments.steps.empty()) && arguments.forge.empty()); // a step never presses for the person
     app.pulls.Open(store, {hasNoForge, hasNoForge ? fs::path() : next::PathFrom(arguments.forge)});
-    app.updates.Open(store, arguments.carried);
+    app.updates.Open(store, arguments.carried, entry.Opened());
     app.releases.Open(store);
     // Only the installed editor offers it: a build is written again and again. A check offers it only for a place of its own.
     const bool isOfCheck = arguments.window.hidden || !arguments.settings.empty();
@@ -480,7 +488,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     if (!store.empty()) past.Start([reports = app.reports, log = arguments.window.hidden || !arguments.windowsLog.empty() ? std::optional(arguments.windowsLog) : std::nullopt] { return next::LookBack(reports, log); });
     app.chat.shared.others.Open({store, arguments.host, arguments.window.hidden});
     app.rulebook.Open(app, store); // before the agents, which would start with the permissions of an install that was cut off
-    app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
+    app.chat.Open(app, AgentPlaces(arguments, store, entry)); // before the session, whose tabs of the agent are its conversations
     if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts)); // a step never answers for the person
     app.storagePage.isDriven = !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts); // nor moves or cleans a folder
     app.supervisor.steps.Open(app.chat.Folder(), store, store.empty() ? fs::path() : store / "steps" / sessions.File().filename());
@@ -545,6 +553,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     next::EndTerminals(goesOn);
     if (!goesOn) sessions.Follow(app, 0, true); // the next window looks for none of them
     if (host.reopens) app.chat.Leave();
+    else if (!app.isReplaced) sessions.Remember(app.folder, entry.Number()); // the last window that closes says what the next start opens
     // The settings are written only while no field has the keyboard, so a change such as a zoom from the box of the agent may still wait.
     next::GetSettings().Update(0, true);
 }
@@ -576,12 +585,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     next::LeaveCurrentFolder();
     next::WindowEntry entry(store); // lives longer than the window, so that the next one of this folder finds the whole session
     const bool isBrought = !arguments.ready.empty();
-    if (!entry.Take(folder, {.isOfPerson = isOfPerson && !isBrought, .isAnyFolder = isOfPerson && !isBrought && arguments.targets.empty() && !arguments.isEmpty, .isOnly = (isOfPerson || isBrought) && files.empty(), .isHidden = arguments.window.hidden, .carried = arguments.carried}))
+    if (!entry.Take(folder, {.isOfPerson = isOfPerson && !isBrought, .isAnyFolder = isOfPerson && !isBrought && arguments.targets.empty() && !arguments.isEmpty, .isOnly = (isOfPerson || isBrought) && files.empty(), .number = arguments.number, .isNew = arguments.isNew || (folder.empty() && !files.empty()), .isHidden = arguments.window.hidden, .carried = arguments.carried}))
         return next::SayReady(arguments.ready), EXIT_SUCCESS;
     next::OpenAgainAfterCrash(folder, arguments.carried);
     const std::jthread shortcut = KeepInStartMenu(arguments); // the disk may be slow, and the window does not wait for it
-    sessions.Remember(folder);
-    sessions.Open(folder);
+    sessions.Remember(folder, entry.Number());
+    sessions.Open(folder, entry.Number(), entry.IsNew());
     if (workspace.path.empty()) workspace = WorkspaceOfBefore(sessions, folder);
 
     // Only a check hurries, and only while its steps do not wait. A hidden editor of an agent stays open for long, and rests between two frames.

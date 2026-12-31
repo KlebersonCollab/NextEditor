@@ -67,6 +67,8 @@ public:
     /// Asks the host on another thread. `reply` runs in an Update, with an empty `problem` when it worked. An operation that waits,
     /// such as `events`, holds nobody up.
     void Ask(std::string method, Json parameters, std::function<void(Json answer, std::string problem)> reply);
+    /// The person pressed something for the bar of the assistant. It takes the keyboard, which Windows lets it do only after such a press.
+    void ShowBar();
 
 private:
     struct Shared;

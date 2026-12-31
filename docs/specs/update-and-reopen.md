@@ -77,7 +77,7 @@ nextupdate.exe   waits until the editor has closed (limit: 30 s, then it stops a
 
 ## The other windows
 
-Each window is a process of its own, with a file in `windows/` that has its process id as the name and its folder as the text. The file goes away when the window closes. Windows does not delete a file while somebody reads it, such as another window that opens or an antivirus, so the editor tries again for up to 2 s (`RemoveEntry`). A file that stayed would open a window again that the person closed.
+Each window is a process of its own, with a file in `windows/` that has its process id as the name and its folder as the text. A window without a folder has a number, as the next section says, and its text is the argument that opens it again: nothing for the first one, and `--empty=2` for the second. The file goes away when the window closes. Windows does not delete a file while somebody reads it, such as another window that opens or an antivirus, so the editor tries again for up to 2 s (`RemoveEntry`). A file that stayed would open a window again that the person closed.
 
 | Case | What happens to the other windows |
 |------|-----------------------------------|
@@ -91,6 +91,27 @@ Windows ends everything that an editor started when that editor ends: the shells
 
 After a crash, "Yes" opens the window again with the arguments that every window of it gets, such as `--settings`. The editor gives them to the process that writes the report.
 
+## Windows without a folder
+
+The editor works without a folder, as VS Code does: any number of such windows can be open, and each one has its own tabs, terminals and conversations. For that a window without a folder has a number. The first one keeps the names from before the numbers.
+
+| Number | Session | Argument |
+|--------|---------|----------|
+| 1 | `sessions/no-folder.json` | `--empty` |
+| 2 | `sessions/no-folder-2.json` | `--empty=2` |
+
+| Start | What opens |
+|-------|------------|
+| `--empty`, `--empty=N` | The window with that number and everything that it had. When another window has that number now, it is as `--new-window` |
+| `--new-window` | The first number that no window has, as a new window. Of the last window with that number it takes over only where it was, its panels, the text that was not saved and a message that was typed and not sent. So no text is lost, and closing asks nothing. It starts no agent and costs no tokens |
+| Without arguments, and no window is open | What the window had that closed last, a folder or none (`SessionStore::Last`) |
+| Without arguments beside an open window | A new window without a folder. In the first 5 seconds of the newest window it is a double click, and only brings that window to the front |
+| A window was cut off and is not open | That one goes before all of these, with everything that it had |
+
+- **New Window** (`file.new-window`, Ctrl+Shift+N) starts one with `--new-window`, and the window that asked stays.
+- **Close Folder** (`file.close-folder`, Ctrl+K F) starts one with `--new-window` too, and closes the window with the folder. It asks about what is not saved first, as **Open Folder** does.
+- `recent.json` has the folders opened before. A window writes itself in front when it opens and when it closes, and one without a folder writes its argument there, so the first line is what the next start opens. A window that gave its place to another, with Open Folder, Close Folder or a restart, does not write at its end, because it can end after the new one began.
+
 ## The Start menu
 
 The search of Windows finds only what has a shortcut in the Start menu. The installed editor writes its own each time that it starts, in the Programs folder of the user (`src/platform/shortcut.cpp`):
@@ -102,7 +123,7 @@ The search of Windows finds only what has a shortcut in the Start menu. The inst
 | Working folder | The folder that holds `app/`, and never `app/current` |
 | AppUserModelID | `NextEditor`, the same as its windows, so that the task bar puts them together |
 
-- **The icon again:** its menu in the task bar and the shortcut start the editor without a folder. When the folder of the last time is open already, a window without a folder opens. There is only one of those, because they have the same session, so the next time it comes to the front. In the first 5 seconds of a window, another start only brings that window to the front.
+- **The icon again:** its menu in the task bar and the shortcut start the editor without a folder. What opens is in "Windows without a folder": with a window open already it is one more window, without a folder.
 - A shortcut that is right stays as it is. One with another program, icon, folder or ID is corrected, and what the person added to it, such as arguments, stays.
 - One that the person deleted comes back with the next start.
 - A build in `zig-out/`, a hidden window and one with `--settings` write none. `--start-menu <folder>` gives a check a folder of its own.

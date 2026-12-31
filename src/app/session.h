@@ -11,6 +11,12 @@ namespace next {
 class App;
 class Editor;
 
+/// A window by its folder, or by its number when it has none.
+struct LastWindow {
+    std::filesystem::path folder;
+    int number = 1;
+};
+
 /// What the editor remembers on this computer, in one folder of the person: the folders opened before and, for each one, the
 /// window, the blocks, the tabs, the terminals and the text that was not saved. An empty store remembers nothing, as in a check.
 class SessionStore {
@@ -19,11 +25,14 @@ public:
 
     /// Folders opened before, the last one first. Those that are gone are left out.
     std::vector<std::filesystem::path> Recent() const;
-    /// Puts this folder first in the list.
-    void Remember(const std::filesystem::path& folder) const;
+    /// What the window had that opened or closed last, which the next start opens.
+    LastWindow Last() const;
+    /// Puts this folder first in the list. A window without one is kept as its number, and only while it is the last one.
+    void Remember(const std::filesystem::path& folder, int number) const;
 
-    /// Reads the session of a folder. Where the window was comes before the App exists.
-    void Open(const std::filesystem::path& folder);
+    /// Reads the session of a folder, or of the window with this number that has none. Where the window was comes before the App
+    /// exists. A new window without a folder takes over only the text that was not saved.
+    void Open(const std::filesystem::path& folder, int number = 1, bool isNew = false);
     /// The file of that folder, empty without a store.
     const std::filesystem::path& File() const { return m_file; }
     std::optional<WindowPlace> Window() const { return m_window; }

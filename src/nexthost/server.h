@@ -27,6 +27,8 @@ public:
         double idle = 60;
         /// Values given with --set.
         std::vector<std::string> forced = {};
+        /// Key of the registry where a check wants the start with Windows. Without one a check changes nothing of Windows.
+        std::wstring signIn = {};
     };
 
     HostServer(Options options, std::string build);

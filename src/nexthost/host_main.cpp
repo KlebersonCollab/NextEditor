@@ -30,12 +30,14 @@
 ///   --break <file>         breaks for real when this file is there, for the report of it
 ///   --openrouter <address> stands for OpenRouter, on this computer
 ///   --late <seconds>       the address for the models of others opens that much later
+///   --sign-in <key>        writes the start with Windows in this key of the registry, one under kChecksKey
 ///   --router <address>     stands for the router of the person. A check without it has none
 namespace {
 
 namespace fs = std::filesystem;
 
 constexpr int kWrongUse = 2, kIsNotFirst = 3;
+constexpr std::wstring_view kChecksKey = L"Software\\NextEditor checks\\";
 constexpr DWORD kLooksForBreak = 50; // milliseconds
 
 struct Arguments {
@@ -80,6 +82,7 @@ Arguments Parse() {
         else if (name == L"--models") arguments.modelsPort = static_cast<int>(std::wcstoul(values[i], nullptr, 10) & 0xFFFF);
         else if (name == L"--openrouter") arguments.openRouter = text;
         else if (name == L"--late") arguments.late = std::wcstod(values[i], nullptr);
+        else if (name == L"--sign-in") arguments.host.signIn = values[i];
         else if (name == L"--router") arguments.router = text;
         else arguments.isUnderstood = false;
     }
@@ -108,6 +111,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (host.store.empty() && !isCheck) host.store = ofPerson;
     // A check never has to do with what the person has, not even by mistake.
     if (!arguments.isUnderstood || host.store.empty() || (isCheck && next::HostIdOf(host.store) == next::HostIdOf(ofPerson))) return kWrongUse;
+    if (!host.signIn.empty() && (!isCheck || !host.signIn.starts_with(kChecksKey))) return kWrongUse;
     // The key goes to another address only in a check, and there it is not the one of the person.
     if (arguments.openRouter != next::models::kOpenRouter && (!isCheck || !next::IsOwnComputer(arguments.openRouter))) return kWrongUse;
     if (arguments.router && (!isCheck || !next::IsOwnComputer(*arguments.router))) return kWrongUse;

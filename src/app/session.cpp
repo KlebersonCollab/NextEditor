@@ -26,8 +26,28 @@ constexpr unsigned long kLastTurn = 2000;
 constexpr size_t kMostRecent = 12;
 constexpr const char* kRecentFile = "recent.json";
 
-/// Name of the file of a folder.
-std::string FileOf(const fs::path& folder) { return folder.empty() ? "no-folder.json" : NameOfFolder(folder) + ".json"; }
+/// Name of the file of a folder, or of the window with this number that has none.
+std::string FileOf(const fs::path& folder, int number) {
+    if (!folder.empty()) return NameOfFolder(folder) + ".json";
+    return number == 1 ? "no-folder.json" : std::format("no-folder-{}.json", number);
+}
+
+bool IsUnsaved(const Json& tab) { return tab.is_object() && (tab.contains("unsaved") || tab.contains("unsavedFile")); }
+
+/// Of the last window with this session a new one has the place, the panels and the text that was not saved.
+void KeepOnlyUnsaved(Json& session) {
+    for (const char* part : {"windows", "terminals", "workspace"}) session.erase(part);
+    Json tabs = Json::array();
+    for (Json& tab : session["tabs"])
+        if (IsUnsaved(tab)) tabs.push_back(std::move(tab));
+    session["tabs"] = std::move(tabs);
+}
+
+/// The list of the folders opened before, as it is in the file. Without one it is an empty list.
+Json RecentOf(const fs::path& store) {
+    Json list = store.empty() ? Json() : Json::parse(ReadFile(store / kRecentFile), nullptr, false);
+    return list.is_array() ? list : Json::array();
+}
 
 Json PlaceOf(Position place) { return Json::array({place.line, place.column}); }
 
@@ -180,32 +200,44 @@ Json Describe(App& app, const LargeTexts& large, const std::optional<WindowPlace
 
 std::vector<fs::path> SessionStore::Recent() const {
     std::vector<fs::path> folders;
-    if (m_store.empty()) return folders;
-    const Json list = Json::parse(ReadFile(m_store / kRecentFile), nullptr, false);
-    if (!list.is_array()) return folders;
+    const Json list = RecentOf(m_store);
     std::error_code problem;
     for (const Json& folder : list)
         if (folder.is_string() && fs::is_directory(PathFrom(folder.get<std::string>()), problem)) folders.push_back(PathFrom(folder.get<std::string>()));
     return folders;
 }
 
-void SessionStore::Remember(const fs::path& folder) const {
-    if (m_store.empty() || folder.empty()) return;
-    std::vector<fs::path> folders = Recent();
-    std::erase(folders, folder);
-    folders.insert(folders.begin(), folder);
-    if (folders.size() > kMostRecent) folders.resize(kMostRecent);
-    Json list = Json::array();
-    for (const fs::path& each : folders) list.push_back(PathText(each));
-    WriteWhole(m_store / kRecentFile, JsonText(list));
+LastWindow SessionStore::Last() const {
+    if (const Json list = RecentOf(m_store); !list.empty() && list.front().is_string())
+        if (const int number = EmptyNumber(list.front().get<std::string>())) return {{}, number};
+    const std::vector<fs::path> folders = Recent();
+    return {folders.empty() ? fs::path() : folders.front()};
 }
 
-void SessionStore::Open(const fs::path& folder) {
+void SessionStore::Remember(const fs::path& folder, int number) const {
     if (m_store.empty()) return;
-    m_file = m_store / "sessions" / PathFrom(FileOf(folder));
+    const fs::path file = m_store / kRecentFile;
+    const FileTurn turn(file, kLastTurn); // windows that close together write the same file
+    std::vector<fs::path> folders = Recent(); // without the number of an earlier window
+    if (!folder.empty()) std::erase(folders, folder), folders.insert(folders.begin(), folder);
+    if (folders.size() > kMostRecent) folders.resize(kMostRecent);
+    Json list = Json::array();
+    if (folder.empty()) list.push_back(EmptyArgument(number));
+    for (const fs::path& each : folders) list.push_back(PathText(each));
+    WriteWhole(file, JsonText(list));
+}
+
+void SessionStore::Open(const fs::path& folder, int number, bool isNew) {
+    if (m_store.empty()) return;
+    m_file = m_store / "sessions" / PathFrom(FileOf(folder, number));
     m_text = ReadFile(m_file);
-    const Json session = Json::parse(m_text, nullptr, false);
+    Json session = Json::parse(m_text, nullptr, false);
     m_large.Open(m_file, LargeTextsOf(session));
+    if (isNew && session.is_object()) {
+        KeepOnlyUnsaved(session);
+        m_text = JsonText(session);
+        WriteWhole(m_file, m_text); // a window that is killed now does not bring the rest back
+    }
     if (session.is_object() && session.contains("workspace") && session["workspace"].is_string()) m_workspace = PathFrom(session["workspace"].get<std::string>());
     if (!session.is_object() || !session.contains("window")) return;
     try {
@@ -248,7 +280,7 @@ void SessionStore::Restore(App& app) {
                 tab["unsavedFile"] = PathText(file);
                 if (file.empty()) tab.erase("unsavedFile");
             }
-            const bool isUnsaved = tab.contains("unsaved") || tab.contains("unsavedFile");
+            const bool isUnsaved = IsUnsaved(tab);
             const std::string name = tab.at("name").get<std::string>();
             const int before = tab.value("group", groups.front()), group = std::ranges::contains(groups, before) ? before : groups.front();
             // A file that is gone still has its text when that was not saved.
