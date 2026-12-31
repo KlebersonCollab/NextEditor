@@ -81,7 +81,7 @@ void DrawHeader(const BarState& state, float width, const BarAct& act) {
     const float side = Px(metric::kField), y = ImGui::GetCursorPosY();
     const float buttons = width - ImGui::GetStyle().WindowPadding.x - 3 * side - 2 * ImGui::GetStyle().ItemSpacing.x;
     ImGui::AlignTextToFramePadding();
-    ImGui::PushFont(GetFonts().bold, 0);
+    PushText(GetFonts().bold, kBarText);
     Write(std::string(icon::kSparkles) + "  Assistant", color::kText);
     ImGui::PopFont();
     if (state.microphone != "none") {
@@ -128,7 +128,7 @@ void DrawProject(const BarState::Project& each, const BarAct& act) {
     Note(word.tint, behind);
     list.AddText({words, y}, word.tint, word.text);
     float x = from.x + 2 * margin + 2 * Px(kDot);
-    ImGui::PushFont(GetFonts().bold, 0);
+    PushText(GetFonts().bold, kBarText);
     OneLine({x, y}, words - margin, each.project, color::kText, behind);
     x += ImGui::CalcTextSize(each.project.c_str()).x + margin;
     ImGui::PopFont();
@@ -151,7 +151,7 @@ void Block(const char* id, ImU32 edge, Content content) {
 
 void DrawQuestion(const BarState::Question& question, const BarAct& act) {
     Block("question", question.isRisky ? color::kRed : color::kGold, [&] {
-        ImGui::PushFont(GetFonts().bold, 0);
+        PushText(GetFonts().bold, kBarText);
         Write(question.project + " asks", question.isRisky ? color::kRed : color::kGold, color::kSurface);
         ImGui::PopFont();
         Write(question.title, color::kText, color::kSurface);
@@ -170,7 +170,7 @@ void DrawQuestion(const BarState::Question& question, const BarAct& act) {
 
 void DrawOrder(const BarState::Order& order, const BarAct& act) {
     Block("order", color::kBlue, [&] {
-        ImGui::PushFont(GetFonts().bold, 0);
+        PushText(GetFonts().bold, kBarText);
         Write("For " + order.project, color::kBlue, color::kSurface);
         ImGui::PopFont();
         Write(order.text, color::kText, color::kSurface);
