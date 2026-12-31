@@ -59,6 +59,12 @@ struct Caret {
     bool operator==(const Caret&) const = default;
 };
 
+/// Text to put in the place of what is between two places.
+struct TextChange {
+    Position from, to;
+    std::string text;
+};
+
 /// The lines that a change touched: from `first` on, up to the last `after` lines of the text, which are as before.
 struct ChangedLines {
     int first = std::numeric_limits<int>::max();
@@ -158,6 +164,10 @@ public:
     void SortLines(bool descending);
     void ReplaceAll(std::string_view text, std::string label);
     void Replace(Position from, Position to, std::string_view text, std::string label);
+
+    /// All of them in one step of undo, with places of the text as it is before the first one. The cursors stay where they are in the
+    /// text. False, and nothing is changed, when there are none or two of them overlap.
+    bool ReplaceMany(std::vector<TextChange> changes, const std::string& label);
 
     const std::string* UndoLabel() const { return m_undo.empty() ? nullptr : &m_undo.back().label; }
     const std::string* RedoLabel() const { return m_redo.empty() ? nullptr : &m_redo.back().label; }

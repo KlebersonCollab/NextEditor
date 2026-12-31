@@ -9,7 +9,6 @@
 #include <format>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
-#include <set>
 
 namespace next {
 namespace {
@@ -20,9 +19,6 @@ constexpr float kMinimapLetter = 0.9f;
 constexpr float kFindWidth = 524;
 constexpr float kFindCount = 90;
 constexpr int kFindMoved = 5; // buttons that go under the field in a narrow box: the options and the steps
-constexpr size_t kMaxSuggestions = 8;
-/// Lines above and below the cursor whose words are suggested.
-constexpr int kWordsAround = 10000;
 constexpr size_t kMostTokens = 4000;
 /// Up to here a frame finds what can be closed. A longer text is read in another thread, after a rest.
 constexpr size_t kFoldsInFrame = 500;
@@ -65,9 +61,7 @@ int EndOfToken(const Token& token) { return token.start + token.length; }
 /// The face of the code in its own size, whatever the size of the rest.
 void PushFace() { PushText(GetFonts().mono, GetSettings().Number("code.text-size") / ImGui::GetStyle().FontScaleMain); }
 
-bool IsWordLetter(char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_'; }
 bool IsContinuation(char letter) { return (static_cast<unsigned char>(letter) & 0xC0) == 0x80; }
-bool IsSameLetter(char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }
 
 /// The columns of the letter that begins at `at`: two for an emoji, none for what only joins or changes others. Only while the
 /// face of the code is the one in use.
@@ -398,7 +392,7 @@ void CodeView::HandleClipboard() {
     if (cuts) m_buffer.Cut();
     if (pressed(ImGuiKey_V))
         if (const char* text = ImGui::GetClipboardText()) m_buffer.Paste(text);
-    if (pressed(ImGuiKey_Space)) m_typed = true;
+    if (pressed(ImGuiKey_Space)) m_typed = m_wantsSuggestions = true;
 }
 
 /// Types a letter. Brackets and quotes get what closes them, or go around the selection, when that is right at every cursor.
@@ -437,6 +431,7 @@ void CodeView::HandleText() {
         char text[5] = {};
         ImTextCharToUtf8(text, letter);
         TypeLetter(text);
+        m_letter = text;
         m_typed = letter == '.' || letter == '_' || letter > 127 || std::isalnum(static_cast<int>(letter));
     }
     io.InputQueueCharacters.resize(0);
@@ -464,9 +459,14 @@ void CodeView::HandleMouse(const Layout& layout) {
     const Row row = Under(layout, mouse);
     const int columns = static_cast<int>(std::lround((mouse.x - layout.origin.x) / layout.cell.x));
     if (std::exchange(m_mouseRevision, m_buffer.Revision()) != m_buffer.Revision()) m_kept.clear(), m_columnFrom.reset();
+    const float columnsToMouse = (mouse.x - layout.origin.x) / layout.cell.x;
+    const bool isInRow = mouse.y >= layout.Top(row.number) && mouse.y < layout.Top(row.number) + layout.cell.y;
+    FollowMouse(isInside && isOverText && isInRow && !m_isOverButton ? WordUnder(row, columnsToMouse) : std::nullopt);
+    if (GoesByClick()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (isInside && !m_isOverButton && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        Click(row, columns, isOverText);
-        m_suggestions.clear();
+        if (GoesByClick()) m_buffer.MoveTo(PlaceIn(row, columns), false), GoToDefinition();
+        else Click(row, columns, isOverText);
+        CloseSuggestions();
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_dragging = false;
     if (!m_dragging || !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) return;
@@ -527,78 +527,6 @@ void CodeView::SelectColumn(const Row& row, int columns) {
         if (from == columns || ColumnsTo(at, std::max(cursor, anchor).column) >= left) reached.push_back(all.back());
     }
     m_buffer.SetCarets(reached.empty() ? all : reached);
-}
-
-// ─── Completion ─────────────────────────────────────────────────────────────
-
-void CodeView::Suggest() {
-    m_suggestions.clear();
-    m_suggestion = 0;
-    const std::string before = m_buffer.WordBeforeCursor();
-    if (before.size() < 2 || !GetSettings().On("code.suggestions")) return;
-    // Names of a library complete with their dots, words of the language and of the file by the part after the last one.
-    const std::string last = before.substr(before.find_last_of('.') + 1);
-    const auto starts = [](std::string_view word, std::string_view part) { return word.size() > part.size() && std::ranges::equal(word.substr(0, part.size()), part, IsSameLetter); };
-    std::set<std::string_view> found;
-    for (const auto* words : {&m_language.keywords, &m_language.controls, &m_language.constants, &m_language.types, &m_language.library})
-        for (const std::string_view word : *words)
-            if (starts(word, before) || (last.size() >= 2 && !word.contains('.') && starts(word, last))) found.insert(word);
-    const std::vector<std::string>& lines = m_buffer.Lines();
-    const int from = std::max(0, m_buffer.cursor.line - kWordsAround), to = std::min(static_cast<int>(lines.size()), m_buffer.cursor.line + kWordsAround);
-    for (int line = from; line < to && last.size() >= 2; ++line) {
-        const std::string_view text = lines[Index(line)];
-        for (size_t start = 0; start < text.size();) {
-            size_t end = start;
-            while (end < text.size() && IsWordLetter(text[end])) ++end;
-            if (end > start && starts(text.substr(start, end - start), last)) found.insert(text.substr(start, end - start));
-            start = end + 1;
-        }
-    }
-    for (const std::string_view word : found)
-        if (m_suggestions.size() < kMaxSuggestions) m_suggestions.emplace_back(word);
-}
-
-void CodeView::Accept(const std::string& word) {
-    const std::string before = m_buffer.WordBeforeCursor();
-    const std::string part = word.find('.') == std::string::npos ? before.substr(before.find_last_of('.') + 1) : before;
-    m_buffer.ForEach([&] {
-        const Position end = m_buffer.cursor;
-        if (m_buffer.WordBeforeCursor().ends_with(part)) m_buffer.Replace({end.line, end.column - static_cast<int>(part.size())}, end, word, "Complete " + word);
-    });
-    m_suggestions.clear();
-}
-
-/// Returns true when the list used the key.
-bool CodeView::HandleSuggestionKeys() {
-    if (m_suggestions.empty()) return false;
-    const int count = static_cast<int>(m_suggestions.size());
-    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) return m_suggestion = (m_suggestion + 1) % count, true;
-    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) return m_suggestion = (m_suggestion + count - 1) % count, true;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) return m_suggestions.clear(), true;
-    if (!ImGui::IsKeyPressed(ImGuiKey_Enter) && !ImGui::IsKeyPressed(ImGuiKey_Tab)) return false;
-    Accept(std::string(m_suggestions[Index(m_suggestion)]));
-    return true;
-}
-
-void CodeView::DrawSuggestions(ImVec2 below) {
-    if (m_suggestions.empty()) return;
-    ImGui::SetNextWindowPos(below);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(4), Px(4)));
-    ImGui::Begin("##suggestions", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking |
-                                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove);
-    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-    std::string chosen;
-    for (size_t i = 0; i < m_suggestions.size(); ++i) {
-        const std::string& word = m_suggestions[i];
-        const bool isLibrary = std::ranges::contains(m_language.library, word);
-        const bool isKeyword = std::ranges::contains(m_language.keywords, word) || std::ranges::contains(m_language.controls, word);
-        if (ImGui::Selectable(Labeled(isLibrary ? icon::kLibrary : isKeyword ? icon::kBraces : icon::kWholeWord, word).c_str(), static_cast<int>(i) == m_suggestion, 0, {Px(260), 0})) chosen = word;
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    if (chosen.empty()) return;
-    Accept(chosen);
-    m_wantsFocus = true;
 }
 
 // ─── Find ───────────────────────────────────────────────────────────────────
@@ -915,6 +843,7 @@ void CodeView::DrawProblem(const Layout& layout, const CodeProblem& problem, boo
         }
         const ImU32 tint = ColorOf(problem.level);
         if (to > from && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect({from, top}, {to, top + layout.cell.y})) {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(8), Px(6))); // the one of the text is 0
             ImGui::BeginTooltip();
             ImGui::PushTextWrapPos(Px(520));
             ImGui::TextUnformatted(problem.text.c_str());
@@ -922,6 +851,7 @@ void CodeView::DrawProblem(const Layout& layout, const CodeProblem& problem, boo
             ImGui::TextDisabled("%s", problem.source.c_str());
             ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
+            ImGui::PopStyleVar();
         }
         const float step = Px(3), bottom = top + layout.cell.y - Px(2), waveEnd = std::min(to, x + static_cast<float>(layout.lastColumn) * layout.cell.x);
         for (float at = from, rise = -Px(2), y = bottom; at < waveEnd; at += step, y += rise, rise = -rise) {
@@ -1143,11 +1073,9 @@ void CodeView::HandleInput(int page) {
             m_followCursor = true;
             m_blinkStart = ImGui::GetTime();
         }
-        if (m_typed) Suggest();
-        else if (HasMoved()) m_suggestions.clear();
-        m_typed = false;
+        FollowTyping(HasMoved());
     } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        m_suggestions.clear();
+        CloseSuggestions(), CloseSignature();
     }
 }
 
@@ -1235,6 +1163,7 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
     m_topLine = LineOf(ImGui::GetScrollY());
     ReadUpTo(layout.rows.back().line);
     DrawText(layout, problems, diff);
+    DrawHover(layout);
     m_isOverButton = false;
     const float leads = DrawLeads(layout);
     ImGui::PushClipRect({window.x, window.y + leads}, {window.x + ImGui::GetWindowWidth(), window.y + m_viewHeight}, true); // no arrow of a line that is under them
@@ -1261,6 +1190,7 @@ bool CodeView::Draw(const std::vector<CodeProblem>& problems, const char* run, c
         ImGui::EndChild();
     }
     DrawSuggestions(below);
+    DrawSignature(below);
     return runs;
 }
 

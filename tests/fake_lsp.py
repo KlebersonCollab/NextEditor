@@ -6,6 +6,8 @@ python fake_lsp.py LOG [mode ...]: what it gets goes to the file LOG, one JSON f
   child    starts a program that would live on            stays    ignores that it shall end
   old      knows no version of the texts                  none     hears no files
   first    finds problems only when a file opens
+  slow     answers a completion only after the next one       rubbish  answers the questions of the editor with nonsense
+It completes the words of WORDS, and says of `make` where it is from: line 1 of the file "made.h" beside, or what the text says after "from ".
 A file with the words "end now" ends it, with a reason. The methods test/... do what their name says.
 """
 import json
@@ -19,6 +21,9 @@ import time
 LOG, MODES = sys.argv[1], sys.argv[2:]
 turn = threading.Lock()
 late = set()
+texts = {}
+held = []
+RUBBISH = iter([5, "text", [None, 5, {"label": 5}], {"items": {"a": 1}}, {"contents": {"value": 5}}, {"signatures": [5]}, [{"uri": 5}], {"uri": "file:///", "range": []}] * 20)
 
 
 def note(what):
@@ -68,18 +73,63 @@ def check(document, text):
     send(method="textDocument/publishDiagnostics", params={"uri": document["uri"], **version, "diagnostics": found})
 
 
+def edit(line, start, end, text):
+    return {"range": {"start": {"line": line, "character": start}, "end": {"line": line, "character": end}}, "newText": text}
+
+
+def know(method, params):
+    """The answer to a question of the editor about a place."""
+    line, column = params["position"]["line"], params["position"]["character"]
+    text = texts[params["textDocument"]["uri"]].split("\n")
+    before = text[line].encode("utf-16-le")[: column * 2].decode("utf-16-le")
+    word = re.search(r"\w*$", before)[0]
+
+    def here(new):
+        return edit(line, column - units(word), column, new)
+    if method == "completion":
+        if before.endswith("."):
+            return [{"label": "member", "kind": 5}, {"label": "method()", "kind": 2, "insertText": "method"}]
+        return {"isIncomplete": False, "items": [
+            {"label": "make_second", "sortText": "2", "kind": 3, "detail": "int"},
+            {"label": " make_first(int a)", "sortText": "1", "kind": 3, "filterText": "make_first", "textEdit": here("make_first")},
+            {"label": "make_with_header", "sortText": "3", "textEdit": here("make_with_header"), "additionalTextEdits": [edit(0, 0, 0, "#include <made>\n")]},
+            {"label": "make_hidden\u202e\x07", "sortText": "4"},
+            {"label": "make_snippet", "insertTextFormat": 2, "insertText": "make($1)"}]}
+    if method == "hover":
+        return {"contents": {"kind": "markdown", "value": "```cpp\nint " + re.match(r"\w*", text[line][len(before):])[0] + "()\n```\nMakes it."}}
+    if method == "signatureHelp":
+        if "(" not in before or before.endswith(")"):
+            return None
+        return {"signatures": [{"label": "make(int é, int b)", "parameters": [{"label": [5, 10]}, {"label": "int b"}]}], "activeParameter": before.count(",")}
+    uri = params["textDocument"]["uri"]
+    place = re.search("from (.*)", "\n".join(text))
+    target = place[1] if place else uri.rpartition("/")[0] + "/made.h"
+    return [{"uri": target, "range": {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 10}}}]
+
+
 def answer(message):
     method, params = message["method"], message.get("params")
     if method == "initialize":
         if "silent" in MODES:
             return
         sync = 0 if "none" in MODES else {"openClose": True, "change": 1, "save": {"includeText": True}}
-        send(id=message["id"], result={"capabilities": {"textDocumentSync": sync, "hoverProvider": True}})
+        send(id=message["id"], result={"capabilities": {"textDocumentSync": sync, "hoverProvider": True, "definitionProvider": True, "completionProvider": {"triggerCharacters": ["."]},
+                                                       "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}})
         if "deaf" in MODES:
             time.sleep(60)
     elif method == "textDocument/didOpen" or (method == "textDocument/didChange" and "first" not in MODES):
         document = params["textDocument"]
-        check(document, document["text"] if method.endswith("Open") else params["contentChanges"][0]["text"])
+        texts[document["uri"]] = document["text"] if method.endswith("Open") else params["contentChanges"][0]["text"]
+        check(document, texts[document["uri"]])
+    elif method in ("textDocument/completion", "textDocument/hover", "textDocument/definition", "textDocument/signatureHelp"):
+        result = next(RUBBISH) if "rubbish" in MODES else know(method.partition("/")[2], params)
+        if "slow" in MODES and method.endswith("completion"):
+            held.append((message["id"], result))
+            if len(held) > 1:
+                for number, old in (held.pop(), held.pop()):  # the new one first
+                    send(id=number, result=old)
+        else:
+            send(id=message["id"], result=result)
     elif method == "shutdown" and "stays" not in MODES:
         send(id=message["id"], result=None)
     elif method == "exit" and "stays" not in MODES:

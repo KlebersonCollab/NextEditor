@@ -365,6 +365,61 @@ class WindowTest(FolderTest):
         state = self.play_remembering("open a.py", 'until "firstProblem":"error in', "wait 40", "state")[0]
         self.assertEqual((state["problems"], state["servers"][0]["name"]), (1, "A language server for Python"))
 
+    def ready(self, text="", *modes, name="a.cpp"):
+        if modes:
+            self.settle(*modes)
+        self.write(name, text)
+        return f"open {name}", 'until "goesToDefinitions":true', "key ctrl+end"
+
+    def test_completion_of_the_server(self):
+        listed, taken, back = self.play_remembering(*self.ready("int é; make_known\n"), "type é ma", 'until "word":"make_first(int a)"', "state", "key downarrow", "key enter", "wait 10", "state", "key ctrl+z", "wait 10", "state")
+        self.assertEqual(listed["words"], ["make_first(int a)", "make_second", "make_with_header", "make_hidden", "make_known"])
+        self.assertEqual((taken["lineText"], taken["words"], back["lineText"]), ("é make_second", [], "é ma"))
+
+    def test_completion_puts_its_header_in_the_same_undo(self):
+        taken, back = self.play_remembering(*self.ready("int a;\n"), "type make_w", 'until "word":"make_with_header"', "key tab", "wait 10", "state", "key ctrl+z", "wait 10", "state")
+        self.assertEqual((taken["lines"], taken["line"], taken["lineText"], taken["column"]), (3, 3, "make_with_header", 17))
+        self.assertEqual((back["lines"], back["lineText"]), (2, "make_w"))
+
+    def test_completion_after_a_dot_and_by_the_mouse(self):
+        after, taken = self.play_remembering(*self.ready("a"), "type .", 'until "word":"member"', "state", 'click "method()"', "wait 10", "state")
+        self.assertEqual((after["words"], taken["lineText"]), (["member", "method()"], "a.method"))
+
+    def test_an_answer_that_is_late_opens_nothing(self):
+        gone, last = self.play_remembering(*self.ready("", "slow"), "type m", "wait 20", "key escape", "wait 10", "state", "type a", 'until "word":"make_first(int a)"', "wait 20", "state")
+        self.assertEqual((gone["words"], last["lineText"], len(last["words"])), ([], "ma", 4))
+
+    def test_enter_is_for_the_text_when_the_word_is_written(self):
+        state = self.play_remembering(*self.ready(), "type make_second", 'until "word":"make_second"', "key enter", "wait 10", "state")[0]
+        self.assertEqual((state["lines"], state["line"], state["words"]), (2, 2, []))
+
+    def test_the_signature_follows_the_parameters(self):
+        first, second, closed = self.play_remembering(*self.ready("make"), "type (", 'until "parameter":"int é"', "state", "type 1,", 'until "parameter":"int b"', "state", "key ctrl+end", "type )", 'until "signature":""', "state")
+        self.assertEqual((first["signature"], second["signature"], closed["signature"]), ("make(int é, int b)", "make(int é, int b)", ""))
+
+    def test_the_mouse_over_a_word_asks_the_server(self):
+        self.write("a.cpp", "make_it here\n" * 60)
+        go = "open a.cpp", 'until "goesToDefinitions":true', "wait 10"
+        tab = next(x for _, name, x, _ in self.play_remembering(*go, "names")[0]["names"] if name == "##tab")
+        over, beside = self.play_remembering(*go, f"move {tab + 45:.0f} 400", 'until "hover":"int make_it()', "state", f"move {tab + 600:.0f} 400", "wait 20", "state")
+        self.assertEqual((over["hover"], beside["hover"]), ("int make_it()\nMakes it.", ""))
+
+    def test_f12_goes_to_the_definition(self):
+        self.write("made.h", "// é\nint é make();\n")
+        state = self.play_remembering(*self.ready("make"), "key f12", 'until "line":2', "state")[0]
+        self.assertEqual((state["document"], state["lineText"], state["column"]), ("made.h", "int é make();", 8))
+
+    def test_a_definition_on_another_computer_is_not_opened(self):
+        for target in ("file://127.0.0.1/share/a.h", "file:////127.0.0.1/share/a.h", "https://example.com/a.h", "file:///C:/no/such/file.h"):
+            with self.subTest(target):
+                state = self.play_remembering(*self.ready(f"// from {target}\nmake"), "key f12", "wait 40", "state")[0]
+                self.assertEqual((state["document"], state["line"]), ("a.cpp", 2))
+
+    def test_nonsense_of_a_server_does_nothing(self):
+        steps = [step for letter in "make.(,x" for step in (f"type {letter}", "wait 8")]
+        state = self.play_remembering(*self.ready("", "rubbish"), *steps, "key f12", "wait 20", "state")[0]
+        self.assertEqual((state["words"], state["hover"], state["signature"], state["servers"][0]["stage"]), ([], "", "", READY))
+
     def test_a_window_that_is_killed_takes_its_server_with_it(self):
         self.settle("child")
         self.write("a.cpp", "error\n")

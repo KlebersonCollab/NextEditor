@@ -1,5 +1,6 @@
 #pragma once
 #include "code/blocks.h"
+#include "code/code_help.h"
 #include "code/syntax.h"
 #include "code/text_buffer.h"
 #include "code/text_find.h"
@@ -57,7 +58,20 @@ public:
     bool HasKeys() const { return m_frameWithKeys >= ImGui::GetFrameCount() - 1; }
     size_t Suggestions() const { return m_suggestions.size(); }
     /// Find, or what can be closed, is not ready yet, so another frame is needed.
-    bool IsSearching() const { return m_find.IsWorking() || m_areFoldsOld || m_findingFolds.IsWorking(); }
+    bool IsSearching() const { return m_find.IsWorking() || m_areFoldsOld || m_findingFolds.IsWorking() || WaitsForHelp(); }
+    // ─── Help of a language server ───────────────────────────────────────
+    /// What the view wants to know, each question once. One about a text of before is left out.
+    std::vector<CodeQuestion> TakeQuestions();
+    /// The answers. `isWhole` when more letters need no other question. Places are of the text as it is now.
+    void OfferSuggestions(int number, std::vector<Suggestion> words, bool isWhole);
+    void OfferHover(int number, std::string text);
+    void OfferSignature(int number, std::optional<CodeSignature> signature);
+    /// Somebody can say where a name is from.
+    void SetGoesToDefinitions(bool goes) { m_goesToDefinitions = goes; }
+    bool GoesToDefinitions() const { return m_goesToDefinitions; }
+    void GoToDefinition() { Ask(CodeQuestion::Kind::Definition, m_buffer.cursor, ""); }
+    /// For the tests.
+    std::string HelpState() const;
     /// Closes the smallest block around the cursor that is open, or opens the one that is closed there.
     void Fold(bool isClosed);
     void FoldAll(bool isClosed);
@@ -161,10 +175,26 @@ private:
     /// The row under the mouse, or the nearest one.
     Row Under(const Layout& layout, ImVec2 mouse) const;
     // ─── Completion ──────────────────────────────────────────────────────
-    void Suggest();
-    void Accept(const std::string& word);
+    void Ask(CodeQuestion::Kind kind, Position at, std::string letter);
+    bool TakeAwaited(CodeQuestion::Kind kind, int number);
+    /// Another frame is needed: for the mouse that rests over a word, or for who takes a question.
+    bool WaitsForHelp() const;
+    Position WordStart() const;
+    void CloseSuggestions();
+    void CloseSignature();
+    void FollowTyping(bool hasMoved);
+    void FindKnown();
+    void Suggest(const std::string& letter);
+    void Join();
+    std::string Replaced(const Suggestion& word) const;
+    void Accept(const Suggestion& word);
     bool HandleSuggestionKeys();
     void DrawSuggestions(ImVec2 below);
+    void DrawSignature(ImVec2 below);
+    std::optional<TextBuffer::Part> WordUnder(const Row& row, float columns) const;
+    void FollowMouse(std::optional<TextBuffer::Part> under);
+    bool GoesByClick() const;
+    void DrawHover(const Layout& layout) const;
     // ─── Find ────────────────────────────────────────────────────────────
     void DrawFind(ImVec2 corner, float width);
     void DrawFindButtons(int perRow, bool hasCount);
@@ -233,8 +263,40 @@ private:
     /// The mouse is over an arrow, a count of lines or a line that stays at the top, so a click is not for the text.
     bool m_isOverButton = false;
 
-    std::vector<std::string> m_suggestions;
+    std::vector<Suggestion> m_suggestions;
     int m_suggestion = 0;
+    /// What a language server said for the word that begins there, and what the editor knows by itself.
+    struct Served {
+        std::vector<Suggestion> words;
+        Position start;
+        bool isWhole = false;
+    };
+    Served m_served;
+    std::vector<Suggestion> m_known;
+    /// The person went to one of the list with the arrows, so it stays the chosen one when the list changes.
+    bool m_hasChosen = false;
+    bool m_scrollsToChosen = false;
+    int m_shownFrame = -2;
+    bool m_isListAbove = false;
+    /// Ctrl+Space, also where no word begins.
+    bool m_wantsSuggestions = false;
+    /// The last one that the person typed in this frame.
+    std::string m_letter;
+    int m_helpRevision = 0;
+    std::optional<CodeSignature> m_signature;
+    /// The last question of each kind until somebody takes it, and the number of the one whose answer is wanted, 0 for none.
+    std::array<std::optional<CodeQuestion>, CodeQuestion::kKinds> m_questions;
+    std::array<int, CodeQuestion::kKinds> m_awaited{};
+    int m_lastQuestion = 0;
+    int m_askedFrame = -2;
+    /// The word under the mouse, since when, the text and the cursor of then, and what the server says about it.
+    std::optional<TextBuffer::Part> m_over;
+    double m_overSince = 0;
+    int m_overRevision = -1;
+    Position m_overCursor;
+    bool m_isHoverAsked = false;
+    std::string m_hover;
+    bool m_goesToDefinitions = false;
     /// Only what the person types opens the list, not undo or a paste.
     bool m_typed = false;
 

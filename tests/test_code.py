@@ -354,6 +354,11 @@ class CursorTest(unittest.TestCase):
     def test_indent_less(self):
         self.assertEqual(after("      a\n  b\nc", ["all"], ["indent", True]), "  a\nb\nc")
 
+    def test_many_changes_are_one_step(self):
+        steps = run("one two\nthree", ["select", 0, 7, 0, 7], ["replace many", [[1, 0, 1, 5, "3"], [0, 0, 0, 3, "a\nb"], [0, 0, 0, 0, "# "]]], ["undo"], ["redo"], ["replace many", [[0, 0, 0, 3, "x"], [0, 2, 0, 3, "y"]]])
+        self.assertEqual([step["text"] for step in steps[1:]], ["# a\nb two\n3", "one two\nthree", "# a\nb two\n3", "# a\nb two\n3"])
+        self.assertEqual(steps[1]["selection"], [1, 5, 1, 5])
+
     def test_redo(self):
         self.assertEqual(after("a", ["type", "b"], ["undo"], ["redo"]), "ba")
 

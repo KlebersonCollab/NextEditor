@@ -10,6 +10,8 @@ namespace next {
 
 class App;
 class CodeEditor;
+struct CodeQuestion;
+struct ServerPlace;
 
 /// The language servers of the open folder: which of them run, the files that they get, and what they find. The rules are in
 /// docs/specs/language-servers.md.
@@ -42,6 +44,10 @@ private:
     void Follow(App& app, Server& server, double now);
     void Begin(App& app, Server& server, double now);
     void Send(App& app, Server& server, double now);
+    static void SendText(LanguageClient& client, File& file, const CodeEditor& code);
+    /// Takes what the views want to know to the server, with the text of now.
+    void Ask(App& app, Server& server);
+    static void Ask(App& app, Server& server, File& file, const CodeQuestion& question);
     void Take(App& app, Server& server);
     void Ended(App& app, Server& server, double now);
     void StopAll();

@@ -78,6 +78,8 @@ public:
     void Focus() { m_view.Focus(); }
     bool HasKeys() const { return m_view.HasKeys(); }
     TextBuffer& Buffer() { return m_buffer; }
+    CodeView& View() { return m_view; }
+    const CodeView& View() const { return m_view; }
     const TextBuffer& Buffer() const { return m_buffer; }
     const std::vector<CodeProblem>& Problems() const { return m_problems; }
     /// What the language server found in the text as it is now, in the place of what it found before.

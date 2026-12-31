@@ -88,6 +88,11 @@ void Do(TextBuffer& buffer, TextFind& find, const Json& step) {
     else if (what == "comment") buffer.ToggleComment("//");
     else if (what == "indent") buffer.Indent(step[1]);
     else if (what == "undo") buffer.Undo();
+    else if (what == "replace many") {
+        std::vector<TextChange> changes;
+        for (const Json& each : step[1]) changes.push_back({{each[0], each[1]}, {each[2], each[3]}, each[4]});
+        buffer.ReplaceMany(std::move(changes), "Many");
+    }
     else if (what == "go by") buffer.Move(static_cast<Movement>(step[1].get<int>()), step[2], 2);
     else if (what == "all") buffer.SelectAll();
     else if (what == "word") buffer.SelectWordAt({step[1], step[2]});

@@ -517,6 +517,28 @@ void TextBuffer::Replace(Position from, Position to, std::string_view text, std:
     wantedColumn = -1;
 }
 
+bool TextBuffer::ReplaceMany(std::vector<TextChange> changes, const std::string& label) {
+    for (TextChange& each : changes) each.from = Clamp(each.from), each.to = std::max(each.from, Clamp(each.to));
+    std::ranges::stable_sort(changes, {}, [](const TextChange& each) { return std::pair(each.from, each.to); }); // what only adds goes before what takes the place of the text there
+    for (size_t i = 1; i < changes.size(); ++i)
+        if (changes[i].from < changes[i - 1].to) return false;
+    if (changes.empty()) return false;
+    std::vector<Caret> carets = Carets();
+    BeginEach(false);
+    for (const TextChange& each : changes | std::views::reverse) { // from the bottom up, so that the places above stay right
+        Replace(each.from, each.to, each.text, label);
+        const auto [from, to, end] = *m_spliced;
+        for (Caret& caret : carets) {
+            for (Position* place : {&caret.cursor, &caret.anchor})
+                if (*place >= to) *place = {place->line - to.line + end.line, place->line == to.line ? place->column - to.column + end.column : place->column};
+                else if (*place > from) *place = end;
+            caret.wantedColumn = -1, caret.isAtRowEnd = false;
+        }
+    }
+    EndEach(carets);
+    return true;
+}
+
 void TextBuffer::Swap(std::vector<Step>& from, std::vector<Step>& to) {
     if (from.empty()) return;
     Step step = std::move(from.back());

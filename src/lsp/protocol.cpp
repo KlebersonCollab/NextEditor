@@ -116,14 +116,16 @@ std::string AddressOf(const std::filesystem::path& file) {
     return address;
 }
 
-std::string FileKeyOfAddress(std::string_view address) {
+std::string PathOfAddress(std::string_view address) {
     constexpr std::string_view kScheme = "file://";
     if (address.size() < kScheme.size() || !std::ranges::equal(address.substr(0, kScheme.size()), kScheme, {}, Small)) return {};
     address.remove_prefix(kScheme.size());
     const bool isShared = !address.starts_with('/');
     if (!isShared) address.remove_prefix(1);
-    return SmallLetters((isShared ? "//" : "") + Decoded(address));
+    return (isShared ? "//" : "") + Decoded(address);
 }
+
+std::string FileKeyOfAddress(std::string_view address) { return SmallLetters(PathOfAddress(address)); }
 
 std::string FileKeyOf(const std::filesystem::path& file) { return SmallLetters(PathText(file)); }
 

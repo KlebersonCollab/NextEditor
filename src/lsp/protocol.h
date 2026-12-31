@@ -31,6 +31,8 @@ int BytesFromUnits(std::string_view line, int units);
 
 /// file:///F:/a%20b.cpp
 std::string AddressOf(const std::filesystem::path& file);
+/// The file of an address as it is written there, with /. Empty when it is no file.
+std::string PathOfAddress(std::string_view address);
 /// The file of an address, the same text for all the ways to write it: small letters, with /. Empty when it is no file.
 std::string FileKeyOfAddress(std::string_view address);
 std::string FileKeyOf(const std::filesystem::path& file);

@@ -1,4 +1,5 @@
 #include "lsp/client.h"
+#include "lsp/json_read.h"
 #include "lsp/protocol.h"
 #include "platform/files.h"
 #include <algorithm>
@@ -24,16 +25,6 @@ std::string Shortened(std::string text) {
     text.resize(size);
     return text += "...";
 }
-
-/// The value of a name, or null when it is not there or `json` is no object.
-const Json& At(const Json& json, const char* name) {
-    static const Json none;
-    const auto found = json.is_object() ? json.find(name) : json.end();
-    return json.is_object() && found != json.end() ? *found : none;
-}
-
-std::string TextOf(const Json& json) { return json.is_string() ? json.get<std::string>() : std::string(); }
-int NumberOf(const Json& json, int other) { return json.is_number() ? static_cast<int>(std::clamp(json.get<double>(), -1e9, 1e9)) : other; }
 
 ServerProblems ProblemsFrom(const Json& params) {
     ServerProblems result;
@@ -185,8 +176,14 @@ std::size_t LanguageClient::Unsent() const { return m_shared->program.Unsent(); 
 
 void LanguageClient::Greet(const std::filesystem::path& root) {
     const std::string address = AddressOf(root);
+    const Json plain = Json::array({"plaintext"});
+    Json text{{"synchronization", {{"didSave", true}}}, {"publishDiagnostics", {{"versionSupport", true}}}};
+    text["completion"] = {{"contextSupport", true}, {"completionItem", {{"snippetSupport", false}, {"documentationFormat", plain}}}};
+    text["hover"] = {{"contentFormat", plain}};
+    text["definition"] = {{"linkSupport", true}};
+    text["signatureHelp"] = {{"contextSupport", true}, {"signatureInformation", {{"documentationFormat", plain}, {"parameterInformation", {{"labelOffsetSupport", true}}}, {"activeParameterSupport", true}}}};
     Json capabilities{{"general", {{"positionEncodings", Json::array({"utf-16"})}}},
-                      {"textDocument", {{"synchronization", {{"didSave", true}}}, {"publishDiagnostics", {{"versionSupport", true}}}}},
+                      {"textDocument", std::move(text)},
                       {"workspace", {{"configuration", true}, {"workspaceFolders", true}}},
                       {"window", {{"workDoneProgress", false}}}};
     Json params{{"processId", GetCurrentProcessId()}, {"clientInfo", {{"name", "NextEditor"}}}, {"rootUri", address}, {"capabilities", std::move(capabilities)}};
