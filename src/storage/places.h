@@ -2,8 +2,14 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace next {
+
+/// The folder of what is the same for all projects, so that each one does not download it again.
+constexpr const char* kSharedStorage = "shared";
+/// The editor makes a folder with this name in the shared one.
+bool IsSharedCache(std::string_view name);
 
 /// Where the programs that the editor starts for a project put temporary files and caches: docs/specs/storage.md.
 class StoragePlaces {

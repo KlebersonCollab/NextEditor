@@ -20,8 +20,6 @@ namespace fs = std::filesystem;
 constexpr const wchar_t* kGiven = L"NEXTEDITOR_STORAGE";
 /// Programs of Windows take the first two, and those of Git Bash the last one. All are given, or none.
 constexpr const wchar_t* kTemporary[] = {L"TEMP", L"TMP", L"TMPDIR"};
-/// What is the same for all projects, so that each one does not download it again.
-constexpr const char* kShared = "shared";
 
 struct Cache {
     const wchar_t* variable;
@@ -92,7 +90,7 @@ Search Find(const fs::path& project, const fs::path& temporary, const fs::path& 
     }
     for (const Cache& cache : kCaches) {
         if (builds.empty() || isChoice(cache.variable)) continue;
-        const fs::path folder = (builds / (cache.isShared ? fs::path(kShared) : own) / cache.folder).make_preferred();
+        const fs::path folder = (builds / (cache.isShared ? fs::path(kSharedStorage) : own) / cache.folder).make_preferred();
         if (const std::string problem = Prepare(folder); !problem.empty()) {
             search.problem += (search.problem.empty() ? "" : "; ") + problem;
             break; // the others are in the same place
@@ -114,6 +112,10 @@ bool AreThere(const GivenVariables& found) {
 }
 
 } // namespace
+
+bool IsSharedCache(std::string_view name) {
+    return std::ranges::any_of(kCaches, [&](const Cache& cache) { return cache.isShared && name == cache.folder; });
+}
 
 /// The thread that asks the disks can outlive the window.
 struct StoragePlaces::Said {
