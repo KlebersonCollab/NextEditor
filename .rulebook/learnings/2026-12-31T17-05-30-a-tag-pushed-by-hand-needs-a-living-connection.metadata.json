@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-31T17-05-30-a-tag-pushed-by-hand-needs-a-living-connection",
+  "title": "A tag pushed by hand needs a living connection",
+  "content": "git push opens the SSH connection before the pre-push hook, which takes 12 minutes and more, and GitHub closes an idle one: exit 141, nothing sent. push_all sets ServerAliveInterval, a tag goes by hand. Fix: GIT_SSH_COMMAND='ssh -o ServerAliveInterval=30' git push origin refs/tags/vX.Y.Z",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-31T17:05:30.068Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-31T17:05:30.068Z",
+  "technique": "release",
+  "check": "git ls-remote --tags origin shows the tag after the push"
+}
