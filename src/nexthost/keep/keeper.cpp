@@ -6,6 +6,7 @@
 #include "platform/crash_report.h"
 #include "platform/json_text.h"
 #include "platform/process.h"
+#include "platform/secret_text.h"
 #include "remote/kept_pipe.h"
 #include "terminal/pseudo_console.h"
 #include <algorithm>
@@ -185,6 +186,10 @@ private:
             if (!m_id) throw std::runtime_error("This keeper has no program yet");
             return Attach(caller, NumberIn(message));
         }
+        if (word == "asks") {
+            const uint64_t process = NumberIn(TakeWord(message));
+            return caller.says.emplace_back(IsOfProgram(process) && !m_secret.empty() && IsSameSecret(message, m_secret) ? "asks yes\n" : "asks no\n"), void();
+        }
         // What was on its way when another window came is not for the program: only one speaks to it.
         if (m_attached != &caller) return caller.says.emplace_back(kNotAttached), void();
         if (word == "end") {
@@ -201,6 +206,17 @@ private:
         } else {
             throw std::runtime_error(kNoSuchMessage);
         }
+    }
+
+    /// This process is the program or was started by it, so it is in the job of this process.
+    static bool IsOfProgram(uint64_t process) {
+        const HANDLE opened = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(process));
+        if (!opened) return false;
+        BOOL isInJob = FALSE;
+        const HANDLE own = GetAgentCeiling().Own(); // null without a ceiling, which would ask for any job
+        const bool isIt = (own && IsProcessInJob(opened, own, &isInJob) && isInJob) || IsChildOfEditor(opened);
+        CloseHandle(opened);
+        return isIt;
     }
 
     void TakeForTerminal(std::string_view word, std::string_view message) {
@@ -286,6 +302,8 @@ private:
         // The Command Prompt takes the / of its own path for switches, and ends.
         const std::filesystem::path program = PathFrom(start.at("program")).make_preferred(), folder = PathFrom(start.at("folder")).make_preferred();
         const auto arguments = start.at("arguments").get<std::vector<std::string>>();
+        m_secret = start.value("secret", "");
+        ClearInCrash(0, m_secret.data(), m_secret.size());
         if (const std::string refusal = RefusalOf(program, folder); !refusal.empty()) {
             WriteLog("warning", "Keeper", refusal);
             return refusal;
@@ -423,6 +441,8 @@ private:
     int m_columns = 0, m_rows = 0;
     /// Of the program, 0 until there is one.
     unsigned long m_id = 0;
+    /// What the program sends with a question of ssh, by which the window knows it (docs/specs/ssh-keys.md). Only the two have it.
+    std::string m_secret;
     /// What the program did not get yet.
     std::string m_input;
     bool m_closesInput = false;

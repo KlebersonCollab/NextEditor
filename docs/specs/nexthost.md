@@ -112,7 +112,7 @@ An event:
 | Kind | Made by the host when |
 |------|-----------------------|
 | `window.opened`, `window.closed`, `window.crashed` | `hello`, `bye`, or the process ended without it |
-| `turn.ended`, `turn.failed` | A conversation leaves `working`. `text` is the start of the answer, 300 letters |
+| `turn.ended`, `turn.failed` | A conversation leaves `working`. `text` is the start of the answer, 300 letters, and `seconds` how long it worked |
 | `person.needed` | A `question` appears |
 | `person.answered` | It goes away, by whatever way |
 | `account.limit` | A state goes to "stopped at the limit of the account" |
@@ -183,17 +183,19 @@ Both sides send lines that begin with a word. A line of the program goes as it i
 
 | The window says | |
 |-----------------|---|
-| `start {…}` | Program, arguments, folder and variables, as `ChildProcess::Start`, and the ceiling of the agents. This window is attached then |
+| `start {…}` | Program, arguments, folder and variables, as `ChildProcess::Start`, the secret for the questions of ssh, and the ceiling of the agents. This window is attached then |
 | `attach 120` | Give me the lines after this number, and what comes. The window that had the program gets `taken`, and nothing more |
 | `send <text>` | A line for the program. `last <text>` is one without an end, and closes the input |
 | `have 120` | The session has the lines up to this one, so they are not kept any more |
 | `end` | The program and its children end |
+| `asks 5120 <secret>` | Is this the secret of your program, and is process 5120 one that it started? Any window of the editor may ask it |
 
 | The keeper says | |
 |-----------------|---|
 | `attached {"process": 4120, "first": 121, "last": 340, "takesInput": true}` | `first` is more than what was asked for when a session said that it has the lines before it |
 | `line 121 <text>` | |
 | `ended 0` | After the last line. The keeper ends when the window that was told has said `have` for every line, and otherwise stays for a window that comes later |
+| `asks yes`, `asks no` | |
 | `taken`, `refused <why>`, `failed <why>` | Another window has it, no to a message, and a program that did not start |
 
 - Only the window that is attached speaks to the program or ends it. What was on its way from the one before is refused.
@@ -239,13 +241,13 @@ The chat, with `keep.programs` on (`Conversation::TakeProcess` and `ComeBack`):
 - When a program ended because it was alone for too long, its keeper leaves an empty file, `host/keep/<id>.alone`. The next window then does not go on by itself, because that would read the whole conversation again and pay for it: it shows where the conversation stopped, says why, and waits for the next message. When the keeper fell, or there was none, the window goes on after a restart or a crash as it always did.
 - What a program got at its start stays as it was, so its window is found by the conversation. `NEXTEDITOR` is the number of the window that started it, which another window can get later, and `NEXTEDITOR_SESSION` is the conversation that it was started with. `status` lists those of its window in `keeps`. `nexteditor.connect()` takes only a window that has the conversation, never one because of its folder or its number, and otherwise says that there is none and nothing about the others. A script that names a folder itself gets that one, as before.
 - The MCP server gets the window in the same way. When it closed between two calls, the next call goes to the window of now. Without one, a call waits up to 20 s for it, and the calls after that do not wait until there was a window again. A call that was cut in the middle may have been done, so it is not repeated: the answer says to look first. `keeps` is taken out of what a tool or a script gets, so it costs no tokens.
+- git with a passphrase in a program that went on asks the window that has the program now, at an address with the name of the keeper, as [ssh-keys](ssh-keys.md#a-program-that-goes-on-after-a-restart) says. It works in a terminal and in the Bash of an agent, also without the host, and costs no tokens.
 - The [guard](agent-ceiling.md) knows a program by its Claude Code and by who started that, which is the keeper, so the next window tells the conversation what was ended. That it was told is on the board of all the windows, so it pays for those words once. Its agents are told for 10 minutes, and again after a restart in that time. The board goes away with the last window, and nothing watches while there is none.
 
 Not built yet:
 
 - `NEXTEDITOR` in a shell that went on is the number of the window that started it, so a script there does not find the window of now by itself. It can name the folder.
 - A conversation with a model of another company has no keeper, because its way to the model goes through the window.
-- The passphrases of SSH are still asked for at the window that started the program. In a program that went on after a restart, git with a passphrase fails with "NextEditor does not answer". This is left so for now: a token that lives longer than its window is good for longer to who steals it. The person pushes from the Source Control or from a new terminal, and an agent does it in a new conversation ([ssh-keys](ssh-keys.md)). Later they move to the host, at an address that names no window.
 - The person closes a window: its programs end, as today. The window restarts or crashes: they go on.
 
 ### Kimi, Grok and Codex in a keeper (not built)

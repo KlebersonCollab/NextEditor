@@ -205,6 +205,11 @@ std::wstring VariablesWith(const std::vector<std::wstring>& without, const std::
 
 void EndWithEditor(void* process) { AssignProcessToJobObject(ChildrenJob(), process); }
 
+bool IsChildOfEditor(void* process) {
+    BOOL isInJob = FALSE;
+    return IsProcessInJob(process, ChildrenJob(), &isInJob) && isInJob;
+}
+
 std::string JoinFields(const std::vector<std::string>& fields) {
     std::string line;
     for (std::size_t i = 0; i < fields.size(); ++i) {

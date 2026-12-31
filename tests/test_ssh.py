@@ -18,7 +18,11 @@ import time
 import unittest
 from unittest import mock
 
-from editor import FolderTest, nexteditor, wait_until
+from editor import PROGRAM, FolderTest, nexteditor, wait_until
+from test_agent import ENDS
+import test_kept_chat
+import test_kept_terminal
+from test_update import InstalledTest
 
 SERVER = Path(__file__).resolve().parent / "fake_ssh_server.py"
 TOOL = ".nexteditor/tools/ssh_try.py"
@@ -41,7 +45,12 @@ def program(line, seconds=60, **variables):
 
 
 for step in conf["runs"][run - 1]:
-    if step in ("push", "stop"):
+    if step == "steal":  # what a program of the same user could read out of this one
+        (key.parent / f"stolen{run}.json").write_text(json.dumps({name: value for name, value in os.environ.items() if name.startswith("NEXTEDITOR_SSH_")}), encoding="utf-8")
+    elif isinstance(step, list):  # the pipe and the secret that these runs had
+        for name, of in zip(("NEXTEDITOR_SSH_PIPE", "NEXTEDITOR_SSH_TOKEN"), step):
+            os.environ[name] = json.loads((key.parent / f"stolen{of}.json").read_text(encoding="utf-8"))[name]
+    elif step in ("push", "stop"):
         ssh = f"ssh -F none -i '{key.as_posix()}' -o IdentitiesOnly=yes -o StrictHostKeyChecking={conf['hosts']} -o UserKnownHostsFile='{key.parent.as_posix()}/hosts' -o ProxyCommand='{conf['server']}'"
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
         program([*git, "commit", "-q", "--allow-empty", "-m", f"run {run}"])
@@ -70,8 +79,20 @@ for step in conf["runs"][run - 1]:
         (key.parent / "hosts").unlink()
 with results.open("a", encoding="utf-8") as file:
     file.write(json.dumps(result) + "\n")
-print(f"ssh-test run {run} ended")
+print(f"ssh-test run {run} ended", flush=True)
 '''
+# Runs in a program that goes on after a restart, and starts the script above each time that the test asks for it.
+STARTS = """
+import subprocess, sys, time
+from pathlib import Path
+
+name = (sys.argv[1:] or ["a"])[0]
+print("starts of", name, flush=True)
+for number in range(1, 100):
+    while not Path(f"{name}{number}.png").exists():
+        time.sleep(0.05)
+    subprocess.run([sys.executable, TOOL], stdin=subprocess.DEVNULL)
+""".replace("TOOL", repr(TOOL))
 
 
 def git_tools():
@@ -176,14 +197,21 @@ class SshTest(FolderTest):
         done = subprocess.run(["git", "-C", str(remote or self.remote), "for-each-ref", "--format=%(refname:short)"], capture_output=True, encoding="utf-8", check=True)
         return done.stdout.split()
 
+    def stolen(self):
+        """The variables that the runs with "steal" had, which are beside the key only for the test."""
+        return [json.loads(file.read_text(encoding="utf-8")) for file in sorted(self.key.parent.glob("stolen*.json"))]
+
     def asks(self, states):
         return [(state["sshAsks"], state["sshKept"]) for state in states]
 
     def assert_never_written(self, *said):
         """Not in a file of the folder, of the store or of the reports, and not in what the editor or a program said."""
-        words = [self.passphrase, self.other]
+        words = [self.passphrase, self.other, *(each["NEXTEDITOR_SSH_TOKEN"] for each in self.stolen())]
         self.assertTrue([path for path in self.store.rglob("*") if path.is_file()], "the editor kept nothing, so there is nothing to look at")
-        written = [path for path in self.place.rglob("*") if path.is_file() and path.parent != self.key.parent and any(word.encode() in path.read_bytes() for word in words)]
+        # The lines that a keeper has no memory for go to a file that nobody else can open. It is there from the start, with nothing in it.
+        held = [path for path in self.store.glob("host/keep/*.lines") if path.is_file()]
+        self.assertEqual([path.stat().st_size for path in held], [0] * len(held))
+        written = [path for path in self.place.rglob("*") if path.is_file() and path not in held and path.parent != self.key.parent and any(word.encode() in path.read_bytes() for word in words)]
         self.assertEqual(written, [])
         for word in words:
             self.assertNotIn(word, json.dumps([said, self.results()]))
@@ -401,3 +429,164 @@ class SshFileTest(SshTest):
         self.assertIn("could not be written, so only this window keeps them", json.dumps(states[-1]["lines"]))
         self.assertEqual(self.pushed(), ["run1", "run2"])
         self.assert_never_written(states)
+
+
+class KeptSshTest(SshTest):
+    """What the classes here share: git runs in a program that goes on when its window restarts or falls."""
+
+    def prepare(self, *runs, **options):
+        super().prepare(*runs, **options)
+        self.write("starts.py", STARTS)
+
+    def go(self, name, number):
+        """A step that lets the program with this name begin its next run."""
+        return f"shot {(self.folder / f'{name}{number}.png').as_posix()}"
+
+    def wait_for_runs(self, count):
+        wait_until(lambda: len(self.results()) >= count, 60, f"run {count} never ended")
+
+    def codes(self):
+        """How each push ended, and why it was refused."""
+        reasons = "the secret is wrong", "NextEditor does not answer", "the person did not answer"
+        return [each["push"][0] == 0 or next((why for why in reasons if why in each["push"][2]), each["push"]) for each in self.results() if "push" in each]
+
+    def assert_kept_never_says(self, *said):
+        """While the keepers run: neither in what they wrote nor in the command line of any program. The window of a test types with --step."""
+        self.assertTrue(self.stolen(), "nothing was stolen, so there is no secret to look for")
+        ask = "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"
+        lines = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ask], capture_output=True, encoding="utf-8", errors="replace", check=True).stdout.splitlines()
+        self.assertTrue([line for line in lines if "nexthost.exe" in line and "--keep" in line], "no keeper runs, so this shows nothing")
+        words = [self.passphrase, *(each["NEXTEDITOR_SSH_TOKEN"] for each in self.stolen())]
+        # Only the name of the program is said, because the others on this computer are of the person.
+        self.assertEqual([line[:80] for line in lines if "--step" not in line and any(word in line for word in words)], [])
+        self.assert_never_written(said)
+
+    def outside(self, number):
+        """A program that the editor did not start, with all that the program of this run had."""
+        stolen = json.loads((self.key.parent / f"stolen{number}.json").read_text(encoding="utf-8"))
+        return {**os.environ, "SSH_ASKPASS": str(PROGRAM.parent / "nextaskpass.exe"), "SSH_ASKPASS_REQUIRE": "force", **stolen}
+
+    def assert_refused_outside(self, number):
+        """Neither its nextaskpass alone nor the true ssh gets something. The second one is the next run."""
+        variables, before = self.outside(number), self.pushed()
+        alone = subprocess.run([variables["SSH_ASKPASS"], f"Enter passphrase for key '{self.key.as_posix()}': "], env=variables, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual((alone.returncode, alone.stdout), (1, ""))
+        self.assertIn("the secret is wrong", alone.stderr)
+        subprocess.run([sys.executable, TOOL], cwd=self.folder, env=variables, capture_output=True, timeout=90, check=True)
+        self.assertEqual((self.codes()[-1], self.pushed()), ("the secret is wrong", before))
+
+
+class TerminalSshTest(KeptSshTest, test_kept_terminal.KeptTest):
+    def starts(self, name):
+        return *self.python(f"starts.py {name}"), f"until starts of {name}"
+
+    def begin_starts(self, *steps):
+        """A window whose terminal runs the program, and which its file names."""
+        window, state = self.window(*self.starts("a"), *steps)
+        wait_until(lambda: self.saved().get("born"), 20, "the window did not save its terminal")
+        return window, state
+
+
+@unittest.skipUnless(TOOLS, "the ssh of Git is not on this computer")
+@unittest.skipUnless(importlib.util.find_spec("cryptography"), "the server of the test needs the package cryptography")
+class KeptTerminalSshTest(TerminalSshTest):
+    def test_after_a_fall(self):
+        self.prepare(["steal", "push"], ["push"], ["push"], ["push"])
+        window, state = self.begin_starts(self.go("a", 1), ASKS, *answer(self.passphrase), "until ssh-test run 1 ended")
+        self.end(window)
+        states = self.look_at("until starts of a", self.go("a", 2), "until ssh-test run 2 ended", "state", "run ssh.lock", self.go("a", 3), ASKS, "state", *answer(self.passphrase), "until ssh-test run 3 ended", "state",
+                              "run ssh.lock", self.go("a", 4), ASKS, "key escape", "until ssh-test run 4 ended", "state")
+        self.assertEqual(self.asks(states), [(False, 1), (True, 0), (False, 1), (False, 0)])
+        self.assertEqual((self.codes(), self.pushed()), ([True, True, True, "the person did not answer"], ["run1", "run2", "run3"]))
+        self.assertIn("The passphrase of id_ed25519 went to ssh.exe", json.dumps(states[0]["lines"]))
+        self.assert_never_written(state, states)
+
+    def test_open_in_a_fall(self):
+        """The question was in the box of the window that fell, and comes in the box of the next one."""
+        self.prepare(["steal", "push"])
+        window, state = self.begin_starts(self.go("a", 1), ASKS)
+        self.assertEqual(self.asks([state]), [(True, 0)])
+        self.end(window)
+        time.sleep(2)
+        self.assertEqual(self.results(), [], "the question was not open any more, so this shows nothing")
+        states = self.look_at(ASKS, "state", *answer(self.passphrase), "until ssh-test run 1 ended", "state")
+        self.assertEqual((self.asks(states), self.codes(), self.pushed()), ([(True, 0), (False, 1)], [True], ["run1"]))
+        self.assert_never_written(state, states)
+
+    def test_stolen(self):
+        self.prepare(["steal", "push"], ["push"], ["push"], ["push"])
+        window, _ = self.begin_starts(self.go("a", 1), ASKS, *answer(self.passphrase), "until ssh-test run 1 ended")
+        self.assert_refused_outside(1)
+        self.assert_kept_never_says()
+        self.end(window)
+        again, state = self.window("until starts of a", 'until "sshKept":1', "wait 120")
+        self.assert_refused_outside(1)
+        self.assert_kept_never_says(state)
+        (self.folder / "a2.png").touch()  # its own program gets it still
+        self.wait_for_runs(4)
+        self.assertEqual((self.codes(), self.pushed()), ([True, "the secret is wrong", "the secret is wrong", True], ["run1", "run4"]))
+        self.end(again)
+
+    def test_of_another(self):
+        """Each kept program has a secret of its own, which is good only at its own pipe and only for itself."""
+        self.prepare(["steal", "push"], ["steal"], ["steal"], [[1, 1], "push"], [[2, 1], "push"], [[2, 3], "push"], [[1, 1], "push"], ["push"])
+        run = [self.go("b", 1), "until ssh-test run 2 ended", RUN, ended(3)]  # the third is a program that ends with the window
+        run += [word for number in (2, 3, 4) for word in (self.go("b", number), f"until ssh-test run {number + 2} ended")]
+        states = self.look_at(*self.starts("a"), self.go("a", 1), ASKS, *answer(self.passphrase), "until ssh-test run 1 ended", *self.starts("b"), *run, RUN, ended(7), self.go("b", 5), "until ssh-test run 8 ended", "state")
+        self.assertEqual(self.codes(), [True, *["the secret is wrong"] * 4, True])
+        self.assertEqual(self.pushed(), ["run1", "run8"])
+        self.assertEqual(len({each[name] for each in self.stolen() for name in each}), 6, "two programs had the same pipe or secret")
+        self.assertEqual(sum("asked for an SSH passphrase with a wrong secret, and was refused" in line for line in states[-1]["lines"]), 4)
+        self.assert_never_written(states)
+
+
+@unittest.skipUnless(TOOLS, "the ssh of Git is not on this computer")
+@unittest.skipUnless(importlib.util.find_spec("cryptography"), "the server of the test needs the package cryptography")
+class KeptChatSshTest(KeptSshTest, test_kept_chat.KeptTest):
+    def test_conversation(self):
+        """The Bash of an agent, whose Claude Code went on after the window fell."""
+        self.prepare(["steal", "push"], ["push"], ["push"])
+        self.fall("program starts.py|say first", ENDS, self.go("a", 1), ASKS, is_saved=lambda saved: not saved.get("working"))
+        window = self.window(ASKS, *answer(self.passphrase), 'until "sshKept":1')
+        self.wait_for_runs(1)
+        self.assert_refused_outside(1)
+        self.assert_kept_never_says()
+        self.end(window)
+        self.window()
+        (self.folder / "a2.png").touch()
+        self.wait_for_runs(3)
+        self.assertEqual((self.codes(), self.pushed(), self.processes()), ([True, "the secret is wrong", True], ["run1", "run3"], 1))
+        self.assert_kept_never_says()
+
+
+@unittest.skipUnless(TOOLS, "the ssh of Git is not on this computer")
+@unittest.skipUnless(importlib.util.find_spec("cryptography"), "the server of the test needs the package cryptography")
+class KeptRestartSshTest(InstalledTest, TerminalSshTest):
+    """The editor restarts by itself, in a place of its own, while ssh asks."""
+
+    def restarted(self):
+        self.prepare(["steal", "push"], ["push"])
+        steps = [word for step in ("wait 20", *self.starts("a"), self.go("a", 1), "wait 1000000") for word in ("--step", step)]
+        first = self.open(extra=[*self.options()[2:], *steps])
+        wait_until(lambda: self.is_asking(first), 40, "the first window never asked")
+        wait_until(lambda: self.saved().get("born"), 20, "the window did not save its terminal")
+        if self.build.exists():
+            wait_until(lambda: "newBuild" in first.status(), 10, "the new build was not seen")
+        first.command("app.restart")
+        again = self.opened_again([first])
+        wait_until(lambda: self.is_asking(again), 30, "the question did not come to the next window")
+        now = int(time.time())
+        self.put_in_file(now, now + 600)  # as when the person typed it in another window
+        self.wait_for_runs(1)
+        (self.folder / "a2.png").touch()
+        self.wait_for_runs(2)
+        self.assertEqual((self.codes(), self.pushed()), ([True, True], ["run1", "run2"]))
+        self.assert_kept_never_says(again.log(limit=500))
+
+    def test_restart(self):
+        self.restarted()
+
+    def test_new_build(self):
+        self.newer_build()
+        self.restarted()
+        self.assertEqual((self.current / "nexteditor.exe").stat().st_mtime, (self.build / "nexteditor.exe").stat().st_mtime)

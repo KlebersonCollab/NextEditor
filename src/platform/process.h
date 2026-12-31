@@ -15,6 +15,8 @@ std::vector<std::string> SplitFields(std::string_view line);
 
 /// Windows ends this process when the editor ends, however the editor ends.
 void EndWithEditor(void* process);
+/// EndWithEditor had it, or one that started it.
+bool IsChildOfEditor(void* process);
 
 /// A program without a window that does not run yet, for who holds it alone: its process, its first thread for ResumeThread, and the
 /// ends of its input and output. All of them are to be closed.

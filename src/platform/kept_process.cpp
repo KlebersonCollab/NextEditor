@@ -1,4 +1,5 @@
 #include "platform/kept_process.h"
+#include "git/askpass.h"
 #include "platform/files.h"
 #include "platform/json_text.h"
 #include "platform/process.h"
@@ -28,6 +29,7 @@ constexpr size_t kMostUnsent = 1 << 26; // bytes for a terminal, as in PseudoCon
 constexpr ULONGLONG kOpensIn = 20000;                    // milliseconds, for a keeper that this window started
 constexpr std::chrono::milliseconds kAnswersIn(250);     // that Kill gives a keeper which said nothing yet
 constexpr std::chrono::milliseconds kGoodbye(5000);      // that Kill and Leave wait at most, on a computer that is too busy
+constexpr int kTriesToAsk = 100;
 constexpr const wchar_t* kProgram = L"nexthost.exe";
 constexpr const char* kFell = "The program that holds it ended";
 constexpr const char* kTaken = "Another window has it now";
@@ -40,14 +42,36 @@ std::string NewName() {
     return name;
 }
 
-/// What the keeper needs to start the program.
-Json StartOf(const KeeperPlace& place, const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables) {
+/// The names of the keepers whose program this window has. Apart from the lock of each one, which waits for its keeper now and then.
+struct Held {
+    std::mutex mutex;
+    std::vector<std::string> keepers;
+};
+Held& GetHeld() {
+    static Held held;
+    return held;
+}
+
+/// What the keeper with this name needs to start the program.
+Json StartOf(const std::string& id, const KeeperPlace& place, const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables) {
     // The keeper has the variables of the desktop, so it is always told these.
     const std::wstring all = variables.empty() ? VariablesWith({}, {}) : variables;
+    const auto isNamed = [](std::wstring_view one, const wchar_t* name) { return one.starts_with(name) && one.substr(std::wcslen(name)).starts_with(L'='); };
     Json each = Json::array();
-    for (const wchar_t* one = all.c_str(); *one; one += std::wcslen(one) + 1) each.push_back(Utf8(one));
+    std::string secret; // for the questions of ssh, in the place of that of this window, which ends before the program
+    for (const wchar_t* one = all.c_str(); *one; one += std::wcslen(one) + 1) {
+        if (isNamed(one, askpass::kTokenVariable)) continue;
+        if (!isNamed(one, askpass::kPipeVariable)) {
+            each.push_back(Utf8(one));
+            continue;
+        }
+        secret = NewName() + NewName();
+        each.push_back(Utf8(std::format(L"{}={}{}", askpass::kPipeVariable, askpass::kKeptPipe, std::wstring(id.begin(), id.end()))));
+        each.push_back(Utf8(askpass::kTokenVariable) + "=" + secret);
+    }
     std::error_code problem;
     Json start = {{"program", PathText(program)}, {"arguments", arguments}, {"folder", PathText(folder.empty() ? std::filesystem::current_path(problem) : folder)}, {"variables", std::move(each)}};
+    if (!secret.empty()) start["secret"] = secret;
     if (!place.ceiling.empty()) start["ceiling"] = {{"name", place.ceiling}, {"processor", place.limits.processor}, {"memory", place.limits.memory}, {"programs", place.limits.programs}, {"away", place.limits.away}};
     return start;
 }
@@ -118,6 +142,7 @@ struct KeptProcess::State {
         }
         {
             const std::scoped_lock lock(mutex);
+            Hold(false);
             isOver = isClosed = true;
             if (!code && problem.empty()) problem = kFell;
             changed.notify_all();
@@ -154,6 +179,14 @@ struct KeptProcess::State {
         return isWanted;
     }
 
+    /// This window has the program of the keeper from now on, or has it no more.
+    void Hold(bool holds) const {
+        Held& held = GetHeld();
+        const std::scoped_lock lock(held.mutex);
+        std::erase(held.keepers, id);
+        if (holds) held.keepers.push_back(id);
+    }
+
     bool Fail(const char* why) {
         const std::scoped_lock lock(mutex);
         problem = why;
@@ -182,6 +215,7 @@ struct KeptProcess::State {
             }
             if (!keeper.empty()) before = 0; // this window started it, so the first questions of the terminal are for this one
             isAttached = true;
+            Hold(true);
         } else if (word == "ended") {
             unsigned long value = 1;
             std::from_chars(message.data(), message.data() + message.size(), value);
@@ -250,7 +284,8 @@ void KeptProcess::Open(std::string id, std::string first, const KeeperPlace* pla
 
 bool KeptProcess::Start(const KeeperPlace& place, const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables) {
     if (!CanStart(place, program)) return false;
-    Open(NewName(), MessageOf(StartOf(place, program, arguments, folder, variables)), &place);
+    const std::string id = NewName();
+    Open(id, MessageOf(StartOf(id, place, program, arguments, folder, variables)), &place);
     return true;
 }
 
@@ -388,6 +423,23 @@ bool KeptProcess::EndRefused(const std::string& keeper) {
     return isEnded;
 }
 
+bool KeptProcess::Knows(const std::string& keeper, unsigned long process, std::string_view secret) {
+    if (secret.empty() || secret.contains('\n')) return false;
+    // All the places in its pipe are taken for a moment when somebody else came just now.
+    void* end = nullptr;
+    for (int i = 0; !(end = KeptPipe::Connect(keeper)) && i < kTriesToAsk && KeptPipe::IsThere(keeper); ++i) Sleep(10);
+    KeptPipe pipe(end);
+    const unsigned long at = pipe.Keeper();
+    if (!at || _wcsicmp(ProgramOf(at).filename().c_str(), kProgram) != 0) return false;
+    return pipe.Write(std::format("asks {} {}\n", process, secret)) && pipe.ReadLine() == "asks yes";
+}
+
+std::vector<std::string> KeptProcess::HeldKeepers() {
+    Held& held = GetHeld();
+    const std::scoped_lock lock(held.mutex);
+    return held.keepers;
+}
+
 bool KeptProcess::IsTaken() const {
     if (!m_state) return false;
     const std::scoped_lock lock(m_state->mutex);
@@ -410,10 +462,11 @@ std::string KeptTerminal::Start(const KeeperPlace& place, const std::filesystem:
     if (!CanStart(place, program)) return "The program is not there, or the one that holds it";
     KeeperPlace own = place;
     own.ceiling.clear();
-    Json start = StartOf(own, program, arguments, folder, variables);
+    const std::string id = NewName();
+    Json start = StartOf(id, own, program, arguments, folder, variables);
     start["terminal"] = {{"columns", columns}, {"rows", rows}};
     m_wasBefore = false;
-    m_process.Open(NewName(), MessageOf(start), &place);
+    m_process.Open(id, MessageOf(start), &place);
     return "";
 }
 

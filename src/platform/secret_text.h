@@ -38,6 +38,9 @@ private:
     bool m_isSafe = false;
 };
 
+/// The same text, in a time that does not tell how much of it matched.
+bool IsSameSecret(std::string_view one, std::string_view other);
+
 /// Encrypts with the key that Windows has for this user, which no other user can use. Empty when Windows cannot.
 std::string Seal(Wiped& text);
 /// Returns false when the text was not encrypted for this user, or was changed after.

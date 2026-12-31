@@ -6,6 +6,7 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/json_text.h"
+#include "platform/kept_process.h"
 #include "platform/process.h"
 #include "platform/secret_text.h"
 #include "settings/settings.h"
@@ -61,6 +62,9 @@ constexpr auto kWritesAgain = std::chrono::minutes(1);
 /// Another window may be reading the file at the moment that it is deleted.
 constexpr int kTries = 10;
 constexpr unsigned long kBetweenTries = 10;
+
+/// The pipe of a kept program that another one still has is tried again at each look at the file. The log says it once after so many.
+constexpr int kTakenFor = 10;
 
 /// A process, with when it began: Windows gives the number of one that ended to another.
 using ProcessKey = std::pair<DWORD, ULONGLONG>;
@@ -121,14 +125,6 @@ int64_t TimeOf(std::string_view text) {
 }
 
 std::wstring Wide(std::string_view ascii) { return std::wstring(ascii.begin(), ascii.end()); }
-
-/// The same text, in a time that does not tell how much of it matched.
-bool IsSame(std::string_view one, std::string_view other) {
-    if (one.size() != other.size()) return false;
-    unsigned char difference = 0;
-    for (size_t i = 0; i < one.size(); ++i) difference |= static_cast<unsigned char>(one[i] ^ other[i]);
-    return difference == 0;
-}
 
 /// "Enter passphrase for key '/d/keys/id_rsa': " of ssh, "Enter passphrase for k: " of ssh-add, and the same
 /// after "Bad passphrase, try again for".
@@ -207,6 +203,7 @@ std::map<DWORD, DWORD> Parents() {
 
 /// Who asks on the pipe: nextaskpass, and the program that started it.
 struct Asker {
+    DWORD id = 0;
     std::wstring program;
     std::wstring parent;
     /// The first process of that program: the ssh of Git makes a copy of itself for each question.
@@ -217,6 +214,7 @@ Asker AskerOn(HANDLE pipe) {
     Asker asker;
     ULONG id = 0;
     if (!GetNamedPipeClientProcessId(pipe, &id)) return asker;
+    asker.id = id;
     constexpr int kDeepest = 8;
     std::map<DWORD, DWORD> parents = Parents();
     DWORD at = parents[id];
@@ -323,6 +321,15 @@ std::vector<fs::path> KeysOfPerson() {
     std::ranges::sort(keys);
     return keys;
 }
+
+/// Where programs ask: the pipe of this window, or that of a program that goes on after a restart, which the window that has it opens.
+struct Place {
+    std::wstring pipe;
+    /// The keeper of that program, empty for the pipe of the window.
+    std::string keeper;
+    /// Under the mutex of the vault. The window has that program no more.
+    bool isClosed = false;
+};
 
 } // namespace
 
@@ -523,16 +530,23 @@ void Refuse(Wiped& reply, std::string_view why) { reply.text.assign(1, askpass::
 
 std::string NameOf(const std::wstring& program) { return program.empty() ? std::string("A program") : PathText(fs::path(program).filename()); }
 
-/// The answer to one question on the pipe.
-void Answer(SshVault::Shared& shared, HANDLE pipe, std::string_view message, Wiped& reply) {
+/// The answer to one question on the pipe. It stays empty when a kept program has to ask the next window that has it.
+void Answer(SshVault::Shared& shared, const Place& place, HANDLE pipe, std::string_view message, Wiped& reply) {
     const size_t cut = message.find('\n');
     if (cut == std::string_view::npos) return Refuse(reply, "the question has no secret");
     const std::string_view token = message.substr(0, cut), asked = message.substr(cut + 1);
     const Asker asker = AskerOn(pipe);
+    const bool isKept = !place.keeper.empty();
+    const auto isClosed = [&] { return shared.isClosed || place.isClosed; };
+    const auto leave = [&] {
+        if (!isKept) Refuse(reply, "NextEditor is closing");
+    };
+    // The keeper says if it is the secret of its program, and if that program asks. Without the lock, because it may answer late.
+    const bool isOfKept = isKept && KeptProcess::Knows(place.keeper, asker.id, token);
     std::unique_lock lock(shared.mutex);
-    if (shared.isClosed) return Refuse(reply, "NextEditor is closing");
-    const bool isCheck = !shared.checkToken.empty() && IsSame(token, shared.checkToken);
-    if (!isCheck && !IsSame(token, shared.token)) {
+    if (isClosed()) return leave();
+    const bool isCheck = !isKept && !shared.checkToken.empty() && IsSameSecret(token, shared.checkToken);
+    if (!isCheck && !(isKept ? isOfKept : IsSameSecret(token, shared.token))) {
         shared.Note(LogLevel::Warning, NameOf(asker.parent) + " asked for an SSH passphrase with a wrong secret, and was refused");
         return Refuse(reply, "the secret is wrong");
     }
@@ -552,11 +566,11 @@ void Answer(SshVault::Shared& shared, HANDLE pipe, std::string_view message, Wip
     }
 
     const Asked parsed = Parse(asked);
-    const bool isKept = parsed.isPassphrase && Compared(fs::path(asker.parent).filename()) == L"ssh.exe";
+    const bool isForKey = parsed.isPassphrase && Compared(fs::path(asker.parent).filename()) == L"ssh.exe";
     const std::string name = KeyName(parsed.key);
     bool isRetry = parsed.isRetry;
     shared.Read(); // another window may have locked the key a moment ago
-    if (Kept* kept = isKept ? shared.KeptFor(name) : nullptr; kept && (isRetry || kept->given.contains(asker.first))) {
+    if (Kept* kept = isForKey ? shared.KeptFor(name) : nullptr; kept && (isRetry || kept->given.contains(asker.first))) {
         shared.Note(LogLevel::Warning, std::format("The passphrase of {} did not open the key and was forgotten", FileName(kept->key)));
         shared.Change([&] { shared.kept.erase(name); });
         isRetry = true;
@@ -567,26 +581,26 @@ void Answer(SshVault::Shared& shared, HANDLE pipe, std::string_view message, Wip
         reply.text.assign(1, askpass::kAnswered);
         kept.secret->AppendTo(reply);
     };
-    if (Kept* kept = isKept ? shared.KeptFor(name) : nullptr) return give(*kept);
+    if (Kept* kept = isForKey ? shared.KeptFor(name) : nullptr) return give(*kept);
 
     const auto question = std::make_shared<SshVault::Question>();
     question->asked = asked;
     question->program = NameOf(asker.parent);
-    question->isPassphrase = isKept;
+    question->isPassphrase = isForKey;
     question->isRetry = isRetry;
-    if (isKept) question->key = parsed.key;
+    if (isForKey) question->key = parsed.key;
     shared.questions.push_back(question);
     if (shared.wake) shared.wake();
     const Clock::time_point giveUp = Clock::now() + kLongestQuestion;
     bool isAnswered = false, isThere = true;
     while (!isAnswered && isThere && Clock::now() < giveUp) {
-        isAnswered = shared.changed.wait_for(lock, kLooksAgain, [&] { return question->isDone || shared.isClosed || (isKept && shared.KeptFor(name)); });
+        isAnswered = shared.changed.wait_for(lock, kLooksAgain, [&] { return question->isDone || isClosed() || (isForKey && shared.KeptFor(name)); });
         isThere = PeekNamedPipe(pipe, nullptr, 0, nullptr, nullptr, nullptr) != FALSE; // a push that was stopped takes its question away
     }
     shared.Drop(question);
     if (!isThere) return Refuse(reply, "the program that asked ended");
-    if (shared.isClosed) return Refuse(reply, "NextEditor is closing");
-    if (Kept* kept = isKept ? shared.KeptFor(name) : nullptr) return give(*kept);
+    if (isClosed()) return leave();
+    if (Kept* kept = isForKey ? shared.KeptFor(name) : nullptr) return give(*kept);
     if (!isAnswered) return Refuse(reply, "nobody answered in NextEditor");
     if (!question->isSent) return Refuse(reply, "the person did not answer");
     if (!question->answer) return Refuse(reply, "the passphrase was not kept");
@@ -594,48 +608,107 @@ void Answer(SshVault::Shared& shared, HANDLE pipe, std::string_view message, Wip
     question->answer->AppendTo(reply);
 }
 
-void Serve(const std::shared_ptr<SshVault::Shared>& shared, HANDLE pipe) {
+void Serve(const std::shared_ptr<SshVault::Shared>& shared, const std::shared_ptr<const Place>& place, HANDLE pipe) {
     Wiped message, reply;
     message.text.assign(askpass::kLongest, '\0');
     reply.text.reserve(askpass::kLongest + 1); // the answer never moves to more room, which would leave a copy behind
     DWORD read = 0;
-    if (::ReadFile(pipe, message.text.data(), askpass::kLongest, &read, nullptr)) Answer(*shared, pipe, std::string_view(message.text.data(), read), reply);
+    if (::ReadFile(pipe, message.text.data(), askpass::kLongest, &read, nullptr)) Answer(*shared, *place, pipe, std::string_view(message.text.data(), read), reply);
     else Refuse(reply, "the question is too long");
     DWORD written = 0;
-    WriteFile(pipe, reply.text.data(), static_cast<DWORD>(reply.text.size()), &written, nullptr);
+    if (!reply.text.empty()) WriteFile(pipe, reply.text.data(), static_cast<DWORD>(reply.text.size()), &written, nullptr);
     FlushFileBuffers(pipe);
     DisconnectNamedPipe(pipe);
     CloseHandle(pipe);
 }
 
-void Listen(const std::shared_ptr<SshVault::Shared>& shared, HANDLE pipe) {
-    for (;; pipe = NewInstance(shared->pipe, shared->sid, false)) {
+void Listen(const std::shared_ptr<SshVault::Shared>& shared, const std::shared_ptr<const Place>& place, HANDLE pipe) {
+    const auto isClosed = [&] {
+        const std::scoped_lock lock(shared->mutex);
+        return shared->isClosed || place->isClosed;
+    };
+    for (;; pipe = NewInstance(place->pipe, shared->sid, false)) {
         if (pipe == INVALID_HANDLE_VALUE) {
             const std::scoped_lock lock(shared->mutex);
             return shared->Note(LogLevel::Error, std::format("The pipe for SSH passphrases stopped, Windows error {}", GetLastError()));
         }
+        if (isClosed()) return void(CloseHandle(pipe)); // from here on there is a place that WakeListener finds
         const bool isConnected = ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED;
-        bool isClosed = false;
-        {
-            const std::scoped_lock lock(shared->mutex);
-            isClosed = shared->isClosed;
-        }
-        if (isClosed) return void(CloseHandle(pipe));
+        if (isClosed()) return void(CloseHandle(pipe));
         if (!isConnected) {
             CloseHandle(pipe);
             continue;
         }
-        std::thread(Serve, shared, pipe).detach();
+        std::thread(Serve, shared, place, pipe).detach();
     }
 }
 
-/// Forgets what expired and follows the other windows, on a thread of its own: a minimized window draws nothing.
+/// The thread of a pipe waits for somebody to come. This is the last one.
+void WakeListener(const std::wstring& pipe) {
+    if (const HANDLE wake = CreateFileW(pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr); wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
+}
+
+/// The pipes of the kept programs that this window has. Only the thread of Follow uses it.
+class KeptPlaces {
+public:
+    explicit KeptPlaces(std::shared_ptr<SshVault::Shared> shared) : m_shared(std::move(shared)) {}
+
+    /// Opens those of these keepers, and closes the others, whose questions go to the next window.
+    void Have(const std::vector<std::string>& keepers) {
+        std::erase_if(m_places, [&](const auto& each) {
+            if (std::ranges::contains(keepers, each.first)) return false;
+            if (each.second) Close(*each.second);
+            return true;
+        });
+        std::erase_if(m_refused, [&](const auto& each) { return !std::ranges::contains(keepers, each.first); });
+        for (const std::string& keeper : keepers)
+            if (!m_places.contains(keeper)) Open(keeper);
+    }
+
+private:
+    void Open(const std::string& keeper) {
+        const auto place = std::make_shared<Place>(std::wstring(askpass::kKeptPipe) + Wide(keeper), keeper);
+        const HANDLE first = NewInstance(place->pipe, m_shared->sid, true);
+        const DWORD problem = GetLastError();
+        if (first != INVALID_HANDLE_VALUE) {
+            m_places.emplace(keeper, place), m_refused.erase(keeper);
+            return std::thread(Listen, m_shared, place, first).detach();
+        }
+        // The window that had the program a moment ago has the pipe still.
+        if (++m_refused[keeper] != kTakenFor) return;
+        const std::scoped_lock lock(m_shared->mutex);
+        m_shared->Note(LogLevel::Warning, std::format("A program that went on after a restart cannot ask for SSH passphrases yet, Windows error {}", problem));
+    }
+
+    void Close(Place& place) {
+        {
+            const std::scoped_lock lock(m_shared->mutex);
+            place.isClosed = true;
+            m_shared->changed.notify_all();
+        }
+        WakeListener(place.pipe);
+    }
+
+    std::shared_ptr<SshVault::Shared> m_shared;
+    std::map<std::string, std::shared_ptr<Place>> m_places;
+    /// How many times the pipe of a keeper could not be opened.
+    std::map<std::string, int> m_refused;
+};
+
+/// Forgets what expired and follows the other windows, on a thread of its own: a minimized window draws nothing. It also opens the pipes
+/// of the kept programs.
 void Follow(const std::shared_ptr<SshVault::Shared>& shared) {
+    KeptPlaces places(shared);
     std::unique_lock lock(shared->mutex);
     while (!shared->isClosed) {
         shared->Tidy();
-        shared->changed.wait_for(lock, kLooksAtFile);
+        lock.unlock();
+        places.Have(KeptProcess::HeldKeepers());
+        lock.lock();
+        if (!shared->isClosed) shared->changed.wait_for(lock, kLooksAtFile);
     }
+    lock.unlock();
+    places.Have({});
 }
 
 } // namespace
@@ -656,8 +729,7 @@ SshVault::~SshVault() {
         if (m_shared->askpassHold != INVALID_HANDLE_VALUE) CloseHandle(m_shared->askpassHold), m_shared->askpassHold = INVALID_HANDLE_VALUE;
     }
     if (m_typed) SecureZeroMemory(m_typed->data(), m_typed->size());
-    // The thread of the pipe waits for somebody to come. This is the last one.
-    if (const HANDLE wake = pipe.empty() ? INVALID_HANDLE_VALUE : CreateFileW(pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr); wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
+    if (!pipe.empty()) WakeListener(pipe);
 }
 
 void SshVault::Open(App& app) {
@@ -685,7 +757,7 @@ void SshVault::Open(App& app) {
     shared.file = KeptFile();
     if (!shared.file.empty()) RemoveUnfinished(shared.file);
     shared.Tidy(); // the first program that starts finds what was typed before the restart
-    std::thread(Listen, m_shared, first).detach();
+    std::thread(Listen, m_shared, std::make_shared<Place>(shared.pipe), first).detach();
     std::thread(Follow, m_shared).detach();
     // The ssh of Git takes a path of Windows with "/" as it is.
     SetEnvironmentVariableW(L"SSH_ASKPASS", program.generic_wstring().c_str());

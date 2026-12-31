@@ -22,6 +22,13 @@ void SecretText::AppendTo(Wiped& to) const {
     SecureZeroMemory(open.data(), open.size());
 }
 
+bool IsSameSecret(std::string_view one, std::string_view other) {
+    if (one.size() != other.size()) return false;
+    unsigned char difference = 0;
+    for (size_t i = 0; i < one.size(); ++i) difference |= static_cast<unsigned char>(one[i] ^ other[i]);
+    return difference == 0;
+}
+
 std::string Seal(Wiped& text) {
     DATA_BLOB open{static_cast<DWORD>(text.text.size()), reinterpret_cast<BYTE*>(text.text.data())}, closed{};
     if (!CryptProtectData(&open, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &closed)) return "";

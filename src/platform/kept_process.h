@@ -74,6 +74,11 @@ public:
     bool IsRefused() const;
     /// Ends the program of a keeper that refuses this window, with the keeper. False when it is still there.
     static bool EndRefused(const std::string& keeper);
+    /// This process is the program of the keeper or was started by it, and has the secret that the program got for its questions
+    /// (docs/specs/ssh-keys.md). Asks the keeper and waits for it.
+    static bool Knows(const std::string& keeper, unsigned long process, std::string_view secret);
+    /// The keepers whose program this window has now, also of the terminals. From any thread.
+    static std::vector<std::string> HeldKeepers();
     /// Another window has the program now.
     bool IsTaken() const;
     /// The program takes input. Not when it was alone for too long: it ends after its answer.
