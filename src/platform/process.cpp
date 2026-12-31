@@ -91,17 +91,17 @@ bool CreatePipeFor(HANDLE& read, HANDLE& write, bool childReads) {
     return SetHandleInformation(childReads ? write : read, HANDLE_FLAG_INHERIT, 0);
 }
 
-/// Holds a process before the others while it is in use, and gives it back to Windows after that.
+/// Holds a process before the others while it is in use, and among them after that. Never in the economy of Windows, which
+/// takes a window that is not in front and works for its agents all the same.
 class Precedence {
 public:
     void Keep(HANDLE process, bool isInUse) {
         const ULONGLONG now = GetTickCount64();
-        if (isInUse ? m_isHeld && now < m_again : !m_isHeld) return;
+        if (isInUse == m_isHeld && now < m_again) return;
         m_isHeld = isInUse, m_again = now + kSaidAgain;
         SetPriorityClass(process, isInUse ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
-        // A mask without a state turns the saving of energy off, and no mask leaves it to Windows.
-        PROCESS_POWER_THROTTLING_STATE saving{PROCESS_POWER_THROTTLING_CURRENT_VERSION, 0, 0};
-        if (isInUse) saving.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+        // A mask without a state turns the saving of energy off.
+        PROCESS_POWER_THROTTLING_STATE saving{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
         SetProcessInformation(process, ProcessPowerThrottling, &saving, sizeof saving);
     }
 

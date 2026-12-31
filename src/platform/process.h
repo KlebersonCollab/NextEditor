@@ -113,8 +113,8 @@ void* OpenApart(const std::filesystem::path& program, const std::vector<std::str
 std::filesystem::path OwnProgram();
 unsigned long OwnId();
 /// While the person uses the editor, Windows serves this process before the usual ones and at full speed, so that a build that
-/// takes every processor does not stop the typing. Said again each second, because other programs that watch over the
-/// computer change it. To call in every frame.
+/// takes every processor does not stop the typing. Behind another window it is a usual one, and not in the economy of Windows.
+/// Said again each second, because other programs that watch over the computer change it. To call in every frame.
 void ComeFirst(bool isInUse);
 /// Python of the computer, empty when there is none.
 std::filesystem::path FindPython();
