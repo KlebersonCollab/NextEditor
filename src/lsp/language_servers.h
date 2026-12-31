@@ -44,6 +44,13 @@ public:
     RenameBox rename;
     /// Asks the server of this file for the changes, and gives them to `rename` with this number. False when nobody can answer now.
     bool AskRename(App& app, CodeEditor& code, Position at, const std::string& name, int number);
+    /// What the server of a file knows of the files that are not open.
+    struct Knowledge {
+        LanguageClient::Index index;
+        /// Why it can miss places, for the person. Empty when it knows all.
+        std::string gap;
+    };
+    Knowledge KnowledgeOf(const CodeEditor& code) const;
     /// The name that the editor has for a file of the folder: the one of its tab when it has one.
     static std::string NameOf(const App& app, const std::string& path);
 
@@ -69,6 +76,8 @@ private:
 
     std::vector<std::unique_ptr<Server>> m_servers;
     Later<std::vector<FoundPlace>> m_references;
+    /// Why places can be missing in them.
+    std::string m_gap;
 };
 
 } // namespace next

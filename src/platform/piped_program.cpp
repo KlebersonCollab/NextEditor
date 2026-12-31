@@ -1,4 +1,5 @@
 #include "platform/piped_program.h"
+#include "platform/files.h"
 #include "platform/process.h"
 #include <algorithm>
 #include <condition_variable>
@@ -13,6 +14,16 @@ namespace {
 
 constexpr std::size_t kErrorsKept = 2048;
 constexpr DWORD kEndAfterOutput = 2000; // milliseconds that a program without output has to end by itself
+
+/// Cmd and other old programs write in the letters of the console of this computer, and not in UTF-8.
+std::string InUtf8(std::string text) {
+    if (IsUtf8(text)) return text;
+    std::wstring wide(text.size(), L'\0');
+    wide.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_OEMCP, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
+    text.resize(wide.size() * 3);
+    text.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(), static_cast<int>(text.size()), nullptr, nullptr)));
+    return text;
+}
 
 /// The last line with something in it.
 std::string LastLine(std::string_view text) {
@@ -101,7 +112,7 @@ void PipedProgram::Run(const std::shared_ptr<State>& state, const Calls& calls) 
     std::thread writer([&] { state->WriteParts(started.input); });
     std::thread listener([&] {
         char block[4096];
-        for (DWORD size = 0; ReadFile(started.errors, block, sizeof block, &size, nullptr);) {
+        for (DWORD size = 0; ::ReadFile(started.errors, block, sizeof block, &size, nullptr);) {
             errors.append(block, size);
             if (errors.size() > kErrorsKept) errors.erase(0, errors.size() - kErrorsKept);
         }
@@ -109,7 +120,7 @@ void PipedProgram::Run(const std::shared_ptr<State>& state, const Calls& calls) 
     std::thread reader([&] {
         std::string block(1 << 16, '\0');
         bool isWanted = true;
-        for (DWORD size = 0; isWanted && ReadFile(started.output, block.data(), static_cast<DWORD>(block.size()), &size, nullptr);) isWanted = calls.read(std::string_view(block).substr(0, size));
+        for (DWORD size = 0; isWanted && ::ReadFile(started.output, block.data(), static_cast<DWORD>(block.size()), &size, nullptr);) isWanted = calls.read(std::string_view(block).substr(0, size));
         if (!isWanted || WaitForSingleObject(started.process, kEndAfterOutput) == WAIT_TIMEOUT) state->End();
     });
     WaitForSingleObject(started.process, INFINITE);
@@ -125,7 +136,7 @@ void PipedProgram::Run(const std::shared_ptr<State>& state, const Calls& calls) 
     CloseHandle(started.output);
     CloseHandle(started.errors);
     CloseHandle(started.process);
-    calls.ended(LastLine(errors));
+    calls.ended(InUtf8(LastLine(errors)));
 }
 
 void PipedProgram::Write(std::size_t size, std::function<std::string()> make) {

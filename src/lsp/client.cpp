@@ -3,6 +3,7 @@
 #include "lsp/protocol.h"
 #include "platform/files.h"
 #include <algorithm>
+#include <cctype>
 #include <mutex>
 #include <set>
 #include <utility>
@@ -14,6 +15,7 @@ namespace {
 constexpr std::size_t kMostProblems = 1000;
 constexpr std::size_t kMostMessages = 20;
 constexpr std::size_t kMostText = 2000;
+constexpr std::size_t kMostIndexes = 100;
 constexpr std::size_t kMostUnsent = 64 << 20;
 constexpr int kNoSuchMethod = -32601;
 
@@ -24,6 +26,11 @@ std::string Shortened(std::string text) {
     while (size && (static_cast<unsigned char>(text[size]) & 0xC0) == 0x80) --size;
     text.resize(size);
     return text += "...";
+}
+
+/// Only while it reads one, it can miss places. Other work, such as the search for them of pyright, is not of interest.
+bool IsOfIndex(const std::string& name) {
+    return std::ranges::search(name, std::string_view("index"), {}, [](char letter) { return std::tolower(static_cast<unsigned char>(letter)); }).begin() != name.end();
 }
 
 ServerProblems ProblemsFrom(const Json& params) {
@@ -69,6 +76,9 @@ struct LanguageClient::Shared {
     std::set<std::string> open;
     std::map<std::string, ServerProblems> problems;
     std::vector<std::string> messages;
+    /// The indexes that it reads now, by the name that it gave them, with the part that is done.
+    std::map<std::string, std::optional<int>> indexes;
+    int indexesBegun = 0;
     /// Why this side ended it. The first one counts.
     std::string fault;
     std::optional<std::string> ended;
@@ -139,12 +149,30 @@ struct LanguageClient::Shared {
             messages.push_back(Shortened(TextOf(At(params, "message"))));
             return News();
         }
+        if (method == "$/progress") return HearProgress(At(params, "token"), At(params, "value"));
         if (!method.empty() || !id.is_number_integer()) return;
         const Json& error = At(message, "error");
         Answer answer = error.is_object() ? Answer(std::unexpect, Shortened(TextOf(At(error, "message")))) : Answer(At(message, "result"));
         const std::scoped_lock lock(mutex);
         if (!awaited.erase(id.get<int>())) return;
         answers.emplace_back(id.get<int>(), std::move(answer));
+        News();
+    }
+
+    void HearProgress(const Json& token, const Json& value) {
+        const std::string kind = TextOf(At(value, "kind")), name = token.dump();
+        const Json& given = At(value, "percentage");
+        const std::optional<int> percent = given.is_number() ? std::optional(std::clamp(NumberOf(given, 0), 0, 100)) : std::nullopt;
+        const std::scoped_lock lock(mutex);
+        if (kind == "begin") {
+            if (indexes.size() == kMostIndexes || (!IsOfIndex(name) && !IsOfIndex(TextOf(At(value, "title"))))) return;
+            indexes[name] = percent, ++indexesBegun;
+            return News();
+        }
+        const auto known = indexes.find(name);
+        if (known == indexes.end()) return;
+        if (kind == "end") indexes.erase(known);
+        else if (kind != "report" || !percent || std::exchange(known->second, percent) == percent) return; // one for each file wakes nobody
         News();
     }
 };
@@ -187,7 +215,7 @@ void LanguageClient::Greet(const std::filesystem::path& root) {
     Json capabilities{{"general", {{"positionEncodings", Json::array({"utf-16"})}}},
                       {"textDocument", std::move(text)},
                       {"workspace", {{"configuration", true}, {"workspaceFolders", true}, {"workspaceEdit", {{"documentChanges", true}}}}},
-                      {"window", {{"workDoneProgress", false}}}};
+                      {"window", {{"workDoneProgress", true}}}};
     Json params{{"processId", GetCurrentProcessId()}, {"clientInfo", {{"name", "NextEditor"}}}, {"rootUri", address}, {"capabilities", std::move(capabilities)}};
     params["workspaceFolders"] = Json::array({Json{{"uri", address}, {"name", PathText(root.filename())}}});
     Put("initialize", std::move(params), [this](const Answer& answer) {
@@ -309,6 +337,14 @@ std::vector<ServerProblems> LanguageClient::TakeProblems() {
     std::vector<ServerProblems> result;
     for (auto& [file, problems] : taken) result.push_back(std::move(problems));
     return result;
+}
+
+LanguageClient::Index LanguageClient::GetIndex() const {
+    const std::scoped_lock lock(m_shared->mutex);
+    Index index{.begun = m_shared->indexesBegun, .isReading = !m_shared->indexes.empty(), .percent = {}};
+    for (const auto& [name, percent] : m_shared->indexes)
+        if (percent && (!index.percent || *percent < *index.percent)) index.percent = percent;
+    return index;
 }
 
 std::vector<std::string> LanguageClient::TakeMessages() {

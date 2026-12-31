@@ -48,7 +48,8 @@ void RenameBox::Close() {
     ++m_number; // an answer that still comes is of nobody
     m_stage = Stage::Closed;
     m_planning.Drop();
-    m_plan.clear(), m_problem.clear(), m_editor.reset();
+    m_plan.clear(), m_problem.clear(), m_gap.clear(), m_editor.reset();
+    m_isHeld = false;
 }
 
 void RenameBox::Ask(App& app) {
@@ -59,8 +60,23 @@ void RenameBox::Ask(App& app) {
     auto* code = static_cast<CodeEditor*>(held.get());
     if (!code || code->Buffer().Revision() != m_revision) return void(m_problem = "The text changed. Close this and begin again");
     ++m_number;
-    if (app.servers.AskRename(app, *code, m_at, m_new, m_number)) m_stage = Stage::Waiting;
+    const LanguageClient::Index index = app.servers.KnowledgeOf(*code).index;
+    m_begun = index.begun, m_isHeld = index.isReading;
+    if (m_isHeld || app.servers.AskRename(app, *code, m_at, m_new, m_number)) m_stage = Stage::Waiting;
     else m_problem = "The language server can not answer now. Try again";
+}
+
+void RenameBox::HoldForIndex(App& app) {
+    const std::shared_ptr<Editor> held = m_editor.lock();
+    if (!held || (m_stage != Stage::Waiting && m_stage != Stage::Files)) return;
+    const LanguageServers::Knowledge known = app.servers.KnowledgeOf(*static_cast<CodeEditor*>(held.get()));
+    m_gap = known.gap;
+    if (known.index.isReading || known.index.begun != m_begun) { // also when it began after the question
+        if (!std::exchange(m_isHeld, true)) ++m_number, m_planning.Drop(), m_plan.clear(), m_stage = Stage::Waiting;
+    }
+    if (!m_isHeld || known.index.isReading) return;
+    m_isHeld = false, m_stage = Stage::Name;
+    Ask(app);
 }
 
 void RenameBox::Take(App& app, int number, const LanguageClient::Answer& answer, std::vector<GivenText> given) {
@@ -110,6 +126,7 @@ void RenameBox::DrawFiles() const {
 
 void RenameBox::Draw(App& app) {
     if (m_stage == Stage::Closed) return;
+    HoldForIndex(app);
     if (auto plan = m_planning.Take()) {
         m_stage = Stage::Name;
         if (!*plan) m_problem = "It was not renamed: " + plan->error();
@@ -135,11 +152,12 @@ void RenameBox::Draw(App& app) {
             ImGui::SetNextItemWidth(-1);
             isGiven = ImGui::InputText("##new-name", &m_new, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
             ImGui::EndDisabled();
-            if (m_stage == Stage::Waiting) Muted("Looking for the places...");
+            if (m_stage == Stage::Waiting && !m_isHeld) Muted("Looking for the places...");
         }
-        if (!m_problem.empty()) {
+        const std::string note = !m_problem.empty() ? m_problem : m_isHeld ? m_gap + ". The rename goes on when it is done" : m_stage == Stage::Files ? m_gap : "";
+        if (!note.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, color::kGold);
-            ImGui::TextWrapped("%s", m_problem.c_str());
+            ImGui::TextWrapped("%s", note.c_str());
             ImGui::PopStyleColor();
         }
         ImGui::Spacing();
@@ -165,7 +183,7 @@ std::string RenameBox::State() const {
     constexpr const char* kStages[] = {"closed", "name", "waiting", "files"};
     Json files = Json::array();
     for (const FileChanges& file : m_plan) files.push_back({file.path, file.changes.size()});
-    return Json{{"stage", kStages[static_cast<int>(m_stage)]}, {"files", std::move(files)}, {"problem", m_problem}}.dump();
+    return Json{{"stage", kStages[static_cast<int>(m_stage)]}, {"files", std::move(files)}, {"problem", m_problem}, {"gap", m_gap}, {"isHeld", m_isHeld}}.dump();
 }
 
 } // namespace next

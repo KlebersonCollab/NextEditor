@@ -3,10 +3,12 @@
     python scripts/tidy.py                      the files that differ from the last commit
     python scripts/tidy.py --all                every file, as the CI does; it takes some minutes
     python scripts/tidy.py src/app/app.cpp      these files
+    python scripts/tidy.py --database           looks for nothing, and writes compile_commands.json for clangd (docs/specs/language-servers.md)
 
 The tools come from scripts/requirements-lint.txt. In a computer of a person they stay in the folder .tools (scripts/setup.py).
 """
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import re
@@ -34,9 +36,18 @@ def changed():
     return [line[3:] for line in said.splitlines() if line.endswith(".cpp") and "D" not in line[:2]]
 
 
+def every():
+    return sorted(file.relative_to(ROOT).as_posix() for file in (ROOT / "src").rglob("*.cpp"))
+
+
+def write_database():
+    options = flags()
+    (ROOT / "compile_commands.json").write_text(json.dumps([{"directory": ROOT.as_posix(), "file": file, "arguments": ["clang++", *options, file]} for file in every()]), encoding="utf-8")
+
+
 def main():
     names = sys.argv[1:]
-    files = sorted(file.relative_to(ROOT).as_posix() for file in (ROOT / "src").rglob("*.cpp")) if names == ["--all"] else names or changed()
+    files = every() if names == ["--all"] else names or changed()
     tidy, options = tool("clang-tidy"), flags()
 
     def look(file):
@@ -57,6 +68,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--database"]:
+        sys.exit(write_database())
     with turn(place=TURN.with_name("tidy.txt")):  # it only reads, so it goes beside a build, but one at a time
         code = main()
     sys.exit(code)

@@ -6,6 +6,7 @@ python fake_lsp.py LOG [mode ...]: what it gets goes to the file LOG, one JSON f
   child    starts a program that would live on            stays    ignores that it shall end
   old      knows no version of the texts                  none     hears no files
   first    finds problems only when a file opens
+  index    reads the project until there is a file LOG.png, and knows only the file of the asker before that
   slow     answers a completion only after the next one       rubbish  answers the questions of the editor with nonsense
 It completes the words of WORDS, and says of `make` where it is from: line 1 of the file "made.h" beside, or what the text says after "from ".
 A name is in the texts that it has and in the files "other.*" beside the asker. The new name "outside" would change a file that is not in the folder.
@@ -27,6 +28,7 @@ LOG, MODES = sys.argv[1], sys.argv[2:]
 turn = threading.Lock()
 late = set()
 texts = {}
+reads = threading.Event()
 held = []
 RUBBISH = iter([5, "text", [None, 5, {"label": 5}], {"items": {"a": 1}}, {"contents": {"value": 5}}, {"signatures": [5]}, [{"uri": 5}], {"uri": "file:///", "range": []}] * 20)
 
@@ -78,6 +80,21 @@ def check(document, text):
     send(method="textDocument/publishDiagnostics", params={"uri": document["uri"], **version, "diagnostics": found})
 
 
+def progress(token, kind, **more):
+    send(method="$/progress", params={"token": token, "value": {"kind": kind, **more}})
+
+
+def read_project():
+    reads.set()
+    send(id="own-index", method="window/workDoneProgress/create", params={"token": "7"})
+    progress("7", "begin", title="Indexing", percentage=0)
+    progress("7", "report", message="1/3", percentage=33)
+    while not os.path.exists(LOG + ".png"):
+        time.sleep(0.05)
+    reads.clear()
+    progress("7", "end")
+
+
 def edit(line, start, end, text):
     return {"range": {"start": {"line": line, "character": start}, "end": {"line": line, "character": end}}, "newText": text}
 
@@ -85,6 +102,8 @@ def edit(line, start, end, text):
 def places(uri, name):
     """Every place of the name: [address, line, start, end]."""
     folder = pathlib.Path(url2pathname(urlparse(uri).path)).parent
+    if reads.is_set():
+        folder /= "not read yet"
     known = {**{file.as_uri(): file.read_bytes().decode() for file in sorted(folder.glob("other.*"))}, **texts}
     return [[address, number, units(line[: word.start()]), units(line[: word.end()])] for address, text in known.items() for number, line in enumerate(text.split("\n"))
             for word in re.finditer(rf"\b{name}\b", line)]
@@ -159,6 +178,12 @@ def answer(message):
         send(id=message["id"], result=None)
     elif method == "exit" and "stays" not in MODES:
         sys.exit(0)
+    elif method == "initialized" and "index" in MODES:
+        threading.Thread(target=read_project, daemon=True).start()
+    elif method == "test/progress":
+        for each in params:
+            progress(*each[:2], **(each[2] if len(each) > 2 else {}))
+        send(id=message["id"], result=None)
     elif method == "test/echo":
         send(id=message["id"], result=params)
     elif method == "test/refuse":

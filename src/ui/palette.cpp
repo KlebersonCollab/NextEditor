@@ -141,10 +141,11 @@ void DrawPalette(App& app) {
     static int current = 0;
     static bool isFresh = false;
     static std::vector<FoundPlace> places;
+    static std::string gap;
     if (app.openPalette) {
         text = std::move(*app.openPalette);
         app.openPalette.reset();
-        places = std::exchange(app.foundPlaces, {});
+        places = std::exchange(app.foundPlaces, {}), gap = std::exchange(app.foundGap, {});
         current = 0;
         isFresh = true;
         ImGui::OpenPopup("##palette");
@@ -166,6 +167,12 @@ void DrawPalette(App& app) {
     current = std::clamp(current, 0, std::max(last, 0));
 
     const Result* chosen = nullptr;
+    if (!gap.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color::kGold);
+        ImGui::TextWrapped("%s", gap.c_str());
+        ImGui::PopStyleColor();
+        NameItem(gap);
+    }
     ImGui::BeginChild("##results");
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     for (int i = 0; i <= last; ++i) {

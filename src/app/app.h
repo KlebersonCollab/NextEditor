@@ -414,6 +414,8 @@ public:
     std::optional<std::string> openPalette;
     /// What the palette that opens shows in the place of the files.
     std::vector<FoundPlace> foundPlaces;
+    /// Why some of them can be missing.
+    std::string foundGap;
     /// Section that the screen of settings shows next.
     std::string settingSection;
     /// The active tab has to be brought into view.

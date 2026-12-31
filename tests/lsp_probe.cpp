@@ -97,6 +97,10 @@ public:
             return std::exchange(m_answers, Json::array());
         }
         if (name == "messages") return m_client->TakeMessages();
+        if (name == "index") {
+            const LanguageClient::Index index = m_client->GetIndex();
+            return {index.begun, index.isReading, index.percent ? Json(*index.percent) : Json()};
+        }
         if (name == "problems") {
             Json all = Json::array();
             Until([&] {

@@ -14,7 +14,7 @@ class CodeEditor;
 class Editor;
 
 /// The dialog of a rename: it takes the new name, shows the files that the language server would change, and changes them after the yes
-/// of the person. The rules are in docs/specs/language-servers.md.
+/// of the person. While the server still reads the project it waits. The rules are in docs/specs/language-servers.md.
 class RenameBox {
 public:
     /// For the name at the cursor of the file in front.
@@ -30,6 +30,8 @@ private:
 
     void Ask(App& app);
     void DrawFiles() const;
+    /// Holds the question while the server reads the project: it would answer with a part of the places, and the rest keeps the old name.
+    void HoldForIndex(App& app);
     /// Changes all of the files, or none and says why.
     std::string Change(App& app);
     void Close();
@@ -42,6 +44,11 @@ private:
     std::string m_old;
     std::string m_new;
     std::string m_problem;
+    /// Why the server does not know all of the places now.
+    std::string m_gap;
+    /// LanguageClient::Index::begun when it was asked.
+    int m_begun = 0;
+    bool m_isHeld = false;
     bool m_takesFocus = false;
     Later<std::expected<std::vector<FileChanges>, std::string>> m_planning;
     std::vector<FileChanges> m_plan;

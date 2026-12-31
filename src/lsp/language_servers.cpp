@@ -149,16 +149,16 @@ PipedProgram::Launch FindServer(const std::string& own, const std::vector<Candid
     if (std::vector<std::string> words = SplitCommandLine(own); !words.empty()) {
         std::filesystem::path program = PathFrom(words.front());
         words.erase(words.begin());
-        if (program.extension() == ".py") words.insert(words.begin(), PathText(program)), program = FindPython();
-        else if (!program.is_absolute()) program = FindProgram(program.has_extension() ? program.c_str() : (program.wstring() + L".exe").c_str());
+        if (!program.is_absolute() && program.extension() != ".py") program = program.has_extension() ? FindProgram(program.c_str()) : FindCliOnSystem({PathText(program) + ".exe", PathText(program) + ".cmd"});
         std::error_code problem;
-        if (program.empty() || !std::filesystem::is_regular_file(program, problem)) launch.problem = "the program of the settings was not found";
+        if (!std::filesystem::is_regular_file(program, problem) || !PrepareProgramLaunch(program, words)) launch.problem = "the program of the settings was not found";
         launch.program = program, launch.arguments = std::move(words);
         return launch;
     }
     for (const Candidate& each : candidates)
         if (launch.program = FindProgram(each.program); !launch.program.empty()) {
             launch.arguments = each.arguments;
+            PrepareProgramLaunch(launch.program, launch.arguments); // npm makes a .cmd, which only cmd runs
             return launch;
         }
     launch.problem = std::string(name) + " is not installed";
@@ -193,6 +193,8 @@ struct LanguageServers::Kind {
     const char* setting;
     std::vector<std::pair<const char*, const char*>> languages; // of the editor, and of the protocol
     std::vector<Candidate> candidates;
+    /// Why it misses places when it read no index. Empty for one that looks at the files when it is asked.
+    const char* withoutIndex = "";
 };
 
 struct LanguageServers::File {
@@ -228,11 +230,12 @@ struct LanguageServers::Server {
 
 LanguageServers::LanguageServers() {
     const unsigned int threads = std::max(1u, std::thread::hardware_concurrency() / 4);
-    m_servers.push_back(std::make_unique<Server>(Kind{"clangd", "code.cpp-server", {{"C++", "cpp"}, {"C", "c"}}, {{L"clangd.exe", {"--log=error", "-j=" + std::to_string(threads)}}}}));
+    m_servers.push_back(std::make_unique<Server>(Kind{"clangd", "code.cpp-server", {{"C++", "cpp"}, {"C", "c"}}, {{L"clangd.exe", {"--log=error", "-j=" + std::to_string(threads)}}}, "clangd knows only the open files here, so places in the others can be missing. It needs a compile_commands.json of the project"}));
     m_servers.push_back(std::make_unique<Server>(Kind{"A language server for Python",
                                                       "code.python-server",
                                                       {{"Python", "python"}},
-                                                      {{L"basedpyright-langserver.exe", {"--stdio"}}, {L"pyright-langserver.exe", {"--stdio"}}, {L"pyright-langserver.cmd", {"--stdio"}}, {L"pylsp.exe", {}}}}));
+                                                      {{L"basedpyright-langserver.exe", {"--stdio"}}, {L"basedpyright-langserver.cmd", {"--stdio"}}, {L"pyright-langserver.exe", {"--stdio"}}, {L"pyright-langserver.cmd", {"--stdio"}}, {L"pylsp.exe", {}}},
+                                                      ""}));
 }
 
 LanguageServers::~LanguageServers() = default;
@@ -252,8 +255,8 @@ void LanguageServers::Restart() { StopAll(); }
 
 void LanguageServers::Update(App& app) {
     if (std::optional<std::vector<FoundPlace>> places = m_references.Take()) {
-        if (places->empty()) app.Notify(LogLevel::Info, "Editor", "No references were found");
-        else app.foundPlaces = std::move(*places), app.openPalette = "";
+        if (places->empty()) app.Notify(LogLevel::Info, "Editor", m_gap.empty() ? "No references were found" : "No references were found. " + m_gap);
+        else app.foundPlaces = std::move(*places), app.foundGap = m_gap, app.openPalette = "";
     } else if (m_references.IsWorking()) app.host.WakeIn(0.03);
     if (!GetSettings().On("code.language-servers") || !app.HasFolder()) {
         if (std::ranges::any_of(m_servers, [](const auto& server) { return !server->files.empty() || server->client; })) StopAll();
@@ -374,6 +377,17 @@ std::vector<GivenText> LanguageServers::TextsOf(const Server& server) {
 
 std::string LanguageServers::NameOf(const App& app, const std::string& path) { return TabNameOf(app, app.folder / PathFrom(path)); }
 
+LanguageServers::Knowledge LanguageServers::KnowledgeOf(const CodeEditor& code) const {
+    for (const std::unique_ptr<Server>& server : m_servers) {
+        if (!server->client || !server->files.contains(&code)) continue;
+        Knowledge known{.index = server->client->GetIndex(), .gap = {}};
+        if (known.index.isReading) known.gap = std::format("The language server still reads the project{}, so places can be missing", known.index.percent ? std::format(" ({}%)", *known.index.percent) : "");
+        else if (!known.index.begun) known.gap = server->kind.withoutIndex;
+        return known;
+    }
+    return {};
+}
+
 bool LanguageServers::AskRename(App& app, CodeEditor& code, Position at, const std::string& name, int number) {
     for (const std::unique_ptr<Server>& server : m_servers) {
         const auto found = server->files.find(&code);
@@ -444,7 +458,7 @@ void LanguageServers::Ask(App& app, Server& server, File& file, const CodeQuesti
     if (question.kind == Rename) params["newName"] = question.name;
     std::vector<GivenText> given = question.kind == References || question.kind == Rename ? TextsOf(server) : std::vector<GivenText>();
     const bool isPatient = std::ranges::contains(kAsked, question.kind);
-    asked = client.Ask(feature.method, std::move(params), [this, &app, editor = file.editor, question, given = std::move(given)](const LanguageClient::Answer& answer) {
+    asked = client.Ask(feature.method, std::move(params), [this, &app, editor = file.editor, question, given = std::move(given), then = KnowledgeOf(*code).index](const LanguageClient::Answer& answer) {
         if (question.kind == Rename) return rename.Take(app, question.number, answer, given);
         const std::shared_ptr<Editor> still = editor.lock();
         if (!still) return;
@@ -454,7 +468,11 @@ void LanguageServers::Ask(App& app, Server& server, File& file, const CodeQuesti
             return;
         }
         if (question.kind == References) {
-            if (app.ActiveEditor() == asker) ShowReferences(app, answer, given);
+            if (app.ActiveEditor() != asker) return;
+            const Knowledge now = KnowledgeOf(*asker);
+            m_gap = now.gap;
+            if (m_gap.empty() && (then.isReading || then.begun != now.index.begun)) m_gap = "The language server read the project while it looked, so places can be missing. Ask again";
+            ShowReferences(app, answer, given);
             return;
         }
         if (question.kind == CodeQuestion::Kind::Format) return TakeFormat(app, *asker, question, answer);

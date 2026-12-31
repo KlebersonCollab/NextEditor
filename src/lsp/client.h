@@ -45,6 +45,14 @@ public:
         std::chrono::milliseconds flood{10000};
         int messagesInFlood = 50000;
     };
+    /// How far the server is with the index of the project, from the progress that it tells.
+    struct Index {
+        /// How many times it began to read one.
+        int begun = 0;
+        bool isReading = false;
+        /// Of the project that it read, 0 to 100, when it says so.
+        std::optional<int> percent;
+    };
     struct Setup {
         /// Looks for the program, in another thread.
         std::function<PipedProgram::Launch()> find;
@@ -88,6 +96,7 @@ public:
 
     /// The last problems of each file that has new ones.
     std::vector<ServerProblems> TakeProblems();
+    Index GetIndex() const;
     /// Errors and warnings that it wants to show to the person.
     std::vector<std::string> TakeMessages();
 

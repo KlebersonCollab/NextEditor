@@ -155,6 +155,18 @@ class ClientTest(unittest.TestCase):
         *_, messages = self.run_client(["ready"], ["ask", "test/say", {"type": 3, "text": "index 5%"}], ["answer"], ["ask", "test/say", {"type": 1, "text": "x" * 5000}], ["answer"], ["messages"])
         self.assertEqual(messages, ["x" * 2000 + "..."])
 
+    def test_an_index_is_known_from_its_progress(self):
+        parts = (([["backgroundIndexProgress", "begin", {"title": "indexing"}]], [1, True, None]), ([["backgroundIndexProgress", "report", {"percentage": 40}], [2, "begin", {"title": "Index of b", "percentage": 10}]], [2, True, 10]),
+                 ([[2, "end"], [2, "end"], ["other", "report", {"percentage": 5}]], [2, True, 40]), ([["backgroundIndexProgress", "report", {"percentage": 400}]], [2, True, 100]), ([["backgroundIndexProgress", "end"]], [2, False, None]),
+                 ([["a", "begin", {"title": "Finding references"}], ["index", "end"], ["index", "begin", {"title": 5, "percentage": "x"}]], [3, True, None]))
+        *seen, = self.run_client(["ready"], *(step for told, _ in parts for step in (["ask", "test/progress", told], ["answer"], ["index"])))
+        self.assertEqual(seen[3::3], [index for _, index in parts])
+        self.assertTrue(self.got("initialize")[0]["capabilities"]["window"]["workDoneProgress"])
+
+    def test_the_reports_of_an_index_wake_only_with_another_percent(self):
+        *_, wakes = self.run_client(["ready"], ["ask", "test/progress", [["index", "begin", {"percentage": 0}]]], ["answer"], ["wakes"], ["ask", "test/progress", [["index", "report", {"percentage": 0, "message": f"{number}/90000"}] for number in range(2000)]], ["answer"], ["wakes"])
+        self.assertLess(wakes, 5)
+
     def test_strange_messages_do_not_end_it(self):
         *_, answer, problems = self.run_client(["ready"], ["ask", "test/others", {}], ["answer"], ["problems", 0.2])
         self.assertEqual((answer, problems), ([{"result": "still here"}], []))
@@ -398,6 +410,26 @@ class WindowTest(FolderTest):
         self.assertEqual(back["servers"][0]["notice"], "")
         self.assert_gone(2)
 
+    def batch(self, *lines):
+        """A program as npm installs it, in a folder with a space."""
+        file = self.place / "my programs/server.cmd"
+        file.parent.mkdir()
+        file.write_bytes(b"\r\n".join([b"@echo off", *lines]))
+        self.settle(**{"code.cpp-server": f'"{file}" --stdio'})
+
+    def test_a_batch_file_with_arguments_is_a_server(self):
+        self.batch(f'"{sys.executable}" -B "{ROOT / "tests/fake_lsp.py"}" "{self.log}" %*'.encode("mbcs"))
+        self.write("a.cpp", "error\n")
+        state = self.play_remembering("open a.cpp", 'until "problems":1', "state")[0]
+        self.assertEqual((state["servers"][0]["stage"], state["servers"][0]["notice"]), (READY, ""))
+        self.assert_gone()
+
+    def test_an_end_in_the_letters_of_the_console_is_told(self):
+        self.batch(b"echo n\x84o 1>&2", b"exit /b 1")
+        self.write("a.cpp", "error\n")
+        notice = self.play_remembering("open a.cpp", 'until "notice":"clangd ended', "state")[0]["servers"][0]["notice"]
+        self.assertRegex(notice, "^clangd ended: n.o ?. It starts again$")
+
     def test_a_program_that_is_not_there(self):
         self.settle(**{"code.cpp-server": "no-program-of-this-name --stdio"})
         self.write("a.cpp", "error\n")
@@ -472,6 +504,40 @@ class WindowTest(FolderTest):
         self.assertEqual((refused["lineText"], refused["rename"]["stage"]), ("make", "files"))
         self.assertEqual((last["rename"]["problem"], last["rename"]["files"]), ("It was not renamed: it would change a file outside of the folder", []))
         self.assertEqual((self.folder / "other.txt").read_text(), "make\n")
+
+    WHILE_IT_READS = "The language server still reads the project (33%), so places can be missing"
+    ONLY_THE_OPEN = "clangd knows only the open files here, so places in the others can be missing. It needs a compile_commands.json of the project"
+
+    def it_has_read(self):
+        """A picture is the one thing that a step writes, and the server waits for its file."""
+        return f"shot {self.log.as_posix()}.png"
+
+    def test_a_rename_waits_until_the_project_is_read(self):
+        self.write("other.cpp", "make(1);\n")
+        held, chosen = self.play_remembering(*self.ready("make", "index"), "key f2", 'until "stage":"name"', "wait 5", "type made", "key enter", 'until "isHeld":true', "wait 20", "state", self.it_has_read(), 'until "stage":"files"', "state")
+        self.assertEqual(held["rename"], {"stage": "waiting", "files": [], "problem": "", "gap": self.WHILE_IT_READS, "isHeld": True})
+        self.assertEqual(len(self.got("textDocument/rename")), 1)
+        self.assertEqual((chosen["rename"]["files"], chosen["rename"]["gap"]), ([["a.cpp", 1], ["other.cpp", 1]], ""))
+
+    def test_a_rename_that_waits_can_be_closed(self):
+        self.write("other.cpp", "make(1);\n")
+        state = self.play_remembering(*self.ready("make", "index"), "key f2", 'until "stage":"name"', "wait 5", "type made", "key enter", 'until "isHeld":true', "key escape", 'until "stage":"closed"', self.it_has_read(), "wait 60", "state")[0]
+        self.assertEqual((state["rename"]["stage"], state["lineText"]), ("closed", "make"))
+
+    def test_references_say_that_the_list_is_not_whole(self):
+        self.write("other.cpp", "make(1);\n")
+        ask = "key shift+f12", "wait 30", "names", "key escape"
+        early, late = self.play_remembering(*self.ready("make", "index"), *ask, self.it_has_read(), "wait 40", *ask)
+        for state, gap, places in ((early, True, ["make"]), (late, False, ["make", "make(1);"])):
+            names = [name for _, name, _, _ in state["names"]]
+            self.assertEqual((self.WHILE_IT_READS in names, sorted(name for name in names if name.startswith("make"))), (gap, places))
+
+    def test_a_server_that_read_no_project_says_so(self):
+        listed, chosen = self.play_remembering(*self.ready("make"), "key shift+f12", "wait 30", "names", "key escape", "key f2", 'until "stage":"name"', "wait 5", "type made", "key enter", 'until "stage":"files"', "state")
+        self.assertIn(self.ONLY_THE_OPEN, [name for _, name, _, _ in listed["names"]])
+        self.assertEqual(chosen["rename"]["gap"], self.ONLY_THE_OPEN)
+        python = self.play_remembering(*self.ready("make", name="a.py"), "key f2", 'until "stage":"name"', "wait 5", "type made", "key enter", 'until "stage":"files"', "state")[0]
+        self.assertEqual(python["rename"]["gap"], "")
 
     def test_format_is_one_step_of_undo(self):
         done, back = self.play_remembering(*self.ready("int  é;   int b;\nint   c;"), "key shift+alt+f", 'until "lineText":"int c;"', "state", "key ctrl+z", "wait 5", "state")

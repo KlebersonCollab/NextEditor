@@ -2,7 +2,7 @@
 
 A language server is a program that knows one language, such as `clangd` for C++. The editor gives it the open files, and it answers with errors, words that fit, and where a name is from. They talk in the Language Server Protocol, over the standard input and output of the server.
 
-State: errors, completion, hover, signature, go to definition, references, rename and format are written, with a server of the tests (`tests/test_lsp.py`). No real server was tried yet. The checklist is `.rulebook/tasks/phase5_language-servers/tasks.md`.
+State: errors, completion, hover, signature, go to definition, references, rename and format are written, with a server of the tests (`tests/test_lsp.py`), and tried with the true clangd 23.1.0 and pyright 1.1.414 (see "The two that were tried"). The checklist is `.rulebook/tasks/phase5_language-servers/tasks.md`.
 
 ## What a person sees
 
@@ -12,11 +12,28 @@ State: errors, completion, hover, signature, go to definition, references, renam
 - **Signature:** after an opening bracket the function is over the line, with the parameter of now in blue.
 - **Hover:** the mouse that rests 0.35 seconds over a word shows what the server says about it.
 - **Go to Definition:** F12, or Ctrl and a click. It opens the file at the name, also one outside of the folder, such as a header of the compiler.
-- **Find All References:** Shift+F12 lists the lines with the name, in the place of the files of the palette. Letters make the list shorter, and Enter goes there.
-- **Rename Symbol:** F2 asks for the new name and then shows each file with the number of its places. Only the button after that changes something. The files open in tabs, each with one step of undo, and are not saved.
+- **Find All References:** Shift+F12 lists the lines with the name, in the place of the files of the palette. Letters make the list shorter, and Enter goes there. When places can be missing, a gold line over the list says why.
+- **Rename Symbol:** F2 asks for the new name and then shows each file with the number of its places. Only the button after that changes something. The files open in tabs, each with one step of undo, and are not saved. While the server still reads the project the box says so with the part that is done, and the rename goes on by itself after that.
 - **Format Document:** Shift+Alt+F, as one step of undo. It does nothing when the text changed before the answer came.
 - **When a server does not run**, the Problems tab says why in one line: it is not installed, the folder is not trusted, or it ended and what it said last. For a folder without trust, a button asks the question.
 - **Language Servers: Restart** in the command palette starts them again.
+
+## The two that were tried
+
+The editor looks for these programs in PATH, and downloads nothing. Another place, or other arguments, go in the settings `code.cpp-server` and `code.python-server`.
+
+| | C and C++ | Python |
+|---|---|---|
+| Program | `clangd.exe` | `basedpyright-langserver`, `pyright-langserver` (`.exe` or the `.cmd` of npm), then `pylsp.exe` |
+| To set it up | The zip of clangd from its releases on GitHub, or LLVM | `npm install -g pyright`, which needs Node.js |
+| Seen to work | Errors, completion also after a dot, hover, signature, definition, references, rename, format | Errors, completion also after a dot, hover, signature, definition, references, rename |
+| Not there | | Format: pyright has none, so the command is not there |
+| What the project must have | `compile_commands.json` in the folder or in `build/` | Nothing. A `pyrightconfig.json` is read when it is there |
+| When the program is killed | It starts again after a second, and its errors come again | The same |
+
+**clangd needs a `compile_commands.json`**, the list of the files of a project with the flags of each. Without it clangd knows only the files that are open, also with a `compile_flags.txt`, and references and rename say so in gold. CMake writes it with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. When it is in another folder, the setting is `clangd --compile-commands-dir=<folder>`. clangd keeps its index in `.cache/clangd` beside that file, so the next start is short, and Git should not take that folder.
+
+**This repository:** `python scripts/tidy.py --database` writes the file, with the headers of Zig. Git does not take it. Run it again when a source file comes or goes.
 
 ## When a server runs
 
@@ -67,11 +84,14 @@ Only files that are open in the editor have problems. A server that tells about 
 - **A server gets the text as the buffer has it**, with spaces in the place of tabs. So its places are places of the buffer.
 - **Each change sends the whole text**, 200 ms after the last key or at once before a question. With files up to 1 MB this is simpler than parts, and every server takes it.
 - **An answer counts only for the text that it was asked about.** Each question has a number, a newer one of the same kind takes the older one back, and an answer after another change is dropped.
+- **A rename waits for the index.** While clangd reads the project it answers with the places that it knows so far and does not say that some are missing, so a rename would break the code. It does tell its progress (`$/progress`), and the editor counts work with "index" in its name or title. The question goes when nothing is read any more, and again when the server began to read after it. References are shown at once, because a list that is not whole does no harm, and say it. Other progress does not count: pyright tells one for its own search, and looks at all files for each question.
 - **No snippets.** The editor tells the server so, and leaves out a word that is one anyway.
 - **Its errors stay with their lines** while the person types: they move when lines come or go above them, until the server answers.
 - **The check of Python in the editor stays.** Its error is left out when the server has one in the same line.
 - **A server runs below the usual priority**, and so do its children, so that an index does not slow the typing.
 
 ## Cost
+
+Progress draws a frame only when the percent changes, so an index is at most about 100 of them.
 
 Off, the only cost is one look at a setting in each frame. No conversation gets anything of this by itself, so it costs no tokens. An agent that asks for the text of a file (`code`) gets its errors and warnings with it, at most 20 of them and then how many more there are.
