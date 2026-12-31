@@ -103,6 +103,16 @@ std::vector<std::string> ArgumentsOfReview(const ClaudeStart& start) {
     return arguments;
 }
 
+/// The talk of the assistant. Without --safe-mode, which turns the MCP servers off too.
+std::vector<std::string> ArgumentsOfTalk(const ClaudeStart& start, const fs::path& python) {
+    const Json servers = {{"mcpServers", {{"nexteditor", {{"command", PathText(python)}, {"args", Json::array({"-B", "-X", "utf8", PathText(start.server), "--host-only"})}, {"env", {{"NEXTHOST", start.host}}}}}}}};
+    std::vector<std::string> arguments = {"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
+                                          "--no-session-persistence", "--setting-sources", "", "--permission-prompts", "none", "--tools", "", "--allowedTools", "mcp__nexteditor", "--system-prompt", start.system,
+                                          "--mcp-config", servers.dump()};
+    Add(arguments, "--model", start.model);
+    return arguments;
+}
+
 /// What the editor sets for this one process. It wins over the settings files of the person, and the hooks of both run.
 Json SettingsOf(const ClaudeStart& start, const fs::path& python) {
     Json settings = Json::object();
@@ -123,6 +133,7 @@ Json SettingsOf(const ClaudeStart& start, const fs::path& python) {
 
 std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& python) {
     if (!start.schema.empty()) return ArgumentsOfReview(start);
+    if (!start.system.empty()) return ArgumentsOfTalk(start, python);
     std::vector<std::string> arguments = {"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--forward-subagent-text",
                                           "--replay-user-messages", "--permission-prompt-tool", "stdio"};
     if (start.server.empty()) { // only who is there: no hook, server or skill of anybody runs for it

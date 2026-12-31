@@ -26,6 +26,8 @@ constexpr size_t kMostQuestions = 50, kMostOptions = 50, kFewestLevels = 2, kMos
 /// Bytes of an answer that a session gets: about 3 thousand tokens, which it reads again with each of its steps.
 constexpr size_t kLongestAnswer = 12 << 10;
 constexpr HostRoles kSessions = kPersonRoles | HostRole::Assistant | HostRole::Agent;
+/// The assistant spends no money: it would be the word of a model and not of the person.
+constexpr HostRoles kPaying = kPersonRoles | HostRole::Agent;
 
 int64_t Now() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
@@ -185,7 +187,7 @@ Json Services::Standings() const {
 }
 
 HostOperation Services::Maker(Kind kind, const char* name, const char* description, const char* parameters, std::vector<std::string> required) {
-    return {name, description, parameters, std::move(required), RemoteEffect::Changes, kSessions, [this, kind](HostBase& host, HostCall& call) { return IsAnswer(kind) ? AskFor(host, call, kind) : Make(host, call, kind); }};
+    return {name, description, parameters, std::move(required), RemoteEffect::Changes, kPaying, [this, kind](HostBase& host, HostCall& call) { return IsAnswer(kind) ? AskFor(host, call, kind) : Make(host, call, kind); }};
 }
 
 std::vector<HostOperation> Services::Tools() {
@@ -235,7 +237,7 @@ std::vector<HostOperation> Services::Tools() {
                   "levels": {"type": "array", "items": {"type": "string"}, "description": "Or 2 to 10 steps, the lowest first: the answer is a number from 0 to 1"}})",
               {"questions"}),
         {"job", "How something is that a service makes, such as a picture. Waits up to a minute for its end. Without an id: all that was asked for in this project in the last hour, also before the editor ended.",
-         R"({"id": {"type": "string"}, "seconds": {"type": "number", "description": "How long to wait, 60 by default and at most"}})", {}, RemoteEffect::Reads, kSessions,
+         R"({"id": {"type": "string"}, "seconds": {"type": "number", "description": "How long to wait, 60 by default and at most"}})", {}, RemoteEffect::Reads, kPaying,
          [this](HostBase&, HostCall& call) { return WaitForJob(call); }},
         {"services", "The AI services of the person for each kind of work, in their order, and how each one is: ready, no credit, no key, off or not here yet. Never a key.", "{}", {}, RemoteEffect::Reads, kSessions,
          [this](HostBase&, HostCall&) -> std::optional<Json> { return Standings(); }},

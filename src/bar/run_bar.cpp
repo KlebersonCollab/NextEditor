@@ -67,7 +67,10 @@ public:
             const bool isAwake = m_window.IsShown() && (m_frames > 0 || GetTickCount64() < awakeUntil);
             if (isAwake) {
                 if (!m_window.Frame(m_state, [this](const Json& act) { Do(act); })) return EXIT_FAILURE; // the host opens it again on the card of then
-                if (m_frames > 0 && !--m_frames) TakePicture();
+                if (m_frames > 0) {
+                    --m_frames;
+                    if (m_frames == 0) TakePicture();
+                }
             }
             const DWORD rest = m_window.IsShown() && m_frames > 0 ? 0 : isAwake ? kNextFrame : m_options.stateFile.empty() && !m_isAsking ? kLooksForHost : INFINITE;
             const DWORD woke = MsgWaitForMultipleObjectsEx(static_cast<DWORD>(handles.size()), handles.data(), rest, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -151,6 +154,13 @@ private:
         if (what == "open") {
             AllowSetForegroundWindow(act.value("process", 0UL)); // Windows lets only who was pressed bring another one to the front
             m_link.Ask("open_window", {{"process", act["process"]}, {"session", act["session"]}}, tell);
+        }
+        if (what == "say" || what == "confirm" || what == "cancel") {
+            AllowSetForegroundWindow(ASFW_ANY); // the assistant may be asked to show any of the windows
+            const bool isText = what == "say";
+            m_link.Ask(what, {{isText ? "text" : "id", act[isText ? "text" : "id"]}}, [this](const Json&, const std::string& problem) {
+                if (!problem.empty()) m_state.problem = problem, m_frames = kFramesOfChange;
+            });
         }
     }
 

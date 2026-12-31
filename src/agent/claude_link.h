@@ -64,6 +64,11 @@ struct ClaudeStart {
     std::string schema;
     /// What a review is told about its work.
     std::string role;
+    /// The whole system prompt of the assistant. It has no tool but those that the host gives to it, and no hook, setting or instruction of
+    /// the person counts. Empty for any other.
+    std::string system;
+    /// Id of the host that its server asks, see HostIdOf.
+    std::string host;
     /// The tools of such a process. Empty is none.
     std::string tools = kReviewTools;
     /// Its work is checked by a larger model, so the server offers the tool for it.

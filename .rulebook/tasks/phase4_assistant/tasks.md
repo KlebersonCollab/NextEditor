@@ -1,7 +1,7 @@
 ## 1. Implementation
 - [x] 1.1 The bar drawn from a state in a file, with zoom, contrast and Esc (first thing to see)
-- [ ] 1.2 The talk: claude with only the tools of the assistant, the line of the windows, a fresh start, notes and account, tried with tests/fake_claude.py
-- [ ] 1.3 Sentences of the person kept by number, and tell that passes them word for word
+- [x] 1.2 The talk: claude with only the tools of the assistant, the line of the windows, a fresh start, notes and account, tried with tests/fake_claude.py
+- [x] 1.3 Sentences of the person kept by number, and tell that passes them word for word
 - [ ] 1.4 take_order in the window, with the mark by Jarvis, and the text with and without a confirmation
 - [ ] 1.5 Global shortcut, icon beside the clock, and the answer about the open windows from their reports
 - [ ] 1.6 Confirmation: list of words, project on the bar, click, Enter

@@ -45,7 +45,7 @@ The host takes who asks from Windows (process of the pipe, and its program), and
 |------|-----|-----|
 | `window`, `bar` | `nexteditor.exe` of a build that the host knows, not hidden and not played by steps | Everything |
 | `voice` | `nextvoice.exe` that the host started | Tell what was heard |
-| `assistant` | The MCP server that the host started for the assistant | The tools of the assistant |
+| `assistant` | The Claude Code that the host started for the talk, and its MCP server (`nexteditor_mcp.py --host-only`) | The tools of the assistant, `windows` and `services`. Nothing that spends money |
 | `agent` | Any other program of the user | The tools of the services, and `status` |
 
 Only a `bar` and the `voice` bring words of the person, and only a `bar` or a `window` answers a question, confirms or touches a key. `window_input` is refused for the bar, as it is for the panel of the agent.
@@ -77,6 +77,7 @@ Only a `bar` and the `voice` bring words of the person, and only a `bar` or a `w
 ```json
 {"method": "report", "parameters": {
   "folder": "C:/Work/Game", "project": "Game", "process": 4120, "inFront": true,
+  "accounts": [{"name": "work", "folder": "D:/Accounts/work", "isUsed": true}],
   "conversations": [{
     "session": "0c1f…", "title": "Fix the tests", "account": "work", "model": "opus", "state": "waits for the person",
     "active": true, "since": 1798394000, "tokens": {"input": 81000, "cache": 2400000, "output": 9100}, "context": 164000,
@@ -86,6 +87,21 @@ Only a `bar` and the `voice` bring words of the person, and only a `bar` or a `w
 ```
 
 The states are those of [messages between windows](messages-between-windows.md). `question` is there only while one is open; `kind` is `permission`, `plan` or `choice`. `isRisky` is true for every permission except the ones that the window knows to be harmless, such as reading a file of the folder.
+
+`accounts` are those of Claude that are logged in, for the talk of the [assistant](assistant.md); an empty `folder` is the login that Claude Code uses by itself. The host takes them out of the report before it keeps it: `windows` never shows them, and `state.json` and the log never have them.
+
+The messages of the assistant:
+
+| Operation | Who | Parameters → answer |
+|-----------|-----|---------------------|
+| `bar_state` | bar | `{"after": 12}` → the state of the bar and its `version`. Waits until it is another one |
+| `show_bar` | window, bar | `{}` → `{"process": 4120}` |
+| `hide_bar`, `open_window` | bar | `{}`, or `{"process": 4120, "session": "0c1f…"}` → `{}` |
+| `say` | bar | `{"text": "..."}` → `{}`. The words of the person, kept as they came |
+| `confirm`, `cancel` | bar | `{"id": "order-1"}` → `{}`. Only for the order that is on the bar |
+| `last_answer`, `show`, `news`, `tell`, `remember`, `forget` | assistant | Its tools, see [assistant](assistant.md#tools-of-the-assistant) |
+
+`status` has `talk`: `{"isOpen", "answers", "model", "account", "tokens": {"input", "cache", "output"}}`.
 
 An event:
 
@@ -111,7 +127,7 @@ Through the pipe that each window already has, `NextEditor-<process>`, with inte
 
 | Operation | Parameters → answer |
 |-----------|---------------------|
-| `take_order` | `{"session": "0c1f…", "words": [{"text": "manda fazer o push", "source": "voice", "isConfirmed": true}], "note": "He means the branch of the tests."}` → `{"delivered": true, "state": "working"}` |
+| `take_order` | `{"session": "0c1f…", "sentences": [{"number": 3, "text": "manda fazer o push", "by": "typed", "time": 1798394122}], "note": "He means the branch of the tests.", "isConfirmed": true}` → `{}`. Not built in the window yet |
 | `answer_question` | `{"session": "0c1f…", "id": "toolu_01…", "choice": 0}` → `{}`. An error when that question is not the open one any more |
 | `last_answer` | `{"session": "0c1f…", "letters": 4000}` → `{"text": "…", "time": 1798394122}` |
 | `come_forward` | `{"session": "0c1f…"}` → `{}` |
@@ -255,7 +271,7 @@ Today they end with the window, and the next one starts them again with `session
 
 ## Tests
 
-- `--store <folder>` gives a host of its own, `--owner <process>` ends it with the test, `--hidden` is for the bar, `--break <file>` breaks it for real when that file is there, to look at its report, `--sign-in <key>` writes the start with Windows in a key of the registry of the check, under `Software\NextEditor checks\`. A hidden editor starts a host only when it has `--settings`, with itself as the owner.
+- `--store <folder>` gives a host of its own, `--owner <process>` ends it with the test, `--hidden` is for the bar, `--break <file>` breaks it for real when that file is there, to look at its report, `--claude <file>` stands for Claude Code in the talk (a check without it has none, and it is refused outside of a check), `--sign-in <key>` writes the start with Windows in a key of the registry of the check, under `Software\NextEditor checks\`. A hidden editor starts a host only when it has `--settings`, with itself as the owner.
 - A part is tested through the pipe by `tests/test_host.py` and one file for each part. `tests/fake_claude.py` stands for Claude, `tests/fake_services.py` for the services, and a file of sound for the microphone.
 - Nothing of a test looks for the folder of the person, so without `--store` a hidden program refuses to start.
 

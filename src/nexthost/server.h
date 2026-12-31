@@ -29,6 +29,8 @@ public:
         std::vector<std::string> forced = {};
         /// Key of the registry where a check wants the start with Windows. Without one a check changes nothing of Windows.
         std::wstring signIn = {};
+        /// Stands for Claude Code in a check.
+        std::filesystem::path claude = {};
     };
 
     HostServer(Options options, std::string build);
@@ -46,6 +48,7 @@ public:
     std::filesystem::path Editor() const override { return m_options.editor; }
     std::vector<std::string> EditorArguments() const override;
     bool IsHidden() const override { return m_options.isHidden; }
+    std::filesystem::path Claude() const override;
     double Setting(std::string_view name) const override;
     std::string SettingText(std::string_view name) const override;
     void Log(LogLevel level, std::string_view part, const std::string& text) override;

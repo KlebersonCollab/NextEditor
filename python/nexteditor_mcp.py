@@ -369,6 +369,21 @@ class Server:
         raise LookupError(method)
 
 
+class HostServer(Server):
+    """For the talk of the assistant (--host-only): only what the host gives to its role, and never an editor or the browser."""
+    def tools(self):
+        return [described(each) for each in self.host.find_tools(set())]
+
+    def use(self, name, parameters):
+        return [{"type": "text", "text": shortened(json.dumps(self.host.call(name, parameters), ensure_ascii=False, separators=(",", ":")))}]
+
+    def answer(self, method, parameters):
+        answer = super().answer(method, parameters)
+        if method == "initialize":
+            answer["instructions"] = "The projects that are open in the windows of NextEditor."
+        return answer
+
+
 def send(message):
     sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -377,8 +392,8 @@ def send(message):
 def main():
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    names = [each for each in sys.argv[1:] if each not in ("--inside", "--looks")]
-    server = Server(names[0] if names else None, inside="--inside" in sys.argv, looks="--looks" in sys.argv)
+    names = [each for each in sys.argv[1:] if each not in ("--inside", "--looks", "--host-only")]
+    server = HostServer() if "--host-only" in sys.argv else Server(names[0] if names else None, inside="--inside" in sys.argv, looks="--looks" in sys.argv)
     for line in sys.stdin:
         if not line.strip():
             continue

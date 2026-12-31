@@ -460,6 +460,9 @@ class Claude:
         self.model = option("--model")
         self.effort = option("--effort")
         self.allowed = set()
+        self.is_assistant = option("--system-prompt") is not None
+        if self.is_assistant:  # the talk of the assistant: what it was started with, for the check
+            fake_agy.note(str(CONFIG / "talks.jsonl"), json.dumps(sys.argv[1:]) + "\n")
         self.is_stopped = self.is_answering = self.was_cut = False
         self.transcript = Transcript()
         self.tools = None
@@ -669,7 +672,7 @@ class Claude:
 
     def may_use(self, id, name, arguments):
         """The answer of the person, or yes for what they allowed before."""
-        if self.mode == "bypassPermissions" or name in self.allowed or (self.mode == "acceptEdits" and name in ("Edit", "Write")):
+        if self.mode == "bypassPermissions" or name in self.allowed or (self.is_assistant and name.startswith(tuple(options("--allowedTools")))) or (self.mode == "acceptEdits" and name in ("Edit", "Write")):
             return {"behavior": "allow", "updatedInput": arguments}
         request = str(uuid.uuid4())
         rules = [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}] if name in ("Edit", "Write") else [{"type": "addRules", "rules": [{"toolName": name}], "behavior": "allow", "destination": "localSettings"}]

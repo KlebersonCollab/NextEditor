@@ -184,7 +184,11 @@ Json HostLink::ReportOf(App& app) {
         conversations.push_back(std::move(each));
     }
     m_since = std::move(since);
-    return {{"folder", PathText(app.folder)}, {"project", app.ProjectName()}, {"process", OwnId()}, {"inFront", app.host.IsInUse()}, {"conversations", std::move(conversations)}};
+    // For the talk of the assistant. The folder is as the person gave it: empty is the login that Claude Code uses by itself.
+    Json accounts = Json::array();
+    for (const auto& each : app.chat.shared.accounts.All())
+        if (each->service.empty() && !each->isTakenOut && each->state != Account::State::Out) accounts.push_back({{"name", each->name}, {"folder", PathText(each->folder)}, {"isUsed", each.get() == app.chat.shared.accounts.OfClaude()}});
+    return {{"folder", PathText(app.folder)}, {"project", app.ProjectName()}, {"process", OwnId()}, {"inFront", app.host.IsInUse()}, {"conversations", std::move(conversations)}, {"accounts", std::move(accounts)}};
 }
 
 std::vector<RemoteOperation> HostOperations() {

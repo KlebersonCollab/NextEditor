@@ -1,4 +1,5 @@
 #include "nexthost/server.h"
+#include "agent/claude_link.h"
 #include "nexthost/places.h"
 #include "nexthost/sign_in.h"
 #include "platform/files.h"
@@ -237,6 +238,9 @@ std::vector<std::string> HostServer::EditorArguments() const {
     if (m_options.owner) arguments.insert(arguments.end(), {"--host", std::format("--owner {} --idle {}", m_options.owner, m_options.idle)});
     return arguments;
 }
+
+// Without a stand-in a check would use the login of the person.
+std::filesystem::path HostServer::Claude() const { return m_options.isHidden || m_options.owner ? m_options.claude : ClaudeLink::Find(); }
 
 // ─── The life ───────────────────────────────────────────────────────────────
 

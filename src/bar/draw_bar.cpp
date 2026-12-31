@@ -174,6 +174,7 @@ void DrawOrder(const BarState::Order& order, const BarAct& act) {
         Write("For " + order.project, color::kBlue, color::kSurface);
         ImGui::PopFont();
         Write(order.text, color::kText, color::kSurface);
+        if (!order.note.empty()) Write("The assistant adds: " + order.note, color::kMuted, color::kSurface);
         if (TextButton(icon::kSend, "Send", true)) act({{"do", "confirm"}, {"id", order.id}});
         ImGui::SameLine();
         if (TextButton("", "Do not send")) act({{"do", "cancel"}, {"id", order.id}});

@@ -43,6 +43,8 @@ struct BarState {
         std::string id;
         std::string project;
         std::string text;
+        /// What the assistant adds, which are not words of the person.
+        std::string note;
     };
 
     /// Grows each time that something wants the bar on the screen.
