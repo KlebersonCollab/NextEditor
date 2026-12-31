@@ -406,6 +406,21 @@ editor.status("12 words", "Words of the file", press)
                                                                       'click "##status/Pressed"', 'until "log":"gone"', "wait 5", "names")]
         self.assertEqual([[text for text in ("12 words", "Pressed") if text in each] for each in texts], [["12 words"], ["Pressed"], []])
 
+    def test_a_click_arrives_while_the_text_changes(self):
+        """The mouse goes down on one text and up on another one, as at the end of an answer on the button of the account."""
+        self.put({"main.py": """
+import threading, time
+def count():
+    for number in range(1000, 10_000):
+        editor.status(str(number), run=lambda: editor.log("pressed"))
+        time.sleep(0.01)
+threading.Thread(target=count, daemon=True).start()
+"""})
+        self.allow("try")
+        ready = 'until "try":"running"', "wait 20"
+        x, y = next(item[2:4] for item in self.items(self.play_remembering(*ready, "names")[-1]) if item[1].isdigit() and len(item[1]) == 4)
+        self.play_remembering(*ready, f"drag {x} {y} {x + 1} {y}", 'until "log":"pressed"')
+
     def test_long_ones_are_cut_and_leave_room_for_the_rest(self):
         self.write("a.txt", "one\n")
         for index in range(12):

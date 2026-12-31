@@ -210,10 +210,10 @@ void DrawTitleBar(App& app) {
 
 namespace {
 
-/// Text that is also a button, as everything in the status bar.
+/// Text that is also a button, as everything in the status bar. Its text can change while the mouse is down on it, so the text is no part of its id.
 bool StatusButton(const char* id, const std::string& text, const std::string& tooltip) {
     ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32_BLACK_TRANS);
-    const bool pressed = ImGui::Button((text + "##" + id).c_str());
+    const bool pressed = ImGui::Button((text + "###" + id).c_str());
     ImGui::PopStyleColor();
     Tooltip(tooltip.c_str());
     ImGui::SameLine(0, Px(2));

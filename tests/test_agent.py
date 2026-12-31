@@ -1506,8 +1506,7 @@ class ProjectAccountTest(ProjectWindows):
         store = self.stored()
         store["accounts"][0]["folder"], store["account"] = "", self.path(".claude-accounts/studio")
         self.settle(store)
-        # The end of an answer changes the texts of the status bar, and the button moves away from under the click.
-        main = "wait 60", 'click "Account in use"', "see Main", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5"
+        main = 'click "Account in use"', "see Main", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5"
         # It is chosen, and the editor closes before the next message.
         self.both((*say("say Red."), ENDS, *main, "wait 80"), (*say("say Blue."), ENDS, "wait 400"))
         self.assertEqual([self.project(self.folder)["account"], self.project(self.folder)["open"][0]["goesWith"], self.stored()["account"]], ["", "", ""])
