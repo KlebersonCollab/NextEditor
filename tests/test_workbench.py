@@ -1451,9 +1451,7 @@ class DeclarationTest(unittest.TestCase):
         self.assertEqual({setting for setting in declared if f'"{setting}"' not in code}, set())
         used = set(re.findall(r'(?:On|Number|Text|Choice|Find)\("([a-z0-9]+\.[a-z-]+)"\)', code))
         self.assertGreater(len(used), 20)
-        # The host starts at the sign-in only with the assistant on. The assistant is not built, so its setting is not there yet and
-        # counts as off. Once it is declared this fails: take the exception away then.
-        self.assertEqual(used - declared, {"assistant.enabled"})
+        self.assertEqual(used - declared, set())
 
 
 class BlockTest(FolderTest):
@@ -1566,6 +1564,14 @@ class StartTest(FolderTest):
     @staticmethod
     def run_program(*arguments):
         return subprocess.run([str(PROGRAM), *map(str, arguments)], capture_output=True, encoding="utf-8", timeout=30, check=False)
+
+    def test_the_picture_follows_a_window_that_its_own_button_makes_larger(self):
+        """The new size comes while the window is drawn. It was dropped, and Windows stretched the picture of before over the window."""
+        shot = self.folder / "large.png"
+        self.play('click "Maximize"', "wait 10", f"shot {shot.as_posix()}", "wait 5", "state")
+        screen = wintypes.RECT()
+        ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(screen), 0)  # the part of the screen without the task bar
+        self.assertEqual(struct.unpack(">II", shot.read_bytes()[16:24]), (screen.right - screen.left, screen.bottom - screen.top))
 
     def test_files_of_the_command_line_open_in_tabs(self):
         file = self.write("a.txt", "a\n")

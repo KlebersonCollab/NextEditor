@@ -108,6 +108,8 @@ struct Host::State {
     /// How it appears the first time.
     bool opensMaximized = false;
     bool drawing = false;
+    /// The window got another size while it was drawn, as when a button in it does that.
+    bool isSizeLate = false;
     /// The card was taken away since then, and when to ask for it again. 0 while the window has one.
     ULONGLONG lostSince = 0;
     ULONGLONG nextTry = 0;
@@ -358,14 +360,21 @@ bool Host::State::HoldDevice() {
 }
 
 void Host::State::Resize(UINT width, UINT height) {
-    if (drawing || !width || !height) return;
+    if (!width || !height) return;
+    if (drawing) return void(isSizeLate = true);
     Release(target);
     swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
     CreateTarget();
 }
 
 void Host::State::Frame() {
-    if (drawing || !drawFrame || !HoldDevice() || !target) return;
+    if (drawing || !drawFrame || !HoldDevice()) return;
+    if (std::exchange(isSizeLate, false)) { // without this, Windows stretches the picture of before over the whole window
+        RECT area;
+        GetClientRect(window, &area);
+        Resize(static_cast<UINT>(area.right), static_cast<UINT>(area.bottom));
+    }
+    if (!target) return;
     drawing = true;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -644,7 +653,13 @@ void Host::SetCaption(float height, std::vector<CaptionSpan> controls) {
 }
 
 void Host::Minimize() { ShowWindow(m_state->window, SW_MINIMIZE); }
-void Host::ToggleMaximize() { ShowWindow(m_state->window, IsMaximized() ? SW_RESTORE : SW_MAXIMIZE); }
+void Host::ToggleMaximize() {
+    // After this frame, which still has the size of before.
+    if (!m_state->hidden) return void(PostMessageW(m_state->window, WM_SYSCOMMAND, IsMaximized() ? SC_RESTORE : SC_MAXIMIZE, 0));
+    RECT screen; // to maximize a hidden window would show it
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+    SetWindowPos(m_state->window, nullptr, 0, 0, screen.right - screen.left, screen.bottom - screen.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
 void Host::Maximize(void* window) const { if (!m_state->hidden) ShowWindow(static_cast<HWND>(window), SW_MAXIMIZE); }
 bool Host::IsMaximized(void* window) const { return IsZoomed(static_cast<HWND>(window)); }
 bool Host::IsMaximized() const { return IsZoomed(m_state->window); }
