@@ -127,6 +127,24 @@ A file up to 50 MB opens (`kLargestFile` in `src/code/editor_code.cpp`).
 - Closing the window writes at once what is missing.
 - An editor from before this (1 MB and more was in the session too) does not know these files. It opens the tab with the text that is saved and says nothing. The text that was not saved stays in `sessions/<folder>-<number>.<process>-<birth>-<number>.text` of the store, as plain text. A file that this window did not know goes away only after 14 days.
 
+### How long it takes
+
+The longest frame in ms, and the seconds of the whole step, in C++ files of 20 MB (279 thousand lines) and 49 MB (684 thousand lines). Before is the editor of before the files for unsaved texts, after is the one with them. Each was run three times with a hidden window and the best run is here for each number, because other builds and editors ran on the same computer. The computer was busier for the numbers of before, so small differences between the columns prove nothing. The large one is the rest with an unsaved text, where the window stopped again each second.
+
+| Step | 20 MB before | 20 MB after | 49 MB after |
+|---|---|---|---|
+| Open | 422 (0.6 s) | 252 (0.4 s) | 908 (1.1 s) |
+| Type ten letters | 14 (0.2 s) | 9 (0.2 s) | 9 (0.2 s) |
+| Rest with an unsaved text | 1134 (8.8 s) | 254 (2.5 s) | 693 (4.4 s) |
+| Find a word that is there once | 93 (0.2 s) | 73 (0.2 s) | 110 (0.3 s) |
+| Find a word that is there very often | 568 (4.2 s) | 221 (1.1 s) | 159 (1.7 s) |
+| Save | 363 (0.7 s) | 280 (0.6 s) | 823 (1.6 s) |
+
+- At 20 MB no frame was over 0.41 s after, in the best and in the middle one of the three runs. The slowest run is not in the numbers.
+- **Known limit: at 49 MB, close to the largest file that opens, the window stops for 0.9 to 1.6 s when the file opens and for 0.8 to 1.3 s when it is saved.** These are the best and middle runs of two measurements, the second on a busier computer. The rest after a change stops it for 0.7 to 1.0 s. Typing stays at 9 ms in the best run and 70 in the middle one.
+- Before, 49 MB has no best run: the two runs that were tried did not end in 170 s, and one frame at the rest after a change took 10.6 s in one of them.
+- The rest includes waits of the measurement itself, so its seconds do not go to zero.
+
 ## Names of the settings
 
 Decided: the settings keep the names of this editor, `code.*`, and the import from VS Code translates the ones of VS Code. The reasons:
