@@ -44,6 +44,13 @@
             ]
         },
         {
+            "title": "Storage",
+            "settings": [
+                {"id": "storage.temp-folder", "userOnly": true, "title": "Temporary files", "detail": "Folder for what the programs that the editor starts write as temporary: terminals, agents and commands. Each project gets a folder of its own inside, such as L:/NextCache/Game-1a2b/temp. Empty: where Windows puts them. Counts for what starts from now on", "type": "text", "default": ""},
+                {"id": "storage.build-folder", "userOnly": true, "title": "Caches of builds", "detail": "Folder for the caches of Zig, Python, pip and npm. A fast disk is better: a build reads thousands of small files. Empty: where each program puts them. Counts for what starts from now on", "type": "text", "default": ""}
+            ]
+        },
+        {
             "title": "Plugins",
             "settings": [
                 {"id": "plugins.start", "title": "Start with the editor", "detail": "Off leaves all of them stopped until you turn them on. Counts from the next time the editor opens", "type": "switch", "default": true},

@@ -21,6 +21,7 @@
 #include "services_page/key_box.h"
 #include "services_page/key_import.h"
 #include "services_page/question.h"
+#include "storage/places.h"
 #include "ui/register_offer.h"
 #include "update/update.h"
 #include <filesystem>
@@ -400,11 +401,13 @@ private:
     void TakeTab(size_t index);
     /// Puts changed settings to use, and says when one of their files is broken.
     void WatchSettings();
+    void WatchStorage();
 
     std::filesystem::path m_root;
     /// Paths of the tabs that were closed, the last one at the end.
     std::vector<std::string> m_closed;
     std::string m_settingProblems;
+    StoragePlaces m_storage;
     int m_filesVersion = 0;
     long long m_messages = 0;
 };

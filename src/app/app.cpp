@@ -102,6 +102,7 @@ Document CodeDocument(const std::string& path) {
 } // namespace
 
 App::App(Host& hostRef, fs::path root, fs::path opened) : host(hostRef), folder(std::move(opened)), m_root(std::move(root)) {
+    WatchStorage(); // before the first program starts
     host.SetTitle(HasFolder() ? ProjectName() + " - NextEditor" : "NextEditor");
     ssh.Open(*this); // before the first program starts, so that each one has its address
     if (HasFolder()) Log(LogLevel::Info, "Editor", "Folder " + PathText(folder) + " opened"), git.Open(folder);
@@ -193,6 +194,12 @@ void App::WatchSettings() {
         if (!settings.Problem(layer).empty()) problems += PathText(settings.Path(layer)) + " cannot be read, so the values from before stay. ";
     if (problems != m_settingProblems && !problems.empty()) Notify(LogLevel::Error, "Settings", problems);
     m_settingProblems = problems;
+    WatchStorage();
+}
+
+void App::WatchStorage() {
+    m_storage.Keep(folder, GetSettings().Text("storage.temp-folder"), GetSettings().Text("storage.build-folder"));
+    if (const std::string problem = m_storage.TakeProblem(); !problem.empty()) Log(LogLevel::Warning, "Storage", "Programs start without the folder of the setting: " + problem);
 }
 
 void App::BeginFrame(float seconds) {

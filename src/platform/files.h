@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace next {
 
@@ -36,5 +37,7 @@ private:
 /// Path as text in UTF-8, with /.
 std::string PathText(const std::filesystem::path& path);
 std::filesystem::path PathFrom(const std::string& text);
+/// Name for what belongs to a folder: its own name to read, and a number of the whole path to tell two of them apart.
+std::string NameOfFolder(const std::filesystem::path& folder);
 
 } // namespace next

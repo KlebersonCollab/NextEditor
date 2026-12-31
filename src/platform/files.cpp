@@ -1,5 +1,9 @@
 #include "platform/files.h"
+#include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <cstdint>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -93,5 +97,13 @@ std::string PathText(const std::filesystem::path& path) {
 }
 
 std::filesystem::path PathFrom(const std::string& text) { return std::u8string(text.begin(), text.end()); }
+
+std::string NameOfFolder(const std::filesystem::path& folder) {
+    std::string path = PathText(folder.lexically_normal());
+    std::ranges::transform(path, path.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+    uint64_t number = 14695981039346656037ull; // FNV-1a, the same on every run
+    for (const char letter : path) number = (number ^ static_cast<unsigned char>(letter)) * 1099511628211ull;
+    return std::format("{}-{:016x}", folder.has_filename() ? PathText(folder.filename()) : "drive", number);
+}
 
 } // namespace next

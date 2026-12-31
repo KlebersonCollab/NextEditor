@@ -1,8 +1,10 @@
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace next {
@@ -39,8 +41,8 @@ public:
     ChildProcess(ChildProcess&&) noexcept;
     ChildProcess& operator=(ChildProcess&&) noexcept;
 
-    /// The program runs in "folder", or in the one of the editor when it is empty. The same for its variables, which
-    /// Windows takes as NAME=value, each one ended by a zero. `hold` puts it in the job that ends it, before it runs.
+    /// The program runs in "folder", or in the one of the editor when it is empty. Without variables it gets OwnVariables.
+    /// Windows takes them as NAME=value, each one ended by a zero. `hold` puts it in the job that ends it, before it runs.
     bool Start(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder = {}, const std::wstring& variables = {}, void (*hold)(void* process) = EndWithEditor);
     /// The same, and what the program starts is ended together with it by Kill, such as the hooks of a git push.
     bool StartWithChildren(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder = {}, const std::wstring& variables = {});
@@ -80,9 +82,17 @@ struct ProgramResult {
     /// It was ended because it said too much.
     bool isTooLong = false;
 };
-/// Variables for Start and RunProgram: those of the editor without the ones with these names, and then these, as NAME=value.
+using GivenVariables = std::vector<std::pair<std::wstring, std::wstring>>;
+/// Variables that everything started from now on gets besides those of this program, in place of the ones with the same name. `find`
+/// makes them on another thread, because it may ask a disk that sleeps. What starts meanwhile waits for it, for all of them
+/// together no longer than 3 seconds, and then starts without them. While it has something, it is asked again before each program,
+/// with what it made last, because a disk can go away.
+void GiveVariables(std::function<GivenVariables(const GivenVariables& before)> find);
+/// The variables of this program, with the given ones.
+std::wstring OwnVariables();
+/// Variables for Start and RunProgram: OwnVariables without the ones with these names, and then these, as NAME=value.
 std::wstring VariablesWith(const std::vector<std::wstring>& without, const std::vector<std::wstring>& more);
-/// Runs a program without a window until it ends. Not on the thread of the interface. Its variables are those of the editor,
+/// Runs a program without a window until it ends. Not on the thread of the interface. Its variables are OwnVariables,
 /// or these when there are some, as Start takes them. One that says more than `mostOutput` bytes is ended, 0 is as much as it wants.
 ProgramResult RunProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::string& input = {}, const std::wstring& variables = {}, size_t mostOutput = 0);
 

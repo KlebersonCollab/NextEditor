@@ -1,7 +1,10 @@
 #include "platform/process.h"
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cwchar>
 #include <iterator>
+#include <mutex>
 #include <ranges>
 #include <string_view>
 #include <thread>
@@ -12,6 +15,38 @@ namespace {
 
 constexpr DWORD kPipeSize = 1 << 20;
 constexpr std::size_t kMaxReadPerFrame = 1 << 18;
+constexpr std::chrono::seconds kLongestFind(3);
+
+/// What GiveVariables gives. Its thread can outlive the window, so both hold it.
+struct Given {
+    std::mutex mutex;
+    std::condition_variable isFound;
+    std::function<GivenVariables(const GivenVariables&)> find;
+    GivenVariables found;
+    /// Of the last look. What an earlier one finds after it counts no more.
+    int turn = 0;
+    bool isLooking = false;
+    std::chrono::steady_clock::time_point patience;
+};
+
+const std::shared_ptr<Given>& GetGiven() {
+    static const auto given = std::make_shared<Given>();
+    return given;
+}
+
+/// To call with the mutex held.
+void Look(const std::shared_ptr<Given>& given) {
+    given->isLooking = true;
+    given->patience = std::chrono::steady_clock::now() + kLongestFind;
+    std::thread([given, turn = ++given->turn, find = given->find, before = given->found] {
+        GivenVariables found = find(before);
+        const std::scoped_lock lock(given->mutex);
+        if (turn != given->turn) return;
+        given->found = std::move(found);
+        given->isLooking = false;
+        given->isFound.notify_all();
+    }).detach();
+}
 
 std::wstring Wide(std::string_view text) {
     const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -36,9 +71,6 @@ std::wstring Quoted(const std::wstring& argument) {
     }
     return result.append(backslashes, L'\\') + L"\"";
 }
-
-/// Windows only reads them, and an empty text means those of the editor.
-void* VariablesFor(const std::wstring& variables) { return variables.empty() ? nullptr : const_cast<wchar_t*>(variables.c_str()); }
 
 /// Every child belongs to this job, and Windows ends the job when its last handle closes: when the editor is gone.
 HANDLE ChildrenJob() {
@@ -102,8 +134,9 @@ bool CreateHidden(const std::filesystem::path& program, const std::vector<std::s
     UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, count * sizeof(HANDLE), nullptr, nullptr);
     if (job) UpdateProcThreadAttribute(startup.lpAttributeList, 0, kJobList, &job, sizeof job, nullptr, nullptr);
     std::wstring command = CommandLineOf(program, arguments);
+    std::wstring all = variables.empty() ? OwnVariables() : variables;
     const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                                        VariablesFor(variables), folder.empty() ? nullptr : folder.c_str(), &startup.StartupInfo, &information);
+                                        all.data(), folder.empty() ? nullptr : folder.c_str(), &startup.StartupInfo, &information);
     DeleteProcThreadAttributeList(startup.lpAttributeList);
     return started != FALSE;
 }
@@ -139,15 +172,33 @@ std::wstring CommandLineOf(const std::filesystem::path& program, const std::vect
     return command;
 }
 
+void GiveVariables(std::function<GivenVariables(const GivenVariables&)> find) {
+    const std::shared_ptr<Given>& given = GetGiven();
+    const std::scoped_lock lock(given->mutex);
+    given->find = std::move(find);
+    given->found.clear();
+    Look(given);
+}
+
+std::wstring OwnVariables() { return VariablesWith({}, {}); }
+
 std::wstring VariablesWith(const std::vector<std::wstring>& without, const std::vector<std::wstring>& more) {
+    const std::shared_ptr<Given>& given = GetGiven();
+    std::unique_lock lock(given->mutex);
+    if (!given->isLooking && !given->found.empty()) Look(given);
+    const bool isKnown = given->isFound.wait_until(lock, auto(given->patience), [&] { return !given->isLooking; });
+    const GivenVariables found = isKnown ? given->found : GivenVariables();
+    lock.unlock();
     std::wstring all;
     wchar_t* const own = GetEnvironmentStringsW();
     for (const wchar_t* each = own; *each; each += std::wcslen(each) + 1) {
         const std::wstring_view line = each;
         const std::wstring_view name = line.substr(0, line.find(L'=', 1)); // Windows has names that begin with =
-        if (std::ranges::none_of(without, [&](const std::wstring& other) { return other.size() == name.size() && _wcsnicmp(other.c_str(), name.data(), name.size()) == 0; })) all.append(line).push_back(L'\0');
+        const auto isIt = [&](const std::wstring& other) { return other.size() == name.size() && _wcsnicmp(other.c_str(), name.data(), name.size()) == 0; };
+        if (std::ranges::none_of(without, isIt) && std::ranges::none_of(found, isIt, &GivenVariables::value_type::first)) all.append(line).push_back(L'\0');
     }
     FreeEnvironmentStringsW(own);
+    for (const auto& [name, value] : found) all.append(name).append(L"=").append(value).push_back(L'\0');
     for (const std::wstring& each : more) all.append(each).push_back(L'\0');
     return all;
 }
@@ -260,7 +311,8 @@ bool ChildProcess::StartInTerminal(const std::filesystem::path& program, const s
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION information{};
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, VariablesFor(variables), folder.empty() ? nullptr : folder.c_str(), &startup, &information)) {
+    std::wstring all = variables.empty() ? OwnVariables() : variables;
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, all.data(), folder.empty() ? nullptr : folder.c_str(), &startup, &information)) {
         m_state.reset();
         return false;
     }

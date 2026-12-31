@@ -42,10 +42,9 @@ bool StartsWith(std::wstring_view text, std::wstring_view start) {
 /// Without a folder, Claude Code also looks for its general file beside its folder and not inside, so that one is left out.
 std::wstring VariablesOf(const fs::path& account, bool hasHourCache, const std::vector<std::wstring>& more = {}) {
     std::wstring all;
-    wchar_t* const own = GetEnvironmentStringsW();
-    for (const wchar_t* each = own; *each; each += std::wcslen(each) + 1)
+    const std::wstring own = OwnVariables();
+    for (const wchar_t* each = own.c_str(); *each; each += std::wcslen(each) + 1)
         if (std::ranges::none_of(kOthers, [&](std::wstring_view start) { return StartsWith(each, start); })) all.append(each).push_back(L'\0');
-    FreeEnvironmentStringsW(own);
     if (!account.empty()) all.append(L"CLAUDE_CONFIG_DIR=" + fs::path(account).make_preferred().wstring()).push_back(L'\0');
     if (hasHourCache) all.append(L"CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h").push_back(L'\0');
     all.append(L"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true").push_back(L'\0');
