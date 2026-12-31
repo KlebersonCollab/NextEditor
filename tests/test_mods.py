@@ -170,7 +170,7 @@ class AgentsTest(ModTest, AgentTest):
             return [{key: agents[name][key] for key in ("input", "output", "cache")} for name in ("castle", "well", "farm", "mill")] == used
         wait_until(is_counted, 30, "the tokens never came")
         chat = self.looks(ed)[-1][1][0]
-        self.assertEqual({key: chat[key] for key in ("title", "state", "active")}, {"title": "About do t", "state": "idle", "active": True})
+        self.assertEqual({key: chat[key] for key in ("title", "state", "active")}, {"title": "About do t", "state": "2 running in the background", "active": True})
         self.assertTrue(chat["session"])
         castle, well, *ended = chat["agents"]
         self.assertEqual({key: castle[key] for key in ("name", "kind", "description", "doing")}, {"name": "castle", "kind": "Explore", "description": "Checks the castle", "doing": "Bash  Runs the tests"})
