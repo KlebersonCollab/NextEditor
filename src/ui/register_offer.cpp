@@ -28,7 +28,13 @@ void RegisterOffer::Update(App& app) {
     if (const double now = ImGui::GetTime(); now >= m_nextLook) {
         m_nextLook = now + kLookEvery;
         m_isAsking = !IsRegistered(*m_registration);
-        if (!m_isAsking) m_registration.reset();
+        if (m_isAsking) return;
+        // The person said yes to an editor that had no workspaces yet.
+        if (!OpensWorkspaces(m_registration->classes)) {
+            const std::string problem = RegisterWorkspaces(m_registration->icon, m_registration->classes);
+            app.Log(problem.empty() ? LogLevel::Info : LogLevel::Warning, kSource, problem.empty() ? "A double click on a .next-workspace opens its project now" : "The type of .next-workspace was not accepted: " + problem);
+        }
+        m_registration.reset();
     }
 }
 
@@ -44,7 +50,7 @@ void RegisterOffer::DrawQuestion(App& app) {
     ImGui::SetNextWindowSize({Px(500), 0});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kDialogMargin), Px(metric::kDialogMargin)));
     if (ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::TextWrapped("%s", "Windows does not know the command \"next\" yet. With it, \"next .\" in any terminal opens the folder of that terminal. The menu of the Explorer gets \"Open with NextEditor\" for files and folders too.");
+        ImGui::TextWrapped("%s", "Windows does not know the command \"next\" yet. With it, \"next .\" in any terminal opens the folder of that terminal. The menu of the Explorer gets \"Open with NextEditor\" for files and folders too, and a double click on a .next-workspace opens its project.");
         ImGui::Spacing();
         ImGui::PushTextWrapPos();
         Muted("Only for your user, and \"next --unregister\" takes it back.");

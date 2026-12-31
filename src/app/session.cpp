@@ -144,6 +144,7 @@ void KeepOlder(Json& tab, const std::string& before) {
 Json Describe(App& app, const LargeTexts& large, const std::optional<WindowPlace>& window, const std::string& before) {
     Json session;
     if (window) session["window"] = {{"place", {window->left, window->top, window->right, window->bottom}}, {"maximized", window->isMaximized}};
+    if (!app.workspace.empty()) session["workspace"] = PathText(app.workspace);
     const Panels& panels = app.panels;
     session["panels"] = {{"side", panels.side},
                          {"bottom", panels.bottom},
@@ -213,6 +214,7 @@ void SessionStore::Open(const fs::path& folder) {
     m_text = ReadFile(m_file);
     const Json session = Json::parse(m_text, nullptr, false);
     m_large.Open(m_file, LargeTextsOf(session));
+    if (session.is_object() && session.contains("workspace") && session["workspace"].is_string()) m_workspace = PathFrom(session["workspace"].get<std::string>());
     if (!session.is_object() || !session.contains("window")) return;
     try {
         const Json &window = session["window"], &place = window.at("place");

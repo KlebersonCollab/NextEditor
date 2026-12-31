@@ -689,7 +689,33 @@ std::vector<std::filesystem::path> AskForItems(HWND owner, FILEOPENDIALOGOPTIONS
     return chosen;
 }
 
+/// The same for a file that does not have to be there. Its ending is the one of `proposed`.
+std::filesystem::path AskForPlace(HWND owner, const std::filesystem::path& proposed, const COMDLG_FILTERSPEC& kind) {
+    std::filesystem::path chosen;
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return chosen;
+    IFileSaveDialog* dialog = nullptr;
+    IShellItem *folder = nullptr, *item = nullptr;
+    wchar_t* name = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))) && SUCCEEDED(dialog->SetOptions(FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM)) &&
+        SUCCEEDED(dialog->SetFileTypes(1, &kind)) && SUCCEEDED(dialog->SetDefaultExtension(proposed.extension().c_str() + 1)) && SUCCEEDED(dialog->SetFileName(proposed.filename().c_str()))) {
+        if (SUCCEEDED(SHCreateItemFromParsingName(std::filesystem::path(proposed.parent_path()).make_preferred().c_str(), nullptr, IID_PPV_ARGS(&folder)))) dialog->SetFolder(folder);
+        if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name))) chosen = name;
+    }
+    CoTaskMemFree(name);
+    Release(item), Release(folder), Release(dialog);
+    CoUninitialize();
+    return chosen;
+}
+
 } // namespace
+
+void Host::PickPlace(Later<std::filesystem::path>& result, const std::filesystem::path& proposed, const wchar_t* name, const wchar_t* pattern) const {
+    result.Start([owner = m_state->window, isHidden = m_state->hidden, proposed, name = std::wstring(name), pattern = std::wstring(pattern)] {
+        std::error_code problem;
+        if (isHidden) return std::filesystem::exists(proposed, problem) ? std::filesystem::path() : proposed;
+        return AskForPlace(owner, proposed, {name.c_str(), pattern.c_str()});
+    });
+}
 
 void Host::PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const {
     result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter); });

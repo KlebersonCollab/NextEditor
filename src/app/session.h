@@ -27,6 +27,8 @@ public:
     /// The file of that folder, empty without a store.
     const std::filesystem::path& File() const { return m_file; }
     std::optional<WindowPlace> Window() const { return m_window; }
+    /// The workspace file that the project had, empty without one.
+    const std::filesystem::path& Workspace() const { return m_workspace; }
     /// Brings back the blocks, the tabs, their cursors and the text that was not saved.
     void Restore(App& app);
     /// Writes the session when it changed, about once per second. `now` writes it at once. Returns if the file has all of it,
@@ -42,6 +44,7 @@ private:
     /// Why it was not written the last time.
     std::string m_problem;
     std::optional<WindowPlace> m_window;
+    std::filesystem::path m_workspace;
     /// The place that the log has already.
     std::optional<WindowPlace> m_logged;
     double m_nextLook = 0;

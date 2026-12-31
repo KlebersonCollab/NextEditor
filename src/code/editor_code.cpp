@@ -5,6 +5,7 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "settings/settings.h"
+#include "settings/workspace_file.h"
 #include "terminal/terminal.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
@@ -291,6 +292,13 @@ void CodeEditor::Draw(App& app) {
     RefreshDiffMarks(app); // not in BeginFrame, which only the active document gets: a file beside it follows a commit too
     ImGui::PushID(m_path.c_str());
     TakeShortcuts(app);
+    if (IsWorkspaceFile(PathFrom(m_path))) { // it came as a text, and is more often for its project
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Px(metric::kMargin));
+        if (TextButton(icon::kFolderOpen, "Open Project", true)) app.OpenWorkspace(app.Resolve(m_path));
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        Muted("This file opens a project in the place of this one");
+    }
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     DrawGoToLine({corner.x + ImGui::GetContentRegionAvail().x * 0.5f, corner.y + Px(metric::kGap)});
     if (m_view.Draw(m_problems, IsPython(m_language) ? "Run Python File  (Ctrl+Enter)" : nullptr, m_headText != nullptr ? &m_diffMarks : nullptr)) Run(app);

@@ -112,6 +112,9 @@ public:
     void PickFile(Later<std::filesystem::path>& result, const wchar_t* name, const wchar_t* pattern) const;
     /// The same for any number of files, with patterns such as "*.png;*.jpg". Empty when the person gives up.
     void PickFiles(Later<std::vector<std::filesystem::path>>& result, const wchar_t* name, const wchar_t* patterns) const;
+    /// Where a new file goes, with a proposal, and asks before it takes the place of another. A hidden window takes the proposal,
+    /// unless a file is there.
+    void PickPlace(Later<std::filesystem::path>& result, const std::filesystem::path& proposed, const wchar_t* name, const wchar_t* pattern) const;
     /// Files and folders dropped on the window from the Explorer since the last call.
     std::vector<std::filesystem::path> TakeDropped();
 

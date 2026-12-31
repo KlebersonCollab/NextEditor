@@ -16,12 +16,14 @@
 #include "services_page/services_page.h"
 #include "rulebook/editor_learning.h"
 #include "settings/editor_settings.h"
+#include "settings/workspace_file.h"
 #include "terminal/terminal.h"
 #include "ui/file_icons.h"
 #include "ui/icons.h"
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <format>
 #include <imgui.h>
 
 namespace next {
@@ -127,6 +129,28 @@ void App::OpenFolder(const fs::path& next) {
     });
 }
 
+void App::OpenWorkspace(const fs::path& file) {
+    if (const WorkspaceFile workspace = ReadWorkspace(file); !workspace.problem.empty()) return Notify(LogLevel::Error, "Workspace", workspace.problem);
+    OpenFolder(file); // the new window reads it
+}
+
+void App::OpenChosen(const fs::path& file) { IsWorkspaceFile(file) ? OpenWorkspace(file) : OpenText(Relative(file)); }
+
+void App::SaveWorkspace(const fs::path& file) {
+    if (file.extension() != kWorkspaceEnding) return Notify(LogLevel::Error, "Workspace", "The name of a workspace file ends with .next-workspace");
+    if (const std::string problem = WriteWorkspace(file, folder, GetSettings().WorkspaceText()); !problem.empty()) return Notify(LogLevel::Error, "Workspace", PathText(file) + " could not be written: " + problem);
+    workspace = file;
+    Notify(LogLevel::Info, "Workspace", PathText(file) + " opens this project");
+}
+
+void App::TakeWorkspace(const WorkspaceFile& opened) {
+    workspace = opened.path;
+    if (opened.others.empty()) return;
+    std::string names;
+    for (const std::string& other : opened.others) names += (names.empty() ? "" : ", ") + other;
+    Notify(LogLevel::Warning, "Workspace", std::format("{} has {} folders, and a window has one. {} is open, and these are not: {}", PathText(workspace.filename()), opened.others.size() + 1, ProjectName(), names));
+}
+
 fs::path App::Resolve(std::string_view path) const { return folder / PathFrom(std::string(path)); }
 
 std::string App::Relative(const fs::path& file) const {
@@ -188,11 +212,12 @@ void App::BeginFrame(float seconds) {
     plugins.Update(*this, seconds);
     mods.Update(*this);
     if (const std::optional<fs::path> picked = pickedFolder.Take(); picked && !picked->empty()) OpenFolder(*picked);
-    if (const std::optional<fs::path> picked = pickedFile.Take(); picked && !picked->empty()) OpenText(Relative(*picked));
+    if (const std::optional<fs::path> picked = pickedFile.Take(); picked && !picked->empty()) OpenChosen(*picked);
+    if (const std::optional<fs::path> picked = pickedWorkspace.Take(); picked && !picked->empty()) SaveWorkspace(*picked);
     if (const std::vector<fs::path> dropped = host.TakeDropped(); !dropped.empty() && !chat.TakeDropped(*this, dropped))
         for (const fs::path& file : dropped) {
             std::error_code problem;
-            if (!fs::is_directory(file, problem)) OpenText(Relative(file));
+            if (!fs::is_directory(file, problem)) dropped.size() == 1 ? OpenChosen(file) : OpenText(Relative(file));
             else if (dropped.size() == 1) OpenFolder(file);
         }
     copiedPicture.Update(*this);

@@ -174,8 +174,9 @@ void SettingsEditor::DrawSetting(App& app, const Setting& setting) {
     DrawControl(app, setting);
     if (IsChanged(setting)) {
         ImGui::SetCursorPos({from.x + width - Px(metric::kAction), from.y + Px(2)});
-        const std::string below = TextOf(setting, GetSettings().ValueIn(m_layer == SettingLayer::Project ? SettingLayer::Editor : SettingLayer::Default, setting));
-        if (IconButton("reset", icon::kRotateCcw, std::format("Go back to {}: {}", m_layer == SettingLayer::Project ? "the user" : "the default", below).c_str())) Reset(setting);
+        const SettingValue* shared = m_layer == SettingLayer::Project ? GetSettings().InWorkspace(setting) : nullptr;
+        const std::string below = TextOf(setting, shared ? *shared : GetSettings().ValueIn(m_layer == SettingLayer::Project ? SettingLayer::Editor : SettingLayer::Default, setting));
+        if (IconButton("reset", icon::kRotateCcw, std::format("Go back to {}: {}", shared ? "the workspace file" : m_layer == SettingLayer::Project ? "the user" : "the default", below).c_str())) Reset(setting);
     }
     ImGui::SetCursorPos({from.x, from.y + height});
     ImGui::Dummy({1, 0});
@@ -186,6 +187,7 @@ void SettingsEditor::DrawSetting(App& app, const Setting& setting) {
 void SettingsEditor::DrawOrigin(const Setting& setting) {
     if (m_layer == SettingLayer::Editor && GetSettings().Origin(setting.id) == SettingLayer::Project)
         Tinted(("This folder uses " + TextOf(setting, GetSettings().ValueIn(SettingLayer::Project, setting))).c_str(), color::kGold);
+    if (m_layer == SettingLayer::Project && !IsChanged(setting) && GetSettings().InWorkspace(setting)) Muted("From the workspace file");
     if (setting.type != SettingType::Keys) return;
     const std::string others = SameKeys(setting, GetSettings().Text(setting.id));
     if (!others.empty()) Tinted(("Same keys as " + others).c_str(), color::kGold);

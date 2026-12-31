@@ -18,6 +18,7 @@
 #include "remote/channel.h"
 #include "remote/operations.h"
 #include "settings/settings.h"
+#include "settings/workspace_file.h"
 #include "terminal/terminal.h"
 #include "ui/item_names.h"
 #include "ui/theme.h"
@@ -50,10 +51,10 @@ constexpr const char* kDefaults = "settings/editor-default.json";
 constexpr const char* kHelp = R"(NextEditor
 
   nexteditor                           open the folder of the last time
-  nexteditor <folder or file>...       open a folder, and files in tabs
+  nexteditor <folder or file>...       open a folder, and files in tabs. A .next-workspace or .code-workspace opens its folder
   nexteditor --empty                   open without a folder
   nexteditor --register                put "Open with NextEditor" in the menu of the Explorer, and the command "next" in
-                                       new terminals, for your user
+                                       new terminals, and open .next-workspace with a double click, for your user
   nexteditor --unregister              take that back
   nexteditor --operations              what scripts and agents can ask of an open editor, as JSON
   nexteditor --help                    this text
@@ -297,11 +298,16 @@ int RunAction(const Arguments& arguments) {
     return EXIT_SUCCESS;
 }
 
-/// The folder to open and the files for its tabs. Returns what is wrong with them.
-std::string ChooseTargets(const Arguments& arguments, const next::SessionStore& sessions, fs::path& folder, std::vector<fs::path>& files) {
+/// The folder to open, the workspace file that named it, and the files for its tabs. Returns what is wrong with them.
+std::string ChooseTargets(const Arguments& arguments, const next::SessionStore& sessions, fs::path& folder, next::WorkspaceFile& workspace, std::vector<fs::path>& files) {
     std::error_code problem;
     for (const fs::path& target : arguments.targets) {
-        const fs::path whole = fs::weakly_canonical(fs::absolute(target), problem);
+        fs::path whole = fs::weakly_canonical(fs::absolute(target), problem);
+        if (next::IsWorkspaceFile(whole) && !fs::is_directory(whole, problem)) {
+            workspace = next::ReadWorkspace(whole);
+            if (!workspace.problem.empty()) return workspace.problem;
+            whole = workspace.folder;
+        }
         if (fs::is_directory(whole, problem)) {
             if (!folder.empty()) return "Only one folder can be opened in a window";
             folder = whole;
@@ -316,11 +322,23 @@ std::string ChooseTargets(const Arguments& arguments, const next::SessionStore& 
     return "";
 }
 
+/// The workspace file that the project had the last time, when none was given and it still names this folder.
+next::WorkspaceFile WorkspaceOfBefore(const next::SessionStore& sessions, const fs::path& folder) {
+    if (sessions.Workspace().empty()) return {};
+    next::WorkspaceFile workspace = next::ReadWorkspace(sessions.Workspace());
+    std::error_code problem;
+    if (workspace.problem.empty() && !fs::equivalent(workspace.folder, folder, problem)) workspace.problem = next::PathText(workspace.path.filename()) + " names another folder now";
+    if (!workspace.problem.empty()) return next::WriteLog("warning", "Workspace", workspace.problem + ". The project goes on without it"), next::WorkspaceFile();
+    workspace.others.clear(); // the person was told when the file was opened
+    return workspace;
+}
+
 /// Declares and reads the settings.
-std::string PrepareSettings(const Arguments& arguments, const fs::path& store, const fs::path& folder) {
+std::string PrepareSettings(const Arguments& arguments, const fs::path& store, const fs::path& folder, const next::WorkspaceFile& workspace) {
     next::Settings& settings = next::GetSettings();
     if (const std::string problem = settings.Declare(arguments.root / kDefaults); !problem.empty()) return std::string(kDefaults) + " cannot be used: " + problem;
     settings.Declare(next::ShortcutSettings());
+    if (!workspace.path.empty()) settings.TakeWorkspace(next::PathText(workspace.path.filename()), workspace.settings);
     settings.Open(store.empty() ? fs::path() : store / "settings.json", folder.empty() ? fs::path() : folder / ".nexteditor/settings.json");
     for (const std::string& assignment : arguments.forced)
         if (!settings.Force(assignment)) next::WriteLog("warning", "Settings", "--set " + assignment + " was not understood");
@@ -420,11 +438,12 @@ void ShowPast(App& app, const std::vector<next::CrashSummary>& found) {
 }
 
 /// Runs the window until it closes.
-void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::WindowEntry& entry, next::SessionStore& sessions, const fs::path& folder, const std::vector<fs::path>& files) {
+void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::WindowEntry& entry, next::SessionStore& sessions, const fs::path& folder, const next::WorkspaceFile& workspace, const std::vector<fs::path>& files) {
     next::Recorder recorder; // before the agents, which end with the App, so that it has their end
     next::Watch watch;
     App app(host, arguments.root, folder);
     app.reports = ReportsOf(store);
+    app.TakeWorkspace(workspace);
     app.recent = sessions.Recent();
     if (!arguments.afterCrash.empty()) app.crash = next::ReadCrashSummary(arguments.afterCrash);
     if (arguments.github == "off") app.plugins.github.isOff = true;
@@ -528,8 +547,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (arguments.root.empty()) return Refuse(arguments, std::string("The files that come with the editor were not found: ") + kDefaults);
     next::SessionStore sessions(store);
     fs::path folder;
+    next::WorkspaceFile workspace;
     std::vector<fs::path> files;
-    if (const std::string problem = ChooseTargets(arguments, sessions, folder, files); !problem.empty()) return Refuse(arguments, problem);
+    if (const std::string problem = ChooseTargets(arguments, sessions, folder, workspace, files); !problem.empty()) return Refuse(arguments, problem);
     const bool comesBack = !arguments.afterCrash.empty() || !arguments.ready.empty();
     const bool isOfPerson = !arguments.window.hidden || arguments.isApart;
     // An agent or a check keeps its hidden editor as a child, and the updater waits for the process that it started.
@@ -543,19 +563,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     const std::jthread shortcut = KeepInStartMenu(arguments); // the disk may be slow, and the window does not wait for it
     sessions.Remember(folder);
     sessions.Open(folder);
+    if (workspace.path.empty()) workspace = WorkspaceOfBefore(sessions, folder);
 
     // Only a check hurries, and only while its steps do not wait. A hidden editor of an agent stays open for long, and rests between two frames.
     arguments.window.isPaced = arguments.window.hidden && arguments.steps.empty();
     Host host;
     if (!host.Open(arguments.window, arguments.root / "assets/icon.ico")) return Refuse(arguments, "The window could not be created. Direct3D 11 is required.");
     // The names of the keys come from ImGui, which begins with the window.
-    if (const std::string problem = PrepareSettings(arguments, store, folder); !problem.empty()) return Refuse(arguments, problem);
+    if (const std::string problem = PrepareSettings(arguments, store, folder, workspace); !problem.empty()) return Refuse(arguments, problem);
     next::KeepNewestLogs(reports, static_cast<int>(next::GetSettings().Number("reports.kept-logs")));
     next::WriteLog("info", "Host", std::format("{}, scale {}", host.GraphicsCard(), host.Scale()));
     if (const std::optional<next::WindowPlace> place = sessions.Window(); place && !arguments.hasSize) host.PutAt(*place), next::WriteLog("info", "Host", "Window asked at " + next::PlaceText(*place));
     ImGui::GetIO().IniFilename = nullptr; // the session has where everything is
     next::LoadFonts(PlainText((arguments.root / "assets/icons/lucide.ttf").c_str()).c_str(), PlainText((arguments.root / "assets/icons/logos.ttf").c_str()).c_str());
     next::ApplyTheme(host.Scale());
-    RunWindow(host, arguments, store, entry, sessions, folder, files);
+    RunWindow(host, arguments, store, entry, sessions, folder, workspace, files);
     return EXIT_SUCCESS;
 }

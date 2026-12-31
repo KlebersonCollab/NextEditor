@@ -90,9 +90,9 @@ void DrawRecentMenu(App& app) {
 void DrawMenus(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(2 * metric::kMargin) - Px(metric::kGap), ImGui::GetStyle().ItemSpacing.y));
     if (BeginBarMenu("File")) {
-        Entries(app, {"file.open", "file.open-folder"});
+        Entries(app, {"file.open", "file.open-folder", "file.open-workspace"});
         DrawRecentMenu(app);
-        Entries(app, {"", "file.save", "file.save-all", "", "file.close", "file.reopen", "", "tools.settings", "", "app.restart", "file.exit"});
+        Entries(app, {"", "file.save-workspace", "", "file.save", "file.save-all", "", "file.close", "file.reopen", "", "tools.settings", "", "app.restart", "file.exit"});
         ImGui::EndMenu();
     }
     if (BeginBarMenu("Edit")) {

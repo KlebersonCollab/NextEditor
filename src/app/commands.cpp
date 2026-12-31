@@ -9,6 +9,7 @@
 #include "services_page/services_page.h"
 #include "settings/settings.h"
 #include "settings/vscode_import.h"
+#include "settings/workspace_file.h"
 #include "terminal/terminal.h"
 #include "ui/icons.h"
 #include "ui/key_names.h"
@@ -176,6 +177,8 @@ std::vector<Command> BuildCommands() {
     return {
         {"file.open", "Open File...", icon::kFileText, kCtrl | ImGuiKey_O, [](App& app) { app.host.PickFile(app.pickedFile, L"All files", L"*.*"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
         {"file.open-folder", "Open Folder...", icon::kFolderOpen, kCtrl | kShift | ImGuiKey_O, [](App& app) { app.host.PickFolder(app.pickedFolder); }, [](const App& app) { return !app.pickedFolder.IsWorking() && !app.host.IsHidden(); }, {}},
+        {"file.open-workspace", "Open Workspace...", icon::kFolderOpen, 0, [](App& app) { app.host.PickFile(app.pickedFile, L"Workspaces", L"*.next-workspace;*.code-workspace"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
+        {"file.save-workspace", "Save Workspace As...", icon::kSave, 0, [](App& app) { app.host.PickPlace(app.pickedWorkspace, ProposedWorkspace(app.folder), L"Workspaces", L"*.next-workspace"); }, [](const App& app) { return app.HasFolder() && !app.pickedWorkspace.IsWorking(); }, {}},
         DocumentCommand("file.save", "Save", icon::kSave, kCtrl | ImGuiKey_S, &Editor::Save, [](const Editor& editor) { return editor.CanSave() && editor.IsDirty(); }),
         {"file.save-all", "Save All", icon::kSave, kCtrl | kAlt | ImGuiKey_S, SaveAll, [](const App& app) { return !app.Unsaved().empty(); }, {}},
         {"file.close", "Close Editor", icon::kX, kCtrl | ImGuiKey_W, [](App& app) { app.CloseDocument(app.activeDocument); }, HasDocument, {}},

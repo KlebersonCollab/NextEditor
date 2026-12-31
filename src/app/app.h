@@ -37,6 +37,7 @@
 namespace next {
 
 class Host;
+struct WorkspaceFile;
 
 /// What the side bar shows.
 enum class SideView { Files, Search, Changes, Pulls };
@@ -163,6 +164,14 @@ public:
     std::string ProjectName() const;
     /// Opens another folder in a new window and closes this one. Asks first about what is not saved.
     void OpenFolder(const std::filesystem::path& next);
+    /// The same for the project of a workspace file. One that cannot be used leaves this window as it is, and says why.
+    void OpenWorkspace(const std::filesystem::path& file);
+    /// A file that the person chose outside of the editor: a workspace opens its project, and any other a tab.
+    void OpenChosen(const std::filesystem::path& file);
+    /// Writes a workspace file for this project, which has it from now on.
+    void SaveWorkspace(const std::filesystem::path& file);
+    /// Takes the file that this window was opened with, and says which of its folders are not here.
+    void TakeWorkspace(const WorkspaceFile& opened);
     /// File that comes with the editor, by its path from there, such as "python/nexteditor_mcp.py".
     std::filesystem::path ProgramFile(std::string_view relative) const { return m_root / relative; }
     /// Whole path of a document or of a path from the open folder. A whole path stays as it is.
@@ -287,6 +296,8 @@ public:
     Host& host;
     /// The open folder, empty for none.
     const std::filesystem::path folder;
+    /// The workspace file that this project was opened with, or saved in. Empty without one.
+    std::filesystem::path workspace;
     Git git;
     /// The push of the repository with its submodules.
     PushAll push;
@@ -356,6 +367,8 @@ public:
     /// What the person is choosing in the dialogs of Windows.
     Later<std::filesystem::path> pickedFolder;
     Later<std::filesystem::path> pickedFile;
+    /// Where the workspace file goes.
+    Later<std::filesystem::path> pickedWorkspace;
     /// The picture that the person copied, until it is in the clipboard.
     CopyPicture copiedPicture;
 

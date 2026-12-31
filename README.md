@@ -117,7 +117,7 @@ zig-out\bin\nextupdate.exe
 
 The first build needs the internet: Zig downloads what it needs, such as the Python that runs the mods.
 
-The editor in use never runs from the folder of the builds. After the next `zig build` it shows **Restart to update** in the status bar. It puts itself in the Start menu, so the search of Windows finds it. `--register` also puts "Open with NextEditor" in the menu of the Explorer, and `--unregister` takes both back.
+The editor in use never runs from the folder of the builds. After the next `zig build` it shows **Restart to update** in the status bar. It puts itself in the Start menu, so the search of Windows finds it. `--register` also puts "Open with NextEditor" in the menu of the Explorer and opens a `.next-workspace` with a double click ([spec](docs/specs/workspace-files.md)), and `--unregister` takes all of it back.
 
 ## Connect an AI agent
 
