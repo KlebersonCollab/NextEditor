@@ -151,6 +151,9 @@ public:
     virtual std::filesystem::path Store(std::string_view part) const = 0;
     /// The editor that this host belongs to, to start its bar. The files that come with it are in the same folder.
     virtual std::filesystem::path Editor() const = 0;
+    /// Arguments for a program of the editor that a part starts for this host: the store, the values given with --set, and in a
+    /// check that nobody sees it and with whom it ends.
+    virtual std::vector<std::string> EditorArguments() const = 0;
     /// This is the host of a check, so nothing that it starts shows itself or uses what the person has.
     virtual bool IsHidden() const = 0;
     /// A switch gives 0 or 1. A name that is not in settings/editor-default.json throws.

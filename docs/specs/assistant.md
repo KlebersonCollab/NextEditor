@@ -1,6 +1,10 @@
 # The assistant "Jarvis"
 
-Not built yet. It is a part of the [host](nexthost.md), which has the messages and says who writes which files.
+Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), and the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. The bar can draw a question, an order, the talk and the microphone, but the host gives it none of them yet. Not built: the talk, the orders, the answers, the shortcut and the voice.
+
+What it costs: no tokens, and no processor at rest. The bar sleeps until the host answers `bar_state`, which waits until something that is on the bar changes. `nexteditor --bar-state <file>` draws the bar from a file, for the checks (`tests/test_assistant.py`).
+
+It is a part of the [host](nexthost.md), which has the messages and says who writes which files.
 
 ## Goal
 

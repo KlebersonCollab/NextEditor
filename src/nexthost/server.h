@@ -25,6 +25,8 @@ public:
         bool isHidden = false;
         /// Seconds that it stays when nothing needs it.
         double idle = 60;
+        /// Values given with --set.
+        std::vector<std::string> forced = {};
     };
 
     HostServer(Options options, std::string build);
@@ -40,6 +42,7 @@ public:
     void Trust(unsigned long process, HostRole role) override { m_roles.Trust(process, role); }
     std::filesystem::path Store(std::string_view part) const override { return m_folder / part; }
     std::filesystem::path Editor() const override { return m_options.editor; }
+    std::vector<std::string> EditorArguments() const override;
     bool IsHidden() const override { return m_options.isHidden; }
     double Setting(std::string_view name) const override;
     std::string SettingText(std::string_view name) const override;

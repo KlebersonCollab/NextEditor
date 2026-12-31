@@ -127,6 +127,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             for (std::error_code problem; !fs::exists(file, problem);) Sleep(kLooksForBreak);
             next::CrashOnPurpose("memory");
         }).detach();
+    host.forced = arguments.forced;
     // Never destroyed: threads that wait for a program may still use it while the process ends.
     auto* server = new next::HostServer(host, next::nexthost::BuildOf(next::OwnProgram()));
     return server->Run() ? EXIT_SUCCESS : kIsNotFirst;

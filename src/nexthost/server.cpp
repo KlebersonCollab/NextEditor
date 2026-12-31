@@ -230,6 +230,14 @@ void HostServer::TakeReplies() {
     }
 }
 
+std::vector<std::string> HostServer::EditorArguments() const {
+    std::vector<std::string> arguments = {"--settings", PathText(m_options.store)};
+    for (const std::string& value : m_options.forced) arguments.insert(arguments.end(), {"--set", value});
+    if (m_options.isHidden) arguments.emplace_back("--hidden");
+    if (m_options.owner) arguments.insert(arguments.end(), {"--host", std::format("--owner {} --idle {}", m_options.owner, m_options.idle)});
+    return arguments;
+}
+
 // ─── The life ───────────────────────────────────────────────────────────────
 
 bool HostServer::IsNeeded() const {

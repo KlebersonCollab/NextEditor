@@ -16,6 +16,8 @@ Something of the editor is alive while no window is: it knows what every window 
 | It falls | The first window that notices starts it again, and it reads its files. After 3 falls in 5 minutes nobody starts it, and the status bar says so. The editor works without it |
 | A window has a newer build | The window calls `replace`. The host takes no new work, waits up to 2 minutes for requests that cannot be asked again, writes its files, starts the new one and ends |
 | The new build does not answer in 5 s | The window starts the copy of before, which stays in its folder until another one works |
+| The bar falls | The host opens it again, hidden or shown as it was and without the keyboard. After 3 falls in 5 minutes it stays closed until `show_bar` or a change of the settings; `status` has it in `bar` |
+| The host falls while no window is open | The bar starts it again, as a window does |
 | `nextupdate.exe` swaps the editor | Nothing here is in its way: no program runs from the folder of the editor, except the bar, which closes with the windows and is opened again by the host |
 | The person signs in to Windows | The host starts, when the assistant and `host.with-windows` are on: a value in `HKCU\...\Run`, and no scheduled task |
 

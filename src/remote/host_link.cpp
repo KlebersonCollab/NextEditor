@@ -78,6 +78,7 @@ struct HostLink::Shared {
     std::vector<std::string> arguments;
     Json hello;
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::function<void()> wakes;
 
     std::mutex mutex;
     State state = State::Off;
@@ -107,9 +108,14 @@ struct HostLink::Shared {
     fs::path ProgramOfBuild(const std::string& build) const { return folder / build / nexthost::kProgram; }
 
     void Say(State now, const std::string& why = {}) {
-        const std::scoped_lock lock(mutex);
-        state = now, problem = why;
-        if (now != State::On) process = 0;
+        {
+            const std::scoped_lock lock(mutex);
+            const bool isSame = state == now && problem == why;
+            state = now, problem = why;
+            if (now != State::On) process = 0;
+            if (isSame) return;
+        }
+        if (wakes) wakes();
     }
 
     Json Request(const char* method, Json parameters) const { return {{"method", method}, {"client", "Window"}, {"from", {{"folder", hello["folder"]}}}, {"parameters", std::move(parameters)}}; }
@@ -171,8 +177,11 @@ struct HostLink::Shared {
         if (!host) return Greeting::Nobody;
         isOlder = answer["result"].value("isOlder", false);
         silent = 0;
-        const std::scoped_lock lock(mutex);
-        state = State::On, problem.clear(), process = said.process;
+        {
+            const std::scoped_lock lock(mutex);
+            state = State::On, problem.clear(), process = said.process;
+        }
+        if (wakes) wakes();
         return Greeting::Known;
     }
 
@@ -315,7 +324,7 @@ struct HostLink::Shared {
 HostLink::HostLink() = default;
 HostLink::~HostLink() = default;
 
-void HostLink::Open(const App& app, Places places) {
+void HostLink::Open(const fs::path& folder, const std::string& project, Places places) {
     // The programs that this window starts ask the same host, or none.
     const std::string id = HostIdOf(places.store);
     SetEnvironmentVariableW(L"NEXTHOST", PathFrom(id.empty() ? "none" : id).c_str());
@@ -323,7 +332,8 @@ void HostLink::Open(const App& app, Places places) {
     m_shared = std::make_shared<Shared>();
     m_shared->folder = fs::absolute(places.store) / nexthost::kFolder;
     m_shared->pipe = HostPipe(id);
-    m_shared->hello = {{"build", nexthost::BuildOf(Shared::OwnHost())}, {"protocol", nexthost::kProtocol}, {"folder", PathText(app.folder)}, {"project", app.ProjectName()}};
+    m_shared->hello = {{"build", nexthost::BuildOf(Shared::OwnHost())}, {"protocol", nexthost::kProtocol}, {"folder", PathText(folder)}, {"project", project}};
+    m_shared->wakes = std::move(places.wakes);
     std::vector<std::string>& arguments = m_shared->arguments;
     arguments = {"--store", PathText(fs::absolute(places.store)), "--editor", PathText(OwnProgram())};
     for (const std::string& value : places.forced) arguments.insert(arguments.end(), {"--set", value});
@@ -332,7 +342,7 @@ void HostLink::Open(const App& app, Places places) {
     std::thread([shared = m_shared] { shared->Run(); }).detach();
 }
 
-void HostLink::Update(App& app) {
+void HostLink::Follow() {
     if (!m_shared) return;
     std::vector<std::function<void()>> replies;
     {
@@ -341,6 +351,11 @@ void HostLink::Update(App& app) {
         if (const bool wants = GetSettings().On("host.enabled"); std::exchange(m_shared->isWanted, wants) != wants) SetEvent(m_shared->wake);
     }
     for (const std::function<void()>& reply : replies) reply();
+}
+
+void HostLink::Update(App& app) {
+    if (!m_shared) return;
+    Follow();
     const double now = ImGui::GetTime();
     if (now < m_nextLook || !GetSettings().On("host.enabled")) return;
     m_nextLook = now + kLookEvery;
@@ -405,8 +420,11 @@ void HostLink::Ask(std::string method, Json parameters, std::function<void(Json 
         if (!answer.is_object()) problem = "The host ended before it answered";
         else if (!answer.contains("result")) problem = answer.value("error", "The host gave no reason");
         else result = answer["result"];
-        const std::scoped_lock lock(shared->mutex);
-        shared->replies.emplace_back([reply, result = std::move(result), problem = std::move(problem)] { reply(result, problem); });
+        {
+            const std::scoped_lock lock(shared->mutex);
+            shared->replies.emplace_back([reply, result = std::move(result), problem = std::move(problem)] { reply(result, problem); });
+        }
+        if (shared->wakes) shared->wakes();
     }).detach();
 }
 
