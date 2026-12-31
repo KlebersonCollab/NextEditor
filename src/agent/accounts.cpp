@@ -15,6 +15,8 @@ namespace fs = std::filesystem;
 constexpr const char* kOwnFolder = ".claude";
 constexpr const char* kOtherFolders = ".claude-accounts";
 constexpr const char* kOfServices = ".claude-";
+/// Seconds between two readings of the limits of an account.
+constexpr int64_t kUsageEvery = 300;
 
 bool IsFolder(const fs::path& folder) {
     std::error_code problem;
@@ -322,6 +324,10 @@ void Accounts::AskUsage(Account& account) {
         TakeUsage(account, answer);
         account.isAskingUsage = false;
     });
+}
+
+void Accounts::Freshen(Account& account) {
+    if (account.state == Account::State::In && !account.IsBusy() && Now() - std::max(account.limitsRead, account.limitsAsked) >= kUsageEvery) AskUsage(account);
 }
 
 void Accounts::TakeUsage(Account& account, const Json& usage) {

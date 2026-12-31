@@ -1648,9 +1648,9 @@ void Conversation::AskMeters() {
             if (const double tokens = NumberOf(part, "tokens"); tokens > 0) m_context.parts.emplace_back(TextOf(part, "name"), tokens);
     });
     if (HasOtherModel()) return; // it has no limits of a plan
-    m_link->AskControl({{"subtype", "get_usage"}}, [this, id = m_processAccount](const Json& answer, const std::string&) {
-        if (Account* account = m_shared.accounts.Find(id)) Accounts::TakeUsage(*account, answer);
-    });
+    // Never this process: it asks the internet for them and reads nothing until that answers, and then each command whose hook
+    // waits for the editor fails after 10 s.
+    if (Account* account = m_shared.accounts.Find(m_processAccount)) m_shared.accounts.Freshen(*account);
 }
 
 // ─── Questions ──────────────────────────────────────────────────────────────

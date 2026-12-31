@@ -117,6 +117,8 @@ public:
 
     void AskStatus(Account& account);
     void AskUsage(Account& account);
+    /// The same when what is known is some minutes old. It starts a program, so not after each answer.
+    void Freshen(Account& account);
     /// Opens the login or the logout of Claude Code. One that still waits ends first, so this opens its page again too.
     void Login(Account& account, bool isLogin);
     /// Ends a login that waits. A new account leaves the list, and any other stays as it was.

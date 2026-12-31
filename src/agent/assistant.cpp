@@ -35,8 +35,6 @@ constexpr unsigned long kLastTurn = 2000;
 constexpr size_t kMostClosed = 10;
 /// Messages between two windows without a word of the person, so that they do not answer each other forever.
 constexpr int kMostInARow = 6;
-/// Seconds between two readings of the limits of the account in use, which the status bar shows.
-constexpr int64_t kUsageEvery = 300;
 /// Agents and commands that a line about the work names.
 constexpr size_t kNamedWorks = 3;
 /// Files of a folder with which Claude Code or the editor runs programs by itself.
@@ -337,8 +335,7 @@ void Assistant::Update(App& app) {
         }
     }
     // The status bar shows how much of the account in use is used, so that stays fresh once the panel was seen.
-    if (Account& used = shared.accounts.InUse(); m_hasAsked && used.state == Account::State::In && !used.IsBusy() && Now() - std::max(used.limitsRead, used.limitsAsked) >= kUsageEvery)
-        shared.accounts.AskUsage(used);
+    if (m_hasAsked) shared.accounts.Freshen(shared.accounts.InUse());
     if (shared.accounts.IsBusy()) app.host.Wake();
     FollowTabs(app);
     if (const Document* document = app.ActiveDocument(); document && !document->IsChat() && !document->IsPanel()) m_document = document->IsPreview() ? document->Previewed() : document->Name();

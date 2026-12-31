@@ -555,6 +555,7 @@ class Claude:
 
     def on_get_usage(self, _):
         who = account()
+        time.sleep(who.get("slow", 0))  # the true one reads nothing more until the internet answered, also no answer to a hook
         if "used" not in who or who.get("expired"):
             return {"rate_limits_available": False, "rate_limits": None}
         returns = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(who.get("returns", time.time() + 7200)))

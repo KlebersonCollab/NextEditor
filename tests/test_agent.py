@@ -305,6 +305,11 @@ class TurnTest(AgentTest):
 
 class ProgramTest(AgentTest):
     """What the editor tells Claude Code at the start, and what it does when that goes wrong."""
+    def test_slow_answer_about_the_limits_holds_no_turn_back(self):
+        """Claude Code reads nothing while it asks the internet for them, so each command failed that waited for its hook."""
+        self.account(".claude", used=0.1, slow=600)
+        self.assertEqual(self.talk("say one", ENDS, "wait 10", *say("say two"), ENDS)[-1]["agentLast"], "two")
+
     def test_what_the_settings_and_the_menus_chose_reaches_claude_code(self):
         said = self.talk("options", ENDS, extra=("--set", "agent.model=haiku", "--set", "agent.effort=high", "--set", "agent.permission=Plan mode"))[-1]
         self.assertEqual(said["agentLast"], "model haiku, effort high, mode plan, account .claude")
