@@ -10,6 +10,7 @@ Each phase ends with something that can be used. The checklists live in `.rulebo
 | **4. Any AI** | Other AIs, accounts of each, and a switch that keeps the context | `phase4_agent-providers`, `phase4_mcp-and-plugins`, `phase4_host-base`, `phase4_assistant`, `phase4_ai-services`, `phase4_model-by-task` |
 | **5. Deeper** | Language servers, editor groups, processes that survive a restart, pull requests that are reviewed and merged from the editor | `phase5_language-servers`, `phase5_editor-groups`, `phase5_surviving-processes`, `phase5_pull-requests` |
 | **6. Public** | First public release | `phase6_first-release` |
+| **7. Team** | The computers of a team in a private network: assets from PC to PC, AI services and graphics cards with limits. Begun beside 1.0, and off until it is proven | `phase7_team-network` |
 
 Phase 2 comes this early on purpose: from there on, the editor is built from inside itself.
 

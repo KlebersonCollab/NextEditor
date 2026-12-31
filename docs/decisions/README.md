@@ -10,3 +10,4 @@
 | [0006](0006-mods-inside-the-editor.md) | Mods in Python inside the editor | Accepted |
 | [0007](0007-one-host-for-the-user.md) | One host process for the user, and a keeper for each program that must survive | Proposed |
 | [0008](0008-wix-installer.md) | WiX 5 makes the installer | Accepted |
+| [0009](0009-iroh-for-the-team.md) | iroh connects the computers of a team | Accepted |
