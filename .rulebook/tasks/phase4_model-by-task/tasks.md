@@ -11,12 +11,12 @@
 - [x] 1.3 Offer to begin afresh from the journal after the cache ended or when the task changes — proof: 6 tests of test_thrift.LongConversationTest fail on the build of 0b2b3a5 and pass now; the card and the note were looked at in scale 1 and 2
 - [x] 1.4 Long outputs of tools to a file, and messages of agents and windows together — proof: agent.longest-output for commands (bashOutputMaxChars), agent.join-messages for windows; the 5 tests of test_messages.JoinTest fail on the build of 0b2b3a5 and pass now. The notices of agents come from Claude Code and cannot be held
 - [x] 1.5 Try which of the hook on Agent and agent.spawn changes the model in the way the editor runs Claude Code — proof: 8 runs of Claude Code 2.1.358 (zig-out/model-hook/r1 to r8): both change it, in the mode that asks and in auto mode; the hook is recommended, and the table with its limits is in docs/specs/model-by-task.md
-- [ ] 1.6 The table, with off, only count and on; one week with only count — built (python/nexteditor_model.py, test_model_table, two real runs); open: the week with only count, which begins with the release that has it
-- [ ] 1.7 Going up to a stronger model after two failures, with the brief and the error
-- [ ] 1.8 Measure of accepted pieces of work, and the page before and after
-- [ ] 1.9 judge for the tasks that fit two lines, after judge exists in phase4_ai-services — open: judge exists since phase4_ai-services 1.8, so nothing holds this back
+- [ ] 1.6 The table, with off, only count and on; one week with only count — built (python/nexteditor_model.py, test_model_table, two real runs); open: the week with only count, which begins with the release 0.9.0 on 2026-12-31, so look at the page Spending from 2027-01-07 on
+- [x] 1.7 Going up to a stronger model after two failures, with the brief and the error — proof: 9 tests of test_model_table.FailedTwiceTest; Claude Code 2.1.358 against a server of a script gave the hook each end of an agent and took the new model and order
+- [x] 1.8 Measure of accepted pieces of work, and the page before and after — proof: 3 tests of test_model_table.WorkPageTest; the page was looked at wide and narrow. Not built: the percent of the limit of the account by day
+- [x] 1.9 judge for the tasks that fit two lines, after judge exists in phase4_ai-services — off from the start, and only the title is sent; proof: 4 tests of test_model_table.InDoubtTest with a stand-in for the host
 
 ## 2. Tail (docs + tests — check or waive with tailWaiver)
-- [ ] 2.1 Update or create documentation covering the implementation (user-visible change: a `rulebook changelog add` fragment, never CHANGELOG.md edits)
-- [ ] 2.2 Write tests covering the new behavior
-- [ ] 2.3 Run tests and confirm they pass
+- [x] 2.1 Update or create documentation covering the implementation (user-visible change: a `rulebook changelog add` fragment, never CHANGELOG.md edits)
+- [x] 2.2 Write tests covering the new behavior
+- [x] 2.3 Run tests and confirm they pass

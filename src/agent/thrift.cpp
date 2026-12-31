@@ -43,6 +43,7 @@ std::vector<std::string> ModelTable() {
     std::vector<std::string> table = {kPositions[position], PathText(counts)};
     constexpr std::pair<const char*, const char*> kLines[] = {{"search", "agent.model-search"}, {"docs", "agent.model-docs"}, {"tests", "agent.model-tests"}, {"mechanical", "agent.model-mechanical"}};
     for (const auto& [kind, setting] : kLines) table.push_back(std::format("{}={}", kind, GetSettings().Text(setting)));
+    if (GetSettings().On("agent.model-judge")) table.emplace_back("judge=on");
     return table;
 }
 

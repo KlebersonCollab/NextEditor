@@ -13,6 +13,8 @@ namespace next {
 /// What a token costs beside one of new input, by the price list (https://platform.claude.com/docs/en/about-claude/pricing, read on
 /// 2026-12-29): written to the cache for 5 minutes or for 1 hour, read from it, and output. Reading is that of Opus 5.6, see OfModel.
 namespace price {
+/// Dollars for a million tokens of new input of Opus 5.6.
+inline constexpr double kOpusInput = 4;
 inline constexpr double kWritten = 1.25, kWrittenHour = 2, kRead = 0.05, kOutput = 5;
 
 struct Model {
@@ -52,6 +54,26 @@ struct TableLine {
     double saved = 0, saves = 0;
 };
 
+/// What came of the work of agents, by the same counts: one kind of work that began with one model. An agent that began the work of
+/// another one again is a part of that piece, with its cost. Whether a piece was accepted is a guess: nobody sent it back and its last
+/// check did not fail. Only agents whose end was counted are here.
+struct WorkLine {
+    std::string kind, model;
+    int pieces = 0;
+    int accepted = 0;
+    /// Failed or were sent back at least once.
+    int back = 0;
+    /// Failed twice, and those of them that a stronger model began again.
+    int failedTwice = 0, wentUp = 0;
+    /// Of all of them, as in SpendingDays.
+    double cost = 0;
+
+    double BackShare() const { return pieces > 0 ? static_cast<double>(back) / pieces : 0; }
+    /// Dollars for an accepted one, with what those cost that were not. Below 0 when none was accepted.
+    double Dollars() const { return accepted > 0 ? cost * price::kOpusInput / 1e6 / accepted : -1; }
+    void Add(const WorkLine& other);
+};
+
 /// What some days cost, in tokens of new input of Opus 5.6 by the price list: cache written 1.25, or 2 for one hour, cache read 0.05,
 /// output 5, and each model by its own price. It is for comparing, and is not a bill.
 struct SpendingDays {
@@ -78,6 +100,8 @@ struct SpendingDays {
     /// Agents that the table of models looked at, and the lines of it that chose a smaller model. Only of the last 7 days.
     int looked = 0;
     std::vector<TableLine> table;
+    /// By the kind, and then the dearest model first.
+    std::vector<WorkLine> work;
 
     double Share(double part) const { return cost > 0 ? part / cost : 0; }
 };
@@ -87,6 +111,19 @@ struct SpendingWeeks {
     SpendingDays now;
     SpendingDays before;
 };
+
+/// A smaller model beside the dearer ones for one kind of work, in both weeks.
+struct WorkVerdict {
+    WorkLine smaller, dearer;
+    /// There are enough pieces of both to say something.
+    bool isJudged = false;
+    /// An accepted piece costs more with the smaller one, or many more came back.
+    bool isPoor = false;
+};
+/// The pieces of work after which the smaller model is judged.
+inline constexpr int kEnoughWork = 20;
+/// `model` is a family, such as "Haiku". Nothing when no piece of this kind began with it.
+WorkVerdict JudgeWork(const SpendingWeeks& weeks, const std::string& kind, const std::string& model);
 
 struct Spending {
     SpendingWeeks all;

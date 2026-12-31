@@ -127,7 +127,11 @@ Json SettingsOf(const ClaudeStart& start, const fs::path& python) {
     // What it prints goes into the order for the summary. An answer to a hook of the protocol does not.
     settings["hooks"]["PreCompact"] = Json::array({{{"hooks", runs("nexteditor_keep.py", {}, 10)}}});
     // When it is too slow or fails, the agent starts as it was asked.
-    if (!start.modelTable.empty()) settings["hooks"]["PreToolUse"] = Json::array({{{"matcher", "Agent"}, {"hooks", runs("nexteditor_model.py", start.modelTable, 3)}}});
+    if (!start.modelTable.empty()) {
+        const Json look = runs("nexteditor_model.py", start.modelTable, 3);
+        settings["hooks"]["PreToolUse"] = Json::array({{{"matcher", "Agent|SendMessage"}, {"hooks", look}}});
+        settings["hooks"]["SubagentStop"] = Json::array({{{"hooks", look}}}); // it only counts how the agent ended
+    }
     return settings;
 }
 

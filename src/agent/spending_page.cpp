@@ -54,12 +54,19 @@ Json JsonOf(const SpendingDays& days) {
     for (const SpendingModel& each : days.models) models.push_back({{"name", each.name}, {"cost", each.cost}, {"share", days.Share(each.cost)}, {"agents", each.agents}, {"input", each.input}, {"read", each.read}, {"output", each.output}, {"isKnown", each.isKnown}});
     Json table = Json::array();
     for (const TableLine& each : days.table) table.push_back({{"kind", each.kind}, {"model", each.model}, {"agents", each.agents}, {"changed", each.changed}, {"saved", each.saved}, {"saves", each.saves}});
-    return {{"models", models}, {"looked", days.looked}, {"table", table}, {"cost", days.cost}, {"written", days.written}, {"read", days.read}, {"output", days.output}, {"agents", days.agents}, {"again", days.again}, {"lost", days.lost}, {"bySize", days.bySize}, {"outputs", days.outputs}, {"hourCache", days.hourCache}, {"requests", days.requests}};
+    Json work = Json::array();
+    for (const WorkLine& each : days.work) work.push_back({{"kind", each.kind}, {"model", each.model}, {"pieces", each.pieces}, {"accepted", each.accepted}, {"back", each.back}, {"failedTwice", each.failedTwice}, {"wentUp", each.wentUp}, {"dollars", each.Dollars()}});
+    return {{"models", models}, {"looked", days.looked}, {"table", table}, {"work", work}, {"cost", days.cost}, {"written", days.written}, {"read", days.read}, {"output", days.output}, {"agents", days.agents}, {"again", days.again}, {"lost", days.lost}, {"bySize", days.bySize}, {"outputs", days.outputs}, {"hourCache", days.hourCache}, {"requests", days.requests}};
 }
 
 const char* KindName(const std::string& kind) {
-    return kind == "search" ? "Searches" : kind == "docs" ? "Documentation" : kind == "tests" ? "Tests" : "Mechanical changes";
+    return kind == "search" ? "Searches" : kind == "docs" ? "Documentation" : kind == "tests" ? "Tests" : kind == "mechanical" ? "Mechanical changes" : "Other work";
 }
+
+/// The kinds of the table of models, each with a setting "agent.model-<kind>".
+constexpr const char* kKinds[] = {"search", "docs", "tests", "mechanical"};
+
+std::string DollarsOf(const WorkLine& work) { return work.accepted > 0 ? std::format("US${:.2f}", work.Dollars()) : "None accepted"; }
 
 } // namespace
 
@@ -163,6 +170,52 @@ void SpendingPage::DrawChoices(const SpendingDays& days) {
     Wrapped(isOff ? "It is off now. Settings > Agent turns it on." : GetSettings().Choice("agent.model-table") == 1 ? "It only counts now, and changes nothing. Settings > Agent turns it on." : "It is on. Settings > Agent has the table.", color::kFaint);
 }
 
+void SpendingPage::DrawWork(const SpendingWeeks& weeks) {
+    std::vector<WorkLine> lines = weeks.now.work;
+    const auto lineOf = [](const std::vector<WorkLine>& work, const WorkLine& like) { return std::ranges::find_if(work, [&](const WorkLine& each) { return each.kind == like.kind && each.model == like.model; }); };
+    std::ranges::copy_if(weeks.before.work, std::back_inserter(lines), [&](const WorkLine& each) { return lineOf(weeks.now.work, each) == weeks.now.work.end(); });
+    if (lines.empty()) return;
+    std::ranges::stable_sort(lines, {}, &WorkLine::kind);
+    ImGui::Spacing();
+    Tinted("What an accepted piece of work of agents costs", color::kText);
+    Tooltip("By the price list, with the work that was not accepted and what began it again. Accepted is a guess: nobody sent it back, and its last check did not fail.\nThe two weeks do not have the same work, so it is an indication");
+    if (ImGui::BeginTable("##work", 3, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("##what", 0, 1.4f), ImGui::TableSetupColumn("##before", 0, 1), ImGui::TableSetupColumn("##now", 0, 1);
+        ImGui::PushTextWrapPos(0);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(), ImGui::TableNextColumn(), Tinted("7 days before", color::kFaint);
+        ImGui::TableNextColumn(), Tinted("Last 7 days", color::kText);
+        const auto told = [&](const std::vector<WorkLine>& work, const WorkLine& like) {
+            const auto found = lineOf(work, like);
+            return found == work.end() ? "-" : std::format("{}, {} of {} came back", DollarsOf(*found), found->back, found->pieces);
+        };
+        for (const WorkLine& each : lines) Row(std::format("{}, {}", KindName(each.kind), each.model).c_str(), told(weeks.before.work, each), told(weeks.now.work, each));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTable();
+    }
+    int twice = 0, up = 0;
+    for (const WorkLine& each : weeks.now.work) twice += each.failedTwice, up += each.wentUp;
+    if (twice > 0) Wrapped(std::format("{} failed twice in the last 7 days, and a stronger model began {} of them again.", twice, up), color::kMuted);
+    if (GetSettings().Choice("agent.model-table") == 0) return;
+    for (const std::string kind : kKinds) {
+        const std::string setting = "agent.model-" + kind;
+        const WorkVerdict verdict = JudgeWork(weeks, kind, GetSettings().Text(setting));
+        if (verdict.smaller.pieces == 0 || verdict.dearer.pieces == 0) continue;
+        const std::string name = std::format("{} with {}", KindName(kind), verdict.smaller.model);
+        if (!verdict.isJudged) {
+            Wrapped(std::format("{}: too few to judge, {} of {}, and {} with a larger model.", name, verdict.smaller.pieces, kEnoughWork, verdict.dearer.pieces), color::kFaint);
+            continue;
+        }
+        const auto numbers = [](const WorkLine& each) { return std::format("{} each, {:.0f}% came back", DollarsOf(each), each.BackShare() * 100); };
+        Wrapped(std::format("{}: {}. With a larger model: {}.", name, numbers(verdict.smaller), numbers(verdict.dearer)), verdict.isPoor ? color::kGold : color::kGreen);
+        if (!verdict.isPoor) continue;
+        ImGui::PushID(kind.c_str());
+        if (TextButton(icon::kUndo2, "Keep the larger model for these")) GetSettings().Of(SettingLayer::Editor).insert_or_assign(setting, std::string("As it is"));
+        Tooltip("The smaller one does not save here. From the next start of Claude Code, and Settings > Agent turns it back");
+        ImGui::PopID();
+    }
+}
+
 void SpendingPage::DrawOffer(const SpendingWeeks& weeks) {
     const double saves = -weeks.now.Share(weeks.now.hourCache);
     const bool isOn = GetSettings().On("agent.hour-cache");
@@ -195,6 +248,7 @@ void SpendingPage::Draw(App& app, Assistant& assistant) {
         DrawModels(weeks.now);
         DrawTable(weeks);
         DrawChoices(weeks.now);
+        DrawWork(weeks);
         DrawOffer(weeks);
         ImGui::Spacing();
         Wrapped("From the files that Claude Code keeps on this computer. Only sizes are read, no text, and nothing is sent.", color::kFaint);

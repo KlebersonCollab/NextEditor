@@ -22,6 +22,7 @@ private:
     void DrawModels(const SpendingDays& days);
     void DrawTable(const SpendingWeeks& weeks);
     void DrawChoices(const SpendingDays& days);
+    void DrawWork(const SpendingWeeks& weeks);
     void DrawOffer(const SpendingWeeks& weeks);
 
     Later<Spending> m_reading;

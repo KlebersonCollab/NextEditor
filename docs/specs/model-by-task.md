@@ -1,6 +1,6 @@
 # The model for each task, and shorter conversations
 
-Built: the levers for agents that wait (Lever 0), the text for the model, the page Spending, and the table of models for agents, which only counts for now. The rest is not. The table and the measures are in the [host](nexthost.md), as a part of the [services](ai-services.md).
+Built: the levers for agents that wait (Lever 0), the text for the model, the page Spending, and the table of models for agents with the going up after two failures and the measure of accepted work. The table only counts from the start, and changes nothing until the person turns it on. It runs in the editor and in a hook of Claude Code, not in the [host](nexthost.md). Only the question to Jev goes through the [services](ai-services.md) there.
 
 ## Goal
 
@@ -117,12 +117,12 @@ The person edits it. The first line that fits is used.
 | Documentation, changelog, texts | words, or only `.md` files | Sonnet | Opus |
 | Tests, running and repairing them | words, or files of tests | Sonnet | Opus |
 | Mechanical change in many files | words | Sonnet | Opus |
-| Feature, repair | the rest | Opus | Fable |
-| Architecture, bug that came back, review of something risky | words, or went up | Fable | the person |
+| Feature, repair | the rest | Opus | the person |
+| Architecture, bug that came back, review of something risky | words, or went up | the model of the conversation | the person |
 | Yes or no, one of a few, order by importance | `judge` | Jev | Haiku |
 | A second opinion | `ask_model` | another provider | — |
 
-Who decides: a model that the person named, always; then the table; then, for a task that fits two lines, one question to Jev. A small model never decides for a whole project, and no request waits more than 1 s for a choice: without an answer it is the line "the rest".
+Who decides: a model that the person named, always; then the table; then, for a task that fits a line only in a part, one question to Jev, when the person turned that on. Nothing goes over Opus by itself, decided by the owner on 2026-12-31. A small model never decides for a whole project, and no request waits more than 1 s for a choice: without an answer it is the line "the rest".
 
 The editor applies it with a hook on the tool `Agent` that changes its `model` (`updatedInput`), or with [`agent.spawn`](https://code.claude.com/docs/en/plugins/mods/overview), which also sees an agent that comes back. Both work in the way the editor runs Claude Code. **The hook is the one to build.**
 
@@ -156,11 +156,13 @@ Three positions of `agent.model-table`: **off**, **only count** (says what it wo
 `python/nexteditor_model.py`, a hook `PreToolUse` on `Agent` of the kind command, in the `--settings` of the editor. The position and the table count from the next start of Claude Code. An account of another company gets no hook.
 
 - **The lines**: searches (Haiku), documentation, tests and mechanical changes (Sonnet). Each has a setting, `agent.model-search`, `-docs`, `-tests` and `-mechanical`, with "As it is" to leave it out.
-- **It only goes down.** The line "the rest" keeps the model, and so does the one for architecture, where the table above names Fable: that would cost more. Going up is not built.
+- **It only goes down.** The line "the rest" keeps the model, and so does the one for architecture. Going up is only for work that failed twice, see below.
 - **The words** are those of the description, in English and Portuguese. Each part of it has to be known, so "Fix the login and add tests" stays. A word such as review, security, crash or design keeps the model, and so does an order that tells a search to change something.
 - **It stays** when the call names a model, when the definition of the type fixes one, for a type that is not found (those of plugins), for a fork, and with `CLAUDE_CODE_SUBAGENT_MODEL`.
 - **The model of now** is read from the answer that has the call. Claude Code writes it about 50 ms after the hook begins, so the hook looks for it for at most 0.5 s. Without a known model it stays.
-- **What is counted** is in `model-table.jsonl` beside the settings of the person: time, id of the call, kind, the two models, and whether it was changed. The page Spending joins it with the files of the agents by that id, and says what the same tokens cost with the other model. A smaller model can need more of them.
+- **What is counted** is in `model-table.jsonl` beside the settings of the person: time, id of the call, kind, the two models, and whether it was changed; and how each turn of an agent ended. The page Spending joins it with the files of the agents by that id, and says what the same tokens cost with the other model. A smaller model can need more of them.
+
+**When a task is in doubt.** `agent.model-judge`, off from the start. In "Write tests and look at the list" one part of the title fits a line and another fits none. Then the hook asks `judge` of the host if the task is only of that line. It sends the title of the task and nothing more: not the order, not the folder in words. A sure yes (0.8) within 1 s gives the model of the table, and everything else keeps the model. Without an answer nothing is asked for an hour, because each question can bring the notice for paid services to the screen. It is not asked in "only count", and not without a host or a key for Jev.
 
 It costs no token in "only count", and about 0.1 s for each start of an agent: 40 ms of its own and the wait for the answer. "On" adds the check of auto mode from the table above. If the hook fails or takes 3 s, the agent starts as it was asked.
 
@@ -168,31 +170,42 @@ Tried with Claude Code 2.1.358 in two short runs, in auto mode and in the mode t
 
 ### When the result is poor
 
-The work goes up one step when the program sees it, and not when a model is unhappy with itself:
+The work goes up one step after two failures. The same script counts them, as a hook `SubagentStop`, and asks no model for it. One failure is one of these:
 
-- the tests or the checks of the task fail after the agent said it was done, twice;
-- the same work came back to the agent a third time;
-- the agent reached its limit of turns, or said that it could not.
+- the last check of the turn (tests, build, lint) ended with an error;
+- the agent said that it could not do it. "Not finished" is no failure: agents say that when they hand over because they are long;
+- the agent ended well, and the message or the new agent for the same work says that something is broken.
 
-It begins again with the stronger model, with the brief, the changes made and the error. Not with the old conversation, which is the expensive part. One step for each task, and then the person is asked.
+Two agents of a conversation have the same work when their descriptions are the same, without the number of the request before it.
+
+| When | With the table on | Cost |
+|------|------|------|
+| A new agent begins work that failed twice | It gets the stronger model: Sonnet for a search with Haiku, else Opus, and **never more than Opus**. Its order gets the order of before, the names of at most 20 changed files, the error and the last words of the agent before, and not the old conversation | At most about 1,900 tokens, once for each piece of work, and the work itself at the price of the stronger model |
+| A message goes to an agent whose work failed twice | An agent keeps its model, so the message is held once, and the conversation is told to begin a new agent. The same message sent again goes through | About 100 tokens, and one step of the conversation |
+| It fails twice with the stronger model too | One sentence: do not begin it again, tell the person what fails | About 35 tokens, once |
+| The work comes back after it went up | It stays with the stronger model, and the table gives it no smaller one | None |
+
+"Only count" writes down that it would have gone up, and changes nothing. A type that fixes a model stays, and so does a call that names the same or a smaller model. A call that names a stronger one gets the brief.
+
+Tried with Claude Code 2.1.358 on 2026-12-31, against a server of a script and so without a model: `SubagentStop` runs at each end of a turn, also after a message, with the file of the agent and its last words. The new order and the new model arrived at the agent, and the words of the held message at the conversation. **Not tried**: a changed order in auto mode, which checks it again.
 
 ## What is measured
 
-Not built, except the counts of the table above. The host writes one line for each agent and each turn in `services/work.jsonl`: day, project, kind, model, effort, the four counts of tokens, requests, largest context, seconds, and how it ended: accepted, came back, went up, dropped. No text of the task.
+The page Spending joins `model-table.jsonl`, where the hook wrote the kind of work and how it ended, with the tokens in the files of Claude Code. Not a file of the host, because the host is off from the start. No text of a task is kept, and it costs no token. An agent that began a work again belongs to that piece, with its cost.
 
 | Number | Why |
 |--------|-----|
 | Cost of an **accepted** piece of work, by kind and model, in dollars of the price list | A cheap model that has to do it twice is not cheap |
 | Share that came back or went up | The quality |
 | Share of the spending over 200 thousand of context | Lever 1 |
-| Percent of the limit of the account used in a day, by tokens | The real thing, because the weights of the plan are not known |
+| Percent of the limit of the account used in a day, by tokens. **Not built** | The real thing, because the weights of the plan are not known |
 
-A line of the table stays on the cheaper model when, after 20 pieces of work, an accepted one costs less and no more than 10% more of them came back than before. If not, the page says so and offers to go back. The page **Spending** shows the 7 days before and the 7 days of now, side by side.
+A line of the table stays on the cheaper model when, after 20 pieces of work, an accepted one costs less and no more than 10% more of them came back than with a larger model, of which there are at least 5. If not, the page says so, and one click leaves the line out of the table. The page **Spending** shows the 7 days before and the 7 days of now, side by side.
 
 ## Limits
 
 - The week before and the week after are not the same work. The comparison is by kind, and it is an indication.
-- "Accepted" is guessed: the work was not sent back and the checks passed. The person can correct it.
+- "Accepted" is guessed: the work was not sent back and the checks passed. Only agents that ended after the hook was there count.
 - Instructions of a project that name a model for each work, such as those of the rulebook, win, because the conversation then names the model in the call, and the table leaves such a call as it is.
 
 ## Done when
@@ -201,5 +214,5 @@ A line of the table stays on the cheaper model when, after 20 pieces of work, an
 - [ ] What is written again after a lost cache is under 4% of the spending in a day of work, from 16%.
 - [ ] The page shows the last 7 days by model, kind and size of the context.
 - [ ] A week with "only count" says how much the table would have changed.
-- [ ] With the table on, a test agent that fails twice begins again with the stronger model.
+- [x] With the table on, a test agent that fails twice begins again with the stronger model. Seen with the real program against a server of a script, and held by `test_model_table.FailedTwiceTest`.
 - [x] A conversation compacts at the size of the setting and goes on by itself with its open requests. The size and the going on were seen with the real program against a server of a script. The tests of the editor hold the setting, the open requests, and the work that goes on in one turn.
