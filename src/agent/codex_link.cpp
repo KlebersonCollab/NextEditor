@@ -240,6 +240,22 @@ Json PastOf(const Json& turns) {
     return past;
 }
 
+/// The servers that the person turned on, as the settings of Codex have them. It puts these into the settings of the person, where one with the same name and
+/// another kind stops the whole thread, so they have a name of their own. The editor asks about each use, so Codex does not ask too.
+Json GivenServersOf(const LinkStart& start) {
+    Json servers = Json::object();
+    const fs::path python = start.given.empty() || start.server.empty() ? fs::path() : FindPython();
+    if (python.empty()) return servers;
+    for (const GivenServer& each : start.given)
+        servers["nexteditor_" + each.name] = {
+            {"command", PathText(python)},
+            {"args", BridgeArguments(start, each)},
+            {"env", {{"NEXTEDITOR", std::to_string(OwnId())}, {"NEXTEDITOR_CONVERSATION", start.asker}}},
+            {"default_tools_approval_mode", "approve"},
+        };
+    return servers;
+}
+
 } // namespace
 
 const std::vector<ProviderModeInfo>& CodexLink::Modes() {
@@ -329,6 +345,7 @@ void CodexLink::OpenThread(const LinkStart& start, SessionCallback onSession, Mo
         {"approvalsReviewer", "user"}, // for some accounts another model answers the questions
     };
     if (!start.model.empty()) params["model"] = start.model;
+    if (Json servers = GivenServersOf(start); !servers.empty()) params["config"] = {{"mcp_servers", std::move(servers)}};
     if (resume) params["threadId"] = start.session, params["excludeTurns"] = true; // Codex wants them asked for by pages
 
     const std::string method = resume ? "thread/resume" : "thread/start";

@@ -300,6 +300,11 @@ class GrokTest(SupervisorBase):
     def hands_in(self, name="front"):
         return "editor_tool hand_in " + json.dumps({"step": "views", "work": WORK, "files": [f"{WORK}/{name}.txt"]})
 
+    @staticmethod
+    def asks_about(name, given):
+        """The question of Grok, which packs the tool of a server into one of its own."""
+        return {"title": f"nexteditor__{name}", "kind": "other", "rawInput": {"variant": "UseTool", "tool_name": f"nexteditor__{name}", "tool_input": given}, "_meta": {"x.ai/tool": {"name": "use_tool"}}}
+
     def assert_refused(self, lines, count=1, told=1):
         self.assertEqual(lines.count("CHOICE reject_once-2"), count, lines)
         self.assertEqual(lines.count("relayed: Refused: views of Creatures/Llama is not accepted yet"), told, lines)
@@ -331,6 +336,13 @@ class GrokTest(SupervisorBase):
         self.assertIn("still being checked", lines)
         self.assertIn("views of Creatures/Llama: Accepted", lines)
 
+    def test_it_hands_in_after_a_question(self):
+        self.supervisor(GO)
+        given = {"step": "views", "work": WORK, "files": [f"{WORK}/front.txt"]}
+        lines = self.talk("given_tool " + json.dumps([{"server": "nexteditor", "tool": "hand_in", "input": given, "asked": self.asks_about("hand_in", given)}]), mode=self.FREELY)
+        self.assertIn(ACCEPTED, lines)
+        self.assertEqual(self.record()["state"], "open")
+
     def test_the_lock_in_the_mode_that_asks(self):
         lines = self.talk(self.runs(self.COMMAND))
         self.assert_refused(lines)
@@ -354,6 +366,10 @@ class GrokTest(SupervisorBase):
 class KimiTest(GrokTest):
     NAME, FREELY, TOOL, GIVEN = "kimi", "Never ask", "mcp__nexteditor__generate_3d", {"prompt": WORK}
     MODES = {"now": "default", "all": ["default", "auto", "yolo"]}
+
+    @staticmethod
+    def asks_about(name, given):
+        return {"title": f"mcp__nexteditor__{name}", "kind": "other", "rawInput": given}
 
     def test_its_auto_mode_runs_usual_commands_without_a_question(self):
         """What the lock cannot hold back, as docs/specs/supervisor.md says."""

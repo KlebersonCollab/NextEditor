@@ -23,5 +23,38 @@ not found"). A new conversation starts its process again by itself, which costs 
 page offers to start it again and says the price: its next message is read with all that was said, without the price of the cache.
 The list itself, and a server that still connects, cost no tokens.
 
+## The agents of other makers
+In a conversation with one of them (every provider but Claude and Antigravity) the page has a part *Servers of Claude Code*
+(`src/agent/given_list.*`). It lists the servers that Claude Code has here, for the account in use, and each is off until the person
+turns it on. Then the agents of other makers get it, in the project of that server or in all projects.
+
+- **The agent never gets the server, only a bridge** (`python/nexteditor_given.py`), which reads the server from the file of Claude Code
+  and starts it or speaks http with it. So no key goes to the agent, to a command line or to a log. The page hides in the arguments what
+  looks like a key. The editor keeps the name, the scope, the file, the folder and a mark of the definition (`given` in `assistant.json`).
+- **Each use asks the person**, whatever the agent asks by itself. A yes to the question of the agent for the same tool and input counts
+  for the bridge too. The mode that never asks lets it run, the mode plan refuses it.
+- **A change turns it off**: when the program, the arguments, the address or the names of the variables are not those that were turned on,
+  the bridge does not start it, and the page shows *changed* with *Turn on again*. For `.mcp.json`, which others change, the values count too.
+- **It cannot**: a server of the type `sse`, one with `headersHelper` and one with an incomplete definition say so and have no button that
+  works. One whose program or variable is missing says that, and can be turned on.
+- One that Claude Code forgot, or that is of another account, stays on the list until it is turned off.
+- An agent that runs gets a new one *from the next start*. The page offers that start and says its price. It never comes by itself after
+  something was said. One that is turned off counts at once, also in other windows.
+- Only the person turns one on or off: an agent cannot use the panel of a conversation, and the buttons are off while one uses the window.
+
+Codex gets them through the settings of its thread (`config.mcp_servers`), under the name `nexteditor_<name>`, and not the server of the
+editor itself, so the page does not list that one for Codex. See [0003](../decisions/0003-agent-providers.md).
+
+### What it costs
+- The page, the list and the question cost no tokens.
+- A server that is on adds its tools to **every request** of these agents, also when it is not used. That is why each is off at first, and
+  the page says it.
+- The answer to a question goes back as the result of the tool, in the same request. After 25 seconds (or three quarters of
+  `remote.patience`, when that is less) the agent hears that nobody answered. A yes after that is one message, so one more request; so is
+  a no with words. A plain no then costs nothing.
+- *Start this one again* makes the next message read all that was said again, without the price of the cache. A turned-on server alone
+  never does.
+
 ## Checks
-`tests/test_mcp_page.py`, with `tests/fake_mcp.py` in the place of `claude mcp`.
+`tests/test_mcp_page.py`, with `tests/fake_mcp.py` in the place of `claude mcp`; `GivenPageTest` there is the part for other makers.
+`tests/test_given_to_agents.py` has who gets a server and who says yes, `tests/test_given_servers.py` the bridge.

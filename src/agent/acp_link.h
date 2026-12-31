@@ -103,6 +103,10 @@ private:
     void AskTasks();
     /// True for the answer to that question, which is not for the screen.
     bool TakeTasks(const std::string& text, std::vector<Json>& out);
+    /// Starts the program. "asks" is the folder of the plugin that makes Grok ask before each call that can change something, empty for none.
+    std::string Launch(const LinkStart& start, SessionCallback onSession, ModelsCallback onModels, const std::filesystem::path& asks);
+    /// Tells the person that Grok works without that plugin.
+    void TellUnasked(const std::string& why);
     void OpenSession(const LinkStart& start, SessionCallback onSession, ModelsCallback onModels);
     void FlushWaiting();
     void AnswerOutcome(const PendingPermission& pending, Json outcome);
@@ -133,6 +137,9 @@ private:
 
     ChildProcess m_process;
     std::map<int, std::function<void(const Json&)>> m_replies;
+    std::function<void()> m_startAgain; ///< for a Grok that does not know the plugin, until it answers
+    bool m_isTooOld = false;            ///< it said that it does not
+    bool m_asksAll = false;             ///< Grok runs with the plugin
     std::map<std::string, PendingPermission> m_permissions;
     std::map<std::string, OpenTool> m_openTools; ///< by their ids
     std::map<std::string, Work> m_works;         ///< by the ids of their rows

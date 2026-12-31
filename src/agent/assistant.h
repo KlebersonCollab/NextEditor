@@ -202,8 +202,8 @@ public:
     /// another maker: what those run by themselves is not known, so they start in no folder before a yes.
     bool MustAskTrust(const Conversation& conversation) const;
     void Trust(const std::filesystem::path& folder);
-    /// The servers of Claude Code that the person turned on for the agents of the other makers, in all folders.
-    const std::set<GivenServer>& Given() const { return m_given; }
+    /// The servers of Claude Code that the person turned on for the agents of the other makers, those of this folder and those for all, also before it is trusted.
+    std::vector<GivenServer> GivenFor(const std::filesystem::path& folder) const;
     /// The person turns one on, as its mark says that it is now, or off. Only a click or a key of theirs does it. A process that runs keeps what it began with.
     void GiveServer(GivenServer server, bool isOn);
 

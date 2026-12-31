@@ -486,6 +486,15 @@ class AgentsOfKimiTest(FolderTest):
         self.assertIn("show_prompt", prompt)
         self.assertNotIn("keep diffs small", prompt)
 
+    def test_its_title_is_not_what_the_editor_says_to_it(self):
+        """Kimi names a conversation by the first words of the message, and the editor puts the open file in front."""
+        self.write(NOTES, "alpha\n")
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        state = self.play(*OPEN, *menu, "type name_it show_prompt", SEND, ENDS, "state", extra=extra, seconds=90)[-1]
+        self.assertIn("[Open in the editor: ", json.dumps(state["agentLines"]))
+        self.assertEqual(state["agentTitle"], "name_it show_prompt")
+
     def shares(self, provider):
         """It is told once to give work to agents of the editor, in the first message that is no plain question."""
         tool = "with agent_start of nexteditor"

@@ -139,9 +139,21 @@ def listed(config, folder):
             line = {"name": name, "scope": scope, "problem": why_not(name, server)}
             if not line["problem"]:
                 starts = without_key(server["url"]) if type_of(server) == "http" else " ".join(shown([server["command"]]) + shown(server.get("args", [])))
-                line |= {"starts": starts, "type": type_of(server), "names": sorted([*server.get("env", {}), *server.get("headers", {})]), "variables": variables_in(server), "mark": mark_of(scope, server)}
+                line |= {"starts": starts, "type": type_of(server), "names": sorted([*server.get("env", {}), *server.get("headers", {})]), "variables": variables_in(server), "mark": mark_of(scope, server), "lacks": lacking(server, folder)}
             lines.append(line)
     return lines
+
+
+def lacking(server, folder):
+    """Why a server would not start now, empty when it would."""
+    try:
+        for each in (*server.get("args", []), *server.get("env", {}).values(), *server.get("headers", {}).values(), server.get("url", "")):
+            filled(each)
+        if type_of(server) == "stdio":
+            program_of(server, folder, {**os.environ, **{name: filled(value) for name, value in server.get("env", {}).items()}})
+    except Problem as problem:
+        return str(problem)
+    return ""
 
 
 def variable_of_person(name):
@@ -163,6 +175,14 @@ def filled(text):
             raise Problem(f"The variable {found[1]} is not set")
         return there or found[2] or ""
     return VARIABLE.sub(value, text)
+
+
+def program_of(server, folder, env):
+    named = filled(server["command"])
+    program = shutil.which(named, path=env.get("PATH")) or shutil.which(str(Path(folder) / named))
+    if not program:
+        raise Problem("Its program was not found")
+    return program
 
 
 # ─── The two ways to a server ────────────────────────────────────────────────
@@ -188,10 +208,7 @@ class Program:
     def __init__(self, server, folder, take, ends):
         env = {name: value for name, value in os.environ.items() if not name.upper().startswith("NEXTEDITOR")}
         env |= {name: filled(value) for name, value in server.get("env", {}).items()}
-        named = filled(server["command"])
-        program = shutil.which(named, path=env.get("PATH")) or shutil.which(str(Path(folder) / named))
-        if not program:
-            raise Problem("Its program was not found")
+        program = program_of(server, folder, env)
         try:
             # What it writes as errors can have its keys, so nobody gets that.
             self.process = subprocess.Popen([program, *map(filled, server.get("args", []))], cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)

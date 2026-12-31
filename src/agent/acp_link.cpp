@@ -26,11 +26,11 @@ Json BuildMcpServers(const fs::path& python, const LinkStart& start) {
         {"args", Json::array({PathText(start.server), "--inside", "--looks"})}, // only the agent knows which of its tools it asks about
         {"env", std::move(variables)},
     }});
-    for (const GivenServer& each : start.given) // the bridge reads what it is from the file of Claude Code, so nothing secret goes to the agent
+    for (const GivenServer& each : start.given)
         servers.push_back({
             {"name", each.name},
             {"command", PathText(python)},
-            {"args", Json::array({"-B", "-X", "utf8", PathText(start.server.parent_path() / "nexteditor_given.py"), "--name", each.name, "--scope", each.scope, "--config", each.config, "--folder", PathText(start.folder), "--mark", each.mark})},
+            {"args", BridgeArguments(start, each)},
             {"env", Json::array({{{"name", "NEXTEDITOR"}, {"value", std::to_string(OwnId())}}, {{"name", "NEXTEDITOR_CONVERSATION"}, {"value", start.asker}}})},
         });
     return servers;
@@ -148,6 +148,13 @@ std::string ToolNameOf(const Json& tool) {
     for (const char* key : {"title", "name", "kind"})
         if (const std::string name = TextOf(tool, key); !name.empty() && name != "AskUserQuestion" && name != "ExitPlanMode") return name;
     return "Tool";
+}
+
+/// Grok puts the hook that asked behind the title, after a dash: "use_tool — hook 'its name' asks: its reason".
+std::string WithoutHook(const std::string& title, const std::string& hook) {
+    const size_t name = title.rfind(" hook '" + hook + "'");
+    const size_t dash = name == std::string::npos || name == 0 ? std::string::npos : title.rfind(' ', name - 1);
+    return dash == std::string::npos ? title : title.substr(0, dash);
 }
 
 /// The name of a tool of the editor as Claude Code and Kimi tell it. OpenCode says nexteditor_board, and Grok nexteditor__board.
@@ -445,7 +452,29 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
     m_pendingMode = start.mode, m_editorMode.clear();
     m_pendingEffort = start.effort;
 
+    m_startAgain = {}, m_isTooOld = false;
+    if (!m_isGrok) return Launch(start, std::move(onSession), std::move(onModels), {});
+    std::error_code error;
+    const fs::path asks = start.server.parent_path() / "grok_asks";
+    if (fs::is_regular_file(asks / "hooks/hooks.json", error)) {
+        m_startAgain = [this, start, onSession, onModels] {
+            TellUnasked("This Grok is too old for the hook of the editor. Update Grok");
+            if (const std::string problem = Launch(start, onSession, onModels, {}); !problem.empty()) Fail(problem);
+        };
+        return Launch(start, std::move(onSession), std::move(onModels), asks);
+    }
+    TellUnasked("A part of the editor is missing, the folder python/grok_asks. Install the editor again");
+    return Launch(start, std::move(onSession), std::move(onModels), {});
+}
+
+void AcpLink::TellUnasked(const std::string& why) {
+    m_events.push_back({{"type", "system"}, {"subtype", "agent_error"}, {"text", "Grok does not ask before everything here, in Default too: what its settings or those of Claude Code allow goes without a question, and the lock of the steps does not see it. " + why}});
+}
+
+std::string AcpLink::Launch(const LinkStart& start, SessionCallback onSession, ModelsCallback onModels, const fs::path& asks) {
+    m_asksAll = !asks.empty();
     std::vector<std::string> arguments = start.args;
+    if (m_asksAll) arguments.insert(std::ranges::find(arguments, "stdio"), {"--plugin-dir", PathText(asks)});
     if (arguments.empty()) arguments = m_isAntigravity ? std::vector<std::string>{"acp", "--stdio"} : std::vector<std::string>{"acp"};
     if (m_isAntigravity && !start.account.empty()) {
         arguments.emplace_back("--gemini-dir");
@@ -469,6 +498,7 @@ std::string AcpLink::Start(const LinkStart& start, SessionCallback onSession, Mo
                 {"clientInfo", {{"name", "nexteditor"}, {"version", "0.1"}}},
             },
             [this, start, onSession = std::move(onSession), onModels = std::move(onModels)](const Json& msg) mutable {
+                m_startAgain = {};
                 if (msg.contains("error")) return Fail(WhyOf(msg));
                 OpenSession(start, std::move(onSession), std::move(onModels));
             });
@@ -560,6 +590,9 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
                 m_seeksTasks = m_isKimi && wasLoaded;
                 if (!m_pendingModel.empty()) SetModel(m_pendingModel);
                 if (!m_pendingEffort.empty()) SetEffort(m_pendingEffort);
+                // A "defaultMode": "auto" of Claude Code turns this on in Grok, whatever mode it is told. Its reviewer would then decide before the
+                // person is asked, with a request of the plan for each command.
+                if (m_isGrok) SendNotification("_x.ai/yolo_mode_changed", {{"sessionId", m_sessionId}, {"yolo_mode", false}, {"auto_mode", false}});
                 SetMode(m_pendingMode); // the last one, so that it counts whatever the others changed
                 FlushWaiting();
             });
@@ -1016,6 +1049,11 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
     }
     const std::string toolUseId = TextOf(toolCall, "toolCallId");
     std::string toolName = ToolNameOf(toolCall);
+    const Json& hook = PartOf(PartOf(params, "_meta"), "hookAsk");
+    if (hook.is_object()) toolName = WithoutHook(toolName, TextOf(hook, "hookName"));
+    // Grok itself writes this name there, and no word of the model. The title of a call of a server is the tool inside.
+    const std::string grokTool = m_isGrok ? TextOf(PartOf(PartOf(toolCall, "_meta"), "x.ai/tool"), "name") : "";
+    if (grokTool == "use_tool") toolName = grokTool;
     const Json& rawInput = PartOf(toolCall, "rawInput");
     const bool isTold = rawInput.is_object() && !rawInput.empty();
     Json input = isTold ? rawInput : InputFrom(PartOf(toolCall, "content"));
@@ -1041,6 +1079,7 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
         input.erase("answers");
         toolName = "AskUserQuestion";
     }
+    const bool startsAgent = m_asksAll && grokTool == "spawn_subagent"; // what it does asks by the plugin, as the calls of its parent
     Json paths = Json::array();
     for (const char* list : {"locations", "content"})
         for (const Json& each : PartOf(toolCall, list))
@@ -1058,9 +1097,10 @@ void AcpLink::HandlePermissionRequest(const Json& message, std::vector<Json>& ou
              {"kind", TextOf(toolCall, "kind")},
              {"paths", std::move(paths)},
              {"called", called}, // for the lock of the steps, whatever box the question gets
+             {"starts_agent", startsAgent},
              {"input", input},
              {"permission_suggestions", Json::array()},
-             {"decision_reason", TextOf(params, "reason")},
+             {"decision_reason", TextOf(hook, "hookName").starts_with("plugin/nexteditor-asks/") || !hook.is_object() ? TextOf(params, "reason") : TextOf(hook, "reason")},
          }},
     });
 }
@@ -1136,16 +1176,22 @@ void AcpLink::HandleRpcMessage(const Json& message, std::vector<Json>& out) {
 }
 
 std::vector<Json> AcpLink::Read() {
+    const bool isAlive = m_process.IsRunning(); // asked before reading, so that the last lines are not lost
     std::vector<Json> messages = std::exchange(m_events, {});
     for (const std::string& line : m_process.ReadLines()) {
         if (m_hasFailed) break; // what it said after it was stopped
         Json message = Json::parse(line, nullptr, false);
         if (!message.is_object()) {
             if (!line.empty()) m_lastWords = line;
+            m_isTooOld |= line.contains("--plugin-dir");
             continue;
         }
         HandleRpcMessage(message, messages);
         std::ranges::move(std::exchange(m_events, {}), std::back_inserter(messages));
+    }
+    if (m_isTooOld && !isAlive && m_startAgain) {
+        m_replies.clear(), m_lastWords.clear(), m_isTooOld = false;
+        std::exchange(m_startAgain, {})();
     }
     AskTasks();
     return messages;

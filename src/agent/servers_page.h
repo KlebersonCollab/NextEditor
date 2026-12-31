@@ -1,4 +1,5 @@
 #pragma once
+#include "agent/given_list.h"
 #include "platform/process.h"
 #include <array>
 #include <memory>
@@ -60,6 +61,10 @@ private:
     void Remove(App& app, Assistant& assistant, const ServerState& server);
     void End(App& app, Assistant& assistant);
 
+    /// For a conversation with an agent of another maker.
+    GivenList m_given;
+    /// Those on the page with their state, for the checks.
+    std::string m_shownServers;
     std::unique_ptr<Form> m_form;
     /// The frame that had the form last.
     int m_formSeen = -2;

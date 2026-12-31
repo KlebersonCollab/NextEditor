@@ -21,7 +21,7 @@ An agent is a normal `Conversation` in `m_tabs`, with a parent (`m_parent`) and 
 | `agent_message` | `id`, `text` | delivered or queued; wakes one that is done |
 | `agent_stop` | `id` or `all` | state |
 
-- No tool waits: how long Kimi and Grok let a tool run is not known.
+- No tool waits: Kimi gives up after 60 s (measured with 2.12.0), Grok after 6,000 s (its manual, 07-mcp-servers.md, not measured).
 - A parent that rests gets the report as a new turn. A parent at work reads it in between (Claude Code) or at the end of its turn (ACP).
 - The report is what it said after its last tool, or else the last that it said. The message has its first 6,000 letters and says when there are more; `agent_status` gives all of it, of which 24,000 are kept.
 - Each message is a turn of the parent. So a report waits up to `agent.join-messages` (30 seconds) while others are at work or in the queue, and that of the last one takes all along at once. One that the parent reads with `agent_status` in that time does not come again.
@@ -47,6 +47,11 @@ An agent is a normal `Conversation` in `m_tabs`, with a parent (`m_parent`) and 
   - Accept edits: files in the folder, without key files, `.git` and the settings of agents. No commands.
   - Auto: these edits, looking at files, and the commands of a list. `rg` without `--hidden`, `-u`, `--no-ignore` or a glob that finds key files; `grep -r` only in a named folder that holds none. Pushes, installs, downloads into a file and deleting folders ask.
   - The known limit: a build, a test or a script of the project may run in Auto, and what is in it is not read.
+- **Grok asks about everything only because of a plugin of the editor** (`python/grok_asks`). By itself Grok runs without a question what its own settings or those of Claude Code (`~/.claude/settings.json`) allow, in Default too, and with `"defaultMode": "auto"` there a model of Grok decides instead of the person.
+  - The editor starts it with `--plugin-dir` and that folder. Nothing is installed, and no file of Grok or Claude Code is written. Its one hook answers "ask" before each tool but those that only look or start and follow an agent.
+  - It costs no tokens: the hook prints a file, and the reviewer of Grok, one request for each command, is off. For that the editor sends `_x.ai/yolo_mode_changed` when a session opens or is resumed. **This message is not in the manual of Grok**; it was seen to work with 1.0.122. If a later Grok drops it, the reviewer and its cost come back for a person who has that `defaultMode`; that the hook still asks then is what its manual says (10-hooks.md) and was not tried.
+  - A Grok that does not know `--plugin-dir` starts again without it, and a red line in the conversation says that it does not ask about everything. The same when the folder is missing.
+  - **A subagent of Grok itself starts without a question in every mode**, as with Claude Code. What it does asks as the calls of its parent. One for another folder or a worktree asks, because the editor judges files and commands by the folder of the conversation. The known limit: after a yes to such a start, its commands are still judged by that folder.
 - A no without words refuses this one tool of an agent, and the agent goes on in another way. In a conversation of the person it stops the turn. The makers over ACP and Codex hear the no without its words.
 - A question of an agent that the maker itself runs stays after the end of the turn, until it is answered.
 - A yes never changes the mode of an agent: `setMode` is taken out of its rules, for the buttons and in `Allow`. One that only plans gets a no when it wants to leave its plan, and one with `read_only` whose maker does not take `plan` is ended as failed.
@@ -93,7 +98,7 @@ Tests with `fake_acp.py` and `fake_claude.py`: start, end the turn, the report w
 - The report in the row: a click opens the agent, where it is the last text.
 - `Workflow` of Claude Code starts agents from a script and is still offered to a model of another company. Whether it can start them without `Agent` was not tried (?).
 - A conversation of Kimi or Grok that was told of its own agents before keeps that text.
-- Nothing was tried with the true Kimi and Grok: whether they take `agent_start` and not their own tool, and what an agent costs beside one of theirs. That needs the plan of the person.
+- The true Kimi 2.12.0 and Grok 1.0.122 were tried with a pretend model (2026-12-31, [0003](../decisions/0003-agent-providers.md)): Kimi starts an agent with `agent_start`, and the agents that Grok starts with its own tool ask as this page says. Not tried: `agent_start` with the true Grok, whether their own models choose it and not their own tool, and what an agent costs beside one of theirs. That needs the plan of the person.
 
 ## Decisions of the owner (2026-12-30)
 

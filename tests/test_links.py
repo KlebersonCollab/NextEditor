@@ -6,6 +6,7 @@ Run from this folder: python -m unittest test_links.py
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -478,9 +479,56 @@ class AcpTest(unittest.TestCase):
     def test_grok_asks_also_when_its_own_settings_say_that_it_never_does(self):
         for session in ("", "old-7"):
             with self.subTest(session=session):
-                started = json.loads(text_of(self.run_acp("show_start", provider="grok", session=session)).removeprefix("START "))
-                self.assertEqual(started, [["--permission-mode", "default", "agent", "--no-leader", "stdio"], {"yoloMode": False}])
-        self.assertEqual(text_of(self.run_acp("show_start", provider="kimi")), 'START [["acp"], null]')
+                seen = self.run_acp("show_start", " show_told", provider="grok", session=session, server=str(ROOT / "python/nexteditor_mcp.py"))
+                started, told = text_of(seen).removeprefix("START ").split("TOLD ")
+                arguments, meta = json.loads(started)
+                plugin = arguments.pop(5)
+                self.assertEqual([arguments, meta], [["--permission-mode", "default", "agent", "--no-leader", "--plugin-dir", "stdio"], {"yoloMode": False}])
+                self.assertTrue(os.path.samefile(plugin, ROOT / "python/grok_asks"))
+                self.assertEqual(json.loads(told), [{"sessionId": seen["session"] or session, "yolo_mode": False, "auto_mode": False}])
+                self.assertEqual(self.unasked(seen), [])
+        self.assertEqual(text_of(self.run_acp("show_start", " show_told", provider="kimi")), 'START [["acp"], null]TOLD []')
+
+    def unasked(self, seen):
+        """What tells the person that Grok works without the plugin of the editor."""
+        return [each["text"] for each in seen["events"] if each.get("subtype") == "agent_error"]
+
+    def test_grok_works_without_the_plugin_and_says_that_it_does_not_ask_about_everything(self):
+        for why, variables, given in (("too old", {"FAKE_ACP_OLD": "1"}, {"server": str(ROOT / "python/nexteditor_mcp.py")}), ("python/grok_asks", {}, {})):
+            with self.subTest(why=why):
+                seen = self.run_acp("show_start", provider="grok", variables=variables, **given)
+                self.assertEqual(json.loads(text_of(seen).removeprefix("START "))[0], ["--permission-mode", "default", "agent", "--no-leader", "stdio"])
+                self.assertEqual([each["is_error"] for each in results(seen)], [False])
+                told, = self.unasked(seen)
+                self.assertIn("does not ask before everything", told)
+                self.assertIn(why, told)
+
+    def test_the_plugin_of_grok_asks_about_all_but_what_only_looks(self):
+        hook, = json.loads((ROOT / "python/grok_asks/hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        for name, asks in (("run_terminal_command", True), ("write", True), ("search_replace", True), ("use_tool", True), ("a_new_one", True), ("read_file_and_more", True), ("read_file", False), ("grep", False), ("spawn_subagent", False)):
+            self.assertEqual(bool(re.match(hook["matcher"], name)), asks, name)
+        command, = hook["hooks"]
+        self.assertTrue(command["failClosed"])
+        self.assertTrue(command["args"][-1].endswith("ask.json "), "the space at the end puts the path in quotes, for a folder with & in its name")
+        self.assertEqual(json.loads((ROOT / "python/grok_asks/ask.json").read_text(encoding="utf-8"))["decision"], "ask")
+
+    def test_what_a_hook_of_grok_puts_in_the_title_is_not_the_name_of_the_tool(self):
+        board = {"tool_name": "nexteditor__board", "tool_input": {"operation": "list"}}
+        true = {"_meta": {"x.ai/tool": {"name": "use_tool"}}}  # as Grok 1.0.122: the title is the tool inside, and only this says which one calls it
+        for name, reason, told, first, more in (("plugin/nexteditor-asks/hooks:pre_tool_use[0].hooks[0]", "NextEditor asks", "", "nexteditor__board", true), ("mine", "Not on Friday", "Not on Friday", "use_tool", {})):
+            with self.subTest(hook=name):
+                title = f"{first} \u2014 hook '{name}' asks: {reason}"
+                seen = self.run_acp("run_tools " + json.dumps([{"title": title, "kind": "other", "rawInput": board, "hook": {"hookName": name, "reason": reason}, **more}]), provider="grok", answer={"behavior": "allow"})
+                asked = next(each["request"] for each in seen["events"] if each["type"] == "control_request")
+                self.assertEqual((asked["tool_name"], asked["called"], asked["decision_reason"]), ("use_tool", "mcp__nexteditor__board", told))
+
+    def test_only_grok_itself_says_that_a_call_starts_an_agent(self):
+        meta = {"x.ai/tool": {"name": "spawn_subagent"}}
+        server = {"server": str(ROOT / "python/nexteditor_mcp.py")}
+        for provider, call, given, starts in (("grok", {"title": "Count", "_meta": meta}, server, True), ("grok", {"title": "spawn_subagent"}, server, False), ("kimi", {"title": "Count", "_meta": meta}, server, False), ("grok", {"title": "Count", "_meta": meta}, {}, False)):
+            with self.subTest(provider=provider, call=call, given=given):
+                seen = self.run_acp("run_tools " + json.dumps([{"kind": "other", "rawInput": {"prompt": "Count"}, **call}]), provider=provider, answer={"behavior": "allow"}, **given)
+                self.assertEqual([each["request"]["starts_agent"] for each in seen["events"] if each["type"] == "control_request"], [starts])
 
     def test_grok_does_not_get_the_command_after_which_it_never_asks(self):
         seen = self.run_acp("/always-approve on", "  /always-approve", "hello", provider="grok")

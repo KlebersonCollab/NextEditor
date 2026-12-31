@@ -348,6 +348,10 @@ void Timeline::FollowTodos(const ToolUse& tool) {
     }
 }
 
+bool IsOnlyForModel(std::string_view piece) {
+    return piece.starts_with(kSeenStart) || piece == kGoOn || piece.starts_with(kAfterRestart) || piece.starts_with(kWorkStart) || std::ranges::any_of(kHidden, [&](std::string_view start) { return piece.starts_with(start); });
+}
+
 namespace {
 
 /// The parts of a message of the person that people wrote or chose.
@@ -356,7 +360,7 @@ struct Written {
     std::vector<Attachment> attachments;
 
     void Take(const std::string& piece) {
-        if (piece.starts_with(kSeenStart) || piece == kGoOn || piece.starts_with(kAfterRestart) || piece.starts_with(kWorkStart) || std::ranges::any_of(kHidden, [&](std::string_view start) { return piece.starts_with(start); })) return;
+        if (IsOnlyForModel(piece)) return;
         if (piece.starts_with(kHandoffStart)) return void(attachments.push_back({Attachment::Kind::Text, "What was said before", piece, "", ""}));
         if (!piece.starts_with(kContextStart)) return void(text += (text.empty() ? "" : "\n") + piece);
         if (const auto context = ReadContext(piece)) attachments.push_back({Attachment::Kind::Text, context->first, context->second, "", ""});

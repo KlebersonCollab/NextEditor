@@ -107,6 +107,7 @@ void ServersPage::Open(App& app, Assistant& assistant) {
 
 void ServersPage::Look(App& app, Assistant& assistant) {
     m_looks = kLooks, m_nextLook = ImGui::GetTime() + kLookEvery;
+    m_given.Look();
     if (!assistant.MustAskTrust(assistant.Active())) assistant.Active().AskServers(app);
 }
 
@@ -227,6 +228,7 @@ void ServersPage::Update(App& app, Assistant& assistant, bool isShown) {
         else if (ImGui::GetTime() > m_changeUntil) m_change.Kill(), m_isChanging = false, m_said.clear(), m_problem = "Claude Code did not answer. Look again to see if the change is there";
     }
     if (!isShown && m_form && !m_isChanging) CloseForm();
+    if (isShown && GivenList::IsFor(assistant.Active())) m_given.Update(app, assistant);
     if (!isShown || m_looks <= 0 || !std::ranges::contains(assistant.Active().Servers(), "pending", &ServerState::state)) return;
     app.host.Wake();
     if (ImGui::GetTime() < m_nextLook) return;
@@ -360,7 +362,8 @@ void ServersPage::Draw(App& app, Assistant& assistant) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kWideMargin), Px(metric::kMargin)));
     ImGui::BeginChild("##servers", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    Wrapped("Programs that give the agent more tools. The one of the editor is always there.", color::kMuted);
+    const bool isCodex = tab.ProviderId() == "codex";
+    Wrapped(isCodex ? "Programs that give the agent more tools. Codex does not get the one of the editor, and those in its own settings are not listed here." : "Programs that give the agent more tools. The one of the editor is always there.", color::kMuted);
     if (const std::string why = tab.ProviderId() == "antigravity" ? assistant.shared.WhyNoAgyCommands() : ""; !why.empty()) Wrapped("The other ones are listed " + why + ".", color::kMuted);
     if (TextButton(icon::kRefreshCw, "Look again")) Look(app, assistant);
     if (tab.ProviderId() == "claude" && !m_form) {
@@ -373,9 +376,11 @@ void ServersPage::Draw(App& app, Assistant& assistant) {
     DrawNews(app, assistant);
     if (m_isChanging && !m_isAdding) Muted("Removing...");
     ImGui::Spacing();
-    if (tab.Servers().empty()) Muted("Loading MCP servers...");
+    if (tab.Servers().empty() && !isCodex) Muted("Loading MCP servers...");
+    m_shownServers.clear();
     // A copy, because a button can ask for the list again.
     for (const ServerState& server : std::vector(tab.Servers())) {
+        m_shownServers += std::format("{}{}", m_shownServers.empty() ? "" : ",", Quoted(server.name + ": " + server.state));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(10), Px(metric::kMargin)));
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, Px(metric::kLargeCorner));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, color::kSurface);
@@ -385,11 +390,17 @@ void ServersPage::Draw(App& app, Assistant& assistant) {
         DrawOne(app, assistant, server);
         ImGui::EndChild();
     }
+    if (tab.ProviderId() == "claude" && !assistant.shared.InstalledProviders().empty()) Wrapped("An agent of another maker uses one only after you turn it on, on this page in a conversation with it.", color::kMuted);
+    if (!GivenList::IsFor(tab)) return ImGui::EndChild();
+    if (std::optional<GivenList::Change> change = m_given.Draw(assistant)) {
+        m_problem.clear(), m_news = std::move(change->news), m_waitsForStart = change->needsStart && !(tab.IsNew() && !tab.IsWorking());
+        if (change->needsStart && !m_waitsForStart) tab.Rest(); // nothing was said yet, so a new start costs nothing
+    }
     ImGui::EndChild();
 }
 
 std::string ServersPage::State() const {
-    return std::format("{{\"hasForm\":{},\"values\":{},\"isChanging\":{},\"asks\":{},\"news\":{},\"problem\":{},\"waits\":{}}}", m_form != nullptr, m_form ? m_form->names.size() : 0, m_isChanging, Quoted(m_leaving), Quoted(m_news), Quoted(m_problem), m_waitsForStart);
+    return std::format("{{\"hasForm\":{},\"values\":{},\"isChanging\":{},\"asks\":{},\"news\":{},\"problem\":{},\"waits\":{},\"servers\":[{}],\"given\":{}}}", m_form != nullptr, m_form ? m_form->names.size() : 0, m_isChanging, Quoted(m_leaving), Quoted(m_news), Quoted(m_problem), m_waitsForStart, m_shownServers, m_given.State());
 }
 
 } // namespace next

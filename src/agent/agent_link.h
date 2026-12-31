@@ -60,6 +60,9 @@ struct LinkStart : ClaudeStart {
     std::string asker;
 };
 
+/// What starts the bridge to one of those servers. It reads what the server is from the file of Claude Code, so nothing secret goes to the agent.
+Json BridgeArguments(const LinkStart& start, const GivenServer& server);
+
 /// If an agent in this mode does everything with no question. The protocols have no field that says so: it is a guess from the words of its id, name and
 /// description. One that only changes files without a question is not such a mode.
 /// The words of a command. Quotes hold words with spaces together.

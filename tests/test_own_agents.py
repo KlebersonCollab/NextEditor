@@ -146,16 +146,43 @@ class OwnAgentsTest(AgentTest):
         self.MAKER = "Grok"
         safe = [{"title": "run_terminal_command", "kind": "execute", "rawInput": {"command": "git status"}}, {"title": "search_replace", "kind": "edit", "rawInput": {"file_path": "notes.txt", "old_string": "one", "new_string": "two"}}]
         push = [{"title": "run_terminal_command", "kind": "execute", "rawInput": {"command": "git push"}}]
+        safe.append({"title": "nexteditor__board", "kind": "other", "rawInput": {"variant": "UseTool", "tool_name": "nexteditor__board", "tool_input": {"queue": ["one"]}}, "_meta": {"x.ai/tool": {"name": "use_tool"}}})
         with mock.patch.dict(os.environ, FAKE_ACP_MODES=json.dumps(self.OF_GROK)):
-            names, usual, free, asked, edits = self.talk(*say("hello"), ENDS, *MODES, "names", "key escape", "wait 5", "run agent.focus", "wait 3", *say("run_tools " + json.dumps(safe[:1])), ASKS, "state", 'click "Yes"', ENDS,
+            names, usual, board, free, asked, edits = self.talk(*say("hello"), ENDS, *MODES, "names", "key escape", "wait 5", "run agent.focus", "wait 3", *say("run_tools " + json.dumps(safe[:1])), ASKS, "state", 'click "Yes"', ENDS,
+                                                         *say("run_tools " + json.dumps(safe[2:])), ASKS, "state", 'click "Yes"', ENDS,
                                                          *MODES, 'click "Auto"', "wait 5", *say("run_tools " + json.dumps(safe)), ENDS, "state", *say("run_tools " + json.dumps(push)), ASKS, "state", 'click "No"', ENDS,
                                                          *MODES, 'click "Accept edits"', "wait 5", *say("run_tools " + json.dumps(safe)), ASKS, "state")
         shown = [each[1] for each in names["names"]]
         self.assertEqual([name for name in shown if name in ("Default", "Accept edits", "Auto", "Plan")][-4:], ["Default", "Accept edits", "Auto", "Plan"], shown)
         self.assertEqual((usual["agentMode"], usual["agentWaiting"]), ("default", 1))
-        self.assertEqual((free["agentMode"], free["agentQuestion"], "\n".join(free["agentLines"]).count("CHOICE allow_once-0")), ("auto", "", 3))
+        self.assertEqual((board["agentQuestion"], board["agentWaiting"]), ("Allow nexteditor__board?", 1))
+        self.assertEqual((free["agentMode"], free["agentQuestion"], "\n".join(free["agentLines"]).count("CHOICE allow_once-0")), ("auto", "", 5))
         self.assertEqual((asked["agentMode"], asked["agentWaiting"]), ("auto", 1), "a push is for the person")
         self.assertEqual((edits["agentMode"], edits["agentWaiting"]), ("acceptEdits", 1), "the edit went, and the command asks")
+
+    def test_the_editor_knows_who_calls_a_tool_that_grok_asked_about(self):
+        """Grok packs the tool of a server into one of its own. After the question the use keeps the name and the input of the one inside."""
+        self.MAKER = "Grok"
+        given = {"queue": ["paint the boat"]}
+        asked = {"title": "nexteditor__board", "kind": "other", "rawInput": {"variant": "UseTool", "tool_name": "nexteditor__board", "tool_input": given}, "_meta": {"x.ai/tool": {"name": "use_tool"}}}
+        board = say("given_tool " + json.dumps([{"server": "nexteditor", "tool": "board", "input": given, "asked": asked}]))
+        with mock.patch.dict(os.environ, FAKE_ACP_MODES=json.dumps(self.OF_GROK)):
+            states = self.talk(*board, ASKS, 'click "Yes"', ENDS, "state", *MODES, 'click "Auto"', "wait 5", *board, ENDS, "state")
+        for state in states:
+            self.assertIn("GIVEN [[false, ", state["agentLast"], state["agentMode"])
+
+    def test_the_own_agents_of_grok_start_without_a_question(self):
+        """As those of Claude, in every mode. The build has the plugin by which their calls ask as those of their parent."""
+        self.MAKER = "Grok"
+        def start(**more):
+            return say("run_tools " + json.dumps([{"title": "Count the boats", "kind": "other", "rawInput": {"variant": "Task", "prompt": "Count", **more}, "_meta": {"x.ai/tool": {"name": "spawn_subagent"}}}]))
+        modes = [step for mode in ("Accept edits", "Auto", "Plan", "Default") for step in (*MODES, f'click "{mode}"', "wait 5", *start(), ENDS, "state")]
+        with mock.patch.dict(os.environ, FAKE_ACP_MODES=json.dumps(self.OF_GROK)):
+            first, *free, elsewhere, apart = self.talk(*say("show_start"), ENDS, "state", *start(cwd=self.folder.as_posix()), ENDS, "state", *modes, *start(cwd=self.place.as_posix()), ASKS, "state", 'click "No"', ENDS, *start(isolation="worktree"), ASKS, "state")
+        self.assertIn("grok_asks", first["agentLast"])
+        self.assertEqual([each["agentMode"] for each in free], ["default", "acceptEdits", "auto", "plan", "default"])
+        self.assertEqual(["\n".join(each["agentLines"]).count("CHOICE allow_once-0") for each in free], [1, 2, 3, 4, 5])
+        self.assertEqual((elsewhere["agentWaiting"], apart["agentWaiting"]), (1, 1), "the editor judges what it does by the folder of the conversation")
 
     def test_an_agent_of_grok_has_the_auto_of_a_parent_of_another_maker(self):
         self.settle({"trusted": [self.folder.as_posix()]})

@@ -829,6 +829,12 @@ void Assistant::Trust(const fs::path& folder) {
     shared.hasChanged = true;
 }
 
+std::vector<GivenServer> Assistant::GivenFor(const fs::path& folder) const {
+    std::vector<GivenServer> given;
+    std::ranges::copy_if(m_given, std::back_inserter(given), [key = KeyOf(folder)](const GivenServer& each) { return each.folder.empty() || each.folder == key; });
+    return given;
+}
+
 void Assistant::GiveServer(GivenServer server, bool isOn) {
     if (IsAgentInput()) return;
     server.folder = server.scope == "user" ? "" : KeyOf(PathFrom(server.folder));

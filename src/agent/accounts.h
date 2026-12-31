@@ -103,6 +103,8 @@ public:
     void Use(const Account& account);
     /// Folder with what Claude Code keeps of this account, empty in a check without one.
     std::filesystem::path FolderOf(const Account& account) const;
+    /// The file where Claude Code has the MCP servers of this account, which for its own folder is beside it. Empty in a check without one.
+    std::filesystem::path ConfigOf(const Account& account) const;
 
     /// Folders that look like accounts and are not in the list.
     std::vector<std::filesystem::path> Offers() const;

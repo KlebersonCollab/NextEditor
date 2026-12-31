@@ -15,6 +15,8 @@ import sys
 import time
 import tomllib
 
+from fake_acp import use_editor
+
 
 def send(obj):
     if os.environ.get("FAKE_CODEX_JSONRPC"):
@@ -116,6 +118,7 @@ def main():
         elif method in ("thread/start", "thread/resume"):
             if params.get("threadId"):
                 thread_id = THREAD["threadId"] = params["threadId"]
+            servers = params.get("config", {}).get("mcp_servers", {})
             rights = {"approvalPolicy": params.get("approvalPolicy"), "sandbox": {"type": kinds.get(params.get("sandbox"))}, "approvalsReviewer": params.get("approvalsReviewer", "auto_review")}
             rights.update(json.loads(os.environ.get("FAKE_CODEX_GIVES", "{}")))
             send({"id": msg_id, "result": {"thread": {"id": thread_id}, "model": "gpt-5.3-codex", **rights}})
@@ -251,6 +254,17 @@ def main():
                 reply = f"HELPERS {sorted(helpers)}"
             elif "show_trust" in text:
                 reply = f"TRUST {json.dumps([tomllib.loads(value) for name, value in itertools.pairwise(sys.argv) if name == '-c'])}"
+            elif "given_tool" in text:  # as in fake_acp.py, with the servers of the settings that came with the thread
+                results = []
+                for use in json.JSONDecoder().raw_decode(text.split("given_tool ", 1)[1])[0]:
+                    server = servers.get("nexteditor_" + use["server"])
+                    if not server:
+                        results.append([True, f"only {sorted(servers)}"])
+                    elif server.get("default_tools_approval_mode") != "approve":
+                        results.append([True, "the true one would ask about it too"])
+                    else:
+                        results.append(use_editor({**server, "env": [{"name": name, "value": value} for name, value in server["env"].items()]}, use.get("tool", "echo"), use["input"]))
+                reply = f"GIVEN {json.dumps(results)}"
             elif "show_env" in text:
                 reply = f"CODEX_ENV={os.environ.get('CODEX_HOME', '')}"
             elif "show_prompt" in text:

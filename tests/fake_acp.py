@@ -23,6 +23,7 @@ use_tools and a list of updates sends them, but not the result of a tool that go
 over, and one after {"ends": <why>}, which ends the turn, is dropped. The end "never" leaves it at work until it is cancelled, as work_slow. With FAKE_ACP_AT_ONCE the result that a task goes on is sent, which no true run was seen to do.
 With `login`, `logout`, `models` or `provider list` it is the program in a terminal: FAKE_ACP_LOGIN is what it says, FAKE_ACP_LOGIN_ENDS its exit code, and it adds
 [arguments, variables] as a line to the file `asked` in the folder of the account.
+FAKE_ACP_OLD makes it end as a program that does not know --plugin-dir. show_told says what Grok was told about its own rules, and a tool of run_tools can have "_meta", and the "hook" that asks.
 FAKE_ACP_BILLING is a file with what `_x.ai/billing` of Grok answers. Without that file there is no such method. Each question adds a line to the file with "-asked" after its name.
 FAKE_ACP_TIME is the time in milliseconds that it tells with each line of the history, as Grok. Without it there is none, as with Kimi.
 FAKE_ACP_PLAY is a file with what it does for a message of the person ("begins"), for each one of the editor that work is left ("goes_on", a list of them, the last one
@@ -128,6 +129,8 @@ def play(session_id, prompt, servers):
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("login", "logout", "models", "provider"):
         in_terminal()
+    if os.environ.get("FAKE_ACP_OLD") and "--plugin-dir" in sys.argv:
+        sys.exit("error: unexpected argument '--plugin-dir' found\n\nUsage: grok.exe agent [OPTIONS]\n\nFor more information, try '--help'.")  # as Grok says it
     session_id = os.environ.get("FAKE_ACP_SESSION", "acp-ses-1")
     pending_prompt_id = None
     pending_text = ""
@@ -143,6 +146,7 @@ def main():
 
     effort = os.environ.get("FAKE_ACP_EFFORT", "")
     efforts = []
+    rules = []
 
     def effort_option():
         return [{"id": effort, "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "low", "options": [{"value": each, "name": each} for each in ("low", "high")]}] if effort and " " not in effort else []
@@ -150,8 +154,9 @@ def main():
     def in_groups(choices):
         return [{"group": f"group-{at}", "name": f"Group {at}", "options": [each]} for at, each in enumerate(choices)] if modes["grouped"] else choices
 
-    def ask_way(rpc_id, call, options):
-        send({"jsonrpc": "2.0", "id": rpc_id, "method": "session/request_permission", "params": {"sessionId": session_id, "toolCall": call, "options": options}})
+    def ask_way(rpc_id, call, options, hook=None):
+        more = {"_meta": {"hookAsk": hook}} if hook else {}
+        send({"jsonrpc": "2.0", "id": rpc_id, "method": "session/request_permission", "params": {"sessionId": session_id, "toolCall": call, "options": options, **more}})
 
     def tell_tasks(late):
         if not late:
@@ -225,6 +230,8 @@ def main():
                 send({"jsonrpc": "2.0", "id": msg_id, "result": json.load(file)})
         elif method == "_x.ai/billing":
             send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "Method not found"}})
+        elif method == "_x.ai/yolo_mode_changed":
+            rules.append(params)
         elif method == "initialize":
             send({
                 "jsonrpc": "2.0",
@@ -327,6 +334,8 @@ def main():
             if play(session_id, pending_text, servers):
                 send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
                 continue
+            if "name_it" in pending_text:  # as the true Kimi 2.12.0 does
+                notify_update(session_id, {"sessionUpdate": "session_info_update", "title": " ".join(b.get("text", "") for b in blocks)[:80]})
             if "work_slow" in pending_text:
                 pending_prompt_id = msg_id
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP works on it"}})
@@ -357,10 +366,10 @@ def main():
                 pending_prompt_id = msg_id
                 open_questions = len(wanted)
                 for at, each in enumerate(wanted):
-                    call = {"toolCallId": f"run-{at}", **{name: each[name] for name in ("title", "kind", "rawInput") if name in each}}
+                    call = {"toolCallId": f"run-{at}", **{name: each[name] for name in ("title", "kind", "rawInput", "_meta") if name in each}}
                     notify_update(session_id, {"sessionUpdate": "tool_call", **call})
                     kinds = ["allow_once", "allow_once", "reject_once"] if each.get("ways") else ["allow_once", "allow_always", "reject_once"]
-                    ask_way(9100 + at, {"toolCallId": call["toolCallId"]} if each.get("told") else call, [{"optionId": f"{kind}-{way}", "kind": kind, "name": f"{kind} {way}"} for way, kind in enumerate(kinds)])
+                    ask_way(9100 + at, {"toolCallId": call["toolCallId"]} if each.get("told") else call, [{"optionId": f"{kind}-{way}", "kind": kind, "name": f"{kind} {way}"} for way, kind in enumerate(kinds)], each.get("hook"))
                 continue
             if "ask_after" in pending_text:
                 call = {"toolCallId": "after-1", "title": "Bash", "kind": "execute", "rawInput": {"command": "rm notes.txt"}}
@@ -460,6 +469,8 @@ def main():
                 reply = f"VARIABLES {json.dumps(variables())}"
             elif "show_start" in pending_text:
                 reply = f"START {json.dumps([sys.argv[1:], meta])}"
+            elif "show_told" in pending_text:
+                reply = f"TOLD {json.dumps(rules)}"
             elif "show_effort" in pending_text:
                 reply = f"EFFORT {' '.join(efforts)}"
             elif "show_tasks" in pending_text:

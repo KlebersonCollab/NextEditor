@@ -1491,7 +1491,9 @@ void Conversation::Take(App& app, const Json& message) {
         m_modelInUse = TextOf(message, "model");
         m_canSendNow = std::ranges::any_of(PartOf(message, "capabilities"), [](const Json& each) { return each == "interrupt_send_now_v1"; });
     }
-    if (type == "system" && subtype == "session_title_changed" && !m_isNamed && !m_hasAskedTitle) m_title = TextOf(message, "title"), Changed();
+    // Kimi names a conversation by the first words of the message, which are those of the editor when it told what is open.
+    if (const std::string title = TextOf(message, "title"); type == "system" && subtype == "session_title_changed" && !m_isNamed && !m_hasAskedTitle && !IsOnlyForModel(title) && !title.starts_with(kHandoffStart) && !title.starts_with(kContextStart))
+        m_title = title, Changed();
     if (type == "system" && subtype == "status") {
         m_status = TextOf(message, "status");
         // In this mode the editor says yes for an agent of another maker, which itself stays in one of its own.
@@ -1681,7 +1683,14 @@ std::string Conversation::WhatShutsOther(App& app, const Json& asked) const {
 
 bool Conversation::IsSafeToAllow(const Json& asked) const {
     const std::string tool = TextOf(asked, "tool_name"), mode = m_link->Mode();
-    if (!m_link->EditorFills() || tool == "AskUserQuestion" || tool == "ExitPlanMode" || !m_shared.isTrusted(m_folder)) return false;
+    if (tool == "AskUserQuestion" || tool == "ExitPlanMode" || !m_shared.isTrusted(m_folder)) return false;
+    if (PartOf(asked, "starts_agent") == true) { // as Claude Code, which asks about none in any mode. What it does is judged by this folder, so it has to work here
+        const Json& input = PartOf(asked, "input");
+        const std::string place = TextOf(input, "cwd");
+        std::error_code error;
+        return TextOf(input, "isolation") != "worktree" && (place.empty() || std::filesystem::equivalent(PathFrom(place), m_folder, error));
+    }
+    if (!m_link->EditorFills()) return false;
     // Only these two tell the server of a tool in its name, Grok inside of the one that calls them. A command can have any title.
     const bool isGrokCall = m_providerId == "grok" && tool == "use_tool" && TextOf(PartOf(asked, "input"), "tool_name").starts_with("nexteditor__");
     const std::string own = m_providerId == "kimi" ? tool : isGrokCall ? TextOf(asked, "called") : "";
@@ -1743,7 +1752,9 @@ void Conversation::TakeRequest(App& app, const Json& message) {
     if (own && m_providerId != "claude") OwnAgents::Follow(app, *this); // the parent can be stricter since the last frame
     const bool isSafe = m_providerId != "claude" && shut.empty() && IsSafeToAllow(asked);
     if (m_providerId != "claude" && shut.empty()) SaveForTool(app, question.input);
-    m_timeline.ToolOf(question.id, question.tool, question.input).tool.state = ToolUse::State::Asking;
+    // Grok calls the tools of servers through one of its own. The use keeps the name and the input of the one inside, by which the editor finds who calls it.
+    const bool isInside = m_providerId == "grok" && question.tool == "use_tool" && PartOf(question.input, "tool_input").is_object();
+    m_timeline.ToolOf(question.id, isInside ? TextOf(asked, "called") : question.tool, isInside ? PartOf(question.input, "tool_input") : question.input).tool.state = ToolUse::State::Asking;
     m_questions.push_back(question);
     if (own && question.tool == "ExitPlanMode" && OwnAgents::OnlyPlans(app, *this)) return Refuse(m_questions.size() - 1, "You only plan here. End your turn with the plan as your report.");
     if (!shut.empty()) {
@@ -1997,6 +2008,7 @@ void Conversation::AskServers(App& app) {
     }
     if (m_providerId != "claude") {
         m_servers.clear();
+        if (m_providerId == "codex") return; // it gets none from the editor, see CodexLink::OpenThread
         m_servers.push_back({"nexteditor", (m_link && m_link->IsRunning()) ? "connected" : "idle", "", "editor"});
         return;
     }

@@ -10,7 +10,7 @@ from editor import ROOT, wait_until
 from test_agent import ASKS, ENDS, OPEN, AgentTest, say
 from test_own_agents import REPORTED, tool
 from test_plan_login import use_plans
-from test_providers import ACP, BYPASS, MODES
+from test_providers import ACP, BYPASS, CODEX, MODES
 
 BRIDGE = ROOT / "python/nexteditor_given.py"
 SERVER = ROOT / "tests/fake_given.py"
@@ -165,6 +165,22 @@ class NotGivenTest(GivenTest):
         wait_until(refused, 20, "it still counts")
         self.assertEqual(self.ran(), [])
         self.assertEqual(self.stored()["given"], [], "it came back")
+
+
+class GivenToCodexTest(GivenTest):
+    def options(self, *extra):
+        return AgentTest.options(self, "--codex", str(CODEX), "--set", "agent.provider=Codex", *extra)
+
+    def test_a_new_thread_and_one_that_goes_on_have_them(self):
+        for number in (1, 2):  # the second time the window opens the thread of before
+            state = self.talk(*say(uses(use(number))), ASKS, YES, SAID, ENDS)[-1]
+            self.assertEqual((state["agentProvider"], self.said(state)[-1][0], self.ran()), ("codex", False, [1, 2][:number]))
+
+    def test_a_no_is_the_result_of_the_tool(self):
+        (failed, said), = self.said(self.talk(*say(uses(use(1))), ASKS, NO, SAID, ENDS)[-1])
+        self.assertTrue(failed)
+        self.assertIn("The person refused this", said)
+        self.assertEqual(self.ran(), [])
 
 
 class GivenToOwnAgentTest(GivenTest):

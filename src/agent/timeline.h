@@ -334,6 +334,8 @@ private:
 std::string ReportText(const std::string& relayed);
 /// The text of the answer of a tool, which is one string or a list of parts.
 std::string AnswerText(const Json& content);
+/// A part of a message that the editor or a program put there for the model, and no words of the person.
+bool IsOnlyForModel(std::string_view piece);
 /// The line between brackets in front of a message, that says what is open in the editor.
 inline constexpr const char* kSeenStart = "[Open in the editor: ";
 /// What the editor says for the person when a request goes on in another process. A notice stands for it on the screen.

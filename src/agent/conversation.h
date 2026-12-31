@@ -288,6 +288,8 @@ public:
     /// The editor ended in the middle of its work, and nothing was sent since then.
     bool WasCutOff() const { return m_wasCutOff; }
     bool HasProgram() const { return m_link && m_link->IsRunning(); }
+    /// Its agent runs since before the person turned this server on, so it does not have it yet.
+    bool WaitsForServer(const GivenServer& server) const { return HasProgram() && !std::ranges::contains(m_given, server); }
     /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
     bool IsAwaited() const { return m_comesBack && m_link && m_link->IsRunning() && !m_link->Id(); }
     double WorkingSeconds() const;

@@ -154,6 +154,11 @@ std::wstring VariablesOfAgent(const fs::path& program, const std::string& homeVa
     return more.empty() && without.empty() ? std::wstring() : VariablesWith(without, more);
 }
 
+Json BridgeArguments(const LinkStart& start, const GivenServer& server) {
+    const std::string program = PathText(start.server.parent_path() / "nexteditor_given.py");
+    return Json::array({"-B", "-X", "utf8", program, "--name", server.name, "--scope", server.scope, "--config", server.config, "--folder", PathText(start.folder), "--mark", server.mark});
+}
+
 bool PrepareProgramLaunch(fs::path& program, std::vector<std::string>& arguments) {
     if (program.empty()) return false;
     std::string ext = program.extension().string();

@@ -217,6 +217,11 @@ fs::path Accounts::FolderOf(const Account& account) const {
     return !account.folder.empty() ? account.folder : m_home.empty() ? fs::path() : m_home / kOwnFolder;
 }
 
+fs::path Accounts::ConfigOf(const Account& account) const {
+    const fs::path folder = account.folder.empty() ? m_home : account.folder;
+    return folder.empty() ? folder : folder / ".claude.json";
+}
+
 std::vector<fs::path> Accounts::Offers() const {
     if (m_home.empty()) return {};
     std::vector<fs::path> folders = {m_home / kOwnFolder};

@@ -144,7 +144,8 @@ void QuestionBox::Prepare(const App& app, const Conversation& tab) {
         m_title = words.title + "?", m_lines = words.lines;
         if (question.tool.ends_with("__python")) language = "python", m_lines = LinesOf(TextOf(question.input, "code"));
     } else {
-        m_title = "Allow " + (look.name == question.tool || look.what.empty() ? look.name : look.name + ", " + look.what) + "?";
+        const std::string inside = question.tool == "use_tool" ? TextOf(question.input, "tool_name") : ""; // Grok calls the tools of servers through this one
+        m_title = "Allow " + (!inside.empty() ? inside : look.name == question.tool || look.what.empty() ? look.name : look.name + ", " + look.what) + "?";
         for (const std::string& line : words.lines) m_lines.push_back(line.starts_with("  ") ? line.substr(2) : line);
     }
     if (!language.empty()) m_tokens = Tokenize(LanguageNamed(language), m_lines);

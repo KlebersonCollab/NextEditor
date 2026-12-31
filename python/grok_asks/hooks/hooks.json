@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(?!(read_file|list_dir|grep|todo_write|search_tool|skill|spawn_subagent|get_command_or_subagent_output|kill_command_or_subagent|scheduler_list|ask_user_question|enter_plan_mode|exit_plan_mode)$).*",
+        "hooks": [{"type": "command", "command": "cmd.exe", "args": ["/d", "/c", "type", "${GROK_PLUGIN_ROOT}\\ask.json "], "timeout": 10, "failClosed": true}]
+      }
+    ]
+  }
+}

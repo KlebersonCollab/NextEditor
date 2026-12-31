@@ -58,7 +58,7 @@ Json RunAgent(const char* program, const Json& wanted) {
     start.envHomeVar = SpecOf(start.providerId).envHomeVar;
     start.account = TextOf(wanted, "account");
     start.folder = std::filesystem::current_path();
-    start.server = program; // any file that is there, for an agent only hears of it
+    start.server = wanted.value("server", program); // any file that is there, for an agent only hears of it
     start.mode = TextOf(wanted, "mode"), start.model = TextOf(wanted, "model"), start.effort = TextOf(wanted, "effort");
     start.canBypass = FlagOf(wanted, "canBypass");
     start.session = TextOf(wanted, "session"), start.goesOn = !start.session.empty(), start.hasLines = FlagOf(wanted, "hasLines");
@@ -77,7 +77,7 @@ Json RunAgent(const char* program, const Json& wanted) {
     bool isAnswering = false;
     std::optional<std::chrono::steady_clock::time_point> rests;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(wanted.value("seconds", 15)); // a true model needs more
-    while (link->IsRunning() && (isAnswering || next < steps.size()) && std::chrono::steady_clock::now() < deadline) {
+    for (bool isAlive = true; (isAlive || link->IsRunning()) && (isAnswering || next < steps.size()) && std::chrono::steady_clock::now() < deadline;) {
         while (next < steps.size()) { // the first words go before the agent is ready, as in a conversation
             const Json& step = steps[next];
             const bool isStop = step.contains("stop");
@@ -100,6 +100,7 @@ Json RunAgent(const char* program, const Json& wanted) {
             else if (step.contains("mode")) link->SetMode(TextOf(step, "mode"));
             else link->SendPrompt(TextOf(step, "say")), isAnswering = true;
         }
+        isAlive = link->IsRunning(); // asked before reading, as in a conversation
         for (const Json& event : link->Read()) {
             seen["events"].push_back(event);
             if (TextOf(event, "type") == "control_request" && wanted.contains("answer")) link->AnswerPermission(TextOf(event, "request_id"), PartOf(wanted, "answer"));
