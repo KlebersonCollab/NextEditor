@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import unittest
 import editor  # it also drops the variables of git, which the hook of a push has
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import extension_version
 import test as runner
 
 import tools
@@ -144,6 +146,26 @@ print(free(tests), tools.HAS_TURN in os.environ)"""
                 old = ticket.rename(ticket.with_name(f"1-{time.time_ns() - 60 * 10**9:020}-1"))
                 self.assertFalse(tools.is_waiting(old))
             self.assertEqual(list(Path(folder).iterdir()), [])
+
+
+class ExtensionVersionTest(unittest.TestCase):
+    """The extension of Chrome changed four times and was still 1.0.0, so nobody saw which one was there."""
+    def test_a_change_of_the_extension_needs_a_new_version(self):
+        with tempfile.TemporaryDirectory(dir=tools.ROOT / "zig-out") as folder:
+            root = Path(folder)
+            shutil.copytree(tools.ROOT / "extension", root / "extension")
+            (root / "scripts").mkdir()
+            shutil.copy(tools.ROOT / "scripts/extension.sum", root / "scripts")
+            self.assertEqual(list(extension_version.problems(root)), [])
+            before = extension_version.raise_version(root)
+            page = root / "extension/page.js"
+            page.write_bytes(page.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+            self.assertEqual((list(extension_version.problems(root)), extension_version.raise_version(root)), ([], before), "only the line ends are others")
+            page.write_bytes(page.read_bytes() + b"// more\n")
+            [problem] = extension_version.problems(root)
+            self.assertIn("python scripts/extension_version.py", problem)
+            after = extension_version.raise_version(root)
+            self.assertEqual((int(after.split(".")[-1]), list(extension_version.problems(root))), (int(before.split(".")[-1]) + 1, []))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 
+import extension_version
+
 from tools import ROOT, tool
 
 TEXT = {".cpp", ".h", ".py", ".sh", ".zig", ".zon", ".json", ".md", ".yml", ".toml", ".rc", ".manifest"}
@@ -83,6 +85,7 @@ def main():
     wrong = [problem for name, raw in found for problem in text_rules(name, raw)]
     wrong += setting_rules([(name, raw) for name, raw in found if name.startswith("src/")])
     wrong += task_rules(ROOT / ".rulebook/tasks")
+    wrong += extension_version.problems()
     print("\n".join(wrong + [f"rules: {len(found)} files, {len(wrong)} problems"]), flush=True)
     codes = [subprocess.run([tool(name), *rest], cwd=ROOT).returncode for name, *rest in (("ruff", "check", "--quiet", "--no-cache", "."), ("codespell", "."), ("actionlint",))]
     return 1 if wrong or any(codes) else 0

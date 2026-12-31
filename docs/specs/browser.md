@@ -100,6 +100,8 @@ The page with that button (`popup.html` as a tab) opens by itself in front, once
 
 The editor brings its own files there at its start, when the bridge or any file of the extension beside it is newer than the copy (`nextbrowser --refresh`). An older editor does not write over the files of a newer one. The person has nothing to do in chrome://extensions: "Load the new files" on the page that opens, or after a click on the icon, which says "new".
 
+The version in `manifest.json` goes up with every change of these files, so that `chrome://extensions` shows which ones are there: `python scripts/extension_version.py` raises it, and the lint, before each commit and in the CI, refuses a change without it.
+
 - It protects against what happens by accident or in passing: a build, a tool that writes in the folder, a page that talks a model into a small change of `guard.js`. It is seen, and the person decides.
 - It does **not** protect against a program that wants to get around it. An agent with a shell can write all that the person can: the files together with this check, the bridge, the mark that Chrome keeps, or start a Chrome of its own with the profile. After the next start of Chrome such files run, and nothing here can prove that they are the right ones. The limits hold for the tools of the browser, not for a shell.
 - What would hold more: an extension that is packed and signed by the store, whose files Chrome checks itself. A shell still stays outside of it.
