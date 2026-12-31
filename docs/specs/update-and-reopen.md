@@ -112,6 +112,15 @@ The editor works without a folder, as VS Code does: any number of such windows c
 - **Close Folder** (`file.close-folder`, Ctrl+K F) starts one with `--new-window` too, and closes the window with the folder. It asks about what is not saved first, as **Open Folder** does.
 - `recent.json` has the folders opened before. A window writes itself in front when it opens and when it closes, and one without a folder writes its argument there, so the first line is what the next start opens. A window that gave its place to another, with Open Folder, Close Folder or a restart, does not write at its end, because it can end after the new one began.
 
+### New File and Save As
+
+- **New File** (`file.new`, Ctrl+N) opens a text without a file, `Untitled-1`, with the lowest number that no tab has. Its path is `untitled:Untitled-1`, which nothing opens or writes: with ":" it would be a hidden stream of a file. What is typed in it is in the session and comes back with the window. An empty one goes away.
+- **Save** asks for its place, and proposes `Untitled-1.txt` in the open folder, or in the folder of the user without one. The tab then shows that file. **Save All** asks for one after the other, and Cancel stops all of them.
+- **Save As** (`file.save-as`, Ctrl+Shift+S) is for every file of text. The new file keeps the ends of line, the tabs and the mark of the old one, which stays as it is on the disk. A file that is open in another tab is refused.
+- The question before a tab closes waits while the person chooses the place, and stays unanswered after Cancel.
+- A program does not open that dialog with `save`: the answer names these texts in `withoutFile`. `change_code` with `save` is refused for them.
+- What needs a folder says so: search, source control and Go to File. The terminal and the conversations use the folder of the user.
+
 ## The Start menu
 
 The search of Windows finds only what has a shortcut in the Start menu. The installed editor writes its own each time that it starts, in the Programs folder of the user (`src/platform/shortcut.cpp`):

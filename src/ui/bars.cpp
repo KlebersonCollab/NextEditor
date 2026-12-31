@@ -91,9 +91,9 @@ void DrawRecentMenu(App& app) {
 void DrawMenus(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(2 * metric::kMargin) - Px(metric::kGap), ImGui::GetStyle().ItemSpacing.y));
     if (BeginBarMenu("File")) {
-        Entries(app, {"file.new-window", "", "file.open", "file.open-folder", "file.open-workspace"});
+        Entries(app, {"file.new", "file.new-window", "", "file.open", "file.open-folder", "file.open-workspace"});
         DrawRecentMenu(app);
-        Entries(app, {"", "file.save-workspace", "", "file.save", "file.save-all", "", "file.close", "file.close-folder", "file.reopen", "", "tools.settings", "", "app.restart", "file.exit"});
+        Entries(app, {"", "file.save-workspace", "", "file.save", "file.save-as", "file.save-all", "", "file.close", "file.close-folder", "file.reopen", "", "tools.settings", "", "app.restart", "file.exit"});
         ImGui::EndMenu();
     }
     if (BeginBarMenu("Edit")) {
@@ -443,7 +443,7 @@ void DrawStartPage(App& app) {
         ImGui::Image(reinterpret_cast<ImTextureID>(logo->view), {side, side});
         ImGui::Dummy({0, Px(16)});
     }
-    constexpr const char* kCommands[] = {"file.open", "file.open-folder", "file.new-window", "view.commands", "view.files", "panel.terminal", "agent.focus"};
+    constexpr const char* kCommands[] = {"file.new", "file.open", "file.open-folder", "file.new-window", "view.commands", "view.files", "panel.terminal", "agent.focus"};
     for (const char* id : kCommands) {
         const Command* command = FindCommand(id);
         const std::string keys = KeysText(*command);

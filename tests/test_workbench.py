@@ -144,6 +144,38 @@ class UnsavedTest(FolderTest):
         kept, = self.play(*self.WRITE, "run file.exit", "wait 5", 'click "Cancel"', "state", "run file.exit", "wait 5", 'click "Don\'t Save"', "wait 30", "state")
         self.assertEqual((kept["asks"], kept["unsaved"]), (False, ["a.txt"]))
 
+    def test_new_files_have_the_lowest_free_number(self):
+        two, one = self.play("key ctrl+n", "wait 5", "key ctrl+n", "wait 5", "state", "key ctrl+w", "wait 5", "state", "key ctrl+n", "wait 5")
+        self.assertEqual((two["documents"], two["unsaved"], one["documents"]), (["untitled:Untitled-1", "untitled:Untitled-2"], [], ["untitled:Untitled-1"]))
+        self.assertEqual([file.name for file in self.folder.iterdir()], ["a.txt"])
+
+    def test_new_file_goes_where_the_person_says(self):
+        before, after = self.play("key ctrl+n", "wait 5", "type new", "wait 5", "state", "key ctrl+s", 'until "unsaved":[]', "state", "type er ", "wait 5", "key ctrl+s", 'until "unsaved":[]')
+        self.assertEqual((before["unsaved"], after["documents"]), (["untitled:Untitled-1"], ["Untitled-1.txt"]))
+        self.assertIn("new", (self.folder / "Untitled-1.txt").read_text(encoding="utf-8"))
+        self.assertIn("er ", (self.folder / "Untitled-1.txt").read_text(encoding="utf-8"), "the second Save writes too, without a warning")
+        self.assertEqual({file.name for file in self.folder.iterdir()}, {"a.txt", "Untitled-1.txt"})
+
+    def test_save_as_keeps_the_old_file_and_its_ends_of_line(self):
+        self.file.write_bytes(b"a\r\nb\r\n")
+        state, = self.play(*self.WRITE, "place c.txt", "key ctrl+shift+s", 'until "unsaved":[]', "state")
+        self.assertEqual(state["documents"], ["c.txt"])
+        self.assertEqual((self.file.read_bytes(), (self.folder / "c.txt").read_bytes()), (b"a\r\nb\r\n", b"xa\r\nb\r\n"))
+
+    def test_save_as_refuses_a_file_of_another_tab_and_cancel_changes_nothing(self):
+        other = self.write("b.txt", "b\n")
+        for answer in ("place b.txt", "place"):
+            with self.subTest(answer=answer):
+                state, = self.play("open b.txt", *self.WRITE, answer, "key ctrl+shift+s", "wait 30", "state")
+                self.assertEqual((sorted(state["documents"]), state["unsaved"]), (["a.txt", "b.txt"], ["a.txt"]))
+                self.assertEqual((self.file.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")), ("a\n", "b\n"))
+
+    def test_question_waits_for_the_place_of_a_new_file(self):
+        closed, = self.play("key ctrl+n", "wait 5", "type new", "key ctrl+w", "wait 5", 'click "Save"', 'until "asks":false', "wait 5", "state")
+        self.assertEqual((closed["documents"], (self.folder / "Untitled-1.txt").read_text(encoding="utf-8")), ([], "new"))
+        kept, = self.play("key ctrl+n", "wait 5", "type more", "key ctrl+w", "wait 5", "place", 'click "Save"', 'until "asks":false', "wait 5", "state")
+        self.assertEqual(kept["unsaved"], ["untitled:Untitled-1"])
+
     def test_save_all_saves_every_tab(self):
         other = self.write("b.txt", "b\n")
         state = self.play(*self.WRITE, "open b.txt", "wait 5", "type y", "key ctrl+alt+s", "wait 5", "state")[0]
@@ -1585,8 +1617,8 @@ class StartTest(FolderTest):
 
     def test_windows_without_a_folder_are_in_the_menu_and_on_the_start_page(self):
         page, menu = self.play("wait 5", "names", 'click "File"', "wait 5", "names")
-        self.assertLessEqual({"##file.open", "##file.open-folder", "##file.new-window"}, {name for _, name, _, _ in page["names"]})
-        self.assertLessEqual({"New Window", "Close Folder"}, {name for _, name, _, _ in menu["names"]})
+        self.assertLessEqual({"##file.new", "##file.open", "##file.open-folder", "##file.new-window"}, {name for _, name, _, _ in page["names"]})
+        self.assertLessEqual({"New File", "New Window", "Save As...", "Close Folder"}, {name for _, name, _, _ in menu["names"]})
 
     def test_keys_of_two_steps_close_the_folder(self):
         self.write("a.txt", "a\n")

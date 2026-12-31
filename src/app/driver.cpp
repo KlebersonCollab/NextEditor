@@ -117,7 +117,7 @@ std::string StateOf(App& app) {
     if (const std::string agent = app.chat.State(app); !agent.empty()) text += "," + agent;
     if (IsInFront(app, BottomTab::Terminal)) text += "," + ShellState();
     if (const std::string storage = app.storagePage.State(); !storage.empty()) text += "," + storage;
-    text += ",\"servers\":" + app.servers.State();
+    text += ",\"servers\":" + app.servers.State() + ",\"rename\":" + app.servers.rename.State();
     if (const std::string own = editor ? editor->State() : ""; !own.empty()) text += "," + own;
     return text + "}";
 }
@@ -138,6 +138,7 @@ void Driver::Start(App& app, const std::string& step) {
     else if (verb == "break") CrashOnPurpose(rest);
     else if (verb == "hang") HangOnPurpose(std::atoi(rest.c_str()));
     else if (verb == "shot") app.host.CaptureTo(rest);
+    else if (verb == "place") app.host.AnswerPlace(rest.empty() ? std::filesystem::path() : app.Resolve(rest)); // without one the person gives up
     else if (verb == "lose-card") app.host.LoseCard();
     else if (verb == "keyboard") problem = app.host.UseKeyboard(std::strtoul(rest.c_str(), nullptr, 16)) ? "" : "there is no keyboard " + rest;
     else if (verb == "scan") app.host.PressWithCtrl(std::strtoul(rest.c_str(), nullptr, 16));

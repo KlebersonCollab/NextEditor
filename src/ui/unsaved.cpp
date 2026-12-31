@@ -42,12 +42,15 @@ void DrawWorks(App& app, bool& goes, bool& stays) {
 
 void DrawFiles(App& app, bool& goes, bool& stays) {
     Muted("Your changes will be lost if you do not save them:");
-    for (const std::string& name : app.Unsaved(app.leaving->only)) ImGui::BulletText("%s", name.c_str());
+    for (const std::string& name : app.Unsaved(app.leaving->only)) ImGui::BulletText("%s", name.c_str() + (IsUntitled(name) ? kUntitled.size() : 0));
     ImGui::Spacing();
-    if (TextButton(icon::kSave, "Save", true)) {
-        SaveAll(app, app.leaving->only);
+    bool& isSaving = app.leaving->isSaving;
+    if (!isSaving && TextButton(icon::kSave, "Save", true)) SaveAll(app, app.leaving->only), isSaving = true;
+    if (isSaving) {
+        if (app.IsChoosingPlaces()) return Muted("Choose where they go");
         goes = app.Unsaved(app.leaving->only).empty();
         stays = !goes;
+        return;
     }
     ImGui::SameLine();
     goes |= TextButton(icon::kTrash2, "Don't Save");

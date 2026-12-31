@@ -558,10 +558,12 @@ const Document* Assistant::WorkedOn(const App& app) const {
 
 void Assistant::Mention(App& app) {
     if (const Document* document = WorkedOn(app)) {
-        std::string text = (document->path.empty() ? document->file : MentionOf(document->path)) + " ";
+        const bool isFile = !document->path.empty() && !IsUntitled(document->path);
+        const std::string place = isFile ? MentionOf(document->path) : document->Name();
+        std::string text = place + " ";
         if (auto* code = dynamic_cast<CodeEditor*>(document->editor.get()); code && code->Buffer().HasSelection()) {
             const int from = code->Buffer().SelectionStart().line + 1, to = code->Buffer().SelectionEnd().line + 1;
-            text = document->path.contains(' ') ? std::format("{} (lines {} to {}) ", MentionOf(document->path), from, to) : std::format("@{}#{}-{} ", document->path, from, to);
+            text = !isFile || document->path.contains(' ') ? std::format("{} (lines {} to {}) ", place, from, to) : std::format("@{}#{}-{} ", document->path, from, to);
         }
         std::string& draft = Active().draft.text;
         if (!draft.empty() && !draft.ends_with(' ') && !draft.ends_with('\n')) draft += ' ';

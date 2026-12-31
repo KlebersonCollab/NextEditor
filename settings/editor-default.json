@@ -27,8 +27,8 @@
                 {"id": "code.check", "title": "Look for errors while typing", "detail": "In Python. Off checks only when the file opens", "type": "switch", "default": true},
                 {"id": "code.check-delay", "title": "Wait before looking for errors", "detail": "After the last key", "type": "number", "default": 250, "minimum": 50, "maximum": 3000, "step": 50, "unit": "ms"},
                 {"id": "code.language-servers", "title": "Language servers", "detail": "Programs that find errors in C++, C and Python, such as clangd. Only in folders that you trust, for files up to 1 MB. The editor uses the ones that are installed and downloads none", "type": "switch", "default": true},
-                {"id": "code.cpp-server", "userOnly": true, "title": "Language server for C++", "detail": "The program with its arguments. Empty: clangd, when it is in PATH", "type": "text", "default": ""},
-                {"id": "code.python-server", "userOnly": true, "title": "Language server for Python", "detail": "The program with its arguments. Empty: basedpyright, pyright or pylsp, the first that is in PATH", "type": "text", "default": ""}
+                {"id": "code.cpp-server", "userOnly": true, "title": "Language server for C++", "detail": "The program with its arguments. Empty: clangd, when it is in PATH. The word off: none for this language", "type": "text", "default": ""},
+                {"id": "code.python-server", "userOnly": true, "title": "Language server for Python", "detail": "The program with its arguments. Empty: basedpyright, pyright or pylsp, the first that is in PATH. The word off: none for this language", "type": "text", "default": ""}
             ]
         },
         {
@@ -88,7 +88,9 @@
             "title": "Assistant",
             "settings": [
                 {"id": "assistant.enabled", "userOnly": true, "title": "Show the bar of the assistant", "detail": "A small bar over any program, with the open windows and what each conversation does. It needs the host above, and uses no tokens by itself", "type": "switch", "default": false},
-                {"id": "assistant.zoom", "userOnly": true, "title": "Size of the bar", "detail": "Times the size of the editor. The buttons - and + of the bar change it too", "type": "number", "default": 1.25, "minimum": 1, "maximum": 3, "step": 0.25, "unit": "x"}
+                {"id": "assistant.zoom", "userOnly": true, "title": "Size of the bar", "detail": "Times the size of the editor. The buttons - and + of the bar change it too", "type": "number", "default": 1.25, "minimum": 1, "maximum": 3, "step": 0.25, "unit": "x"},
+                {"id": "assistant.model", "userOnly": true, "title": "Model of the assistant", "detail": "For the talk on the bar. A small one is enough and costs the least. Each answer uses tokens of the account below", "type": "text", "default": "haiku"},
+                {"id": "assistant.account", "userOnly": true, "title": "Account of the assistant", "detail": "The name of one of your accounts of Claude. Empty is the one of the window that you had in front last", "type": "text", "default": ""}
             ]
         },
         {

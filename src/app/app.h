@@ -54,6 +54,17 @@ inline constexpr std::string_view kAgentDocument = "agent:";
 inline constexpr std::string_view kPanelDocument = "mod:";
 /// The same for a file of Markdown as it is read, such as "preview:docs/plan.md".
 inline constexpr std::string_view kPreviewDocument = "preview:";
+/// Start of the path of a text that has no file yet, such as "untitled:Untitled-1". No file of Windows has ":" in its name. Never open
+/// or write such a path: it would be a hidden stream of a file "untitled".
+inline constexpr std::string_view kUntitled = "untitled:";
+constexpr bool IsUntitled(std::string_view path) { return path.starts_with(kUntitled); }
+
+/// A place in a text for a list of the palette, such as where a name is used.
+struct FoundPlace {
+    std::string text;
+    std::string where;
+    std::function<void(App&)> go;
+};
 
 /// Something open in a tab. The kind of file decides which editor it gets.
 struct Document {
@@ -135,6 +146,8 @@ struct Leaving {
     std::string only;
     /// The question is about what works in this window, and the one about what is not saved comes after it.
     bool isAboutWork = false;
+    /// The person chose Save, and says now where the texts without a file go.
+    bool isSaving = false;
 
     /// What the person is asked, for who has to wait for the answer.
     const char* Question() const { return isAboutWork ? "if the window closes while Claude works" : "what to do with the unsaved work"; }
@@ -206,6 +219,12 @@ public:
     void ShowBottom(BottomTab tab) { panels.tab = tab, panels.bottom = true; }
 
     // ─── Documents ───────────────────────────────────────────────────────
+    /// Opens an empty text that has no file until it is saved.
+    void NewFile();
+    /// Asks the person where the text of this document goes, and its tab shows that file from then on. Several wait for each other.
+    void SaveAs(const std::string& name);
+    /// The person has not said yet where all of them go.
+    bool IsChoosingPlaces() const { return !m_withoutPlace.empty(); }
     /// Shows a document by its name ("Settings", "Plugins", "agent:3") or the path of a file. Returns false when there is none.
     /// `group` is for the session, which knows where each tab was.
     bool OpenDocument(std::string_view name, std::optional<int> group = {});
@@ -393,6 +412,8 @@ public:
     bool isRecordingKeys = false;
     /// Opens the palette with this text: empty for files, ">" for commands.
     std::optional<std::string> openPalette;
+    /// What the palette that opens shows in the place of the files.
+    std::vector<FoundPlace> foundPlaces;
     /// Section that the screen of settings shows next.
     std::string settingSection;
     /// The active tab has to be brought into view.
@@ -416,6 +437,10 @@ private:
     void AddPanel(const std::string& name, int group, size_t place, bool isFront);
     /// Before a tab leaves its group, the one after it comes to the front, or the one before when it was the last.
     void ShowTabBeside(size_t index);
+    /// Takes the place that the person chose, and asks for the next one.
+    void AskForPlaces();
+    /// Writes the text of this document to another file.
+    void SaveTo(const std::string& name, const std::filesystem::path& place);
     /// Takes a tab out, and its group when it was the only one.
     void TakeTab(size_t index);
     /// Puts changed settings to use, and says when one of their files is broken.
@@ -425,6 +450,9 @@ private:
     std::filesystem::path m_root;
     /// Paths of the tabs that were closed, the last one at the end.
     std::vector<std::string> m_closed;
+    /// Names of the documents that wait for a place. The dialog is about the first one.
+    std::vector<std::string> m_withoutPlace;
+    Later<std::filesystem::path> m_pickedPlace;
     std::string m_settingProblems;
     StoragePlaces m_storage;
     int m_filesVersion = 0;

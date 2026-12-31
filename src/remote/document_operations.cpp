@@ -154,6 +154,8 @@ std::optional<Json> ChangeCode(App& app, RemoteCall& call) {
     if (isWhole == call.Has("changes")) throw std::runtime_error("Pass changes, or text for the whole file");
     std::error_code problem;
     const bool isNew = !std::filesystem::exists(app.Resolve(path), problem) && !CodeOf(app, path);
+    if (IsUntitled(path) && isNew) throw std::runtime_error("There is no document " + path + ". The command file.new makes one");
+    if (IsUntitled(path) && call.Get("save", false)) throw std::runtime_error("This document has no file yet, the person chooses its place");
     if (isNew && !isWhole) throw std::runtime_error("There is no file " + path + ". Pass text to make it");
     if (isNew)
         if (const std::string failure = WriteWhole(app.Resolve(path), ""); !failure.empty()) throw std::runtime_error(path + " was not made: " + failure);

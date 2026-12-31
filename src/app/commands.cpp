@@ -71,6 +71,12 @@ const CodeEditor* TextInFront(const App& app) {
     return code && code->CanSave() ? code : nullptr;
 }
 
+/// A language server answers this for the text in front.
+bool IsHelped(const App& app, CodeQuestion::Kind kind) {
+    const CodeEditor* code = TextInFront(app);
+    return code && code->View().Helps(kind);
+}
+
 /// Command that changes lines of the text in front.
 Command LineCommand(const char* id, const char* title, const char* image, ImGuiKeyChord keys, void (*run)(TextBuffer&)) {
     return {id, title, image, keys, [run](App& app) { run(static_cast<CodeEditor*>(app.ActiveEditor())->Buffer()); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}, 0, true};
@@ -175,6 +181,7 @@ void SaveAll(App& app) {
 std::vector<Command> BuildCommands() {
     constexpr int kCtrl = ImGuiMod_Ctrl, kShift = ImGuiMod_Shift, kAlt = ImGuiMod_Alt;
     return {
+        {"file.new", "New File", icon::kFileText, kCtrl | ImGuiKey_N, [](App& app) { app.NewFile(); }, {}, {}},
         {"file.new-window", "New Window", icon::kPlus, kCtrl | kShift | ImGuiKey_N, [](App& app) { app.NewWindow(); }, {}, {}},
         {"file.close-folder", "Close Folder", icon::kX, kCtrl | ImGuiKey_K, [](App& app) { app.CloseFolder(); }, [](const App& app) { return app.HasFolder(); }, {}, ImGuiKey_F},
         {"file.open", "Open File...", icon::kFileText, kCtrl | ImGuiKey_O, [](App& app) { app.host.PickFile(app.pickedFile, L"All files", L"*.*"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
@@ -182,6 +189,7 @@ std::vector<Command> BuildCommands() {
         {"file.open-workspace", "Open Workspace...", icon::kFolderOpen, 0, [](App& app) { app.host.PickFile(app.pickedFile, L"Workspaces", L"*.next-workspace;*.code-workspace"); }, [](const App& app) { return !app.pickedFile.IsWorking() && !app.host.IsHidden(); }, {}},
         {"file.save-workspace", "Save Workspace As...", icon::kSave, 0, [](App& app) { app.host.PickPlace(app.pickedWorkspace, ProposedWorkspace(app.folder), L"Workspaces", L"*.next-workspace"); }, [](const App& app) { return app.HasFolder() && !app.pickedWorkspace.IsWorking(); }, {}},
         DocumentCommand("file.save", "Save", icon::kSave, kCtrl | ImGuiKey_S, &Editor::Save, [](const Editor& editor) { return editor.CanSave() && editor.IsDirty(); }),
+        {"file.save-as", "Save As...", icon::kSave, kCtrl | kShift | ImGuiKey_S, [](App& app) { app.SaveAs(app.ActiveDocument()->Name()); }, [](const App& app) { return TextInFront(app) != nullptr; }, {}},
         {"file.save-all", "Save All", icon::kSave, kCtrl | kAlt | ImGuiKey_S, SaveAll, [](const App& app) { return !app.Unsaved().empty(); }, {}},
         {"file.close", "Close Editor", icon::kX, kCtrl | ImGuiKey_W, [](App& app) { app.CloseDocument(app.activeDocument); }, HasDocument, {}},
         {"file.reopen", "Reopen Closed Editor", icon::kHistory, kCtrl | kShift | ImGuiKey_T, [](App& app) { app.ReopenDocument(); }, {}, {}},
@@ -252,8 +260,14 @@ std::vector<Command> BuildCommands() {
         {"mods.reload", "Mods: Reload All", icon::kRefreshCw, 0, [](App& app) { app.mods.ReloadAll(); }, [](const App& app) { return !app.mods.all.empty(); }, {}},
         {"tools.board", "Board", icon::kListTodo, 0, [](App& app) { app.OpenDocument(kBoardDocument); }, [](const App&) { return GetSettings().On("agent.board"); }, {}},
         {"tools.learning", "Learning and Memory", icon::kLightbulb, 0, [](App& app) { app.OpenDocument("Learning"); }, {}, {}},
-        {"code.go-to-definition", "Go to Definition", icon::kCornerDownRight, ImGuiKey_F12, [](App& app) { static_cast<CodeEditor*>(app.ActiveEditor())->View().GoToDefinition(); },
-         [](const App& app) { const CodeEditor* code = TextInFront(app); return code && code->View().GoesToDefinitions(); }, {}, 0, true},
+        {"code.go-to-definition", "Go to Definition", icon::kCornerDownRight, ImGuiKey_F12, [](App& app) { static_cast<CodeEditor*>(app.ActiveEditor())->View().AskAtCursor(CodeQuestion::Kind::Definition); },
+         [](const App& app) { return IsHelped(app, CodeQuestion::Kind::Definition); }, {}, 0, true},
+        {"code.find-references", "Find All References", icon::kSearch, kShift | ImGuiKey_F12, [](App& app) { static_cast<CodeEditor*>(app.ActiveEditor())->View().AskAtCursor(CodeQuestion::Kind::References); },
+         [](const App& app) { return IsHelped(app, CodeQuestion::Kind::References); }, {}, 0, true},
+        {"code.rename", "Rename Symbol", icon::kPencil, ImGuiKey_F2, [](App& app) { app.servers.rename.Open(app); },
+         [](const App& app) { return IsHelped(app, CodeQuestion::Kind::Rename); }, {}, 0, true},
+        {"code.format", "Format Document", icon::kTextSelect, kShift | kAlt | ImGuiKey_F, [](App& app) { static_cast<CodeEditor*>(app.ActiveEditor())->View().AskAtCursor(CodeQuestion::Kind::Format); },
+         [](const App& app) { return IsHelped(app, CodeQuestion::Kind::Format); }, {}, 0, true},
         {"code.restart-servers", "Language Servers: Restart", icon::kRefreshCw, 0, [](App& app) { app.servers.Restart(); }, [](const App&) { return GetSettings().On("code.language-servers"); }, {}},
         {"tools.settings", "Settings", icon::kSettings, kCtrl | ImGuiKey_Comma, [](App& app) { app.OpenDocument("Settings"); }, {}, {}},
         {"tools.import-vscode", "Import Settings from VS Code", icon::kDownload, 0, ImportFromVsCode, [](const App&) { return !GetSettings().Path(SettingLayer::Editor).empty(); }, {}},

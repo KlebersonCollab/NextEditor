@@ -169,7 +169,7 @@ void DrawTabMenu(App& app, size_t index, const std::vector<size_t>& tabs, TabReq
     if (MenuEntry("Split Down", icon::kPanelBottom)) request.split = {index, Side::Down};
     if (MenuEntry("Move into New Window")) request.toNewWindow = index;
     if (!app.IsInMain(document.group) && MenuEntry("Move into Main Window")) request.toMainWindow = index;
-    if (!document.path.empty()) {
+    if (!document.path.empty() && !IsUntitled(document.path)) {
         ImGui::Separator();
         const std::filesystem::path file = app.Resolve(document.path);
         if (MenuEntry("Copy Path")) ImGui::SetClipboardText(PathText(file).c_str());
@@ -215,7 +215,7 @@ void DrawTab(App& app, const std::vector<size_t>& tabs, size_t place, bool isFro
     if (chat) NameItem(document.Name()); // the title changes, the name stays
     const std::string behind = chat ? BackgroundText(chat->Lines().Background().Working()) : "", prompt = chat ? chat->Prompt() + (behind.empty() ? "" : "\n" + behind) : "";
     if (chat && !chat->IsNew() && isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.chat.AskName(document.Name());
-    Tooltip(chat ? prompt.c_str() : document.IsPanel() ? (label + ", a panel of a mod").c_str() : document.IsPreview() ? ("Preview of " + document.Previewed()).c_str() : document.Name().c_str());
+    Tooltip(chat ? prompt.c_str() : document.IsPanel() ? (label + ", a panel of a mod").c_str() : document.IsPreview() ? ("Preview of " + document.Previewed()).c_str() : IsUntitled(document.path) ? (label + ", without a file").c_str() : document.Name().c_str());
     DrawTabMenu(app, index, tabs, request);
     if ((isFocused && app.selectDocumentTab) || (isFront && frame.showsFront)) ImGui::SetScrollHereX(0.5f);
 
@@ -727,6 +727,7 @@ void DrawWorkbench(App& app) {
     app.plugins.DrawPanels(app);
     app.mods.Draw(app);
     DrawPalette(app);
+    app.servers.rename.Draw(app);
     DrawToasts(app);
     GetFileWork().Draw(app);
     GetReplaceWork().Draw(app);

@@ -37,6 +37,11 @@ class SessionTest(FolderTest):
         self.assertEqual((state["lineText"], state["unsaved"]), ("new two", ["two.txt"]))
         self.assertEqual((self.folder / "two.txt").read_text(), "new two\n")
 
+    def test_text_without_a_file_comes_back_and_an_empty_one_does_not(self):
+        self.play_remembering("run file.new", "wait 5", "type new text", "wait 5", "run file.new", "wait 5")
+        state, = self.play_remembering("wait 5", "state")
+        self.assertEqual((state["documents"], state["unsaved"], state["lineText"]), (["untitled:Untitled-1"], ["untitled:Untitled-1"], "new text"))
+
     def test_text_that_was_not_saved_comes_back_behind_another_tab(self):
         self.play_remembering("open two.txt", "wait 5", "type new ", "wait 5", "open src/one.txt", "wait 5")
         for _ in range(2):  # also when nobody looked at it in between

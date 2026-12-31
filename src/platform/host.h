@@ -115,6 +115,8 @@ public:
     /// Where a new file goes, with a proposal, and asks before it takes the place of another. A hidden window takes the proposal,
     /// unless a file is there.
     void PickPlace(Later<std::filesystem::path>& result, const std::filesystem::path& proposed, const wchar_t* name, const wchar_t* pattern) const;
+    /// For the checks: what a hidden window takes the next time instead of the proposal, also when a file is there. Empty gives up.
+    void AnswerPlace(std::filesystem::path place);
     /// Files and folders dropped on the window from the Explorer since the last call.
     std::vector<std::filesystem::path> TakeDropped();
 

@@ -55,9 +55,9 @@ bool DiskText::IsAsRead() const {
     return !m_isOlder && std::filesystem::exists(m_file, missing) && ReadFile(m_file) == *m_text;
 }
 
-std::string DiskText::Write(std::string text) { return WriteAsIs(m_isText && m_text->contains("\r\n") ? WithReturns(text) : std::move(text)); }
+std::string DiskText::TextFor(const std::string& text) const { return m_isText && m_text->contains("\r\n") ? WithReturns(text) : text; }
 
-std::string DiskText::WriteAsIs(std::string text) {
+std::string DiskText::Write(std::string text) {
     std::error_code missing;
     if (std::filesystem::exists(m_file, missing)) {
         const std::string there = ReadFile(m_file);

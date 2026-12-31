@@ -162,7 +162,7 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | **Mods, MCP server** | Work |
 | **Plugins in separate processes** | Being adapted |
 | **Update and reopen** | Works, with builds of this computer and with the releases of GitHub |
-| **Language servers** | The errors, completion, hover and Go to Definition are new. The rest is planned |
+| **Language servers** | New: errors, completion, hover, definition, references, rename and format, with the server that you install |
 | **Other AI providers, choice of model by task, assistant** | Planned |
 | **Pictures in their tab, preview of Markdown** | Work |
 | **Limits for what agents use of the computer, mod panels as tabs, reports of crashes and hangs** | Work |

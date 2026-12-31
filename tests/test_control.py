@@ -137,6 +137,17 @@ class DocumentOperationTest(ControlTest):
         self.write("a.txt", "red green\nred blue\n"), self.write("front.txt", "in front\n")
         self.ed = self.start()
 
+    def test_text_without_a_file_waits_for_the_person(self):
+        name = "untitled:Untitled-1"
+        self.refuses("The command file.new makes one", self.ed.change_code, path=name, text="x")
+        self.ed.command("file.new")
+        self.ed.change_code(path=name, text="new")
+        self.refuses("the person chooses its place", self.ed.change_code, path=name, text="other", save=True)
+        self.ed.change_code(path="a.txt", changes=[{"old": "green", "new": "white"}])
+        self.assertEqual(self.ed.save()["withoutFile"], [name])
+        self.assertEqual((self.text_of("a.txt"), self.ed.code(path=name)["text"]), ("red white\nred blue\n", "new\n"))
+        self.assertEqual({file.name for file in self.folder.iterdir() if file.is_file()}, {"a.txt", "front.txt"})
+
     def documents(self):
         return {each["path"]: each for each in self.ed.documents()}
 

@@ -30,11 +30,11 @@ public:
     void ComesFromOlder() { m_isOlder = true; }
     /// The file is still the version that the document was written over.
     bool IsAsRead() const;
-    /// Writes the text with the ends of line that the file had. When another program changed the file, the first call only
-    /// says so and the second one replaces it. Returns why nothing was written, empty when it was.
+    /// The text of the document with the ends of line that the file has.
+    std::string TextFor(const std::string& text) const;
+    /// Writes the text as it is. When another program changed the file, the first call only says so and the second one
+    /// replaces it. Returns why nothing was written, empty when it was.
     std::string Write(std::string text);
-    /// The same for a text that has its own ends of line, which go to the file as they are.
-    std::string WriteAsIs(std::string text);
 
 private:
     std::filesystem::path m_file;

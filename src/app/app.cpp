@@ -93,7 +93,7 @@ std::optional<Document> OwnDocument(const App& app, std::string_view name) {
 }
 
 Document CodeDocument(const std::string& path) {
-    return {path.substr(path.find_last_of('/') + 1), IconOf(path).image, "File", path, [path](App& app) -> std::shared_ptr<Editor> {
+    return {path.substr(IsUntitled(path) ? kUntitled.size() : path.find_last_of('/') + 1), IconOf(path).image, "File", path, [path](App& app) -> std::shared_ptr<Editor> {
         if (IsPicture(path) && !IsSvg(path)) return std::make_shared<PictureEditor>(path);
         return std::make_shared<CodeEditor>(app, path);
     }, nullptr, {}};
@@ -233,6 +233,7 @@ void App::BeginFrame(float seconds) {
     if (const std::optional<fs::path> picked = pickedFolder.Take(); picked && !picked->empty()) OpenFolder(*picked);
     if (const std::optional<fs::path> picked = pickedFile.Take(); picked && !picked->empty()) OpenChosen(*picked);
     if (const std::optional<fs::path> picked = pickedWorkspace.Take(); picked && !picked->empty()) SaveWorkspace(*picked);
+    AskForPlaces();
     if (const std::vector<fs::path> dropped = host.TakeDropped(); !dropped.empty() && !chat.TakeDropped(*this, dropped))
         for (const fs::path& file : dropped) {
             std::error_code problem;
@@ -259,6 +260,53 @@ void App::AddDocument(Document document, std::optional<int> group) {
     const size_t place = HasDocument() ? activeDocument + 1 : documents.size();
     documents.insert(documents.begin() + static_cast<std::ptrdiff_t>(place), std::move(document));
     Activate(place);
+}
+
+void App::NewFile() {
+    int number = 1;
+    while (HasTab(std::format("{}Untitled-{}", kUntitled, number))) ++number;
+    AddDocument(CodeDocument(std::format("{}Untitled-{}", kUntitled, number)));
+    ActiveEditor(); // it has no file that another part could read before it is drawn
+    selectDocumentTab = true;
+}
+
+void App::SaveAs(const std::string& name) {
+    if (!std::ranges::contains(m_withoutPlace, name)) m_withoutPlace.push_back(name);
+}
+
+void App::AskForPlaces() {
+    if (const std::optional<fs::path> place = m_pickedPlace.Take()) {
+        const std::string name = m_withoutPlace.front();
+        m_withoutPlace.erase(m_withoutPlace.begin());
+        if (place->empty()) m_withoutPlace.clear(); // the person gave up
+        else SaveTo(name, *place);
+    }
+    if (m_pickedPlace.IsWorking()) return;
+    std::erase_if(m_withoutPlace, [&](const std::string& name) { return !HasTab(name); });
+    if (m_withoutPlace.empty()) return;
+    const std::string& name = m_withoutPlace.front();
+    const fs::path proposed = IsUntitled(name) ? chat.Folder() / PathFrom(name.substr(kUntitled.size()) + ".txt") : Resolve(name);
+    host.PickPlace(m_pickedPlace, proposed, L"All files", L"*.*");
+}
+
+void App::SaveTo(const std::string& name, const fs::path& place) {
+    const std::string path = Relative(place);
+    const auto isThere = [&](const Document& document) {
+        std::error_code problem;
+        return document.path == path || (!document.path.empty() && !IsUntitled(document.path) && fs::equivalent(Resolve(document.path), place, problem));
+    };
+    const auto found = std::ranges::find(documents, name, &Document::Name), other = std::ranges::find_if(documents, isThere);
+    CodeEditor* code = found == documents.end() ? nullptr : dynamic_cast<CodeEditor*>(found->editor.get());
+    if (!code) return;
+    if (other == found) return code->Save(*this);
+    if (other != documents.end()) return Notify(LogLevel::Warning, "Code", std::format("{} was not saved: {} is open in another tab", found->file, path));
+    if (const std::string problem = WriteWhole(place, code->TextForDisk()); !problem.empty()) return Notify(LogLevel::Error, "Code", std::format("{} was not saved: {}", found->file, problem));
+    code->Buffer().MarkSaved(); // first, or the new editor takes it for a text over an older version of the file
+    MoveDocument(static_cast<size_t>(found - documents.begin()), path);
+    if (leaving && leaving->only == name) leaving->only = path, leaving->then = [path](App& app) { app.CloseDocument(static_cast<size_t>(std::ranges::find(app.documents, path, &Document::Name) - app.documents.begin())); };
+    selectDocumentTab = true;
+    Log(LogLevel::Info, "Code", path + " saved");
+    FileSaved(path);
 }
 
 bool App::OpenMissing(const std::string& path, int group) {
@@ -329,7 +377,7 @@ void App::MoveDocument(size_t index, const std::string& path) {
     }
     const std::string before = std::string(kPreviewDocument) + std::exchange(documents[index], std::move(moved)).path;
     const auto preview = std::ranges::find(documents, before, &Document::Name);
-    if (preview == documents.end()) return;
+    if (preview == documents.end() || HasTab(std::string(kPreviewDocument) + path)) return;
     Document other = *OwnDocument(*this, std::string(kPreviewDocument) + path);
     other.group = preview->group;
     if (GroupNode* node = NodeOf(other.group); node && node->active == before) node->active = other.Name();
