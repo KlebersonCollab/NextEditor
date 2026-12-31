@@ -34,14 +34,16 @@ struct CodeSignature {
 
 /// What a view wants to know of a language server. An answer names the number, and one to an older question is not taken.
 struct CodeQuestion {
-    enum class Kind { Suggestions, Hover, Definition, Signature };
-    static constexpr std::size_t kKinds = 4;
+    enum class Kind { Suggestions, Hover, Definition, Signature, References, Format, Rename };
+    static constexpr std::size_t kKinds = 7;
     Kind kind = Kind::Suggestions;
     int number = 0;
     int revision = 0;
     Position at;
     /// The letter that asked. Empty when it was a key, the mouse, or a signature that goes on.
     std::string letter;
+    /// The new one, only of a rename.
+    std::string name;
 };
 
 } // namespace next

@@ -60,7 +60,7 @@ constexpr ImGuiWindowFlags kBeside = ImGuiWindowFlags_NoDecoration | ImGuiWindow
 // ─── Questions ──────────────────────────────────────────────────────────────
 
 void CodeView::Ask(CodeQuestion::Kind kind, Position at, std::string letter) {
-    m_questions[Index(kind)] = CodeQuestion{kind, ++m_lastQuestion, m_buffer.Revision(), at, std::move(letter)};
+    m_questions[Index(kind)] = CodeQuestion{kind, ++m_lastQuestion, m_buffer.Revision(), at, std::move(letter), ""};
     m_awaited[Index(kind)] = m_lastQuestion;
     m_askedFrame = ImGui::GetFrameCount();
 }
@@ -357,7 +357,7 @@ void CodeView::FollowMouse(std::optional<TextBuffer::Part> under) {
 /// Whether a click would go to where the name under the mouse is from.
 bool CodeView::GoesByClick() const {
     const ImGuiIO& io = ImGui::GetIO();
-    return m_goesToDefinitions && m_over && io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !m_dragging;
+    return Helps(CodeQuestion::Kind::Definition) && m_over && io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !m_dragging;
 }
 
 void CodeView::DrawHover(const Layout& layout) const {
@@ -386,7 +386,7 @@ std::string CodeView::HelpState() const {
     for (const Suggestion& word : m_suggestions) words += (words.empty() ? "" : ",") + Quoted(word.label);
     const std::string parameter = m_signature ? m_signature->text.substr(m_signature->from, m_signature->to - m_signature->from) : "";
     return "\"words\":[" + words + "],\"word\":" + Quoted(m_suggestions.empty() ? "" : m_suggestions[Index(m_suggestion)].label) + ",\"hover\":" + Quoted(m_hover) + ",\"signature\":" + Quoted(m_signature ? m_signature->text : "") +
-           ",\"parameter\":" + Quoted(parameter) + ",\"goesToDefinitions\":" + (m_goesToDefinitions ? "true" : "false");
+           ",\"parameter\":" + Quoted(parameter) + ",\"goesToDefinitions\":" + (Helps(CodeQuestion::Kind::Definition) ? "true" : "false");
 }
 
 } // namespace next

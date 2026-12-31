@@ -4,10 +4,13 @@
 //   lsp_probe bytes     [["line", units], ...]: [bytes, ...]
 //   lsp_probe address   ["path", ...]: [[address, key of the address, key of the path], ...]
 //   lsp_probe keys      ["address", ...]: [key, ...]
+//   lsp_probe plan      {"folder", "answer", "given": [[path, [line, ...]], ...]} of a rename: [[path, text, [[line, column, line, column, text], ...]], ...], or why not
 //   lsp_probe client    {"program", "arguments", "root", "limits": {"start", "stop", "flood", "messages"}, "steps": [["open", file, language, text], ...]}
 //                       what each step gives, and at the end the longest time in milliseconds that a call into the client took
 #include "lsp/client.h"
+#include "lsp/edits.h"
 #include "lsp/protocol.h"
+#include "platform/crash_report.h"
 #include "platform/files.h"
 #include <algorithm>
 #include <condition_variable>
@@ -19,6 +22,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+
+void next::WriteLog(std::string_view, std::string_view, std::string_view) {}
 
 using namespace next;
 
@@ -145,6 +150,18 @@ Json Run(const std::string& what, const Json& input) {
         bool isProtocol = true;
         for (const Json& part : input) isProtocol = isProtocol && reader.Read(part.get<std::string>(), [&](std::string_view message) { messages.push_back(std::string(message)); });
         return {messages, isProtocol};
+    }
+    if (what == "plan") {
+        std::vector<GivenText> given;
+        for (const Json& each : input["given"]) given.push_back({PathFrom(each[0].get<std::string>()), each[1].get<std::vector<std::string>>()});
+        const auto plan = PlanOf(input["answer"], PathFrom(input["folder"].get<std::string>()), given, 4);
+        if (!plan) return plan.error();
+        for (const FileChanges& file : *plan) {
+            Json changes = Json::array();
+            for (const TextChange& each : file.changes) changes.push_back({each.from.line, each.from.column, each.to.line, each.to.column, each.text});
+            result.push_back({file.path, file.text, std::move(changes)});
+        }
+        return result;
     }
     if (what == "client") {
         Window window(input);

@@ -2,9 +2,11 @@
 
 Run from this folder: python -m unittest test_lsp.py
 """
+import _winapi
 import ctypes
 import json
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -16,7 +18,7 @@ from test_rulebook import ROOT, zig
 
 PLACE = ROOT / f"zig-out/tests/lsp-{os.getpid()}"
 PROBE = PLACE / "probe.exe"
-SOURCES = ["tests/lsp_probe.cpp", "src/lsp/client.cpp", "src/lsp/protocol.cpp", "src/platform/piped_program.cpp", "src/platform/process.cpp", "src/platform/files.cpp", "src/platform/json_text.cpp"]
+SOURCES = ["tests/lsp_probe.cpp", "src/lsp/edits.cpp", "src/code/text_buffer.cpp", "src/settings/settings.cpp", "src/lsp/client.cpp", "src/lsp/protocol.cpp", "src/platform/piped_program.cpp", "src/platform/process.cpp", "src/platform/files.cpp", "src/platform/json_text.cpp"]
 STARTING, READY, STOPPING, ENDED = range(4)
 WAITS = 250  # milliseconds: no call into the client waits for the server. A busy computer needs some of it
 
@@ -221,6 +223,55 @@ class ClientTest(unittest.TestCase):
             self.assert_gone(self.got()[0]["process"])
 
 
+def change(line, start, end, text, last=None):
+    return {"range": {"start": {"line": line, "character": start}, "end": {"line": line if last is None else last, "character": end}}, "newText": text}
+
+
+class RenamePlanTest(FolderTest):
+    """What a server answers to a rename is data, and nothing of it leaves the folder."""
+
+    def plan(self, changes, given=(), **more):
+        answer = {"changes": {self.address(path): edits for path, edits in changes.items()}, **more}
+        return ask("plan", {"folder": self.folder.as_posix(), "answer": answer, "given": [[(self.folder / path).as_posix(), lines] for path, lines in given]})
+
+    def address(self, path):
+        return pathlib.Path(self.folder / path).as_uri()
+
+    def test_places_are_the_ones_of_the_buffer(self):
+        self.write("a.cpp", "\tint é😀 = old;\r\n\told();\r\n"), self.write("b.cpp", "not this")
+        self.assertEqual(self.plan({"a.cpp": [change(1, 1, 4, "new"), change(0, 11, 14, "new")], "b.cpp": [change(0, 0, 3, "new")]}, [("b.cpp", ["old text"])]), [
+            ["a.cpp", "    int é😀 = old;\n    old();\n", [[0, 17, 0, 20, "new"], [1, 4, 1, 7, "new"]]], ["b.cpp", "old text", [[0, 0, 0, 3, "new"]]]])
+
+    def test_nothing_outside_of_the_folder(self):
+        away = self.folder.parent / "away"
+        away.mkdir()
+        (away / "a.cpp").write_text("old")
+        _winapi.CreateJunction(str(away), str(self.folder / "linked"))
+        self.write(".git/config", "old"), self.write("in/a.cpp", "old")
+        one = [change(0, 0, 3, "new")]
+        for path in ("../away/a.cpp", "in/../../away/a.cpp", "linked/a.cpp", ".git/config", ".GIT/config", "not-there.cpp", "in"):
+            with self.subTest(path):
+                answer = {"changes": {self.folder.as_uri() + "/" + path: one, self.address("in/a.cpp"): one}}
+                self.assertEqual(ask("plan", {"folder": self.folder.as_posix(), "answer": answer, "given": []}), "it would change a file outside of the folder")
+        for address in ("file://computer/share/a.cpp", "file:///", "https://a.b/c", ""):
+            self.assertEqual(ask("plan", {"folder": self.folder.as_posix(), "answer": {"changes": {address: one}}, "given": []}), "it would change a file outside of the folder")
+        self.assertEqual(self.plan({"in/a.cpp": one})[0][0], "in/a.cpp")
+
+    def test_an_answer_that_can_not_be_followed_changes_nothing(self):
+        self.write("a.cpp", "one two\n"), self.write("b.cpp", "\0\0"), self.write("c.cpp", "x" * (1 << 20) + "yy")
+        first, many = [change(0, 0, 3, "new")], {f"m{number}.cpp": [change(0, 0, 0, "x")] for number in range(101)}
+        for name in many:
+            self.write(name, "x")
+        for changes, why in (({"a.cpp": [*first, change(0, 2, 5, "x")]}, "a.cpp: the language server changes one place twice"), ({"a.cpp": [change(7, 0, 1, "x")]}, "a.cpp: the language server read another text"),
+                             ({"a.cpp": [change(0, 3, 1, "x")]}, "the answer of the language server can not be used"), ({"a.cpp": [change(0, 0, 3, 5)]}, "the answer of the language server can not be used"),
+                             ({"b.cpp": first}, "b.cpp is no text"), ({"c.cpp": first}, "c.cpp is too large or can not be read"), (many, "it would change more than 100 files or 20000 places")):
+            self.assertEqual(self.plan(changes), why)
+        whole = [{"textDocument": {"uri": self.address("a.cpp")}, "edits": first}]
+        self.assertEqual(self.plan({}, documentChanges=[*whole, {"kind": "delete", "uri": self.address("b.cpp")}]), "it would create, move or delete files")
+        self.assertEqual(self.plan({}, documentChanges=whole * 2), "it changes one file twice")
+        self.assertEqual((self.plan({}), self.plan({}, documentChanges=[])), ([], []))
+
+
 CLOCK = ("later 3", "later 6", "later 26")  # after each fall, a little more than the pause of before the next start
 
 
@@ -396,6 +447,42 @@ class WindowTest(FolderTest):
     def test_the_signature_follows_the_parameters(self):
         first, second, closed = self.play_remembering(*self.ready("make"), "type (", 'until "parameter":"int é"', "state", "type 1,", 'until "parameter":"int b"', "state", "key ctrl+end", "type )", 'until "signature":""', "state")
         self.assertEqual((first["signature"], second["signature"], closed["signature"]), ("make(int é, int b)", "make(int é, int b)", ""))
+
+    def test_the_references_are_a_list_to_choose_from(self):
+        self.write("other.cpp", "int a;\n\tmake(1);\n")
+        listed, fewer, there = self.play_remembering(*self.ready("int é; make();\nint make"), "key shift+f12", "wait 30", "names", "type other", "wait 5", "names", "key enter", "wait 10", "state")
+        shown = [[name for _, name, _, _ in state["names"] if "make" in name] for state in (listed, fewer)]
+        self.assertEqual((sorted(shown[0]), shown[1]), (["int make", "int é; make();", "make(1);"], ["make(1);"]))
+        self.assertEqual((there["document"], there["line"], there["column"]), ("other.cpp", 2, 5))
+
+    def test_a_rename_shows_its_files_and_changes_them_in_the_tabs(self):
+        self.write("other.cpp", "int a;\r\n\tmake(1);\r\n")
+        chosen, done, back = self.play_remembering(*self.ready("int é; make();\nmake"), "key f2", 'until "stage":"name"', "wait 5", "type made", "key enter", 'until "stage":"files"', "state",
+                                                   'click "Rename in These Files"', 'until "stage":"closed"', "wait 5", "state", "run edit.undo", "wait 5", "state", "run edit.redo", "wait 5", "run file.save-all", "wait 10")
+        self.assertEqual((chosen["rename"]["files"], chosen["lineText"]), ([["a.cpp", 2], ["other.cpp", 1]], "make"))
+        self.assertEqual((done["document"], done["lineText"], back["lineText"]), ("a.cpp", "made", "make"))
+        self.assertEqual((self.folder / "a.cpp").read_text(encoding="utf-8"), "int é; made();\nmade")
+        self.assertEqual((self.folder / "other.cpp").read_bytes(), b"int a;\r\n\tmade(1);\r\n")
+
+    def test_a_rename_is_whole_or_not_at_all(self):
+        self.write("other.txt", "make\n")
+        before = "open other.txt", "wait 5", "type x", *self.ready("make"), "key f2", 'until "stage":"name"', "wait 5"
+        refused, last = self.play_remembering(*before, "type made", "key enter", 'until "stage":"files"', 'click "Rename in These Files"', 'until "problem":"other.txt is not', "state",
+                                              "key escape", "wait 5", "key f2", 'until "stage":"name"', "wait 5", "type outside", "key enter", 'until "problem":"It was not', "state")
+        self.assertEqual((refused["lineText"], refused["rename"]["stage"]), ("make", "files"))
+        self.assertEqual((last["rename"]["problem"], last["rename"]["files"]), ("It was not renamed: it would change a file outside of the folder", []))
+        self.assertEqual((self.folder / "other.txt").read_text(), "make\n")
+
+    def test_format_is_one_step_of_undo(self):
+        done, back = self.play_remembering(*self.ready("int  é;   int b;\nint   c;"), "key shift+alt+f", 'until "lineText":"int c;"', "state", "key ctrl+z", "wait 5", "state")
+        self.assertEqual((done["column"], back["lineText"]), (7, "int   c;"))
+        self.assertEqual(self.got("textDocument/formatting")[0]["options"], {"tabSize": 4, "insertSpaces": True})
+
+    def test_one_language_without_a_server(self):
+        self.settle(**{"code.cpp-server": "off"})
+        self.write("a.cpp", "error\n"), self.write("b.py", "# error\n")
+        state = self.play_remembering("open a.cpp", "wait 10", "open b.py", 'until "problems":1', "state")[0]
+        self.assertEqual([(each["stage"], each["notice"], each["needsTrust"]) for each in state["servers"]], [(-1, "", False), (READY, "", False)])
 
     def test_the_mouse_over_a_word_asks_the_server(self):
         self.write("a.cpp", "make_it here\n" * 60)

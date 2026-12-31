@@ -8,15 +8,20 @@ python fake_lsp.py LOG [mode ...]: what it gets goes to the file LOG, one JSON f
   first    finds problems only when a file opens
   slow     answers a completion only after the next one       rubbish  answers the questions of the editor with nonsense
 It completes the words of WORDS, and says of `make` where it is from: line 1 of the file "made.h" beside, or what the text says after "from ".
+A name is in the texts that it has and in the files "other.*" beside the asker. The new name "outside" would change a file that is not in the folder.
+To format makes one space of two.
 A file with the words "end now" ends it, with a reason. The methods test/... do what their name says.
 """
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 LOG, MODES = sys.argv[1], sys.argv[2:]
 turn = threading.Lock()
@@ -77,8 +82,18 @@ def edit(line, start, end, text):
     return {"range": {"start": {"line": line, "character": start}, "end": {"line": line, "character": end}}, "newText": text}
 
 
+def places(uri, name):
+    """Every place of the name: [address, line, start, end]."""
+    folder = pathlib.Path(url2pathname(urlparse(uri).path)).parent
+    known = {**{file.as_uri(): file.read_bytes().decode() for file in sorted(folder.glob("other.*"))}, **texts}
+    return [[address, number, units(line[: word.start()]), units(line[: word.end()])] for address, text in known.items() for number, line in enumerate(text.split("\n"))
+            for word in re.finditer(rf"\b{name}\b", line)]
+
+
 def know(method, params):
     """The answer to a question of the editor about a place."""
+    if method == "formatting":
+        return [edit(number, word.start(), word.end(), " ") for number, line in enumerate(texts[params["textDocument"]["uri"]].split("\n")) for word in re.finditer("  +", line)]
     line, column = params["position"]["line"], params["position"]["character"]
     text = texts[params["textDocument"]["uri"]].split("\n")
     before = text[line].encode("utf-16-le")[: column * 2].decode("utf-16-le")
@@ -86,6 +101,16 @@ def know(method, params):
 
     def here(new):
         return edit(line, column - units(word), column, new)
+    if method in ("references", "rename"):
+        found = places(params["textDocument"]["uri"], word + re.match(r"\w*", text[line][len(before):])[0])
+        if method == "references":
+            return [{"uri": uri, "range": edit(number, start, end, "")["range"]} for uri, number, start, end in found]
+        changes = {}
+        for uri, number, start, end in found:
+            changes.setdefault(uri, []).append(edit(number, start, end, params["newName"]))
+        if params["newName"] == "outside":
+            changes[pathlib.Path(__file__).as_uri()] = [edit(0, 0, 0, "x")]
+        return {"documentChanges": [{"textDocument": {"uri": uri, "version": None}, "edits": edits} for uri, edits in changes.items()]}
     if method == "completion":
         if before.endswith("."):
             return [{"label": "member", "kind": 5}, {"label": "method()", "kind": 2, "insertText": "method"}]
@@ -113,7 +138,7 @@ def answer(message):
         if "silent" in MODES:
             return
         sync = 0 if "none" in MODES else {"openClose": True, "change": 1, "save": {"includeText": True}}
-        send(id=message["id"], result={"capabilities": {"textDocumentSync": sync, "hoverProvider": True, "definitionProvider": True, "completionProvider": {"triggerCharacters": ["."]},
+        send(id=message["id"], result={"capabilities": {"textDocumentSync": sync, "hoverProvider": True, "definitionProvider": True, "referencesProvider": True, "documentFormattingProvider": True, "renameProvider": {"prepareProvider": False}, "completionProvider": {"triggerCharacters": ["."]},
                                                        "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}})
         if "deaf" in MODES:
             time.sleep(60)
@@ -121,7 +146,7 @@ def answer(message):
         document = params["textDocument"]
         texts[document["uri"]] = document["text"] if method.endswith("Open") else params["contentChanges"][0]["text"]
         check(document, texts[document["uri"]])
-    elif method in ("textDocument/completion", "textDocument/hover", "textDocument/definition", "textDocument/signatureHelp"):
+    elif method in ("textDocument/completion", "textDocument/hover", "textDocument/definition", "textDocument/signatureHelp", "textDocument/references", "textDocument/formatting", "textDocument/rename"):
         result = next(RUBBISH) if "rubbish" in MODES else know(method.partition("/")[2], params)
         if "slow" in MODES and method.endswith("completion"):
             held.append((message["id"], result))

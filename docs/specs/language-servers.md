@@ -2,7 +2,7 @@
 
 A language server is a program that knows one language, such as `clangd` for C++. The editor gives it the open files, and it answers with errors, words that fit, and where a name is from. They talk in the Language Server Protocol, over the standard input and output of the server.
 
-State: errors, completion, hover, signature and go to definition are written and tried with a server of the tests (`tests/test_lsp.py`). References, rename and format are not written yet, and no real server was tried. The checklist is `.rulebook/tasks/phase5_language-servers/tasks.md`.
+State: errors, completion, hover, signature, go to definition, references, rename and format are written, with a server of the tests (`tests/test_lsp.py`). No real server was tried yet. The checklist is `.rulebook/tasks/phase5_language-servers/tasks.md`.
 
 ## What a person sees
 
@@ -12,6 +12,9 @@ State: errors, completion, hover, signature and go to definition are written and
 - **Signature:** after an opening bracket the function is over the line, with the parameter of now in blue.
 - **Hover:** the mouse that rests 0.35 seconds over a word shows what the server says about it.
 - **Go to Definition:** F12, or Ctrl and a click. It opens the file at the name, also one outside of the folder, such as a header of the compiler.
+- **Find All References:** Shift+F12 lists the lines with the name, in the place of the files of the palette. Letters make the list shorter, and Enter goes there.
+- **Rename Symbol:** F2 asks for the new name and then shows each file with the number of its places. Only the button after that changes something. The files open in tabs, each with one step of undo, and are not saved.
+- **Format Document:** Shift+Alt+F, as one step of undo. It does nothing when the text changed before the answer came.
 - **When a server does not run**, the Problems tab says why in one line: it is not installed, the folder is not trusted, or it ended and what it said last. For a folder without trust, a button asks the question.
 - **Language Servers: Restart** in the command palette starts them again.
 
@@ -22,7 +25,7 @@ All of these are needed:
 1. The switch of language servers in the settings is on.
 2. A file of its language is open, has its text on the screen of this window or had it, and is inside of the open folder.
 3. The person trusts the folder: `Assistant::IsTrusted()`, the same yes that conversations use.
-4. The program is on the computer. The editor looks in PATH and downloads nothing.
+4. The program is on the computer. The editor looks in PATH and downloads nothing. The settings have one for each language, and the word `off` there means none for this language.
 
 It ends when no file of its language was open for 30 seconds, when the switch goes off, and with the window.
 
@@ -33,6 +36,7 @@ It ends when no file of its language was open for 30 seconds, when the switch go
 - It runs in the folder of the person in Windows (`HomeOfUser`), so that a program in the project with the name of a usual one is not taken. The project goes in `rootUri`.
 - It gets no right to change files: `workspace/applyEdit` is answered with no.
 - **What it answers is data.** Control characters and signs that turn the direction of a text are taken out, so that nobody takes a word that looks like another one. A completion changes only the file that the person types in.
+- **A rename is whole or not at all, and only in the folder.** It is refused when one of its files is outside of the folder after its links and "..", is in `.git`, is no text, or when it would create, move or delete a file. The text of each file is compared with the one that the server read right before the change, and with one difference nothing is changed. Nothing is written to the disk until the person saves, and saving asks when another program changed the file.
 - **A definition opens only a file with the letter of a drive.** Opening one of another computer (`//computer/share`) would send the name and the password hash of the person there.
 - A server and what it starts are in a job of Windows that ends with the window, however the window ends.
 
@@ -48,7 +52,8 @@ It ends when no file of its language was open for 30 seconds, when the switch go
 | Words of an answer | 2000, 50 in the list | The rest is left out, and the next letter asks again |
 | Text of one completion | 10 000 bytes | The word is left out |
 | Text of a hover, of a signature | 4000 and 2000 bytes | The hover is cut, the signature is left out |
-| Answer to a question | 5 s, a definition 15 s | It is taken back |
+| Files and places of a rename | 100 and 20 000, 1 MB for each file | Nothing is renamed |
+| Answer to a question | 5 s, a definition, references, rename and format 15 s | It is taken back |
 | Answer to `initialize` | 60 s | The server is ended |
 | Answer to `shutdown` | 3 s | The server is ended |
 | Falls | 4 in 3 minutes, with 1, 5 and 25 seconds before the next start | It stays off until the command or a change of the setting |

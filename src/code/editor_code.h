@@ -42,7 +42,10 @@ public:
     /// A file that is not shown as text has nothing to save.
     bool CanSave() const override { return m_refusal.empty(); }
     bool IsDirty() const override { return m_buffer.IsDirty(); }
+    /// Asks for a place first when it has no file yet.
     void Save(App& app) override;
+    /// The text as it goes to a file, with the mark, the tabs and the ends of line of the one that it came from.
+    std::string TextForDisk() const;
     /// Saving loses nothing that another program wrote.
     bool CanSaveAlone() const { return CanSave() && m_disk.IsAsRead(); }
     /// Another text for the whole file, with the tabs and ends of line that it has on the disk. It is saved at once and is one step

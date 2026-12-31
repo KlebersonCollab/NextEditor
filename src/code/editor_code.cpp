@@ -70,6 +70,7 @@ CodeEditor::CodeEditor(App& app, std::string path) : m_path(std::move(path)), m_
 std::string_view CodeEditor::TextOfDisk() const { return std::string_view(m_disk.Text()).substr(m_hasMark ? kMark.size() : 0); }
 
 void CodeEditor::Load(const std::filesystem::path& file) {
+    if (IsUntitled(m_path)) return void(m_tab = IndentSize());
     std::error_code missing;
     const uintmax_t size = std::filesystem::file_size(file, missing);
     if (!missing && size > kLargestFile) {
@@ -97,10 +98,12 @@ void CodeEditor::ReadTabs() {
     if (TextOfDisk().contains('\t')) m_readingTabs.Start([text = std::string(TextOfDisk()), tab = m_tab] { return std::make_shared<const TabbedLines>(text, tab); });
 }
 
+std::string CodeEditor::TextForDisk() const { return m_disk.TextFor((m_hasMark ? std::string(kMark) : "") + WithTabsOf(m_buffer.Text(), std::string(TextOfDisk()), m_tab)); }
+
 void CodeEditor::Save(App& app) {
+    if (IsUntitled(m_path)) return app.SaveAs(m_path);
     if (!CanSave()) return app.Notify(LogLevel::Warning, "Code", File() + " was not saved: it is not open as text");
-    const std::string text = (m_hasMark ? std::string(kMark) : "") + WithTabsOf(m_buffer.Text(), std::string(TextOfDisk()), m_tab);
-    if (const std::string problem = m_disk.Write(text); !problem.empty()) return app.Notify(LogLevel::Warning, "Code", File() + " was not saved: " + problem);
+    if (const std::string problem = m_disk.Write(TextForDisk()); !problem.empty()) return app.Notify(LogLevel::Warning, "Code", File() + " was not saved: " + problem);
     m_buffer.MarkSaved();
     ReadTabs();
     app.Log(LogLevel::Info, "Code", File() + " saved");
@@ -108,7 +111,7 @@ void CodeEditor::Save(App& app) {
 }
 
 std::string CodeEditor::Rewrite(App& app, std::string text, std::string label) {
-    if (std::string problem = m_disk.WriteAsIs(std::move(text)); !problem.empty()) return problem;
+    if (std::string problem = m_disk.Write(std::move(text)); !problem.empty()) return problem;
     m_buffer.ReplaceAll(AsShown(TextOfDisk(), m_tab), std::move(label));
     m_buffer.MarkSaved();
     ReadTabs();
@@ -290,7 +293,7 @@ void CodeEditor::RefreshDiffMarks(App& app) {
     if (m_headCommit != git.commit || m_headRoot != git.root) {
         m_headCommit = git.commit, m_headRoot = git.root;
         m_headReading.Drop();
-        const std::string path = git.commit.empty() ? "" : app.git.RelativePath(app.Resolve(m_path));
+        const std::string path = git.commit.empty() || IsUntitled(m_path) ? "" : app.git.RelativePath(app.Resolve(m_path));
         if (path.empty()) m_headText.reset(), m_comparing.Drop(), m_diffMarks = {};
         else m_headReading.Start([root = git.root, spec = "HEAD:" + path] { return Git::ShowFile(root, spec); });
     }

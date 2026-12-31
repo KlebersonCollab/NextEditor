@@ -66,10 +66,10 @@ public:
     void OfferSuggestions(int number, std::vector<Suggestion> words, bool isWhole);
     void OfferHover(int number, std::string text);
     void OfferSignature(int number, std::optional<CodeSignature> signature);
-    /// Somebody can say where a name is from.
-    void SetGoesToDefinitions(bool goes) { m_goesToDefinitions = goes; }
-    bool GoesToDefinitions() const { return m_goesToDefinitions; }
-    void GoToDefinition() { Ask(CodeQuestion::Kind::Definition, m_buffer.cursor, ""); }
+    /// Whether somebody can answer a question of this kind.
+    void SetHelps(CodeQuestion::Kind kind, bool helps) { m_helps[static_cast<size_t>(kind)] = helps; }
+    bool Helps(CodeQuestion::Kind kind) const { return m_helps[static_cast<size_t>(kind)]; }
+    void AskAtCursor(CodeQuestion::Kind kind) { Ask(kind, m_buffer.cursor, ""); }
     /// For the tests.
     std::string HelpState() const;
     /// Closes the smallest block around the cursor that is open, or opens the one that is closed there.
@@ -296,7 +296,7 @@ private:
     Position m_overCursor;
     bool m_isHoverAsked = false;
     std::string m_hover;
-    bool m_goesToDefinitions = false;
+    std::array<bool, CodeQuestion::kKinds> m_helps{};
     /// Only what the person types opens the list, not undo or a paste.
     bool m_typed = false;
 

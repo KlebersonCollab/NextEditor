@@ -464,7 +464,7 @@ void CodeView::HandleMouse(const Layout& layout) {
     FollowMouse(isInside && isOverText && isInRow && !m_isOverButton ? WordUnder(row, columnsToMouse) : std::nullopt);
     if (GoesByClick()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (isInside && !m_isOverButton && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (GoesByClick()) m_buffer.MoveTo(PlaceIn(row, columns), false), GoToDefinition();
+        if (GoesByClick()) m_buffer.MoveTo(PlaceIn(row, columns), false), AskAtCursor(CodeQuestion::Kind::Definition);
         else Click(row, columns, isOverText);
         CloseSuggestions();
     }

@@ -15,14 +15,17 @@
 #include <format>
 #include <imgui.h>
 #include <iterator>
+#include <ranges>
 #include <thread>
 
 namespace next {
 namespace {
 
 constexpr std::size_t kMostText = 1 << 20;
+constexpr std::size_t kMostOfLine = 200;
 constexpr double kQuiet = 0.2;       // seconds after the last change before the text goes
 constexpr double kWithoutFiles = 30; // seconds before a server that nobody needs stops
+constexpr const char* kOff = "off";   // in the place of a program, for one language
 constexpr double kFallsCount = 180;  // seconds that a fall counts
 constexpr double kPauses[] = {1, 5, 25};
 constexpr std::chrono::seconds kPatience{5};
@@ -38,7 +41,13 @@ constexpr Feature kFeatures[CodeQuestion::kKinds] = {
     {"textDocument/hover", "hoverProvider"},
     {"textDocument/definition", "definitionProvider"},
     {"textDocument/signatureHelp", "signatureHelpProvider"},
+    {"textDocument/references", "referencesProvider"},
+    {"textDocument/formatting", "documentFormattingProvider"},
+    {"textDocument/rename", "renameProvider"},
 };
+
+/// The ones that are commands, which are there only while a server knows them.
+constexpr CodeQuestion::Kind kAsked[] = {CodeQuestion::Kind::Definition, CodeQuestion::Kind::References, CodeQuestion::Kind::Format, CodeQuestion::Kind::Rename};
 
 bool Knows(const LanguageClient& client, CodeQuestion::Kind kind) {
     const Json& can = At(client.Capabilities(), kFeatures[static_cast<std::size_t>(kind)].capability);
@@ -49,11 +58,30 @@ bool Has(const Json& letters, const std::string& letter) { return letters.is_arr
 bool IsOfWord(const std::string& letter) { return letter.empty() || letter == "_" || static_cast<unsigned char>(letter.front()) >= 0x80 || std::isalnum(static_cast<unsigned char>(letter.front())); }
 
 /// The name that the editor has for a file: the one of its tab, or without the folder when it is in it.
-std::string NameOf(const App& app, const std::filesystem::path& file) {
+std::string TabNameOf(const App& app, const std::filesystem::path& file) {
     const std::string key = FileKeyOf(file), folder = FileKeyOf(app.folder) + "/";
     for (const Document& document : app.documents)
         if (!document.path.empty() && FileKeyOf(app.folder / PathFrom(document.path)) == key) return document.path;
     return key.starts_with(folder) ? PathText(std::filesystem::path(file.wstring().substr(app.folder.wstring().size() + 1))) : PathText(file);
+}
+
+void GoTo(App& app, const ServerPlace& place) {
+    const std::string name = TabNameOf(app, place.file);
+    const bool isNew = !std::ranges::contains(app.documents, name, &Document::path);
+    app.OpenText(name, place.line + 1);
+    auto* code = dynamic_cast<CodeEditor*>(app.ActiveEditor());
+    if (!code || FileKeyOf(app.folder / PathFrom(code->Path())) != FileKeyOf(place.file)) return;
+    const std::vector<std::string>& lines = code->Buffer().Lines();
+    const int line = std::min(place.line, static_cast<int>(lines.size()) - 1);
+    std::string read = lines[static_cast<std::size_t>(line)];
+    if (isNew) { // the server read the file, where a tab is one sign and not the spaces of the buffer
+        const std::string& disk = *code->OnDisk();
+        std::size_t from = 0;
+        for (int i = 0; i < line; ++i) from = disk.find('\n', from) + 1;
+        read = disk.substr(from, disk.find_first_of("\r\n", from) - from);
+    }
+    code->Buffer().MoveTo({line, static_cast<int>(AsShown(read.substr(0, static_cast<std::size_t>(BytesFromUnits(read, place.units))), IndentSize()).size())}, false);
+    code->Focus();
 }
 
 void GoTo(App& app, const LanguageClient::Answer& answer) {
@@ -61,13 +89,52 @@ void GoTo(App& app, const LanguageClient::Answer& answer) {
     std::error_code problem;
     const auto place = std::ranges::find_if(places, [&](const ServerPlace& each) { return std::filesystem::is_regular_file(each.file, problem); });
     if (place == places.end()) return app.Notify(LogLevel::Info, "Editor", answer ? "No definition was found" : "No definition was found: " + answer.error());
-    app.OpenText(NameOf(app, place->file), place->line + 1);
-    auto* code = dynamic_cast<CodeEditor*>(app.ActiveEditor());
-    if (!code || FileKeyOf(app.folder / PathFrom(code->Path())) != FileKeyOf(place->file)) return;
-    const std::vector<std::string>& lines = code->Buffer().Lines();
-    const int line = std::min(place->line, static_cast<int>(lines.size()) - 1);
-    code->Buffer().MoveTo({line, BytesFromUnits(lines[static_cast<std::size_t>(line)], place->units)}, false);
-    code->Focus();
+    GoTo(app, *place);
+}
+
+/// The answer to a format, as one step of undo.
+void TakeFormat(App& app, CodeEditor& code, const CodeQuestion& question, const LanguageClient::Answer& answer) {
+    const auto say = [&](const std::string& why) { app.Notify(LogLevel::Info, "Editor", code.File() + " was not formatted: " + why); };
+    if (!answer) return say(answer.error());
+    TextBuffer& buffer = code.Buffer();
+    if (buffer.Revision() != question.revision) return say("its text changed in the meantime");
+    const auto edits = EditsFrom(*answer);
+    if (!edits) return say(edits.error());
+    const auto changes = ChangesIn(buffer.Lines(), *edits, IndentSize());
+    if (!changes) return say(changes.error());
+    const Position cursor = buffer.cursor;
+    if (!buffer.ReplaceMany(*changes, "Format")) return;
+    // Some servers answer with the whole text, and the cursor would go to its end.
+    if (changes->size() == 1 && changes->front().from < cursor && cursor < changes->front().to) buffer.MoveTo(buffer.Clamp(cursor), false);
+}
+
+/// The places with the text of their lines, for another thread: it reads the files that are not in `given`.
+std::vector<FoundPlace> Listed(const std::vector<ServerPlace>& places, const std::vector<GivenText>& given, const std::filesystem::path& folder) {
+    std::map<std::string, std::vector<std::string>> texts;
+    for (const GivenText& each : given) texts[FileKeyOf(each.file)] = each.lines;
+    std::vector<FoundPlace> list;
+    for (const ServerPlace& place : places) {
+        std::error_code problem;
+        const std::string key = FileKeyOf(place.file);
+        if (!texts.contains(key)) {
+            if (!std::filesystem::is_regular_file(place.file, problem)) continue;
+            const bool isSmall = std::filesystem::file_size(place.file, problem) <= kMostText && !problem;
+            const std::string text = isSmall ? ReadFile(place.file) : "";
+            std::vector<std::string>& lines = texts[key];
+            if (IsText(text))
+                for (const auto part : std::views::split(text, '\n')) lines.emplace_back(part.begin(), part.end());
+        }
+        const std::vector<std::string>& lines = texts[key];
+        std::string line = static_cast<std::size_t>(place.line) < lines.size() ? lines[static_cast<std::size_t>(place.line)] : "";
+        line.erase(0, std::min(line.find_first_not_of(" \t"), line.size()));
+        while (!line.empty() && static_cast<unsigned char>(line.back()) <= ' ') line.pop_back();
+        std::ranges::replace(line, '\t', ' ');
+        if (line.size() > kMostOfLine) line.resize(static_cast<std::size_t>(BytesFromUnits(line, UnitsFromBytes(line, static_cast<int>(kMostOfLine)))));
+        const std::filesystem::path inside = place.file.lexically_relative(folder.lexically_normal());
+        const std::string name = PathText(inside.empty() || *inside.begin() == ".." ? place.file : inside);
+        list.push_back({line.empty() ? name : line, std::format("{}:{}", name, place.line + 1), [place](App& app) { GoTo(app, place); }});
+    }
+    return list;
 }
 
 struct Candidate {
@@ -175,7 +242,7 @@ void LanguageServers::StopAll() {
         for (auto& [editor, file] : server->files)
             if (const std::shared_ptr<Editor> held = file.editor.lock()) {
                 static_cast<CodeEditor*>(held.get())->SetServerProblems({});
-                static_cast<CodeEditor*>(held.get())->View().SetGoesToDefinitions(false);
+                for (const CodeQuestion::Kind kind : kAsked) static_cast<CodeEditor*>(held.get())->View().SetHelps(kind, false);
             }
         *server = Server(std::move(server->kind));
     }
@@ -184,6 +251,10 @@ void LanguageServers::StopAll() {
 void LanguageServers::Restart() { StopAll(); }
 
 void LanguageServers::Update(App& app) {
+    if (std::optional<std::vector<FoundPlace>> places = m_references.Take()) {
+        if (places->empty()) app.Notify(LogLevel::Info, "Editor", "No references were found");
+        else app.foundPlaces = std::move(*places), app.openPalette = "";
+    } else if (m_references.IsWorking()) app.host.WakeIn(0.03);
     if (!GetSettings().On("code.language-servers") || !app.HasFolder()) {
         if (std::ranges::any_of(m_servers, [](const auto& server) { return !server->files.empty() || server->client; })) StopAll();
         return;
@@ -240,6 +311,7 @@ void LanguageServers::Follow(App& app, Server& server, double now) {
 }
 
 void LanguageServers::Begin(App& app, Server& server, double now) {
+    if (server.own == kOff) return;
     server.needsTrust = !server.files.empty() && !app.chat.IsTrusted();
     if (server.client || server.files.empty() || server.isOff || server.needsTrust) return;
     if (now < server.startsAt) return app.host.WakeIn(server.startsAt - now);
@@ -284,12 +356,52 @@ void LanguageServers::SendText(LanguageClient& client, File& file, const CodeEdi
     else client.Open(file.path, file.language, std::move(text)), file.version = 1;
 }
 
+bool LanguageServers::SendAll(Server& server) {
+    for (auto& [code, file] : server.files) {
+        if (file.sentRevision == code->Buffer().Revision()) continue;
+        if (server.client->Unsent() > kMostText) return false;
+        SendText(*server.client, file, *code);
+    }
+    return true;
+}
+
+std::vector<GivenText> LanguageServers::TextsOf(const Server& server) {
+    std::vector<GivenText> texts;
+    for (const auto& [code, file] : server.files)
+        if (file.isOpen) texts.push_back({file.path, code->Buffer().Lines()});
+    return texts;
+}
+
+std::string LanguageServers::NameOf(const App& app, const std::string& path) { return TabNameOf(app, app.folder / PathFrom(path)); }
+
+bool LanguageServers::AskRename(App& app, CodeEditor& code, Position at, const std::string& name, int number) {
+    for (const std::unique_ptr<Server>& server : m_servers) {
+        const auto found = server->files.find(&code);
+        if (found == server->files.end() || !server->client || !Knows(*server->client, CodeQuestion::Kind::Rename)) continue;
+        if (!SendAll(*server) || !found->second.isOpen) return false;
+        Ask(app, *server, found->second, {CodeQuestion::Kind::Rename, number, code.Buffer().Revision(), at, "", name});
+        return true;
+    }
+    return false;
+}
+
+void LanguageServers::ShowReferences(App& app, const LanguageClient::Answer& answer, std::vector<GivenText> given) {
+    if (!answer) return app.Notify(LogLevel::Info, "Editor", "No references were found: " + answer.error());
+    m_references.Start([places = PlacesFrom(*answer), given = std::move(given), folder = app.folder] {
+        try {
+            return Listed(places, given, folder);
+        } catch (const std::exception&) { // a file that goes away while it is read
+            return std::vector<FoundPlace>();
+        }
+    });
+}
+
 void LanguageServers::Ask(App& app, Server& server) {
     for (auto& [code, file] : server.files) {
         const std::shared_ptr<Editor> held = file.editor.lock();
         CodeView& view = static_cast<CodeEditor*>(held.get())->View();
         const bool isReady = server.client && server.client->GetStage() == LanguageClient::Stage::Ready;
-        view.SetGoesToDefinitions(isReady && Knows(*server.client, CodeQuestion::Kind::Definition));
+        for (const CodeQuestion::Kind kind : kAsked) view.SetHelps(kind, isReady && Knows(*server.client, kind));
         // Also when nobody answers: an old question would open a list from nowhere.
         for (const CodeQuestion& question : view.TakeQuestions()) {
             if (isReady && (file.sentRevision != code->Buffer().Revision() || !file.isOpen) && server.client->Unsent() <= kMostText) SendText(*server.client, file, *code);
@@ -318,6 +430,7 @@ void LanguageServers::Ask(App& app, Server& server, File& file, const CodeQuesti
         context = {{"triggerKind", isSign ? 2 : 3}, {"isRetrigger", !isSign}};
         if (isSign) context["triggerCharacter"] = question.letter;
     }
+    if (question.kind == References) context = {{"includeDeclaration", true}}, isAsked = isAsked && SendAll(server);
     if (!isAsked) {
         if (question.kind == Signature) code->View().OfferSignature(question.number, {});
         return;
@@ -327,7 +440,12 @@ void LanguageServers::Ask(App& app, Server& server, File& file, const CodeQuesti
     const std::string& line = code->Buffer().Lines()[static_cast<std::size_t>(question.at.line)];
     Json params{{"textDocument", {{"uri", AddressOf(file.path)}}}, {"position", {{"line", question.at.line}, {"character", UnitsFromBytes(line, question.at.column)}}}};
     if (!context.is_null()) params["context"] = std::move(context);
-    asked = client.Ask(feature.method, std::move(params), [&app, editor = file.editor, question](const LanguageClient::Answer& answer) {
+    if (question.kind == CodeQuestion::Kind::Format) params.erase("position"), params["options"] = {{"tabSize", IndentSize()}, {"insertSpaces", true}};
+    if (question.kind == Rename) params["newName"] = question.name;
+    std::vector<GivenText> given = question.kind == References || question.kind == Rename ? TextsOf(server) : std::vector<GivenText>();
+    const bool isPatient = std::ranges::contains(kAsked, question.kind);
+    asked = client.Ask(feature.method, std::move(params), [this, &app, editor = file.editor, question, given = std::move(given)](const LanguageClient::Answer& answer) {
+        if (question.kind == Rename) return rename.Take(app, question.number, answer, given);
         const std::shared_ptr<Editor> still = editor.lock();
         if (!still) return;
         auto* asker = static_cast<CodeEditor*>(still.get());
@@ -335,6 +453,11 @@ void LanguageServers::Ask(App& app, Server& server, File& file, const CodeQuesti
             if (app.ActiveEditor() == asker) GoTo(app, answer); // and not when the person went to another tab meanwhile
             return;
         }
+        if (question.kind == References) {
+            if (app.ActiveEditor() == asker) ShowReferences(app, answer, given);
+            return;
+        }
+        if (question.kind == CodeQuestion::Kind::Format) return TakeFormat(app, *asker, question, answer);
         if (asker->Buffer().Revision() != question.revision) return;
         static const Json none;
         const Json& found = answer ? *answer : none;
@@ -342,7 +465,7 @@ void LanguageServers::Ask(App& app, Server& server, File& file, const CodeQuesti
         if (question.kind == Signature) return asker->View().OfferSignature(question.number, SignatureFrom(found));
         ServerSuggestions words = SuggestionsFrom(found, asker->Buffer().Lines(), question.at);
         asker->View().OfferSuggestions(question.number, std::move(words.words), words.isWhole);
-    }, question.kind == Definition ? kPatienceToGo : kPatience);
+    }, isPatient ? kPatienceToGo : kPatience);
 }
 
 void LanguageServers::Take(App& app, Server& server) {

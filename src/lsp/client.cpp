@@ -181,10 +181,12 @@ void LanguageClient::Greet(const std::filesystem::path& root) {
     text["completion"] = {{"contextSupport", true}, {"completionItem", {{"snippetSupport", false}, {"documentationFormat", plain}}}};
     text["hover"] = {{"contentFormat", plain}};
     text["definition"] = {{"linkSupport", true}};
+    text["references"] = text["formatting"] = Json::object();
+    text["rename"] = {{"prepareSupport", false}};
     text["signatureHelp"] = {{"contextSupport", true}, {"signatureInformation", {{"documentationFormat", plain}, {"parameterInformation", {{"labelOffsetSupport", true}}}, {"activeParameterSupport", true}}}};
     Json capabilities{{"general", {{"positionEncodings", Json::array({"utf-16"})}}},
                       {"textDocument", std::move(text)},
-                      {"workspace", {{"configuration", true}, {"workspaceFolders", true}}},
+                      {"workspace", {{"configuration", true}, {"workspaceFolders", true}, {"workspaceEdit", {{"documentChanges", true}}}}},
                       {"window", {{"workDoneProgress", false}}}};
     Json params{{"processId", GetCurrentProcessId()}, {"clientInfo", {{"name", "NextEditor"}}}, {"rootUri", address}, {"capabilities", std::move(capabilities)}};
     params["workspaceFolders"] = Json::array({Json{{"uri", address}, {"name", PathText(root.filename())}}});
