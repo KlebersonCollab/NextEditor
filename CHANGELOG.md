@@ -3,6 +3,32 @@
 What changed in NextEditor, for the people who use it. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 What is under Unreleased is in the source on `main`.
 
+## [0.9.1] - 2026-12-31
+
+### Added
+- On the bar of the assistant, an order to push, publish, delete, pay or give a permission waits for your Send or Enter, and so does one for a project that you did not name. Any other goes 2 seconds after you see it, unless Esc stops it, and the conversation reads that nobody confirmed it. More words that wait are in the settings, under Assistant.
+- An order that you type on the bar of the assistant and confirm arrives in the conversation of the project, with your words as you wrote them and the mark "by Jarvis". What the assistant adds stands apart.
+- A question or a permission that a conversation waits for stands on the bar of the assistant, whichever window it is in. Press a choice, or write its number, and the answer goes to that question only. The bar comes for it by itself, without the keyboard, unless you have that window in front.
+- Ctrl+Alt+J opens the bar of the assistant from any program, and hides it again. An icon beside the clock does too, with the number of things that wait for you. Keys that another program has already are refused, and the bar says so. `assistant.shortcut` has the keys.
+- "How is it going" on the bar is answered from what the windows reported, without a model and without tokens. With no window open it names the projects that were open before.
+- The assistant tells what happened in fixed sentences, which cost no tokens: a long answer ended, a window fell, an account is at its limit. After a push to GitHub it asks your `gh` once a minute how the runs go, and says when they failed. Each kind can be off, only a number on the icon, or bring the bar.
+- `git push`, `pull` and `fetch` with the passphrase of an SSH key also work in a terminal or a conversation that went on after the window restarted, fell or changed its build. A question that was open meanwhile comes back in the next window. What such a program got for it is of no use to another program.
+- **Your MCP servers for the agents of other makers**: in a conversation with Codex, OpenCode, Gemini, Kimi or Grok, the page *MCP servers* (`/mcp`) lists the servers of Claude Code, and you turn on those that these agents can use too. Each is off at first, because its tools go with every message and cost tokens. You are asked before each use, no key goes to the agent, and a server whose definition changed waits until you turn it on again. For Codex the page no longer says that it has the tools of the editor.
+- Work of agents that failed twice begins again with a stronger model, at most Opus, with the error and the changed files. Only with the table of models on. The page Spending says what an accepted piece of work costs with each model and how much came back. A task in doubt can be decided by Jev, which gets only its title (off from the start).
+- **Your own programs can ask a model without a key in them**: in the page *AI Services*, under *Programs that you write*, press *Let this project ask*. NextEditor puts a token in the clipboard and shows an address on this computer. A program made for OpenAI takes both in place of the real address and key, and your order of services answers. You are asked before anything is paid, each project has its own token, and you can take it back at any time. For now it is for questions in text.
+
+### Fixed
+- The extension of Chrome has a new version with every change, now 1.0.4. It was 1.0.0 through four changes.
+- A new conversation does not come back empty when the editor closes in the first seconds of its first answer.
+- Grok asks before it changes a file or runs a command, in Default too. It used to run without a question what its settings or those of Claude Code allow, and the lock of the steps did not see that. This costs no tokens. A Grok that is too old for it says so with a red line.
+- The agents that Grok starts by itself begin without a question, as those of Claude, and what they do asks as in the conversation that started them.
+- In Accept edits and Auto, Grok uses the board and the other tools of the editor that only look without a question.
+- After a question, Grok can again fill the board, hand in a step, start an agent and write to another window. The editor did not know which conversation called, and refused.
+- A conversation of Kimi is named after your first message, and no more after the line about the open file that the editor puts in front of it.
+- A click in the status bar does what it should also when the text changes while the mouse button is down, as at the end of an answer. Before, the menu of the account did not open then.
+- Rename Symbol waits while a language server such as clangd still reads the project, and says how far it is. Before, it could change only a part of the places and break the code. Find All References says when places can be missing. Without a `compile_commands.json`, where clangd knows only the open files, both say so.
+- A language server that npm installed, such as pyright, starts now. When a server ends with a message in the letters of the Windows console, the editor shows it and no longer closes.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added
