@@ -96,6 +96,7 @@ Json DescribeOwn(const App& app) {
     Json window = {{"project", app.ProjectName()}, {"folder", PathText(app.folder)}, {"process", OwnId()}, {"hidden", app.host.IsHidden()}};
     if (const std::string problem = app.chat.WhyNoMessages(); !problem.empty()) window["takesNoMessages"] = problem;
     else window["conversations"] = app.chat.Describe();
+    if (window.contains("conversations")) std::erase_if(window["conversations"].get_ref<Json::array_t&>(), [](const Json& each) { return each.contains("isAgent"); }); // only the one that started it talks to it
     return window;
 }
 

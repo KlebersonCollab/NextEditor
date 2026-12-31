@@ -18,7 +18,7 @@ So have ask_command, ask_change and ask_changes, questions with no rawInput as t
 FAKE_ACP_TASKS makes it know the command /tasks, as Kimi: a list of its answers, one for each question, and the last one stays. Each is {"text"}, with "before" and "after",
 updates of a turn that it began by itself, and "late" when the answer comes in the middle of the next prompt. show_tasks says how often /tasks was asked.
 use_tools and a list of updates sends them, but not the result of a tool that goes on in its background, as Kimi 2.11: only its model hears that. A result comes when the task is
-over, and one after {"ends": <why>}, which ends the turn, is dropped. With FAKE_ACP_AT_ONCE the result that a task goes on is sent, which no true run was seen to do.
+over, and one after {"ends": <why>}, which ends the turn, is dropped. The end "never" leaves it at work until it is cancelled, as work_slow. With FAKE_ACP_AT_ONCE the result that a task goes on is sent, which no true run was seen to do.
 With `login`, `logout`, `models` or `provider list` it is the program in a terminal: FAKE_ACP_LOGIN is what it says, FAKE_ACP_LOGIN_ENDS its exit code, and it adds
 [arguments, variables] as a line to the file `asked` in the folder of the account.
 FAKE_ACP_BILLING is a file with what `_x.ai/billing` of Grok answers. Without that file there is no such method. Each question adds a line to the file with "-asked" after its name.
@@ -374,6 +374,9 @@ def main():
                         break
                     if not goes_on_behind(update):
                         notify_update(session_id, update)
+                if why == "never":
+                    pending_prompt_id = msg_id
+                    continue
                 tell_tasks(late_tasks)
                 late_tasks = None
                 send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": why}})

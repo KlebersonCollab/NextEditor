@@ -114,7 +114,7 @@ std::string StateOf(App& app) {
     text += std::format(",\"log\":{},\"lines\":{}", Quoted(app.log.empty() ? "" : app.log.back().text), ListOf(std::vector(app.log.begin() + static_cast<std::ptrdiff_t>(first), app.log.end()), [](const LogLine& line) { return line.text; }));
     text += std::format(",\"emoji\":{{\"open\":{},\"drawn\":{},\"coloured\":{}}}", CountEmoji().isOpen, CountEmoji().drawn, CountEmoji().coloured);
     if (const auto place = app.host.Place()) text += std::format(",\"window\":[{},{},{},{}],\"maximized\":{}", place->left, place->top, place->right, place->bottom, place->isMaximized);
-    if (const std::string agent = app.chat.State(); !agent.empty()) text += "," + agent;
+    if (const std::string agent = app.chat.State(app); !agent.empty()) text += "," + agent;
     if (IsInFront(app, BottomTab::Terminal)) text += "," + ShellState();
     if (const std::string own = editor ? editor->State() : ""; !own.empty()) text += "," + own;
     return text + "}";

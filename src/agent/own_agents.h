@@ -1,7 +1,9 @@
 #pragma once
+#include "agent/timeline.h"
 #include "platform/json_text.h"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace next {
 
@@ -14,7 +16,7 @@ struct OwnAgent {
     /// Id of the conversation that started it.
     std::string parent;
     std::string name;
-    /// What it is told when its turn comes, empty after that: first the task, and later a message to one that was over.
+    /// What it is told when its turn comes: first the task, and later a message to one that was over. It is kept until there is a session that has it.
     std::string next;
     State state = State::Waits;
     /// It only plans, whatever its parent may do.
@@ -33,11 +35,22 @@ struct OwnAgent {
     Json Saved() const;
     static OwnAgent From(const Json& saved);
 
+    /// The person closed its window or its parent, so it does not go on by itself.
+    void LeaveHere(const std::string& said);
+
     // Only of this window.
     /// The mode as it was last compared with that of the parent, so that a maker who refuses one is not asked in each frame.
     std::string seenMode;
     /// Since when nothing goes on in it, by ImGui, 0 while something does.
     double quietSince = 0;
+};
+
+/// An agent of the editor as the panel shows those of the makers.
+struct OwnRow {
+    Conversation* chat = nullptr;
+    /// Its end and time count only when it is over.
+    EndedAgent shown;
+    bool isOver = false;
 };
 
 /// The agents of all conversations of this window. They are kept in their conversations, so this has nothing of its own.
@@ -61,6 +74,11 @@ public:
     static Json Tell(App& app, const Conversation& parent, const std::string& id, const std::string& text);
     /// All of them for an empty id.
     static Json Stop(App& app, const Conversation& parent, const std::string& id);
+    /// By the person, or because its parent closes. It wakes nobody: the parent reads of it with its next message.
+    static void StopHere(Conversation& agent);
+
+    /// Those that work or wait for their turn, and then those that ended in the last `endedFor` seconds, the last one first.
+    static std::vector<OwnRow> RowsOf(const App& app, const Conversation& parent, int64_t endedFor);
 
     /// Starts those whose turn it is, sees their end and gives the report to the parent. Once in each frame.
     static void Update(App& app);

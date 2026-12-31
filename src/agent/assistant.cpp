@@ -6,6 +6,7 @@
 #include "agent/mentions.h"
 #include "agent/model_menu.h"
 #include "agent/relay.h"
+#include "agent/tool_look.h"
 #include "app/app.h"
 #include "app/hands.h"
 #include "code/editor_code.h"
@@ -197,15 +198,19 @@ void Assistant::ReadStore() {
     for (const Json& saved : PartOf(open, "open")) m_nextKey = std::max(m_nextKey, static_cast<int>(NumberOf(saved, "tab")) + 1);
     for (const Json& saved : PartOf(open, "open")) {
         Add().Restore(saved, m_places.goesOn);
-        if (Active().IsNew() && Active().draft.IsEmpty()) {
+        if (Active().IsNew() && !Active().own && Active().draft.IsEmpty()) {
             m_tabs.pop_back(); // its file is gone
         } else if (const int key = static_cast<int>(NumberOf(saved, "tab")); key > 0) {
             m_keys[&Active()] = key;
         }
         m_active = m_tabs.empty() ? 0 : m_tabs.size() - 1;
     }
+    const auto isAlone = [this](const std::unique_ptr<Conversation>& tab) { return tab->own && std::ranges::find(m_tabs, tab->own->parent, &Conversation::Id) == m_tabs.end(); };
+    for (size_t i = m_tabs.size(); i-- > 0;)
+        if (isAlone(m_tabs[i])) TakeOut(i); // the file of the one that started it is gone
     if (m_tabs.empty()) Add();
     m_active = std::min(static_cast<size_t>(NumberOf(open, "active")), m_tabs.size() - 1);
+    LeaveAgent();
 }
 
 void Assistant::Leave() {
@@ -656,11 +661,25 @@ Conversation& Assistant::Add() {
 
 void Assistant::Close(size_t index) {
     if (index >= m_tabs.size()) return;
-    if (!m_tabs[index]->IsNew()) {
-        m_closed.push_back(m_tabs[index]->Saved());
+    const Conversation& closed = *m_tabs[index];
+    Json agents = Json::array();
+    for (const auto& tab : m_tabs)
+        if (tab->own && tab->own->parent == closed.Id()) OwnAgents::StopHere(*tab), agents.push_back(tab->Saved());
+    if (!closed.IsNew() && !closed.own) {
+        m_closed.push_back(closed.Saved());
         m_closed.back().erase("keeper"); // its program ends with the tab
+        m_closed.back()["agents"] = std::move(agents);
         if (m_closed.size() > kMostClosed) m_closed.erase(m_closed.begin());
     }
+    for (size_t i = m_tabs.size(); i-- > 0;)
+        if (m_tabs[i]->own && m_tabs[i]->own->parent == closed.Id()) TakeOut(i);
+    TakeOut(IndexOf(closed));
+    if (m_tabs.empty()) Add(); // there is always one, also without a tab
+    LeaveAgent();
+    shared.hasChanged = true;
+}
+
+void Assistant::TakeOut(size_t index) {
     const Conversation* closed = m_tabs[index].get();
     m_watched.erase(closed);
     m_keys.erase(closed);
@@ -668,12 +687,20 @@ void Assistant::Close(size_t index) {
     if (const auto view = m_views.find(closed); view != m_views.end()) m_dropped.push_back(std::move(view->second)), m_views.erase(view);
     m_tabs.erase(m_tabs.begin() + static_cast<std::ptrdiff_t>(index));
     if (m_active > index || (m_active == index && m_active == m_tabs.size())) m_active = m_active ? m_active - 1 : 0;
-    if (m_tabs.empty()) Add(); // there is always one, also without a tab
-    shared.hasChanged = true;
+}
+
+void Assistant::LeaveAgent() {
+    if (!Active().own) return;
+    const auto parent = std::ranges::find(m_tabs, Active().own->parent, &Conversation::Id);
+    if (parent != m_tabs.end()) m_active = static_cast<size_t>(parent - m_tabs.begin());
 }
 
 void Assistant::Close(std::string_view tab) {
-    if (const Conversation* conversation = Find(tab)) Close(IndexOf(*conversation));
+    Conversation* conversation = Find(tab);
+    if (!conversation) return;
+    if (!conversation->own) return Close(IndexOf(*conversation));
+    if (conversation->own->IsOver()) conversation->Rest(); // the person looked at it, and that can start its program
+    if (conversation == &Active()) LeaveAgent();
 }
 
 void Assistant::Reopen() {
@@ -681,7 +708,9 @@ void Assistant::Reopen() {
     Json saved = std::move(m_closed.back());
     m_closed.pop_back();
     saved["goesWith"] = shared.accounts.InUse().Id(); // the project can have another one since it was closed
+    const Json agents = PartOf(saved, "agents");
     New().Restore(saved);
+    for (Json agent : agents) agent["goesWith"] = saved["goesWith"], AddQuiet().Restore(agent);
 }
 
 void Assistant::Open(const PastConversation& past) {
@@ -903,6 +932,7 @@ Json Assistant::Describe() const {
         if (!isClaude) each["provider"] = tab->ProviderName();
         if (const Work::Rest rest = tab->WorkKept().State(); rest == Work::Rest::Limit || rest == Work::Rest::Waits || rest == Work::Rest::GaveUp) each["work"] = tab->WorkKept().Told(); // the others cost tokens and say what the state says
         if (tab.get() == &Active()) each["active"] = true;
+        if (tab->own) each["isAgent"] = true;
         list.push_back(std::move(each));
     }
     return list;
@@ -968,7 +998,7 @@ bool Assistant::TypesSecret() const {
     return std::ranges::any_of(m_views, [](const auto& each) { return each.second->TypesSecret(); });
 }
 
-std::string Assistant::State() const {
+std::string Assistant::State(const App& app) const {
     if (!m_isOpen) return "\"agentTabs\":0";
     using Kind = ChatEntry::Kind;
     const Conversation& tab = Active();
@@ -992,6 +1022,8 @@ std::string Assistant::State() const {
     text += ",\"agentOwn\":" + list(m_tabs, [](const auto& each) { // those that the editor runs
         return each->own ? Quoted(std::format("{}: {} {} asks {}", each->own->name, TextOf(each->own->Saved(), "state"), each->Mode(), each->Questions().size())) : "";
     });
+    text += std::format(",\"agentOwnPrograms\":{}", std::ranges::count_if(m_tabs, [](const auto& each) { return each->own && each->HasProgram(); }));
+    text += ",\"agentRows\":" + list(OwnAgents::RowsOf(app, tab, 300), [&](const OwnRow& row) { return Quoted(row.shown.agent.name + ": " + (row.isOver ? "ended" : DoingOf(app, row.shown.agent, nullptr))); });
     text += ",\"agentProviders\":" + list(shared.InstalledProviders(), [](const ProviderSpec* spec) { return Quoted(spec->id); });
     std::vector<std::string> in;
     for (const auto& [id, login] : shared.logins)

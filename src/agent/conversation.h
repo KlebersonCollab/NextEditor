@@ -222,6 +222,8 @@ public:
     bool IsReading() const { return m_reading.IsWorking() || m_comesBack; }
     /// If its agent starts, to tell what was said before.
     bool IsLoading() const { return m_isLoading && m_link; }
+    /// After a restart it goes on by itself, and did not begin yet.
+    bool WillGoOn() const { return m_needsLoad || m_goesOnAfterStart; }
     bool IsCut() const { return m_isCut; }
 
     // ─── The work ────────────────────────────────────────────────────────
@@ -248,6 +250,10 @@ public:
     void FollowAccount(App& app, bool now, bool isByItself = false);
     /// Ends the process. The next message starts another one.
     void Rest() { CloseProcess(); }
+    /// The same for an agent that is over or was stopped: its turn ends too, and what it did not read is dropped, so that nothing goes on by itself.
+    void EndWork();
+    /// Its turn was ended before it began, and it still looks as if it works for a moment.
+    bool IsEnding() const { return m_briefCancelled; }
 
     bool IsWorking() const { return m_isWorking || m_briefing.IsWorking(); }
     bool IsStopping() const { return m_stopBy > 0; }
@@ -267,6 +273,7 @@ public:
     int64_t LastSign() const { return m_lastSign; }
     /// The editor ended in the middle of its work, and nothing was sent since then.
     bool WasCutOff() const { return m_wasCutOff; }
+    bool HasProgram() const { return m_link && m_link->IsRunning(); }
     /// Its process went on without a window, and its keeper did not answer to this one yet. Stop ends that process.
     bool IsAwaited() const { return m_comesBack && m_link && m_link->IsRunning() && !m_link->Id(); }
     double WorkingSeconds() const;

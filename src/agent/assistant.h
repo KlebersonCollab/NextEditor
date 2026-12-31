@@ -106,7 +106,7 @@ public:
     void DrawTop(App& app, std::string_view tab, float width);
     void AskName(std::string_view tab);
     /// Members of a JSON object for the checks.
-    std::string State() const;
+    std::string State(const App& app) const;
     /// The person fills in the form of an MCP server, which can have keys.
     bool TypesSecret() const;
     /// What each conversation used, and each of its agents, for who watches over them.
@@ -161,11 +161,11 @@ public:
     /// A conversation of Claude with this account that begins with `text`, in a tab of its own that does not come to the front. Its
     /// permissions are the ones that the person set, never more.
     Conversation& OpenHelper(App& app, const Account& account, const std::string& title, const std::string& text);
-    /// Closes a tab. Its conversation stays in the list.
+    /// Closes a tab. Its conversation stays in the list, and the agents that it started end and come back with it.
     void Close(size_t index);
     void Close(const Conversation& conversation) { Close(IndexOf(conversation)); }
     size_t IndexOf(const Conversation& conversation) const;
-    /// The same by the name of its tab in the workbench.
+    /// The same by the name of its tab in the workbench. An agent only loses its tab, and stays with the one that started it.
     void Close(std::string_view tab);
     bool CanReopen() const { return !m_closed.empty(); }
     void Reopen();
@@ -280,6 +280,10 @@ private:
     void AskAgyModels();
     /// A conversation that is not shown in the list of the tabs yet. New() is this one shown.
     Conversation& Add();
+    /// Without a place among the closed ones.
+    void TakeOut(size_t index);
+    /// An agent has no tab of its own, so the one that started it is the active one instead.
+    void LeaveAgent();
     /// Keeps the tabs of the workbench and the conversations in step.
     void FollowTabs(App& app);
     /// Opens the tab of a conversation, beside the other conversations, and brings it to the front.

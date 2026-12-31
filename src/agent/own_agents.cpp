@@ -2,6 +2,7 @@
 #include "agent/background_tasks.h"
 #include "agent/conversation.h"
 #include "agent/relay.h"
+#include "agent/tool_look.h"
 #include "app/app.h"
 #include "platform/host.h"
 #include "settings/settings.h"
@@ -42,7 +43,7 @@ std::string Beginning(const std::string& text, size_t longest) {
     return text.substr(0, end);
 }
 
-std::vector<Conversation*> AgentsOf(App& app, const Conversation& parent) {
+std::vector<Conversation*> AgentsOf(const App& app, const Conversation& parent) {
     std::vector<Conversation*> agents;
     for (const auto& tab : app.chat.Tabs())
         if (tab->own && tab->own->parent == parent.Id()) agents.push_back(tab.get());
@@ -143,12 +144,11 @@ void Use(Conversation& agent, const Choice& choice) {
 
 // ─── Its life ───────────────────────────────────────────────────────────────
 
-void End(App& app, Conversation& agent, State state, const std::string& report) {
+void End(Conversation& agent, State state, const std::string& report) {
     OwnAgent& own = *agent.own;
     own.state = state, own.report = Beginning(report, kLongestKept), own.ended = Now(), own.next.clear();
     own.isDelivered = false, own.quietSince = 0;
-    agent.Rest(); // its program costs memory, and a message starts another one
-    app.chat.shared.hasChanged = true;
+    agent.EndWork(); // its program costs memory, and a message starts another one
 }
 
 /// What it said after its last tool, or else the last thing that it said.
@@ -172,12 +172,12 @@ void Begin(App& app, Conversation& agent, const Conversation& parent) {
     own.state = State::Works, own.isDelivered = false, own.tries = 0, own.begun = Now(), own.ended = 0;
     FollowMode(agent, parent);
     const std::string rule = own.readsOnly ? " Change nothing: only read and report." : "";
-    agent.RelayFramed(app, kStarter, OwnAgentText(kFromParent, kStarter, "Do it alone, and end with your report: your last text goes back to it." + rule, std::exchange(own.next, {})), false);
+    agent.RelayFramed(app, kStarter, OwnAgentText(kFromParent, kStarter, "Do it alone, and end with your report: your last text goes back to it." + rule, own.next), false);
     app.chat.shared.hasChanged = true;
 }
 
 bool IsQuiet(const Conversation& agent) {
-    return !agent.IsWorking() && !agent.IsReading() && !agent.IsLoading() && !agent.WaitsForModel() && !agent.WillLeave() && !agent.IsAtLimit() && agent.Questions().empty() && agent.Queue().empty() &&
+    return !agent.IsWorking() && !agent.IsReading() && !agent.IsLoading() && !agent.WillGoOn() && !agent.WaitsForModel() && !agent.WillLeave() && !agent.IsAtLimit() && agent.Questions().empty() && agent.Queue().empty() &&
            agent.CountRelayed() == 0 && agent.Lines().Agents().empty() && agent.Lines().Background().Working() == 0;
 }
 
@@ -187,14 +187,14 @@ void Look(App& app, Conversation& agent) {
     if (!IsQuiet(agent)) return void(own.quietSince = 0);
     const double now = ImGui::GetTime();
     if (own.quietSince == 0) own.quietSince = now;
-    if (agent.WasStopped()) return End(app, agent, State::Stopped, ReportOf(agent));
+    if (agent.WasStopped()) return End(agent, State::Stopped, ReportOf(agent));
     const bool hasFailed = agent.CanContinue() || agent.HasEndedBadly();
     const double wait = hasFailed ? kBetweenTries * (own.tries + 1) : agent.ProviderId() == "claude" ? kSettles : 0;
     if (const double left = own.quietSince + wait - now; left > 0) return app.host.WakeIn(left);
-    if (!hasFailed) return End(app, agent, State::Done, ReportOf(agent));
+    if (!hasFailed) return End(agent, State::Done, ReportOf(agent));
     if (own.tries >= kMostTries || !agent.CanContinue()) {
         const std::string said = ReportOf(agent), why = ProblemOf(agent);
-        return End(app, agent, State::Failed, why + (why.empty() || said.empty() ? "" : "\n\nThe last thing that it said:\n") + said);
+        return End(agent, State::Failed, why + (why.empty() || said.empty() ? "" : "\n\nThe last thing that it said:\n") + said);
     }
     ++own.tries, own.quietSince = 0;
     agent.Continue(app);
@@ -227,13 +227,41 @@ void Deliver(App& app, Conversation& agent, Conversation& parent) {
     app.chat.shared.hasChanged = true;
 }
 
+/// What it does now, in the words of the rows.
+std::string DoingNow(const App& app, const Conversation& agent) {
+    if (agent.own->state == State::Waits) return "In the queue";
+    if (!agent.Questions().empty()) return "Waits for your answer";
+    if (agent.IsAtLimit()) return "Waits for the end of the limit";
+    bool hasText = false;
+    for (const ChatEntry& entry : agent.Lines().Entries() | std::views::reverse) {
+        if (entry.kind == ChatEntry::Kind::Person || entry.kind == ChatEntry::Kind::Relayed) break;
+        hasText = hasText || entry.kind == ChatEntry::Kind::Text;
+        if (entry.kind != ChatEntry::Kind::Tool) continue;
+        const ToolLook look = LookOf(app, entry.tool, entry.tool.input);
+        return look.what.empty() ? look.name : look.name + "  " + look.what;
+    }
+    return hasText ? "Writing" : "";
+}
+
+OwnRow RowOf(const App& app, Conversation& agent) {
+    const OwnAgent& own = *agent.own;
+    OwnRow row{&agent, {}, own.IsOver()};
+    RunningAgent& shown = row.shown.agent;
+    shown.task = agent.Id(), shown.name = own.name, shown.started = own.begun, shown.doing = DoingNow(app, agent);
+    shown.isWaiting = own.state == State::Waits || !agent.Questions().empty() || agent.IsAtLimit();
+    shown.moved = agent.LastSign() > 0 ? agent.LastSign() : TaskClock();
+    row.shown.end = own.state == State::Failed ? EndedAgent::End::Failed : own.state == State::Stopped ? EndedAgent::End::Stopped : EndedAgent::End::Done;
+    row.shown.time = own.ended;
+    return row;
+}
+
 Json Told(const Conversation& agent) {
     const OwnAgent& own = *agent.own;
     Json told = {{"id", ShortId(agent)}, {"name", own.name}, {"state", NameOf(own.state)}};
     if (own.state == State::Works && !agent.Questions().empty()) told["waits_for"] = "an answer of the person";
     if (own.state == State::Works && agent.IsAtLimit()) told["waits_for"] = "the end of the limit of its plan";
     if (own.state == State::Works && agent.LastSign() > 0) told["seconds_since_last_sign"] = std::max<int64_t>(0, TaskClock() - agent.LastSign());
-    if (agent.Size() > 0) told["context_tokens"] = agent.Size();
+    if (const int64_t size = std::max(agent.Size(), static_cast<int64_t>(agent.Context().used)); size > 0) told["context_tokens"] = size; // Kimi tells only the second
     return told;
 }
 
@@ -246,6 +274,11 @@ Json OwnAgent::Saved() const {
     if (isDelivered) saved["delivered"] = true;
     if (!report.empty()) saved["report"] = report;
     return saved;
+}
+
+void OwnAgent::LeaveHere(const std::string& said) {
+    if (IsOver()) return;
+    state = State::Stopped, report = said, ended = Now(), next.clear(), isDelivered = false;
 }
 
 OwnAgent OwnAgent::From(const Json& saved) {
@@ -285,7 +318,7 @@ Json OwnAgents::Start(App& app, Conversation& parent, const Order& order) {
     Conversation& agent = app.chat.AddQuiet();
     const std::string name = NameFromOutside(order.name.empty() ? Beginning(order.task, 40) : order.name);
     OwnAgent& own = agent.own.emplace();
-    own.parent = parent.Id(), own.name = name, own.next = order.task, own.readsOnly = order.readsOnly;
+    own.parent = parent.Id(), own.name = name, own.next = order.task, own.readsOnly = order.readsOnly, own.begun = Now();
     Use(agent, choice);
     agent.SetEffort(choice.isOfParent ? parent.Effort() : "");
     agent.SetMode(CeilingOf(agent, parent));
@@ -338,11 +371,25 @@ Json OwnAgents::Stop(App& app, const Conversation& parent, const std::string& id
             if (!id.empty()) list.push_back(Told(*agent));
             continue;
         }
-        End(app, *agent, State::Stopped, ReportOf(*agent));
+        End(*agent, State::Stopped, ReportOf(*agent));
         agent->own->isDelivered = true; // who stopped it knows
         list.push_back(Told(*agent));
     }
     return {{"agents", std::move(list)}};
+}
+
+void OwnAgents::StopHere(Conversation& agent) {
+    if (!agent.own->IsOver()) End(agent, State::Stopped, ReportOf(agent));
+}
+
+std::vector<OwnRow> OwnAgents::RowsOf(const App& app, const Conversation& parent, int64_t endedFor) {
+    std::vector<OwnRow> rows, over;
+    for (Conversation* agent : AgentsOf(app, parent))
+        if (!agent->own->IsOver()) rows.push_back(RowOf(app, *agent));
+        else if (Now() - agent->own->ended < endedFor) over.push_back(RowOf(app, *agent));
+    std::ranges::stable_sort(over, std::ranges::greater{}, [](const OwnRow& row) { return row.shown.time; });
+    std::ranges::move(over, std::back_inserter(rows));
+    return rows;
 }
 
 void OwnAgents::Update(App& app) {
@@ -353,15 +400,13 @@ void OwnAgents::Update(App& app) {
         Conversation& agent = *tabs[i];
         if (!agent.own) continue;
         Conversation* parent = FindById(app, agent.own->parent);
-        if (!parent) { // it was closed, and nobody would read the report
-            if (!agent.own->IsOver()) End(app, agent, State::Stopped, ReportOf(agent));
-            continue;
-        }
+        if (!parent) continue; // it takes its agents along when it closes
         OwnAgent& own = *agent.own;
+        if (own.state == State::Works && !agent.Session().empty()) own.next.clear(); // from here on the session has it
         FollowMode(agent, *parent);
         if (own.state == State::Works && own.readsOnly && agent.Mode() != kPlan) // its maker did not take the mode, and nothing else would hold it back
-            End(app, agent, State::Failed, std::format("Its model did not go to the mode that only reads, but to \"{}\", so it was ended before it could change something. Start it without read_only, or do it yourself.", agent.Mode()));
-        if (own.IsOver() && agent.IsWorking()) own.state = State::Works, own.isDelivered = false, own.tries = 0, ++working; // the person wrote to it
+            End(agent, State::Failed, std::format("Its model did not go to the mode that only reads, but to \"{}\", so it was ended before it could change something. Start it without read_only, or do it yourself.", agent.Mode()));
+        if (own.IsOver() && agent.IsWorking() && !agent.IsEnding()) own.state = State::Works, own.isDelivered = false, own.tries = 0, ++working; // the person wrote to it
         if (own.state == State::Waits && working < most) Begin(app, agent, *parent), ++working;
         else if (own.state == State::Works) Look(app, agent);
         Deliver(app, agent, *parent);

@@ -329,6 +329,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     if (const std::string briefId = TextOf(saved, "briefId"); !briefId.empty()) m_briefId = briefId;
     if (const std::string id = TextOf(saved, "id"); !id.empty()) m_id = id;
     if (const Json& agent = PartOf(saved, "agent"); agent.is_object()) own = OwnAgent::From(agent);
+    if (own && !goesOn) own->LeaveHere("The editor was closed while it worked.");
     m_hasBriefStart = FlagOf(saved, "hasBriefStart"), m_isToldToShare = FlagOf(saved, "toldToShare");
     m_work.Restore(PartOf(saved, "work"));
     draft.text = TextOf(saved, "draft");
@@ -341,6 +342,9 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
         m_relayed.emplace_back(from, whole.starts_with(kFromAgent) || IsOfOwnAgent(whole) ? whole : RelayText(from, SentText(whole))); // no editor of before wrote one of another agent
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
+    const bool beginsAgain = own && own->state == OwnAgent::State::Works && session.empty() && !own->next.empty();
+    if (beginsAgain) own->state = OwnAgent::State::Waits;
+    if (own && (own->IsOver() || beginsAgain)) m_relayed.clear();
     if (m_providerId != "claude") {
         if (IsFree(m_mode) && !GetSettings().On("agent.bypass")) m_mode = "default";
         m_session = session;
@@ -766,6 +770,16 @@ void Conversation::CloseProcess() {
     m_nextSession.clear();
 }
 
+void Conversation::EndWork() {
+    const bool wasWorking = m_isWorking;
+    CloseProcess();
+    EndTurn();
+    m_questions.clear(), m_queue.clear(), m_relayed.clear();
+    if (wasWorking) m_open.clear(); // what failed at its end can be tried again by the person
+    m_isToldToGoOn = m_goesOnAfterStart = false;
+    Changed();
+}
+
 void Conversation::Update(App& app) {
     if (m_providerId != "claude" && IsFree(m_mode) && !GetSettings().On("agent.bypass")) SetMode("default"); // the person took the setting back
     if (std::optional<std::string> brief = m_briefing.Take()) {
@@ -782,7 +796,8 @@ void Conversation::Update(App& app) {
             if (m_title.empty() && !titleText.empty() && m_link && m_link->IsRunning()) AskTitle(titleText);
         }
     }
-    if (m_needsLoad && m_shared.isTrusted(m_folder)) {
+    const bool isWanted = !own || !own->IsOver() || !m_relayed.empty() || app.chat.IsSeen(*this); // an agent that is over starts no program only to be there
+    if (m_needsLoad && isWanted && m_shared.isTrusted(m_folder)) {
         m_needsLoad = false;
         CloseProcess();
         m_timeline.Clear();
