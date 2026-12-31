@@ -24,7 +24,8 @@ struct Verdict {
     std::string cause;
     /// One line for each fault, ready for a model: where, what, and what to do.
     std::vector<std::string> faults;
-    bool hasLesson = false;
+    /// No title is none.
+    StepLesson lesson;
     /// For Advice: what to do next, and if only the person can do it.
     std::string act;
     bool needsPerson = false;
@@ -48,6 +49,8 @@ struct Handed {
     std::string results;
     /// The files with their sizes, and which of them are not in the message.
     std::string list;
+    /// The step went so well before that no larger model looks at this piece.
+    bool isEarned = false;
 };
 
 /// One question to a larger model: a process of its own without tools, server, hook or history. It ends with this object.
@@ -101,6 +104,11 @@ public:
     /// Asks a larger model once what a conversation does next that ended with work left. The conversation gets it by TakeAdvice.
     /// False when none may be asked: this conversation has a large model, no account has room, or the checks of today are over.
     bool AdviseWork(App& app, const Conversation& chat);
+
+    /// The id of what the Board asks about this step.
+    static std::string QuestionOf(const std::string& work, const std::string& step);
+    /// What the person says on the Board or on the page Steps. Only this and a "go" open a step. False when it could not be written.
+    bool PersonSays(App& app, const std::string& work, const std::string& step, bool isYes, const std::string& words);
 
 private:
     struct Ticket {
@@ -169,7 +177,7 @@ private:
     std::vector<Stuck> m_advising;
     /// Seconds of work that are not in the record yet, and when to try again after there was no room for a question.
     std::map<std::pair<std::string, std::string>, double> m_worked, m_askAgain;
-    double m_looked = 0;
+    double m_looked = 0, m_learns = 0;
     /// Who handed something in before the person accepted the list.
     std::string m_askedList;
     std::set<std::string> m_noticed;

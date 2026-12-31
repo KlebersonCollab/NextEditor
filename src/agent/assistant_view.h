@@ -8,6 +8,7 @@
 #include "agent/pictures.h"
 #include "agent/question_box.h"
 #include "agent/servers_page.h"
+#include "agent/steps_page.h"
 #include "agent/text_page.h"
 #include <cstddef>
 #include <map>
@@ -47,7 +48,7 @@ public:
     bool TypesSecret() const { return m_servers.TypesSecret(); }
 
 private:
-    enum class Page { Chat, Accounts, Servers, Context, Rewind, Agent, Spending, Task };
+    enum class Page { Chat, Accounts, Servers, Context, Rewind, Agent, Spending, Task, Steps };
     /// What the screen remembers of each conversation.
     struct Place {
         TextPage page;
@@ -131,6 +132,7 @@ private:
     AccountsPage m_accounts;
     SpendingPage m_spending;
     ServersPage m_servers;
+    StepsPage m_steps;
     HistoryList m_history;
     PictureShelf m_pictures;
     Page m_page = Page::Chat;

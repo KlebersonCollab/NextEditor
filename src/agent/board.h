@@ -79,6 +79,8 @@ public:
     /// The file of this folder, in the data of the editor and never in the project. Empty keeps nothing. A window that is
     /// `driven` by steps shows the board and takes no answer.
     void Open(std::filesystem::path file, bool isDriven);
+    /// Steps press the buttons, with the accounts of the person.
+    bool IsDriven() const { return m_isDriven; }
     /// Gives the answers to their conversations, and keeps what changed.
     void Update(App& app);
     /// Writes what is not in the file yet, before the window ends.

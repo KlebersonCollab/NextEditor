@@ -61,6 +61,21 @@ struct StepSources {
 /// As they are on the disk now.
 StepSources SourcesOf(const StepList& list, const std::filesystem::path& folder);
 
+/// What one line in the directive would have prevented. It is text of a model: see WhyNoLesson.
+struct StepLesson {
+    std::string step, title, line, check;
+    /// The fault that it came from, and the piece of work where it was mended last.
+    std::string fault, work;
+    /// How often the fault was mended and the step accepted.
+    int count = 0;
+    /// Out is one that may not go in, and Back one that the person took back: neither goes in again.
+    enum class State { Counted, In, Out, Back };
+    State state = State::Counted;
+    /// Why it is not in the directive, for the person.
+    std::string why;
+    int64_t when = 0;
+};
+
 enum class StepState { None, Checking, Waits, Again, Larger, Person, Open };
 /// A file as it was when it was handed in.
 struct HandedFile {
@@ -75,11 +90,13 @@ struct StepRecord {
     StepState state = StepState::None;
     /// Checks that said "again" to the worker.
     int tries = 0;
-    /// "supervisor", "person" or "larger", when it is open.
+    /// "supervisor", "person", "larger" or "earned", when it is open.
     std::string by;
     std::vector<HandedFile> files;
     /// Of each try, in lines that were made ready for a model.
     std::vector<std::vector<std::string>> faults;
+    /// Of the last try that was refused. It counts when the step opens. No title is none.
+    StepLesson lesson;
     /// What the person said about it on the Board.
     std::string words;
     /// What the Board asks the person while the state is Person, and if a larger model found it good already.
@@ -153,16 +170,27 @@ public:
 
     /// Changes one record in the turn of the file. False when another window holds it: nothing was changed.
     bool Change(const std::string& work, const std::string& step, const std::function<void(StepRecord&)>& change);
+    const std::vector<StepLesson>& Lessons() const { return m_lessons; }
+    /// Counts the lessons of the steps that are open now, and puts one that came twice into its directive when its piece of work is
+    /// done and nothing is checked. The list stays accepted. True when something was written.
+    bool Learn();
+    /// Takes the line of a lesson out of its directive, for ever. False when it could not be written.
+    bool TakeBack(const std::string& step, const std::string& title);
+
     /// Takes one of the checks of today. False when there is none left, or when nobody can count.
     bool TakeCheck(int most);
     void GiveCheckBack();
     int ChecksToday() const;
     void Write(const StepNumbers& numbers) const;
+    /// Where the numbers are, and the name of this project in them.
+    std::filesystem::path NumbersFile() const { return m_store.empty() ? std::filesystem::path() : m_store / "steps.jsonl"; }
+    std::string Project() const;
 
 private:
     bool ChangeFile(const std::function<void(Json&)>& change);
     void ReadState(const Json& state);
     void ReadList();
+    bool ChangeDirective(const std::string& step, const std::string& title, bool isIn);
     /// A check that a window left in the middle did not end, so the step may be handed in again.
     void ForgetGone();
     void TakeHashes();
@@ -177,6 +205,7 @@ private:
     /// What the list of the project names, to see when one is written.
     std::vector<std::string> m_sourceFiles;
     std::map<std::string, std::map<std::string, StepRecord>> m_works;
+    std::vector<StepLesson> m_lessons;
     /// What a check that remembers nothing has instead of a file.
     Json m_state = Json::object();
     std::filesystem::file_time_type m_listTime{}, m_stateTime{}, m_dayTime{};
@@ -201,5 +230,10 @@ std::string HashOfFile(const std::filesystem::path& file);
 std::string HashOfText(std::string_view text);
 /// The part of a file of Markdown below this heading, until the next one of the same or a higher level.
 std::string PartUnder(const std::string& text, std::string_view heading);
+/// Where that part is, and how many # its heading has: 0 when it is not there.
+struct PartPlace {
+    size_t from = 0, to = 0, level = 0;
+};
+PartPlace PlaceUnder(std::string_view text, std::string_view heading);
 
 } // namespace next

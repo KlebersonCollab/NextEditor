@@ -112,6 +112,7 @@ void AssistantView::DrawMenu(App& app, Assistant& assistant) {
     if (MenuEntry("MCP servers", icon::kPlug)) OpenPage(app, assistant, Page::Servers);
     if (MenuEntry("Memory of the model", icon::kGauge)) OpenPage(app, assistant, Page::Context);
     if (MenuEntry("Spending", icon::kActivity)) OpenPage(app, assistant, Page::Spending);
+    if (app.supervisor.steps.HasList() && MenuEntry("Steps", icon::kListTodo)) OpenPage(app, assistant, Page::Steps);
     ImGui::Separator();
     const bool isFocused = GetSettings().On("agent.focus-view");
     if (MenuEntry("Focus view", isFocused ? icon::kCheck : icon::kEye, "Ctrl+Alt+F")) Do(app, assistant, Composer::Asked{ChatCommand::FocusView, ""});
@@ -576,6 +577,7 @@ void AssistantView::Draw(App& app, Assistant& assistant) {
     case Page::Agent: DrawAgent(app, assistant); break;
     case Page::Spending: DrawPageTitle("Spending"), m_spending.Draw(app, assistant); break;
     case Page::Task: DrawTask(assistant.Active()); break;
+    case Page::Steps: DrawPageTitle("Steps"), m_steps.Draw(app); break;
     }
     m_servers.Update(app, assistant, m_page == Page::Servers);
     KeepKeys();
@@ -584,8 +586,8 @@ void AssistantView::Draw(App& app, Assistant& assistant) {
 }
 
 std::string AssistantView::State() const {
-    constexpr const char* kPages[] = {"chat", "accounts", "servers", "context", "rewind", "agent", "spending", "task"};
-    const std::string lines = m_page == Page::Accounts ? ",\"agentLogins\":" + m_accounts.State() : m_page == Page::Agent ? ",\"agentPageLines\":[" + m_agentLines + "]" : m_page == Page::Spending ? ",\"agentSpending\":" + m_spending.State() : m_page == Page::Servers ? ",\"agentServers\":" + m_servers.State() : m_page == Page::Task ? ",\"agentTaskText\":" + Quoted(m_taskText) : "";
+    constexpr const char* kPages[] = {"chat", "accounts", "servers", "context", "rewind", "agent", "spending", "task", "steps"};
+    const std::string lines = m_page == Page::Accounts ? ",\"agentLogins\":" + m_accounts.State() : m_page == Page::Agent ? ",\"agentPageLines\":[" + m_agentLines + "]" : m_page == Page::Spending ? ",\"agentSpending\":" + m_spending.State() : m_page == Page::Servers ? ",\"agentServers\":" + m_servers.State() : m_page == Page::Steps ? ",\"agentStepsPage\":" + m_steps.State() : m_page == Page::Task ? ",\"agentTaskText\":" + Quoted(m_taskText) : "";
     const char* work = m_hasColumn ? "column" : m_readsWork ? "page" : "hidden";
     std::string frames;
     for (const WorkFrame& each : m_workFrames) frames += std::format("{}[{},{},{},{}]", frames.empty() ? "" : ",", each.frame, each.below, each.first, each.top);

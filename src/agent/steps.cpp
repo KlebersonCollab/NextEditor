@@ -1,5 +1,6 @@
 #include "agent/steps.h"
 #include "agent/accounts.h"
+#include "agent/lessons.h"
 #include "platform/files.h"
 #include "platform/process.h"
 #include "remote/keepers.h"
@@ -20,7 +21,9 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* kListFile = ".nexteditor/steps.json";
-constexpr size_t kLargestList = 100 * 1024, kMostSteps = 20, kMostFiles = 8, kLongestName = 40;
+constexpr size_t kLargestList = 100 * 1024, kMostSteps = 20, kMostFiles = 8, kLongestName = 40, kMostLessons = 60;
+/// So many times the fault was mended before its lesson goes in.
+constexpr int kLessonGoesIn = 2;
 /// Milliseconds that the window waits for another one that writes the same file.
 constexpr unsigned long kLongestTurn = 200;
 constexpr auto kFoldersStay = std::chrono::seconds(5);
@@ -129,11 +132,20 @@ std::string Today() {
     return std::format("{:04}-{:02}-{:02}", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday);
 }
 
+Json JsonOf(const StepLesson& lesson) {
+    return {{"step", lesson.step}, {"title", lesson.title}, {"line", lesson.line}, {"check", lesson.check}, {"fault", lesson.fault}, {"work", lesson.work}, {"count", lesson.count}, {"state", static_cast<int>(lesson.state)}, {"why", lesson.why}, {"when", lesson.when}};
+}
+
+StepLesson LessonFrom(const Json& json) {
+    return {TextOf(json, "step"), TextOf(json, "title"), TextOf(json, "line"), TextOf(json, "check"), TextOf(json, "fault"), TextOf(json, "work"), static_cast<int>(NumberOf(json, "count")),
+            static_cast<StepLesson::State>(std::clamp(static_cast<int>(NumberOf(json, "state")), 0, 3)), TextOf(json, "why"), static_cast<int64_t>(NumberOf(json, "when"))};
+}
+
 Json JsonOf(const StepRecord& record) {
     Json files = Json::array();
     for (const HandedFile& file : record.files) files.push_back({{"path", file.path}, {"hash", file.hash}, {"size", file.size}, {"written", file.written}});
     return {{"state", NameOf(record.state)}, {"tries", record.tries}, {"by", record.by}, {"files", std::move(files)}, {"faults", record.faults}, {"words", record.words}, {"question", record.question}, {"approval", record.isApproval}, {"worker", record.worker},
-            {"helper", record.helper}, {"until", record.until}, {"when", record.when}, {"window", record.window}, {"born", record.born}, {"worked", record.worked}, {"asked", record.asked}, {"stuck", record.stuck}, {"stuckAt", record.stuckAt}};
+            {"helper", record.helper}, {"until", record.until}, {"when", record.when}, {"window", record.window}, {"born", record.born}, {"worked", record.worked}, {"asked", record.asked}, {"stuck", record.stuck}, {"stuckAt", record.stuckAt}, {"lesson", JsonOf(record.lesson)}};
 }
 
 StepRecord RecordFrom(const Json& json) {
@@ -150,6 +162,7 @@ StepRecord RecordFrom(const Json& json) {
     record.until = static_cast<int64_t>(NumberOf(json, "until")), record.when = static_cast<int64_t>(NumberOf(json, "when"));
     record.window = static_cast<unsigned long>(NumberOf(json, "window"));
     record.worked = NumberOf(json, "worked"), record.asked = static_cast<int>(NumberOf(json, "asked")), record.stuck = TextOf(json, "stuck"), record.stuckAt = TextOf(json, "stuckAt");
+    record.lesson = LessonFrom(PartOf(json, "lesson"));
     return record;
 }
 
@@ -236,30 +249,35 @@ StepList StepsFrom(const std::string& text) {
     return list;
 }
 
-std::string PartUnder(const std::string& text, std::string_view heading) {
+PartPlace PlaceUnder(std::string_view text, std::string_view heading) {
     const auto trimmed = [](std::string_view line) {
         while (!line.empty() && std::string_view(" \t\r\n").contains(line.back())) line.remove_suffix(1);
         while (!line.empty() && std::string_view(" \t\r\n").contains(line.front())) line.remove_prefix(1);
         return line;
     };
     const std::string_view wanted = trimmed(heading);
-    std::string part;
-    size_t level = 0; // of the heading, 0 before it
+    PartPlace place;
     bool isCode = false;
-    for (const auto each : std::views::split(std::string_view(text), '\n')) {
-        const std::string_view line = trimmed({each.begin(), each.end()});
+    for (size_t at = 0; at < text.size();) {
+        const size_t next = std::min(text.find('\n', at), text.size() - 1) + 1;
+        const std::string_view line = trimmed(text.substr(at, next - at));
         if (line.starts_with("```") || line.starts_with("~~~")) isCode = !isCode;
         const size_t marks = isCode ? 0 : std::min(line.find_first_not_of('#'), line.size());
         if (marks && marks <= 6 && (marks == line.size() || line[marks] == ' ')) {
-            if (level && marks <= level) break;
-            if (!level && trimmed(line.substr(marks)) == wanted) {
-                level = marks;
-                continue;
-            }
+            if (place.level && marks <= place.level) return place.to = at, place;
+            if (!place.level && trimmed(line.substr(marks)) == wanted) place.level = marks, place.from = next;
         }
-        if (level) part.append(each.begin(), each.end()), part += '\n';
+        at = next;
     }
-    return trimmed(part).empty() ? "" : part;
+    return place.to = text.size(), place;
+}
+
+std::string PartUnder(const std::string& text, std::string_view heading) {
+    const PartPlace place = PlaceUnder(text, heading);
+    if (!place.level) return {};
+    std::string part = text.substr(place.from, place.to - place.from);
+    if (part.find_first_not_of(" \t\r\n") == std::string::npos) return {};
+    return place.to == text.size() ? part + '\n' : part; // as it always was, because the person accepted its hash
 }
 
 // ─── Marks and days ─────────────────────────────────────────────────────────
@@ -389,7 +407,8 @@ void Steps::ReadState(const Json& state) {
             for (const auto& [key, value] : given.items())
                 if (value.is_string()) (*kept)[key] = value.get<std::string>();
     m_list = StepsFrom(Text());
-    m_works.clear();
+    m_works.clear(), m_lessons.clear();
+    for (const Json& lesson : PartOf(state, "lessons")) m_lessons.push_back(LessonFrom(lesson));
     if (const Json& works = PartOf(state, "works"); works.is_object())
         for (const auto& [work, steps] : works.items())
             if (steps.is_object())
@@ -572,9 +591,10 @@ bool Steps::ChangeFile(const std::function<void(Json&)>& change) {
     if (!turn.IsMine()) return false; // what another window writes now would be lost, or this
     Json state = Json::parse(ReadFile(m_file), nullptr, false);
     if (!state.is_object()) state = m_state;
+    const Json before = state;
     change(state);
     state["version"] = 1;
-    if (!WriteWhole(m_file, JsonText(state)).empty()) return false;
+    if (state != before && !WriteWhole(m_file, JsonText(state)).empty()) return false;
     m_stateTime = TimeOf(m_file);
     ReadState(state);
     return true;
@@ -632,12 +652,104 @@ void Steps::GiveCheckBack() {
 
 int Steps::ChecksToday() const { return m_day == Today() ? m_checks : 0; }
 
+// ─── Lessons ────────────────────────────────────────────────────────────────
+
+bool Steps::Learn() {
+    if (MustAsk() || !m_list.problem.empty()) return false;
+    for (const auto& [work, records] : m_works)
+        for (const auto& [step, record] : records)
+            if (record.state == StepState::Open && !record.lesson.title.empty())
+                return ChangeFile([work = std::string(work), step = std::string(step)](Json& state) {
+                    Json& record = state["works"][work][step];
+                    StepLesson lesson = LessonFrom(PartOf(record, "lesson"));
+                    record.erase("lesson");
+                    if (lesson.title.empty()) return; // another window counted it
+                    lesson.step = step, lesson.work = work, lesson.count = 1, lesson.when = Now();
+                    Json& all = state["lessons"];
+                    if (!all.is_array()) all = Json::array();
+                    for (Json& each : all) {
+                        StepLesson known = LessonFrom(each);
+                        if (known.step != step || Plain(known.title) != Plain(lesson.title)) continue;
+                        ++known.count, known.work = work;
+                        if (known.state == StepLesson::State::Counted) known.line = lesson.line, known.check = lesson.check, known.fault = lesson.fault;
+                        each = JsonOf(known);
+                        return;
+                    }
+                    if (all.size() >= kMostLessons)
+                        if (const auto old = std::ranges::find_if(all, [](const Json& each) { return LessonFrom(each).state == StepLesson::State::Counted; }); old != all.end()) all.erase(old);
+                    if (all.size() < kMostLessons) all.push_back(JsonOf(lesson));
+                });
+    for (const auto& [work, records] : m_works)
+        if (std::ranges::any_of(records, [](const auto& each) { return each.second.state == StepState::Checking; })) return false; // it reads the directive now
+    const auto isDone = [&](const std::string& work) {
+        return std::ranges::all_of(m_list.steps, [&](const Step& step) {
+            const StepRecord* record = Find(work, step.name);
+            return record && record->state == StepState::Open;
+        });
+    };
+    const std::vector<StepLesson> lessons = m_lessons; // the list is read again with each change
+    for (const StepLesson& lesson : lessons)
+        if (lesson.state == StepLesson::State::Counted && lesson.count >= kLessonGoesIn && isDone(lesson.work))
+            if (ChangeDirective(lesson.step, lesson.title, true)) return true;
+    return false;
+}
+
+bool Steps::TakeBack(const std::string& step, const std::string& title) { return ChangeDirective(step, title, false); }
+
+bool Steps::ChangeDirective(const std::string& step, const std::string& title, bool isIn) {
+    const Step* found = m_list.Find(step);
+    const std::string named = found ? found->directive : "";
+    const size_t mark = named.find('#');
+    const std::string path = named.substr(0, mark), heading = mark == std::string::npos ? "" : named.substr(mark + 1);
+    const fs::path file = m_folder / PathFrom(path);
+    std::string before, after;
+    bool isChanged = false;
+    const bool isKept = ChangeFile([&](Json& state) {
+        Json& all = state["lessons"];
+        const auto entry = std::ranges::find_if(all, [&](const Json& each) { return TextOf(each, "step") == step && TextOf(each, "title") == title; });
+        if (entry == all.end()) return;
+        StepLesson lesson = LessonFrom(*entry);
+        if (lesson.state != (isIn ? StepLesson::State::Counted : StepLesson::State::In)) return;
+        const auto end = [&](StepLesson::State now, const std::string& why) {
+            if (lesson.state == now && lesson.why == why) return;
+            lesson.state = now, lesson.why = why, lesson.when = Now(), isChanged = true;
+            *entry = JsonOf(lesson);
+        };
+        const StepSources sources = SourcesOf(m_list, m_folder);
+        const bool isAccepted = MarkOf(m_accepted, sources) == m_acceptedMark && TextOf(PartOf(state, "list"), "mark") == m_acceptedMark;
+        if (isIn && !isAccepted) return; // the person looks at another text first
+        std::error_code problem;
+        const fs::path inside = fs::weakly_canonical(file, problem).lexically_relative(fs::weakly_canonical(m_folder, problem)); // a link can lead out of the project
+        if (path.empty() || inside.empty() || *inside.begin() == ".." || !(Plain(path).ends_with(".md") || Plain(path).ends_with(".txt"))) return end(isIn ? StepLesson::State::Out : StepLesson::State::Back, "The directive is no text file of this project.");
+        const std::string old = ReadFile(file);
+        const std::string part = heading.empty() ? old : PartUnder(old, heading);
+        if (isIn) {
+            if (const std::string why = WhyNoLesson(lesson.line, part); !why.empty()) return end(StepLesson::State::Out, why);
+            if (LessonLines(part) >= kMostLessonLines) return end(StepLesson::State::Counted, std::format("It waits: the directive has {} lessons already. Take one back to make room.", kMostLessonLines));
+            if (part.size() + lesson.line.size() + 200 > kLongestDirective) return end(StepLesson::State::Counted, "It waits: the directive is too long for one more line.");
+        }
+        std::string text = isIn ? WithLesson(old, heading, lesson.line) : WithoutLesson(old, heading, lesson.line);
+        if (text == old) return end(isIn ? StepLesson::State::Out : StepLesson::State::Back, isIn ? "The directive has no place for it." : "The line was not there any more as it was written.");
+        if (!WriteWhole(file, text).empty()) return;
+        before = old, after = std::move(text);
+        end(isIn ? StepLesson::State::In : StepLesson::State::Back, "");
+        const StepSources now = SourcesOf(m_list, m_folder);
+        const bool isOnlyThis = ReadFile(file) == after && std::ranges::all_of(now.hashes, [&](const auto& each) { return each.first.substr(0, each.first.find('#')) == path || sources.hashes.at(each.first) == each.second; });
+        if (isAccepted && isOnlyThis) state["list"]["mark"] = MarkOf(m_accepted, now), state["list"]["hashes"] = now.hashes, state["list"]["directives"] = now.directives;
+    });
+    if (!isKept && !after.empty() && ReadFile(file) == after) WriteWhole(file, before); // the state would not know of it
+    if (isKept && !after.empty()) ReadList(); // or the list counts as another one for a second
+    return isKept && isChanged;
+}
+
+std::string Steps::Project() const { return HashOfText(Plain(PathText(m_folder))).substr(0, 12); }
+
 void Steps::Write(const StepNumbers& numbers) const {
     if (m_store.empty()) return;
-    const fs::path file = m_store / "steps.jsonl";
+    const fs::path file = NumbersFile();
     const FileTurn turn(file, kLongestTurn);
     if (!turn.IsMine()) return;
-    const Json line = {{"day", Today()}, {"project", HashOfText(Plain(PathText(m_folder))).substr(0, 12)}, {"step", numbers.step}, {"worker", numbers.worker}, {"supervisor", numbers.supervisor},
+    const Json line = {{"day", Today()}, {"project", Project()}, {"step", numbers.step}, {"worker", numbers.worker}, {"supervisor", numbers.supervisor},
                        {"try", numbers.tries}, {"round", numbers.round}, {"verdict", numbers.verdict}, {"cause", numbers.cause}, {"free", numbers.isFreeGood}, {"in", numbers.in}, {"out", numbers.out},
                        {"cost", numbers.cost}, {"seconds", numbers.seconds}, {"directive", numbers.directive}, {"lesson", numbers.hasLesson}};
     std::ofstream(file, std::ios::binary | std::ios::app) << OneLine(line) + "\n";

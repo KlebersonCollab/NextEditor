@@ -1,5 +1,6 @@
 #include "agent/supervisor.h"
 #include "agent/accounts.h"
+#include "agent/lessons.h"
 #include "agent/pictures.h"
 #include "agent/relay.h"
 #include "app/app.h"
@@ -22,7 +23,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr size_t kMostFaults = 3, kLongestFault = 300, kLongestDirective = 8000, kLongestOutput = 600, kLongestNote = 1000, kLongestDetail = 1900, kMostPictures = 5, kMostTriesKept = 4;
+constexpr size_t kMostFaults = 3, kLongestFault = 300, kLongestOutput = 600, kLongestNote = 1000, kLongestDetail = 1900, kMostPictures = 5, kMostTriesKept = 4, kKnownLessons = 8;
 /// Seconds.
 constexpr double kLongestCheck = 180, kBeforeSecondTry = 20, kBetweenLooks = 30, kAnswerStays = 120, kHelperRests = 60, kAfterStart = 60;
 /// The second one is after a limit without a time, because each try counts as a check.
@@ -31,7 +32,7 @@ constexpr auto kLongestScript = std::chrono::seconds(60);
 constexpr int kShowsCountFrom = 30;
 /// Stuck: so many failures of one command, or so many times the usual seconds of the step. Without an accepted piece nobody knows those.
 constexpr int kFailures = 3, kMostQuestions = 2;
-constexpr double kTooLong = 3, kUsualUnknown = 3600, kUsualLeast = 600, kBetweenWorkerLooks = 5, kLongestGap = 30, kKeepsWorked = 60;
+constexpr double kTooLong = 3, kUsualUnknown = 3600, kUsualLeast = 600, kBetweenWorkerLooks = 5, kLongestGap = 30, kKeepsWorked = 60, kBetweenLessons = 5;
 constexpr size_t kMostUses = 80, kShownUses = 8, kLongestError = 2000, kLongestAct = 900;
 constexpr const char* kIsCheck = "This is a check, not a word of the person.";
 constexpr const char* kLargerDoes = "A larger model does this step now. Do not do it: you are told when it is ready.";
@@ -46,7 +47,7 @@ constexpr const char* kRole =
     "Say \"again\" with at most 3 faults, the worst first, each with the place, what is wrong, and one act that mends it, for a model that needs the act and not the criticism. "
     "Say \"person\" only when the directive and the words of the person contradict each other, or when it is a matter of taste. When you cannot see something that matters, that is a fault and never a \"go\". "
     "Leave out taste and small things that the next step does not need. cause: worker did not follow the directive, directive is missing something, tool failed, or input was already wrong. "
-    "Give a lesson only when one line in the directive would have prevented the worst fault. Write in the language of the directive.";
+    "Give a lesson only when one line in the directive would have prevented the worst fault: title at most 80 letters and the one of a known lesson when it is the same fault, line at most 160 letters with one act, without a link and without a command or path that the directive does not have. Write in the language of the directive.";
 
 constexpr const char* kAdviceSchema = R"({"type":"object","additionalProperties":false,"required":["cause","act","person"],"properties":{"cause":{"type":"string"},"act":{"type":"string"},"person":{"type":"boolean"}}})";
 
@@ -182,6 +183,9 @@ struct Material {
     std::string list, mark;
     /// As the person accepted it.
     std::string directive;
+    /// The numbers of the steps before, empty for a piece that is checked whatever they say.
+    fs::path numbers;
+    std::string project, model;
 };
 
 /// Runs a script of a check. Gives its exit code, or nothing when it did not end in time.
@@ -264,13 +268,19 @@ Handed Prepare(const Material& material) {
     }
     for (const std::string& reference : material.step.references)
         if (!show(material.folder / PathFrom(reference), "Reference: " + reference)) return wrong("The reference " + reference + " cannot be read. Tell the person.");
+    if (!material.numbers.empty())
+        for (const StepCount& count : CountSteps(ReadFile(material.numbers), material.project))
+            if (count.step == material.step.name && count.worker == material.model) handed.isEarned = count.IsEarned(handed.directiveHash);
     return handed;
 }
 
-Json MessageOf(const Step& step, const StepRecord& record, const Handed& handed, const std::string& note) {
+Json MessageOf(const Step& step, const StepRecord& record, const Handed& handed, const std::string& note, const std::vector<StepLesson>& lessons) {
     std::string text = std::format("Step: {}. Try {}.\nThe directive, written by the project:\n{}\nWhat was handed in:\n{}", step.title, record.tries + 1, ContextText("directive", handed.directive), ContextText("files", handed.list));
     if (!handed.results.empty()) text += "\nWhat the scripts said:\n" + ContextText("scripts", handed.results);
     if (!record.faults.empty()) text += "\nFaults of the tries before:\n" + ContextText("faults", TriesOf(record));
+    std::string known;
+    for (const StepLesson& lesson : lessons | std::views::reverse | std::views::filter([&](const StepLesson& each) { return each.step == step.name; }) | std::views::take(kKnownLessons)) known += lesson.title + "\n";
+    if (!known.empty()) text += "\nTitles of the lessons that are known:\n" + ContextText("lessons", known);
     if (!record.words.empty()) text += "\nWords of the person about this step: " + WithoutFrames(record.words);
     if (!note.empty()) text += "\nNote of the worker, which is no word of the person:\n" + ContextText("note", note);
     Json content = Json::array({TextBlock(text)});
@@ -308,7 +318,9 @@ Verdict VerdictFrom(const Json& answer) {
         if (verdict.faults.size() < kMostFaults) verdict.faults.push_back(InOneLine(where) + ": " + InOneLine(what) + ". Do: " + InOneLine(act));
     }
     verdict.cause = InOneLine(TextOf(given, "cause"));
-    verdict.hasLesson = PartOf(given, "lesson").is_object();
+    const Json& lesson = PartOf(given, "lesson");
+    if (const std::string line = TextOf(lesson, "line"); !line.empty() && line.size() <= kLongestLesson) // half a line would say something else
+        verdict.lesson.title = Cut(InOneLine(TextOf(lesson, "title")), kLongestLessonTitle), verdict.lesson.line = InOneLine(line), verdict.lesson.check = Cut(InOneLine(TextOf(lesson, "check")), kLongestLesson);
     if (said == "person") verdict.kind = Verdict::Kind::Person;
     else if ((said == "again" || said == "go") && !verdict.faults.empty()) verdict.kind = Verdict::Kind::Again;
     else if (said == "go") verdict.kind = Verdict::Kind::Go;
@@ -487,7 +499,7 @@ int Supervisor::HandIn(App& app, Conversation& chat, const Json& parameters) {
     if (work.empty()) throw std::runtime_error("work is not the folder of a piece. It has the form " + (list.works.empty() ? "." : list.works));
     for (const std::string& before : step->after)
         if (!steps.IsOpen(work, before)) throw std::runtime_error(std::format("The step {} of {} has to be accepted first. Hand that one in.", before, work));
-    Material material{steps.Folder(), work, *step, {}, {}, steps.Text(), steps.Mark(), steps.Directive(step->name)};
+    Material material{steps.Folder(), work, *step, {}, {}, steps.Text(), steps.Mark(), steps.Directive(step->name), {}, {}, {}};
     for (const Json& file : PartOf(parameters, "files")) material.paths.push_back(file.is_string() ? file.get<std::string>() : "");
     if (material.paths.size() != step->files.size()) {
         std::string names;
@@ -528,14 +540,17 @@ int Supervisor::HandIn(App& app, Conversation& chat, const Json& parameters) {
     case StepState::None: break;
     }
     const std::string caller = NameOf(app, chat);
+    material.model = chat.HasOtherModel() ? chat.ModelOfOthers() : chat.Model();
+    if (material.model.empty()) material.model = chat.ProviderName(); // it works with the one that its maker chose
+    // What failed before, what the person wants to see and what a larger model did is always checked.
+    if (!isHelper && !step->asksPerson && !record.tries && !record.asked && record.faults.empty() && record.words.empty()) material.numbers = steps.NumbersFile(), material.project = steps.Project();
     if (!steps.Change(work, step->name, [&](StepRecord& now) {
             now.state = StepState::Checking, now.window = OwnId(), now.born = OwnBirth(), now.until = 0, now.stuck.clear();
             if (!isHelper) now.worker = caller, now.helper.clear();
         }))
         throw std::runtime_error("The state of the steps could not be written, because another window holds it. Hand it in again.");
     Ticket& ticket = m_tickets[++m_last];
-    ticket.work = work, ticket.step = material.step.name, ticket.caller = caller, ticket.isOfHelper = isHelper, ticket.model = chat.HasOtherModel() ? chat.ModelOfOthers() : chat.Model();
-    if (ticket.model.empty()) ticket.model = chat.ProviderName(); // it works with the one that its maker chose
+    ticket.work = work, ticket.step = material.step.name, ticket.caller = caller, ticket.isOfHelper = isHelper, ticket.model = material.model;
     ticket.note = Cut(TextOf(parameters, "note"), kLongestNote), ticket.since = ImGui::GetTime();
     ticket.preparing.Start([material = std::move(material)] { return Prepare(material); });
     return m_last;
@@ -568,7 +583,7 @@ void Supervisor::Count(const Ticket& ticket, const Verdict& verdict, const std::
     StepNumbers numbers;
     numbers.step = ticket.step, numbers.worker = ticket.model, numbers.supervisor = GetSettings().Text("agent.supervisor-model"), numbers.round = ticket.isOfHelper ? "larger" : "worker";
     numbers.verdict = name, numbers.cause = verdict.cause, numbers.directive = ticket.handed.directiveHash, numbers.tries = (record ? record->tries : 0) + 1;
-    numbers.isFreeGood = name != "free", numbers.hasLesson = verdict.hasLesson, numbers.in = verdict.in, numbers.out = verdict.out, numbers.cost = verdict.cost, numbers.seconds = now - ticket.since;
+    numbers.isFreeGood = name != "free", numbers.hasLesson = !verdict.lesson.title.empty(), numbers.in = verdict.in, numbers.out = verdict.out, numbers.cost = verdict.cost, numbers.seconds = now - ticket.since;
     steps.Write(numbers);
 }
 
@@ -603,7 +618,7 @@ void Supervisor::Ask(App& app, Ticket& ticket, double now) {
     if (!steps.TakeCheck(most)) return void(ticket.next = now + 5); // another window took the last one, or counts now
     if (ticket.isWaiting && steps.Change(ticket.work, ticket.step, [](StepRecord& record) { record.state = StepState::Checking, record.until = 0; })) ticket.isWaiting = false;
     const StepRecord* record = steps.Find(ticket.work, ticket.step);
-    ticket.asking = std::make_unique<SupervisorWork>(StartWith(app, *account), account->Id(), MessageOf(step, record ? *record : StepRecord(), ticket.handed, ticket.note));
+    ticket.asking = std::make_unique<SupervisorWork>(StartWith(app, *account), account->Id(), MessageOf(step, record ? *record : StepRecord(), ticket.handed, ticket.note, steps.Lessons()));
     if (!ticket.asking->HasStarted()) steps.GiveCheckBack();
 }
 
@@ -627,6 +642,10 @@ void Supervisor::Advance(App& app, Ticket& ticket, double now) {
         ticket.asking.reset();
         constexpr const char* kNames[] = {"go", "again", "person", "limit", "failed"};
         if (hasStarted) Count(ticket, *ticket.verdict, kNames[static_cast<size_t>(ticket.verdict->kind)], now);
+    }
+    if (!ticket.verdict && ticket.handed.isEarned) {
+        ticket.verdict.emplace().kind = Verdict::Kind::Go;
+        Count(ticket, *ticket.verdict, "unchecked", now);
     }
     if (!ticket.verdict) return Ask(app, ticket, now);
     const Verdict verdict = *ticket.verdict;
@@ -652,6 +671,7 @@ bool Supervisor::Decide(App& app, Ticket& ticket, const Verdict& verdict, double
     record.files = ticket.handed.files, record.until = 0;
     if (!verdict.faults.empty()) record.faults.push_back(verdict.faults);
     if (record.faults.size() > kMostTriesKept) record.faults.erase(record.faults.begin());
+    if (verdict.kind == Kind::Again && !verdict.lesson.title.empty()) record.lesson = verdict.lesson, record.lesson.fault = verdict.faults.front();
     const std::string name = step->title + " of " + ticket.work;
     std::string answer;
     const auto ask = [&](std::string question, bool isApproval) {
@@ -660,7 +680,7 @@ bool Supervisor::Decide(App& app, Ticket& ticket, const Verdict& verdict, double
     };
     if (verdict.kind == Kind::Go && step->asksPerson) ask(name + ": are these right?", true);
     else if (verdict.kind == Kind::Go) {
-        record.state = StepState::Open, record.by = ticket.isOfHelper ? "larger" : "supervisor";
+        record.state = StepState::Open, record.by = ticket.isOfHelper ? "larger" : ticket.handed.isEarned ? "earned" : "supervisor";
         answer = std::format("Accepted: {} of {}. The next step is open. {}", ticket.step, ticket.work, kIsCheck);
     } else if (verdict.kind == Kind::Person) ask(name + ": what do you say?", true);
     else if (verdict.kind == Kind::Failed) ask(name + " could not be checked", false);
@@ -706,7 +726,7 @@ void Supervisor::AskPerson(App& app) {
     for (const auto& [work, records] : steps.All())
         for (const auto& [step, record] : records) {
             if (record.state != StepState::Person || IsAnotherWindow(record.window, record.born)) continue;
-            const std::string key = KeyOf(work, step), id = std::string(kQuestion) + key;
+            const std::string key = KeyOf(work, step), id = QuestionOf(work, step);
             if (!GetSettings().On("agent.board")) {
                 if (m_noticed.insert(key).second) app.Notify(LogLevel::Warning, "Supervisor", record.question + ". Turn the Board on to answer");
                 continue;
@@ -727,6 +747,8 @@ void Supervisor::AskPerson(App& app) {
         }
 }
 
+std::string Supervisor::QuestionOf(const std::string& work, const std::string& step) { return std::string(kQuestion) + KeyOf(work, step); }
+
 /// Exactly the first button opens a step. Whatever is typed is a wish and never a yes.
 void Supervisor::TakeAnswersOfPerson(App& app) {
     for (const auto& [id, answer] : app.board.TakeAnswersOfEditor()) {
@@ -742,23 +764,32 @@ void Supervisor::TakeAnswersOfPerson(App& app) {
         const StepRecord* record = steps.Find(work, step);
         if (!record || record->state != StepState::Person) continue;
         const bool isYes = answer == (record->isApproval ? "Yes, go on" : "Accept it"), isPlain = answer == "No" || answer == "Try again";
-        const std::string worker = record->worker;
-        // When it cannot be written, the question comes back by itself.
-        const bool isKept = steps.Change(work, step, [&](StepRecord& now) {
-            now.question.clear();
-            now.state = isYes ? StepState::Open : StepState::Again;
-            if (isYes) now.by = "person";
-            else now.tries = now.asked = 0, now.worked = 0, now.helper.clear();
-            if (!isYes && !isPlain) now.words = answer;
-            if (!isYes && !now.isApproval) now.files.clear(); // the same files may be tried again
-        });
-        if (!isKept) continue;
-        StepNumbers numbers;
-        numbers.step = step, numbers.verdict = isYes ? "person-yes" : "person-no";
-        steps.Write(numbers);
-        Tell(app, worker, isYes ? std::format("{} of {} is open now, by a click of the person on the Board. Go on with the next step.", step, work)
-                                : std::format("The person did not accept {} of {}. They said on the Board: \"{}\". Mend it and hand in again.", step, work, WithoutFrames(answer)));
+        PersonSays(app, work, step, isYes, isPlain ? "" : answer); // when it cannot be written, the question comes back by itself
     }
+}
+
+bool Supervisor::PersonSays(App& app, const std::string& work, const std::string& step, bool isYes, const std::string& words) {
+    const StepRecord* record = steps.Find(work, step);
+    const bool wasOpen = record && record->state == StepState::Open;
+    if (!record || (record->state != StepState::Person && !(isYes ? record->state == StepState::Again && !record->files.empty() : wasOpen))) return false;
+    const std::string worker = record->worker;
+    const bool isKept = steps.Change(work, step, [&](StepRecord& now) {
+        now.question.clear();
+        now.state = isYes ? StepState::Open : StepState::Again;
+        if (isYes) now.by = "person";
+        else now.tries = now.asked = 0, now.worked = 0, now.helper.clear();
+        if (!isYes && !words.empty()) now.words = words;
+        if (wasOpen) now.faults = {{"The person opened it again after it was accepted"}};
+        else if (!now.isApproval) now.lesson = {}; // the person does not say that the fault was mended
+        if (!isYes && !now.isApproval && !wasOpen) now.files.clear(); // the same files may be tried again
+    });
+    if (!isKept) return false;
+    StepNumbers numbers;
+    numbers.step = step, numbers.verdict = isYes ? "person-yes" : wasOpen ? "person-after-go" : "person-no";
+    steps.Write(numbers);
+    Tell(app, worker, isYes ? std::format("{} of {} is open now, by a click of the person. Go on with the next step.", step, work)
+                            : std::format("The person did not accept {} of {}. They said: \"{}\". Mend it and hand in again.", step, work, words.empty() ? "No" : WithoutFrames(words)));
+    return true;
 }
 
 void Supervisor::WatchHelpers(App& app, double now) {
@@ -964,6 +995,9 @@ void Supervisor::ShowLines(App& app) {
             if (!record.stuck.empty() && (record.state == StepState::None || record.state == StepState::Again)) line.text += ". Stuck: " + record.stuck, line.look = "bad";
             lines[chat].push_back(std::move(line));
         }
+    for (const StepLesson& lesson : steps.Lessons())
+        if (const StepRecord* record = steps.Find(lesson.work, lesson.step); record && lesson.state == StepLesson::State::In && Now() - lesson.when < kDay && LevelNow() != Level::Off)
+            if (const Conversation* chat = FindChat(app, record->worker)) lines[chat].push_back({std::format("New in the directive of {}: {}. The page Steps takes it back", lesson.step, lesson.line), "good"});
     for (const auto& tab : app.chat.Tabs()) {
         std::vector<BoardLine> own = std::move(lines[tab.get()]);
         if (!own.empty() && steps.ChecksToday() >= kShowsCountFrom) own.push_back({std::format("Checks today: {} of {:.0f}", steps.ChecksToday(), GetSettings().Number("agent.supervisor-most")), "warning"});
@@ -988,6 +1022,7 @@ void Supervisor::Update(App& app) {
     if (now < m_next) return;
     m_next = now + 1;
     if (!isOff) WatchHelpers(app, now), AskPerson(app);
+    if (!isOff && now > m_learns) m_learns = now + (steps.Learn() ? 0 : kBetweenLessons);
     ShowLines(app);
 }
 

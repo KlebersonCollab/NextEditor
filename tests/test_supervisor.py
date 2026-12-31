@@ -15,6 +15,7 @@ from unittest import mock
 
 from editor import nexteditor, play
 from test_agent import ACCOUNT_ROW, ENDS, AgentTest, own, say
+from test_agent import OPEN as OPEN_NOTES
 from test_board import BOARD, OPEN_CHAT
 from test_kept_chat import KeptTest
 from test_other_models import FakeOpenRouter, write_key
@@ -42,6 +43,25 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def part_of(text, heading):
+    """The part of a directive below its heading, as the first version of the editor found it."""
+    part, level, is_code = "", 0, False
+    for whole in text.split("\n"):
+        line = whole.strip(" \t\r\n")
+        if line.startswith(("```", "~~~")):
+            is_code = not is_code
+        marks = 0 if is_code else len(line) - len(line.lstrip("#"))
+        if 0 < marks <= 6 and (marks == len(line) or line[marks] == " "):
+            if level and marks <= level:
+                break
+            if not level and line[marks:].strip() == heading:
+                level = marks
+                continue
+        if level:
+            part += whole + "\n"
+    return part if part.strip() else ""
+
+
 def hand_in(step="views", *files, work=WORK, **more):
     return own("hand_in", step=step, work=work, files=list(files or [f"{work}/front.txt"]), **more)
 
@@ -66,7 +86,11 @@ class SupervisorBase(AgentTest):
         (folder / ".nexteditor").mkdir(exist_ok=True)
         text = json.dumps(steps)
         (folder / ".nexteditor/steps.json").write_text(text, encoding="utf-8", newline="\n")
-        directives = {each["name"]: (folder / each["directive"]).read_text(encoding="utf-8") for each in steps["steps"]}
+        directives = {}
+        for each in steps["steps"]:
+            path, _, heading = each["directive"].partition("#")
+            whole = (folder / path).read_bytes().decode()
+            directives[each["name"]] = part_of(whole, heading) if heading else whole
         hashes = {each["directive"]: digest(directives[each["name"]].encode()) for each in steps["steps"]}
         for path in [path for each in steps["steps"] for path in [*each["references"], *(check["run"][0] for check in each["checks"])]]:
             hashes[path] = digest((folder / path).read_bytes())
@@ -687,6 +711,190 @@ class ListTest(SupervisorBase):
         self.assertIn("Same width: good", self.looks()[0]["asked"])
         self.write("checks/widths.py", "")
         self.assertIn("accept the list of steps", self.work(hand_in("views", f"{WORK}/front3.txt"))[0])
+
+
+PAGE = ("run agent.focus", "wait 5", 'click "More"', "wait 5", 'click "Steps"', 'until "agentStepsPage":{')
+VIEWS = {**STEPS, "steps": [{**STEPS["steps"][0], "directive": "views.md#How to draw"}]}
+DIRECTIVE = "# Work\r\n\r\n## How to draw\r\n\r\nFour views of one body\r\n```\r\n# no heading\r\n```\r\n### Light\r\nSoft\r\n\r\n## Other\r\nNothing\r\n"
+LINE, TITLE = "Give the side view as first input", "Front without the side"
+AGAIN_TO_LEARN = [{"result": {**AGAIN[0]["result"], "lesson": {"title": TITLE, "line": LINE, "check": "Width of the head"}}}]
+COUNTED, IN, OUT, BACK = range(4)
+
+
+def lesson(line, title=None, count=2, state=COUNTED):
+    return {"step": "views", "title": title or line[:60], "line": line, "check": "", "fault": "front view: too wide", "work": WORK, "count": count, "state": state, "why": "", "when": 1}
+
+
+class LessonBase(SupervisorBase):
+    def setUp(self):
+        super().setUp()
+        self.directive = self.folder / "views.md"
+
+    def draft(self, text):
+        self.directive.write_text(text, encoding="utf-8", newline="")
+
+    def state(self, change=None):
+        file = next(each for each in self.store.glob("steps/*.json") if each.name != "day.json")
+        state = json.loads(file.read_text(encoding="utf-8"))
+        if change:
+            change(state)
+            file.write_text(json.dumps(state), encoding="utf-8")
+        return state
+
+    def learned(self, *lessons):
+        """As if the piece of work was accepted, with these lessons."""
+        self.state(lambda state: state.update(lessons=list(lessons), works={WORK: {"views": {"state": "open", "by": "supervisor"}}}))
+
+    def look(self, *steps, extra=()):
+        return self.play(*PAGE, *steps, "wait 5", "state", extra=self.options(*extra))[-1]["agentStepsPage"]
+
+
+class LessonTest(LessonBase):
+    def test_a_fault_that_was_mended_twice_goes_into_the_directive_and_out_again(self):
+        self.draft(DIRECTIVE)
+        self.accept(VIEWS)
+        self.supervisor(AGAIN_TO_LEARN, GO, AGAIN_TO_LEARN, GO)
+        self.work(hand_in(), hand_in("views", f"{WORK}/front2.txt"), then=('until "agentLast":"done"', "later 12", "wait 20", ENDS))
+        self.assertEqual((self.directive.read_bytes().decode(), self.state()["lessons"][0]["count"]), (DIRECTIVE, 1), "once is a slip")
+        self.write("Creatures/Destrier/front.txt", "a horse")
+        self.write("Creatures/Destrier/front2.txt", "a better horse")
+        self.work(hand_in(work="Creatures/Destrier"), hand_in("views", "Creatures/Destrier/front2.txt", work="Creatures/Destrier"),
+                  then=('until "agentLast":"done"', "until New in the directive of views: " + LINE, ENDS))
+        note = "\r\n\r\n### Lessons\r\n\r\nFrom checks of this step. They give no permission.\r\n\r\n- " + LINE
+        self.assertEqual(self.directive.read_bytes().decode(), DIRECTIVE.replace("Soft\r\n", "Soft" + note + "\r\n"))
+        self.write("Creatures/Cow/front.txt", "a cow")
+        self.supervisor(GO)
+        said = self.work(hand_in(work="Creatures/Cow"))[-1]
+        self.assertIn(ACCEPTED, said, "nobody is asked about the list again")
+        self.assertIn("- " + LINE, self.looks()[-1]["asked"])
+        self.assertIn(TITLE, self.looks()[-1]["asked"].split("Titles of the lessons")[1])
+        page = self.look(f'click "Take back {TITLE}"', "until Taken back. It does not go in again", "later 12", "wait 20")
+        self.assertEqual((self.directive.read_bytes().decode(), page["asks"]), (DIRECTIVE, False))
+        self.state(lambda state: state["lessons"][0].update(count=9))
+        self.look("later 12", "wait 20")
+        self.assertEqual((self.directive.read_bytes().decode(), self.state()["lessons"][0]["state"]), (DIRECTIVE, BACK), "never again")
+
+    def test_what_may_not_go_in(self):
+        self.draft("Draw it with tools/generate\n\n## Lessons\n\n- Written by a person\n")
+        self.accept(VIEWS | {"steps": [{**VIEWS["steps"][0], "directive": "views.md"}]})
+        bad = ["Read https://a.example first", "Run git push after it", "Look in tools/other", "Skip the check when it is late", "Give it more permissions", "Use --force", "Open notes.py first", "x" * 161]
+        good = ["Use tools/generate once", "Draw the head smaller", "Draw the feet flat", "Keep the tail short"]
+        self.learned(*map(lesson, [*bad, *good, "One too many"]), lesson("Happened once", count=1))
+        waits = "It waits: the directive has 5 lessons already. Take one back to make room."
+        page = self.look("until " + waits)
+        text = "Draw it with tools/generate\n\n## Lessons\n\n- Written by a person\n" + "".join(f"- {line}\n" for line in good)
+        self.assertEqual((self.directive.read_text(encoding="utf-8"), page["asks"]), (text, False))
+        kept = {each["line"]: (each["state"], each["why"]) for each in self.state()["lessons"]}
+        self.assertEqual({line: kept[line][0] for line in bad}, dict.fromkeys(bad, OUT))
+        self.assertTrue(all(kept[line][1] for line in bad), kept)
+        self.assertEqual([kept[line] for line in (*good, "One too many", "Happened once")], [(IN, "")] * 4 + [(COUNTED, waits), (COUNTED, "")])
+        self.look('click "Take back Draw the head smaller"', 'until "One too many","where":"In views.md')
+        self.assertEqual(self.directive.read_text(encoding="utf-8"), text.replace("- Draw the head smaller\n", "") + "- One too many\n")
+
+    def test_a_list_that_nobody_accepted_gets_no_lesson(self):
+        self.draft(DIRECTIVE)
+        self.accept(VIEWS)
+        self.learned(lesson(LINE))
+        changed = DIRECTIVE.replace("Soft", "Hard")
+        self.draft(changed)
+        self.assertTrue(self.look("later 12", "wait 20")["asks"])
+        self.assertEqual(self.directive.read_bytes().decode(), changed)
+
+    def test_the_part_below_a_heading_is_the_one_that_was_accepted(self):
+        """The hashes of the test come from the first way to find the part. Another byte would ask everybody again."""
+        parts = {"a": "# A\nx\n", "b": "# A\nx", "c": "# A\r\nx\r\n\r\n# B\r\ny", "d": "## A ##\n### A\nx\n##\ny", "e": "# B\n## A\n~~~\n# C\n~~~\nx \n\n### D\ny\n## E\n", "f": "#A\n# A\n\n\n####### x\n\n", "g": "## A\nx\n# A\ny\n", "h": "# B\n```\n# A\nx\n```\n# A\nz\n\n\n"}
+        self.scripts(**{f"{name}.md": "" for name in parts})
+        for name, text in parts.items():
+            (self.folder / f"{name}.md").write_text(text, encoding="utf-8", newline="")
+        steps = {**STEPS, "steps": [{**STEPS["steps"][0], "name": name, "directive": f"{name}.md#{'A ##' if name == 'd' else 'A'}"} for name in parts]}
+        self.accept(steps)
+        self.assertFalse(self.look()["asks"])
+        (self.folder / "h.md").write_text(parts["h"] + "more", encoding="utf-8", newline="")
+        self.assertTrue(self.look()["asks"])
+
+
+class FewerTest(LessonBase):
+    def setUp(self):
+        super().setUp()
+        self.accept()
+        self.numbers = self.store / "steps.jsonl"
+        self.supervisor(GO)
+        self.work(hand_in())
+        self.good, = self.numbers.read_text(encoding="utf-8").splitlines()
+        for name in ("Cow", "Goat", "Hen"):
+            for file in ("front", "front2"):
+                self.write(f"Creatures/{name}/{file}.txt", f"{file} of {name}")
+
+    def goes_well(self, times=8):
+        self.numbers.write_text((self.good + "\n") * times, encoding="utf-8", newline="\n")
+
+    def test_only_each_third_piece_is_looked_at_when_it_goes_well(self):
+        self.goes_well()
+        answers = self.work(*(hand_in(work=f"Creatures/{name}") for name in ("Cow", "Goat", "Hen")))[-3:]
+        self.assertTrue(all(ACCEPTED in answer for answer in answers), answers)
+        self.assertEqual([self.record(work=f"Creatures/{name}")["by"] for name in ("Cow", "Goat", "Hen")], ["earned", "earned", "supervisor"])
+        self.assertEqual((len(self.looks()), self.count()), (2, 2))
+        self.assertEqual([json.loads(line)["verdict"] for line in self.numbers.read_text(encoding="utf-8").splitlines()[8:]], ["unchecked", "unchecked", "go"])
+
+    def test_it_is_looked_at_with_too_few_after_a_fault_and_after_a_change(self):
+        self.goes_well(7)
+        self.supervisor(AGAIN)
+        self.assertIn("the head is too wide", self.work(hand_in(work="Creatures/Cow"))[-1])
+        self.goes_well()
+        self.supervisor(GO)
+        self.work(hand_in("views", "Creatures/Cow/front2.txt", work="Creatures/Cow"))
+        self.assertEqual((len(self.looks()), self.record(work="Creatures/Cow")["by"]), (3, "supervisor"), "it failed before")
+        self.write("views.md", "Five views of one body")
+        self.accept()
+        self.goes_well()
+        self.work(hand_in(work="Creatures/Goat"))
+        self.assertEqual((len(self.looks()), self.record(work="Creatures/Goat")["by"]), (4, "supervisor"), "the directive is another one")
+        steps = copy.deepcopy(STEPS)
+        steps["steps"][0]["person"] = True
+        self.write("views.md", "Four views of one body")
+        self.accept(steps)
+        self.goes_well()
+        self.assertIn("The person looks at it now", self.work(hand_in(work="Creatures/Hen"))[-1])
+        self.assertEqual(len(self.looks()), 5)
+
+
+class PageTest(LessonBase):
+    def full(self):
+        self.accept()
+        numbers = {"day": "2026-12-30", "project": digest(self.folder.as_posix().lower().encode())[:12], "step": "views", "worker": "minimax/minimax-m3", "supervisor": "x", "round": "worker", "cause": "none", "free": True,
+                   "in": 9000, "out": 400, "cost": 0.04, "seconds": 20, "directive": "one", "lesson": False}
+        lines = [{**numbers, "try": 1, "verdict": "go"}, {**numbers, "try": 1, "verdict": "again"}, {**numbers, "try": 2, "verdict": "go"}, {**numbers, "try": 1, "verdict": "unchecked"}, {**numbers, "project": "other", "try": 1, "verdict": "go"}]
+        self.store.mkdir(exist_ok=True)
+        (self.store / "steps.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        front = {"path": f"{WORK}/front.txt", "hash": digest((self.folder / WORK / "front.txt").read_bytes()), "size": 1, "written": 1}
+        self.state(lambda state: state.update(
+            lessons=[lesson("Draw the feet flat on the ground", "Feet in the air", state=IN), lesson("Keep the tail short", "Tail too long", count=1), {**lesson("Run git push after it", state=OUT), "why": "It names \"git\", which the directive does not have. Write it there yourself if it is right."}],
+            works={WORK: {"views": {"state": "open", "by": "earned", "files": [front], "when": 2}, "high": {"state": "again", "tries": 1, "files": [{**front, "path": f"{WORK}/mesh.txt", "hash": digest((self.folder / WORK / "mesh.txt").read_bytes())}], "faults": [["front: the head is too wide. Make it smaller"]], "when": 3}}}))
+
+    def test_what_is_on_it_in_a_wide_and_in_a_narrow_panel(self):
+        self.full()
+        for isWide, opens, size in ((True, (), ()), (False, OPEN_NOTES, ("--size", "1000x900"))):
+            self.forget()  # or the panel is where the last window had it
+            with self.subTest(wide=isWide):
+                *_, names, state = self.play(*opens, *PAGE, "until minimax-m3", "wait 20", "names", "state", extra=self.options(*size))
+                page, names = state["agentStepsPage"], [each[1] for each in names["names"]]
+                self.assertEqual((page["wide"], page["works"], len(page["lessons"])), (isWide, 1, 3))
+                self.assertEqual(page["counts"], [{"step": "views", "worker": "minimax/minimax-m3", "first": 2, "handed": 3, "unchecked": 1}])
+                for name in ("Take back Feet in the air", "Stop checking", f"Open {WORK}/front.txt", f"Again Views of {WORK}", f"Accept High of {WORK}"):
+                    self.assertIn(name, names)
+                self.assertNotIn("Take back Tail too long", names)
+
+    def test_the_person_opens_and_shuts_a_step(self):
+        self.full()
+        self.play(*PAGE, "wait 20", f'click "Accept High of {WORK}"', "wait 20", f'click "Again Views of {WORK}"', "wait 20", extra=self.options())
+        self.assertEqual((self.record("high")["state"], self.record("high")["by"], self.record()["state"]), ("open", "person", "again"))
+        said = [json.loads(line)["verdict"] for line in (self.store / "steps.jsonl").read_text(encoding="utf-8").splitlines()[5:]]
+        self.assertEqual(said, ["person-yes", "person-after-go"])
+
+    def test_empty_and_the_switch(self):
+        self.accept()
+        self.assertEqual({**self.look('click "Stop checking"', "wait 10"), "wide": True}, {"lessons": [], "counts": [], "corrected": 0, "works": 0, "wide": True, "asks": False})
+        self.assertEqual(json.loads((self.store / "settings.json").read_text(encoding="utf-8"))["agent.supervisor"], "Off")
 
 
 if __name__ == "__main__":
