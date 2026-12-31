@@ -1363,6 +1363,13 @@ class GoesOnThereTest(SeveralAccounts):
         self.cut_off()
         self.went_on_once(self.panel('until "agentLast":"begun"', *self.TO_STUDIO, GOES_ON, ENDS, "wait 300")[-1])
 
+    def test_the_first_answer_that_was_not_whole_does_not_empty_the_conversation(self):
+        self.accounts(is_automatic=False, studio={})
+        self.scripts(t="half begun|wait")
+        self.panel(*say("do t"), 'until "agentLast":"begun"')
+        done = self.panel('until "agentLines":["person: do t"', *self.TO_STUDIO, GOES_ON, ENDS, "wait 300")[-1]
+        self.went_on_once(done)
+
     def test_what_a_restart_cut_off_stays_when_the_editor_changes(self):
         self.accounts(studio={})
         self.cut_off()
@@ -1499,7 +1506,8 @@ class ProjectAccountTest(ProjectWindows):
         store = self.stored()
         store["accounts"][0]["folder"], store["account"] = "", self.path(".claude-accounts/studio")
         self.settle(store)
-        main = 'click "Account in use"', "see Main", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5"
+        # The end of an answer changes the texts of the status bar, and the button moves away from under the click.
+        main = "wait 60", 'click "Account in use"', "see Main", 'click "Main"', 'until "agentAccount":"Main"', "run agent.focus", "wait 5"
         # It is chosen, and the editor closes before the next message.
         self.both((*say("say Red."), ENDS, *main, "wait 80"), (*say("say Blue."), ENDS, "wait 400"))
         self.assertEqual([self.project(self.folder)["account"], self.project(self.folder)["open"][0]["goesWith"], self.stored()["account"]], ["", "", ""])

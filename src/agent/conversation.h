@@ -206,6 +206,10 @@ public:
     bool Uses(const std::string& account) const { return (!m_file.empty() && m_account == account) || (m_link && m_processAccount == account) || m_goesWith == account; }
     bool IsNew() const { return m_timeline.Entries().empty() && m_session.empty() && m_relayed.empty() && !IsReading(); }
     Json Saved() const;
+    /// Before Saved: a conversation whose first answer is still being written has its file already, and would be lost without its name.
+    void KeepWhatBegan() {
+        if (m_isTaken) KeepFile();
+    }
     /// What Saved gave is in the file now, so the keeper of its process does not have to keep the lines before it.
     void LinesAreSaved();
     /// Its process goes on in its keeper without this window. Only after Saved is in the file, and then this one is not used any more.

@@ -228,6 +228,7 @@ bool Assistant::Save(bool isLast) {
     for (size_t i = 0; i < m_tabs.size(); ++i) {
         if (m_tabs[i]->IsNew() && !m_tabs[i]->own && m_tabs[i]->draft.IsEmpty()) continue;
         if (i <= m_active) active = open.size();
+        m_tabs[i]->KeepWhatBegan();
         Json saved = m_tabs[i]->Saved();
         saved["tab"] = std::stoi(TabName(*m_tabs[i]).substr(kAgentDocument.size()));
         open.push_back(std::move(saved));

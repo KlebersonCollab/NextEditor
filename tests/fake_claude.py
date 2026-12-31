@@ -603,8 +603,8 @@ class Claude:
 
     # ─── A turn ──────────────────────────────────────────────────────────────
 
-    def answer(self, content, use=None, **more):
-        id = self.transcript.say("assistant", content, use=use)
+    def answer(self, content, use=None, id=None, **more):
+        id = id or self.transcript.say("assistant", content, use=use)
         send({"type": "assistant", "uuid": id, "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "assistant", "content": content}, **more})
 
     def say(self, text, kind="text"):
@@ -614,9 +614,11 @@ class Claude:
         message, use = f"msg_{time.time_ns()}", {"input_tokens": 3, "cache_creation_input_tokens": 97, "cache_read_input_tokens": (self.context or 1100) - 100}
         event(type="message_start", message={"role": "assistant", "id": message, "usage": {**use, "output_tokens": 1}})
         event(type="content_block_start", index=0, content_block={"type": kind, field: ""})
+        content = [{"type": kind, field: text}]
+        written = self.transcript.say("assistant", content, use=self.context and use)  # first: a test that sees the words can end the editor, and this with it
         for piece in re.findall(r"\S+\s*", text):
             event(type="content_block_delta", index=0, delta={"type": field + "_delta", field: piece})
-        self.answer([{"type": kind, field: text}], use=self.context and use)
+        self.answer(content, id=written)
         event(type="message_delta", usage={**use, "output_tokens": 50})
 
     def rest(self, seconds):
@@ -917,6 +919,9 @@ class Claude:
             self.say(f"without {' '.join(options('--disallowedTools')) or 'nothing'}")
         elif word == "settings":  # what the editor set for this process
             self.say(option("--settings") or "{}")
+        elif word == "half":  # the first words of an answer that is not whole yet, so it is not in the file
+            send({"type": "stream_event", "parent_tool_use_id": None, "session_id": self.transcript.session, "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})
+            send({"type": "stream_event", "parent_tool_use_id": None, "session_id": self.transcript.session, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": rest}}})
         elif word == "pause":
             self.rest(float(rest))
         elif word == "until":
