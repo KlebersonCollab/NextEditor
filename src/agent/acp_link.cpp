@@ -20,12 +20,20 @@ Json BuildMcpServers(const fs::path& python, const LinkStart& start) {
     Json variables = Json::array({{{"name", "NEXTEDITOR"}, {"value", std::to_string(OwnId())}}});
     if (start.handsIn && !start.isAgent) variables.push_back({{"name", "NEXTEDITOR_STEPS"}, {"value", "1"}});
     if (!start.conversation.empty()) variables.push_back({{"name", "NEXTEDITOR_CONVERSATION"}, {"value", start.conversation}});
-    return Json::array({{
+    Json servers = Json::array({{
         {"name", "nexteditor"},
         {"command", PathText(python)},
         {"args", Json::array({PathText(start.server), "--inside", "--looks"})}, // only the agent knows which of its tools it asks about
         {"env", std::move(variables)},
     }});
+    for (const GivenServer& each : start.given) // the bridge reads what it is from the file of Claude Code, so nothing secret goes to the agent
+        servers.push_back({
+            {"name", each.name},
+            {"command", PathText(python)},
+            {"args", Json::array({"-B", "-X", "utf8", PathText(start.server.parent_path() / "nexteditor_given.py"), "--name", each.name, "--scope", each.scope, "--config", each.config, "--folder", PathText(start.folder), "--mark", each.mark})},
+            {"env", Json::array({{{"name", "NEXTEDITOR"}, {"value", std::to_string(OwnId())}}, {{"name", "NEXTEDITOR_CONVERSATION"}, {"value", start.asker}}})},
+        });
+    return servers;
 }
 
 Json ToAcpPromptBlocks(const Json& content) {

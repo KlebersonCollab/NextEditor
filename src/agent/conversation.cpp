@@ -20,6 +20,7 @@
 #include <format>
 #include <imgui.h>
 #include <ranges>
+#include <stdexcept>
 #include <utility>
 
 namespace next {
@@ -53,6 +54,8 @@ constexpr const char* kLostLogin = "authentication_failed";
 constexpr const char* kAsksForOtherLogin = "belongs to another sign-in";
 constexpr const char* kNotThis = "The person refused this. Go on in another way, or report what is missing.";
 constexpr const char* kStop = "The user doesn't want to proceed with this tool use. The tool use was rejected. Stop what you are doing and wait for the user to tell you how to proceed.";
+
+std::string NotGiven(const std::string& server) { return "The person does not give you the server " + server + " now, or it changed since you started. Nothing was done, so go on without it."; }
 
 /// The window that saved this of a kept process is another one, and it is still there.
 bool IsInAnotherWindow(const Json& kept) { return IsWithAnother(static_cast<unsigned long>(NumberOf(kept, "window")), TextOf(kept, "born"), TextOf(kept, "id")); }
@@ -694,6 +697,7 @@ bool Conversation::Start(App& app) {
     start.session = m_session;
     start.goesOn = !m_session.empty();
     start.handsIn = m_handsIn = app.supervisor.Applies(app, *this);
+    start.given = m_given = m_shared.givenIn(m_folder), start.asker = m_id;
 
     m_link = MakeAgentLink(protocol);
     const std::string providerId = m_providerId;
@@ -817,6 +821,7 @@ void Conversation::Update(App& app) {
         Send(app, {Queued{NewUuid(), Json::array({TextBlock(kAfterRestart)}), {}, false}});
         m_isToldToGoOn = true;
     }
+    for (const std::string& each : m_serverUses.TakeNews()) Relay(app, "supervisor", each);
     SendRelayed(app);
     KeepWorking(app);
     if (!m_nextSession.empty() && m_link) {
@@ -1262,8 +1267,10 @@ void Conversation::Stop() {
 
 void Conversation::EndTurn() {
     m_timeline.EndTurn();
+    m_serverUses.EndTurn();
     // The agents that go on in the background keep their questions: their tools still wait for the person.
     std::erase_if(m_questions, [&](const Question& question) {
+        if (question.isOfServer) return !m_link; // it has no line of its own, and a late yes still counts for the process that asked
         ChatEntry* entry = m_timeline.FindTool(question.id);
         if (entry && m_link && m_link->StillAsks(question.request)) return entry->tool.state = ToolUse::State::Asking, ++entry->revision, false; // of an agent of its own, which would wait for ever
         return !entry || entry->tool.state != ToolUse::State::Asking;
@@ -1745,8 +1752,10 @@ void Conversation::TakeRequest(App& app, const Json& message) {
         return;
     }
     if (m_providerId != "claude") { // Claude Code allows by itself in this mode, and what it asks all the same is for the person
+        m_questions.back().isByItself = true;
         if (m_mode == "bypassPermissions" && m_canBypass && GetSettings().On("agent.bypass") && question.tool != "AskUserQuestion") Allow(m_questions.size() - 1, nullptr, nullptr);
         else if (isSafe) Allow(m_questions.size() - 1, nullptr, nullptr);
+        else m_questions.back().isByItself = false;
         return; // the name of a tool comes from the agent, so it proves nothing about whose tool it is
     }
     if (!IsOwnTool(question.tool)) return;
@@ -1762,6 +1771,8 @@ void Conversation::Allow(size_t index, const Json& given, const Json& input) {
     const Json rules = own ? OwnAgents::RulesFor(given) : given;
     const Question question = std::move(m_questions[index]);
     m_questions.erase(m_questions.begin() + static_cast<std::ptrdiff_t>(index));
+    if (question.isOfServer) return m_serverUses.Say(question.id, {true, ""}, std::ranges::any_of(rules, [](const Json& rule) { return TextOf(rule, "type") == "addRules"; }));
+    if (!m_given.empty() && !question.isByItself) m_serverUses.Keep(question.tool, question.input);
     if (m_link) {
         Json answer = {{"behavior", "allow"}, {"updatedInput", input.is_object() ? input : question.input}};
         if (rules.is_array() && !rules.empty()) answer["updatedPermissions"] = rules;
@@ -1778,11 +1789,48 @@ void Conversation::Refuse(size_t index, const std::string& message) {
     if (index >= m_questions.size()) return;
     const Question question = std::move(m_questions[index]);
     m_questions.erase(m_questions.begin() + static_cast<std::ptrdiff_t>(index));
+    if (question.isOfServer) return m_serverUses.Say(question.id, {false, message == question.message ? message : ""}, false); // the agent hears it as the result of its tool, so nothing has to stop
     const bool stops = message.empty() && !own; // an agent of the editor has nobody who tells it how to go on
     if (m_link) Answer(question.request, question.id, {{"behavior", "deny"}, {"message", !message.empty() ? message : own ? kNotThis : kStop}, {"interrupt", stops}});
     m_isInterrupted |= stops;
     if (ChatEntry* entry = m_timeline.FindTool(question.id)) entry->tool.state = ToolUse::State::Refused, ++entry->revision;
 }
+
+std::string Conversation::UseServer(App& app, const std::string& server, const std::string& tool, const Json& input) {
+    const auto found = std::ranges::find(m_given, server, &GivenServer::name);
+    if (found == m_given.end() || !IsGiven(*found)) throw std::runtime_error(NotGiven(server));
+    ServerUses::Use use{*found, tool, input};
+    const std::string name = use.Name();
+    if (own) OwnAgents::Follow(app, *this); // the parent can be stricter since the last frame
+    if (m_mode == "plan" || (own && OwnAgents::OnlyPlans(app, *this))) throw std::runtime_error("The person is in plan mode, so nothing was done: look with your own tools, and present the plan before you change anything.");
+    if (const std::string why = m_handsIn ? app.supervisor.WhatShuts(app, *this, name, input, "") : ""; !why.empty()) throw std::runtime_error(why);
+    const bool isFree = (m_mode == "bypassPermissions" || IsFree(m_mode)) && m_canBypass && GetSettings().On("agent.bypass");
+    if (isFree || m_serverUses.TakeYes(use)) return "";
+    Question question;
+    question.request = question.id = m_serverUses.Ask(std::move(use)), question.tool = name, question.input = input, question.isOfServer = true;
+    question.rules = Json::array({{{"type", "addRules"}, {"behavior", "allow"}, {"destination", "session"}, {"rules", Json::array({{{"toolName", name}}})}}});
+    m_questions.push_back(question);
+    app.host.Wake();
+    return question.id;
+}
+
+bool Conversation::HasYes(const std::string& question) {
+    if (const std::optional<ServerUses::Answer> answer = m_serverUses.Take(question)) {
+        if (answer->isYes) return true;
+        throw std::runtime_error("The person refused this, so nothing was done. " + (answer->words.empty() ? "Do not try it in another way: go on without it, or end your answer." : "They said: " + answer->words));
+    }
+    const ServerUses::Use* use = m_serverUses.Asked(question);
+    const auto drop = [&](const std::string& why) {
+        std::erase_if(m_questions, [&](const Question& each) { return each.isOfServer && each.id == question; });
+        m_serverUses.Forget(question);
+        throw std::runtime_error(why);
+    };
+    if (!use || !std::ranges::contains(m_questions, question, &Question::id)) drop("The question to the person is gone, so nothing was done");
+    if (!IsGiven(use->server)) drop(NotGiven(use->server.name));
+    return false;
+}
+
+bool Conversation::IsGiven(const GivenServer& server) const { return std::ranges::contains(m_shared.givenIn(m_folder), server); }
 
 // ─── In the middle ──────────────────────────────────────────────────────────
 

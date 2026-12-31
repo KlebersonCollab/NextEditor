@@ -202,6 +202,10 @@ public:
     /// another maker: what those run by themselves is not known, so they start in no folder before a yes.
     bool MustAskTrust(const Conversation& conversation) const;
     void Trust(const std::filesystem::path& folder);
+    /// The servers of Claude Code that the person turned on for the agents of the other makers, in all folders.
+    const std::set<GivenServer>& Given() const { return m_given; }
+    /// The person turns one on, as its mark says that it is now, or off. Only a click or a key of theirs does it. A process that runs keeps what it began with.
+    void GiveServer(GivenServer server, bool isOn);
 
     // ─── Accounts ────────────────────────────────────────────────────────
     /// Changes the account of this project, for all its conversations. What is being answered ends first, unless it has to be `now`. `why` is
@@ -336,6 +340,8 @@ private:
     /// The open conversations as they were last written.
     Json m_kept;
     std::set<std::string> m_trusted;
+    /// The servers for the other agents, now and as they were last read or written.
+    std::set<GivenServer> m_given, m_keptGiven;
     std::vector<TrustQuestion> m_trustQuestions;
     /// Folders to which the person said not now, so that a message that is tried again does not bring the question back.
     std::set<std::string> m_notNow;

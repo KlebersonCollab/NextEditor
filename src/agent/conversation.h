@@ -91,6 +91,8 @@ struct AgentShared {
     bool agyNeedsLogin = false;
     /// If the person trusts a folder. An agent of another maker starts only there: which files make it run programs is not known.
     std::function<bool(const std::filesystem::path&)> isTrusted;
+    /// The servers of Claude Code that the person turned on for the agents of other makers in a folder.
+    std::function<std::vector<GivenServer>(const std::filesystem::path&)> givenIn;
 
     /// The modes of an agent of another maker that the person may choose now. One that never asks is there only with its setting.
     std::vector<ProviderModeInfo> ModesOf(const std::string& providerId) const;
@@ -149,6 +151,8 @@ struct Question {
     std::string request;
     /// The use of the tool that it is about.
     std::string id;
+    /// For who answers from outside of the window: one use can ask twice, for two different things.
+    std::string Handle() const { return id + "/" + request; }
     /// The agent that asks. Empty for the answer itself.
     std::string agent;
     std::string tool;
@@ -156,6 +160,10 @@ struct Question {
     /// What "do not ask again" would allow, as Claude Code gave it.
     Json rules;
     std::string reason;
+    /// About a tool of a server that the person gave to the agent. The operation of that server waits for the answer, and not the agent.
+    bool isOfServer = false;
+    /// The editor says yes to it, and not the person.
+    bool isByItself = false;
 
     // What the person did with it until now.
     std::string message;
@@ -388,6 +396,12 @@ public:
     void ChangeServer(const std::string& name, bool isOn);
     void ReconnectServer(const std::string& name);
     void StopTask(const std::string& task);
+    /// The agent uses a tool of a server that the person gave it. Empty is a yes, and else it is the name of the question. Throws with the reason for a no.
+    std::string UseServer(App& app, const std::string& server, const std::string& tool, const Json& input);
+    /// If the person said yes to that question. False while there is no answer, and throws with the reason for a no.
+    bool HasYes(const std::string& question);
+    /// Nobody waits for that answer any more. It comes as a message.
+    void AnswerLater(const std::string& question) { m_serverUses.AnswerLater(question); }
     /// Asks something beside the conversation. The answer is not part of it.
     void AskAside(App& app, const std::string& text);
 
@@ -416,6 +430,8 @@ private:
     void Answer(const std::string& request, const std::string& tool, const Json& answer);
     /// Agents of other makers tell the mode that they are truly in, and some change it only with a new process.
     void SetModeOfOther(std::string mode);
+    /// The person still gives it that server, as it was when the process began.
+    bool IsGiven(const GivenServer& server) const;
     /// If an agent of another maker asks nothing in this mode.
     bool IsFree(const std::string& mode) const;
     void Send(App& app, std::vector<Queued> messages);
@@ -606,6 +622,9 @@ private:
     ContextUse m_context;
     Thrift m_thrift;
     std::vector<ServerState> m_servers;
+    /// Those of Claude Code that the process of now got, of an agent of another maker.
+    std::vector<GivenServer> m_given;
+    ServerUses m_serverUses;
     ChildProcess m_agyServers;
     ChildProcess m_agyServerOp;
     std::string m_agyServersBuffer;

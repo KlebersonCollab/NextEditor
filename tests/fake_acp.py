@@ -12,6 +12,8 @@ FAKE_ACP_FAILS names a method that answers with an error, whose code is FAKE_ACP
 session/load says again, after the seconds of FAKE_ACP_READS, with FAKE_ACP_ASKED as another message before it. The prompt work_slow ends only when it is cancelled. The prompts show_prompt, show_variables, show_mode, show_session, show_servers, go_<mode>, ask_perm, ask_ways, ask_always, ask_box, ask_two (two questions
 at once), ask_late (a question after session/cancel) and ask_unknown (a request that no client knows) have answers of their own.
 editor_tool uses a tool of the editor for real, through the server of the session.
+given_tool and a list of {"server", "input"} uses the servers that the person gave for real, with "tool" when it is not echo, and says GIVEN and what each one brought. With "asked", a use as the
+question of the agent tells it, the agent asks about it first.
 ask_after asks as an agent of its own that outlives the turn, and says AFTER and the answer. run_tools and a list asks about each {"title", "rawInput"} at once, with a "kind" when it is there; with "ways" as ask_ways, and with "told" the question has only the id of the tool. In a mode
 of Kimi that does not ask about usual commands (yolo, auto) it says RAN and the title. show_tools says the names of the tools of the editor.
 So have ask_command, ask_change and ask_changes, questions with no rawInput as those of Kimi, and show_usage, which tells the tokens as Grok.
@@ -69,12 +71,17 @@ def in_terminal():
 def use_editor(server, name, arguments):
     """Uses a tool of the server that the editor gives in session/new. If it failed, and its text."""
     asked = [{"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "kimi-code"}}}, {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}}]
-    lines = "".join(json.dumps({"jsonrpc": "2.0", **each}) + "\n" for each in asked)
     env = {**os.environ, **{each["name"]: each["value"] for each in server.get("env") or []}}
-    done = subprocess.run([server["command"], *server["args"]], input=lines, capture_output=True, encoding="utf-8", env=env, timeout=60)
-    answers = [json.loads(line) for line in done.stdout.splitlines()]
-    result = next(each["result"] for each in answers if each.get("id") == 2)
-    return result["isError"], result["content"][0]["text"]
+    with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", env=env) as process:
+        for each in asked:
+            process.stdin.write(json.dumps({"jsonrpc": "2.0", **each}) + "\n")
+        process.stdin.flush()  # and open until the answer is there, as with a true agent
+        answer = next(each for each in map(json.loads, process.stdout) if each.get("id") == 2)
+        process.stdin.close()
+    if "error" in answer:
+        return True, answer["error"]["message"]
+    result = answer["result"]
+    return result.get("isError", False), result["content"][0]["text"]
 
 
 def tools_of(server):
@@ -402,6 +409,18 @@ def main():
                 if not silent:
                     notify_update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": f"editor-{msg_id}", "status": "failed" if failed else "completed", "content": [{"type": "text", "text": said}]})
                 notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"TOOL {'failed' if failed else 'done'}: {said}"}})
+                send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
+                continue
+            if "given_tool" in pending_text:  # after it a list of uses of the servers that the person gave, one after the other
+                results = []
+                for number, use in enumerate(json.JSONDecoder().raw_decode(pending_text.split("given_tool ", 1)[1])[0]):
+                    if "asked" in use:
+                        ask_way(9300 + number, {"toolCallId": f"given-{msg_id}-{number}", **use["asked"]}, [{"optionId": "allow_once", "kind": "allow_once", "name": "Allow"}, {"optionId": "reject_once", "kind": "reject_once", "name": "Reject"}])
+                        while json.loads(next(sys.stdin)).get("id") != 9300 + number:
+                            pass
+                    server = next((each for each in servers if each["name"] == use["server"]), None)
+                    results.append(use_editor(server, use.get("tool", "echo"), use["input"]) if server else [True, "no such server"])
+                notify_update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"GIVEN {json.dumps(results)}"}})
                 send({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}})
                 continue
             if "ask_perm" in pending_text:

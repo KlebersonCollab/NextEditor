@@ -1,5 +1,6 @@
 #pragma once
 #include "agent/claude_link.h"
+#include "agent/given_servers.h"
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -54,6 +55,9 @@ struct LinkStart : ClaudeStart {
     bool hasLines = false;
     /// How long Kimi waits between two questions about what works in its background, in seconds.
     double asksTasksEvery = 15;
+    /// The servers of Claude Code that the person turned on for it, and the id of the conversation that asks about their tools.
+    std::vector<GivenServer> given;
+    std::string asker;
 };
 
 /// If an agent in this mode does everything with no question. The protocols have no field that says so: it is a guess from the words of its id, name and

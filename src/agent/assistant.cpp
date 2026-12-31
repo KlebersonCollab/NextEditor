@@ -121,6 +121,7 @@ void Assistant::Open(const App& app, const AssistantPlaces& places) {
     m_key = KeyOf(m_folder);
     if (!app.HasFolder() && places.number > 1) m_key += std::format(" ({})", places.number);
     shared.isTrusted = [this](const fs::path& folder) { return IsTrusted(folder); };
+    shared.givenIn = [this](const fs::path& folder) { return IsTrusted(folder) ? GivenIn(m_given, KeyOf(folder)) : std::vector<GivenServer>(); };
     FindProgram();
     ReadStore();
     m_isOpen = true;
@@ -190,6 +191,7 @@ void Assistant::ReadStore() {
     m_accounts = shared.accounts.Saved();
     for (const Json& folder : PartOf(store, "trusted"))
         if (folder.is_string()) m_trusted.insert(folder.get<std::string>());
+    m_given = m_keptGiven = GivenFrom(PartOf(store, "given"));
     if (const Json& notes = PartOf(store, "conversations"); notes.is_object())
         for (const auto& [session, note] : notes.items()) m_notes[session] = {TextOf(note, "name"), FlagOf(note, "archived"), FlagOf(note, "replaced")};
     const Json& open = PartOf(PartOf(store, "projects"), m_key.c_str());
@@ -253,6 +255,8 @@ bool Assistant::Save(bool isLast) {
     for (const Json& folder : PartOf(store, "trusted"))
         if (folder.is_string()) m_trusted.insert(folder.get<std::string>());
     store["trusted"] = m_trusted;
+    std::set<GivenServer> given = MergedGiven(GivenFrom(PartOf(store, "given")), m_keptGiven, m_given);
+    store["given"] = SavedGiven(given);
     for (const std::string& session : m_noted) {
         const Note& note = m_notes[session];
         store["conversations"][session] = {{"name", note.name}, {"archived", note.isArchived}, {"replaced", note.isReplaced}};
@@ -260,7 +264,7 @@ bool Assistant::Save(bool isLast) {
     store["projects"][m_key] = kept;
     if (const std::string text = JsonText(store); text != there && !WriteWhole(file, text).empty()) return false; // it tries again later
     if (store["accounts"] == accounts["accounts"] && store["automatic"] == accounts["automatic"]) m_storeSeen = StampOf(file); // else FollowAccounts takes what is new there
-    m_kept = std::move(kept), m_accounts = std::move(accounts), m_providers = std::move(providers);
+    m_kept = std::move(kept), m_accounts = std::move(accounts), m_providers = std::move(providers), m_given = m_keptGiven = std::move(given);
     m_noted.clear(), m_chosen.reset();
     shared.hasChanged = false;
     for (const auto& tab : m_tabs) tab->LinesAreSaved();
@@ -276,7 +280,12 @@ void Assistant::FollowAccounts() {
         const auto seen = StampOf(file);
         const std::string text = turn.IsMine() ? ReadFile(file) : "";
         if (text.empty()) return; // it looks again in a second
-        shared.accounts.Follow(Json::parse(text, nullptr, false), isUsed);
+        const Json store = Json::parse(text, nullptr, false);
+        shared.accounts.Follow(store, isUsed);
+        if (store.is_object()) {
+            std::set<GivenServer> given = GivenFrom(PartOf(store, "given"));
+            m_given = MergedGiven(given, m_keptGiven, m_given), m_keptGiven = std::move(given);
+        }
         m_storeSeen = seen;
     }
     shared.accounts.Drop(isUsed);
@@ -817,6 +826,14 @@ bool Assistant::IsTrusted(const fs::path& folder) const {
 
 void Assistant::Trust(const fs::path& folder) {
     m_trusted.insert(KeyOf(folder));
+    shared.hasChanged = true;
+}
+
+void Assistant::GiveServer(GivenServer server, bool isOn) {
+    if (IsAgentInput()) return;
+    server.folder = server.scope == "user" ? "" : KeyOf(PathFrom(server.folder));
+    std::erase_if(m_given, [&](const GivenServer& each) { return each.IsSame(server); });
+    if (isOn) m_given.insert(std::move(server));
     shared.hasChanged = true;
 }
 
