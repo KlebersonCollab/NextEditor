@@ -10,6 +10,10 @@ namespace next {
 
 class App;
 
+/// The number of a press of the person. Nobody can guess it, also not a program that saw the ones of before. Empty when Windows gives
+/// none, and then nothing starts.
+std::string NewPress();
+
 /// The part of the page AI Services that brings keys from the .env files of a folder. The host reads the files, and only names come
 /// here. Each press of a button has a number that is used once, by which the host knows that the person pressed it and no program did.
 class KeyImport {

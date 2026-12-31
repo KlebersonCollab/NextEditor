@@ -123,6 +123,9 @@ public:
     /// The same for a folder.
     void PickFolder(Later<std::filesystem::path>& result) const;
 
+    /// Copies a token, which the history of the clipboard does not keep. False while another program holds the clipboard.
+    bool CopySecret(const std::string& token) const;
+
     /// Shows a folder in the Explorer of Windows.
     void OpenFolder(const std::filesystem::path& folder) const;
     /// Moves a file or folder to the Recycle Bin. A check deletes it, to leave nothing in the bin of the person.

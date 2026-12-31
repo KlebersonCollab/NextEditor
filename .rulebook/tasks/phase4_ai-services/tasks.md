@@ -10,7 +10,7 @@
 - [x] 1.9 Import of keys from .env files: names only, the operator chooses — tests/test_services.py EnvLookTest and PageTest; a mod that asks the host itself is refused (test_a_mod_does_not_bring_keys)
 - [x] 1.10 Questions about the cost and the change to a service paid by use — tests/test_services.py AskTest and PaidTest; to confirm by the owner: credit bought before asks each time too (kCreditAsksFirst), and the limits of an hour
 - [ ] 1.11 Try Higgsfield, its Rodin and the image of Codex by hand with the operator, then their adapters
-- [ ] 1.12 Local address for the programs of the developer, with a token for each project
+- [x] 1.12 Local address for the programs of the developer, with a token for each project — POST /v1/chat/completions, text only; test_services.ProgramTest, 2026-12-31; page zig-out/ai-3/on-wide.png looked at
 - [x] 1.13 Test that looks for the value of a key in everything that was written
 - [x] 1.14 First try of a conversation with a real key of OpenRouter, with a limit of money in it (from phase4_other-models-in-a-conversation) — proof: a question reached MiniMax M3 with the key of the owner, and then a whole conversation: the owner answered "Respondeu bem" on 2026-12-29 (.rulebook/sessions, session 0665a05c, 13:48 UTC). Not seen: the limit of money, which is set at OpenRouter; the editor sets none. The owner still has to change that key, because it was typed on the board
 

@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace next {
@@ -19,6 +20,9 @@ std::optional<FilesToPaste> TakeFiles();
 /// Puts files in the clipboard in the way of the Explorer. The rest is as for PictureToCopy::Give below: `window` has it
 /// then, false can be tried again, and it is for another thread.
 bool GiveFiles(const std::vector<std::filesystem::path>& files, bool isCut, void* window);
+/// Puts a token in the clipboard, and asks Windows to leave it out of its history and of the other computers of the person. `window` has
+/// it then. False while another program holds the clipboard.
+bool GiveSecret(const std::string& token, void* window);
 /// Another number each time that a program puts something in the clipboard.
 unsigned long ClipboardVersion();
 /// A picture that was copied, as the bytes of a PNG or BMP file. Empty when there is none.

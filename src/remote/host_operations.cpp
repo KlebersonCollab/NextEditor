@@ -166,7 +166,8 @@ std::optional<Json> TakeOrder(App& app, RemoteCall& call) {
 
 std::optional<Json> TakePress(App& app, RemoteCall& call) {
     CheckHost(app, call);
-    return Json{{"isPressed", app.keyImport.TakePress(call.Get<std::string>("press", ""))}};
+    const std::string press = call.Get<std::string>("press", "");
+    return Json{{"isPressed", app.keyImport.TakePress(press) || app.programAccess.TakePress(press)}};
 }
 
 } // namespace
@@ -210,7 +211,7 @@ std::vector<RemoteOperation> HostOperations() {
         {"come_forward", "Brings this window to the front, with the conversation.", R"({"session": {"type": "string"}})", {}, RemoteEffect::Reads, ComeForward, true},
         {"take_order", "What the person said to the assistant for a conversation, word for word.",
          R"({"session": {"type": "string"}, "sentences": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}, "isConfirmed": {"type": "boolean"}})", {"sentences", "isConfirmed"}, RemoteEffect::Changes, TakeOrder, true},
-        {"service_press", "If this is the number of the button that the person just pressed to bring keys. It counts once.", R"({"press": {"type": "string"}})", {"press"}, RemoteEffect::Reads, TakePress, true},
+        {"service_press", "If this is the number of the button that the person just pressed to bring keys or to let programs ask. It counts once.", R"({"press": {"type": "string"}})", {"press"}, RemoteEffect::Reads, TakePress, true},
     };
 }
 

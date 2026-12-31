@@ -194,6 +194,18 @@ bool GiveFiles(const std::vector<std::filesystem::path>& files, bool isCut, void
     return give(EffectFormat(), how) && give(CF_HDROP, drop);
 }
 
+bool GiveSecret(const std::string& token, void* window) {
+    static const UINT apart = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    std::wstring wide(token.begin(), token.end()); // it has only letters of ASCII
+    GlobalMemory text = MemoryOf(wide.c_str(), (wide.size() + 1) * sizeof(wchar_t)), sign = MemoryOf("", 1);
+    SecureZeroMemory(wide.data(), wide.size() * sizeof(wchar_t));
+    if (!text || !sign) return false;
+    const OpenedClipboard clipboard(static_cast<HWND>(window));
+    if (!clipboard.isOpen || !EmptyClipboard()) return false;
+    const auto give = [](UINT format, GlobalMemory& memory) { return SetClipboardData(format, memory.get()) && memory.release(); };
+    return give(apart, sign) && give(CF_UNICODETEXT, text);
+}
+
 unsigned long ClipboardVersion() {
     if (!Own().isUsed) return GetClipboardSequenceNumber();
     const std::scoped_lock lock(Own().mutex);

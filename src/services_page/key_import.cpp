@@ -25,13 +25,6 @@ void Wrapped(const std::string& text, ImU32 tint) {
     ImGui::PopStyleColor();
 }
 
-/// Nobody can guess it, also not a program that saw the ones of before. Empty when Windows gives none, and then nothing starts.
-std::string NewPress() {
-    std::array<unsigned char, 32> random{};
-    if (BCryptGenRandom(nullptr, random.data(), static_cast<ULONG>(random.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return "";
-    return HexOf({reinterpret_cast<const char*>(random.data()), random.size()});
-}
-
 std::string Joined(const Json& names) {
     std::string all;
     for (const Json& name : names) all += (all.empty() ? "" : ", ") + name.get<std::string>();
@@ -41,6 +34,12 @@ std::string Joined(const Json& names) {
 std::string Counted(int count, const char* one, const char* more) { return std::format("{} {}", count, count == 1 ? one : more); }
 
 } // namespace
+
+std::string NewPress() {
+    std::array<unsigned char, 32> random{};
+    if (BCryptGenRandom(nullptr, random.data(), static_cast<ULONG>(random.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return "";
+    return HexOf({reinterpret_cast<const char*>(random.data()), random.size()});
+}
 
 void KeyImport::Open(const App& app) {
     if (m_folder.empty() && app.HasFolder()) m_folder = PathText(app.folder);

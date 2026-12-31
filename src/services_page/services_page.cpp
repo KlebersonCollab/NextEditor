@@ -120,11 +120,13 @@ void ServicesPage::Draw(App& app) {
         ImGui::Spacing();
         const Json board = m_board->now; // an answer may come while it is drawn
         for (const Json& kind : board["kinds"]) DrawKind(app, kind);
+        app.programAccess.Draw(app, board.value("programs", Json::object()));
         DrawJobs();
     }
     ImGui::EndChild();
     ImGui::EndChild();
     m_import = app.keyImport.State();
+    m_programs = app.programAccess.State();
 }
 
 void ServicesPage::DrawOpenRouter(App& app) {
@@ -290,7 +292,7 @@ void ServicesPage::DrawJobs() {
 std::string ServicesPage::State() const {
     // A check reads what is on the page, and nothing here has a key.
     const auto text = [](const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); };
-    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import);
+    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import) + ",\"programAccess\":" + text(m_programs);
 }
 
 } // namespace next

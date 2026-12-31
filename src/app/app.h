@@ -21,6 +21,7 @@
 #include "rulebook/rulebook.h"
 #include "services_page/key_box.h"
 #include "services_page/key_import.h"
+#include "services_page/programs.h"
 #include "services_page/question.h"
 #include "settings/storage_page.h"
 #include "storage/places.h"
@@ -336,6 +337,8 @@ public:
     ServiceKeyBox serviceKey;
     /// Where the person brings keys from .env files.
     KeyImport keyImport;
+    /// Where the person lets the programs of a project ask the AI services.
+    ProgramAccess programAccess;
     /// What the person is asked before an AI service is paid.
     ServiceQuestion serviceQuestion;
     Plugins plugins;

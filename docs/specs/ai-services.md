@@ -1,6 +1,6 @@
 # AI services: one place for the keys, the credit and the order
 
-Built in part: the page, the keys, their import from .env files, the order, the change when a credit ends, the jobs, the question before something is paid, the tools `generate_image`, `generate_3d`, `generate_speech` and `generate_sound` with OpenAI, Meshy, Tripo, ElevenLabs and the local router, `ask_model` with the local router, OpenRouter and Kimi, and `judge` with Jev. The services with a key were only tried with stand-ins on the same computer, never with a real one. The checklist of the task `phase4_ai-services` has what is missing, and the parts below that are not built say so. It is a part of the [host](nexthost.md), which has the messages and says who writes which files. Choosing the model for a task is in [model-by-task](model-by-task.md).
+Built in part: the page, the keys, their import from .env files, the order, the change when a credit ends, the jobs, the question before something is paid, the tools `generate_image`, `generate_3d`, `generate_speech` and `generate_sound` with OpenAI, Meshy, Tripo, ElevenLabs and the local router, `ask_model` with the local router, OpenRouter and Kimi, `judge` with Jev, and the [address for the programs of the developer](#programs-of-the-developer). The services with a key were only tried with stand-ins on the same computer, never with a real one. The checklist of the task `phase4_ai-services` has what is missing, and the parts below that are not built say so. It is a part of the [host](nexthost.md), which has the messages and says who writes which files. Choosing the model for a task is in [model-by-task](model-by-task.md).
 
 ## Goal
 
@@ -216,17 +216,38 @@ It costs a session nothing: nothing is written to a conversation, and none is wo
 
 **What never enters:** keys that a server or a product in use needs, passwords of databases, tokens of git, of clouds and of clients. The catalogue does not know them, so there is no place for them.
 
-## Programs of the developer that read a variable
+## Programs of the developer
 
-Not built.
+A script that has the real key can print it, and then a model reads it. So the host gives no key to a program. It gives an **address** on this computer, which speaks as the chat completions of OpenAI, and a **token** for each project. Built for questions in text; pictures, sounds and 3D models do not go through it.
 
-A script that has the real key can print it, and then a model reads it. So the host does not give keys to programs. It gives an **address**, in the second step:
+1. The person presses **Let this project ask** in the page, under "Programs that you write". The folder has to be trusted.
+2. The window makes the token, `sk-nexteditor-` and 43 random letters, seals it as a typed key and gives it to the host. After the yes of the host it is in the clipboard. It is never on the screen, and nobody can see it a second time: **New token** makes another one, and the old one stops.
+3. The person pastes it where the program takes its variables: `OPENAI_BASE_URL` is the address, `OPENAI_API_KEY` the token, and the model is `auto`. The editor gives them to no terminal and to no agent by itself.
+4. **Turn off** takes the token back, also for a project that is not open here. Questions of that project that wait end with an error.
 
-`http://127.0.0.1:<port>/<service>/…` sends the request on to the service with the key. The program gets the address and a token that works only on this computer and for this project, as `OPENAI_BASE_URL` and `OPENAI_API_KEY`, in the terminals and agents that the editor starts. `/v1/chat/completions` and `/v1/images/generations` without a service follow the order of the person.
+| What the program sends | What happens |
+|---|---|
+| `POST /v1/chat/completions` with `model`, `messages`, `stream`, `max_tokens` or `max_completion_tokens` | It is a question as that of `ask_model`: the same order, the same question to the person, the same amount for today and limit of an hour, at most 96 KB, and nothing that looks like a key |
+| `model` | `auto` for the order of the person, the name of a service, or the model that the person chose for one. Another one is an error with these names in it |
+| `stream: true` | The whole answer comes as one piece |
+| `temperature`, `top_p`, `presence_penalty`, `frequency_penalty`, `seed`, `user`, `store`, `metadata`, `stream_options`, `reasoning_effort` | Left out, because the services here do not take them |
+| Any other field, such as `tools`, and what is not text | Error 400, and nothing is sent |
+| No token, or one of no project | Error 401 |
+| A page of a browser (`Origin`), or another name than `127.0.0.1:<port>` | Error 403. A page of the internet cannot use the address |
+| More than four questions of programs at once | Error 429 with `retry-after`. Every other error says `x-should-retry: false`, or the library of OpenAI would ask the person again by itself |
+| It ends while the person is asked | The question goes away and nothing is paid |
+
+**Where it is:** `http://127.0.0.1:<port>/v1`, with a free port that stays the same (`services/programs.json`). Nothing listens while no project has a token. When another program has the port, the page says so, the host tries again every 5 seconds, and a new token takes another port. The tokens are in `services/programs.dat`, encrypted as `keys.dat`. The host has to run, so it works while the editor is open.
+
+**Who can turn it on:** only a click of the person in the page, with the number of the press that the [import](#import-from-env-files) has. A session, the bar and the voice may not ask for it, a mod is refused, `window_input` does not work on this page, and the buttons are off while an agent has the mouse. With `remote.enabled` off there is no new token; turning off always works. A mod can turn it off, which gives nobody anything.
+
+**What this does not stop:** a program that reads the clipboard after the press, or the file where the person pasted the token. With it, that program can put a question to the person, or use up an amount that the person allowed for today. It never gets a key of a service. Windows is asked to keep the token out of the history of the clipboard and off the other computers of the person. That was not tried with the real history.
+
+**What it costs:** no conversation is woken and nothing is written to one, so it takes no token of a plan of Claude Code. A question takes what the service asks for it: at most 96 KB go out and 16000 tokens come back, and the person is asked first when it is paid. The text of a question and of its answer is in no file and in no log.
 
 | Case | What happens |
 |------|--------------|
-| It lets the address be changed | Works without `.env` |
+| It lets the address be changed | Works without a key of a service |
 | The address is written in it | One line of it changes. Until then it keeps its `.env` |
 | It runs on a server | Nothing changes. It has its own key there |
 
@@ -275,7 +296,7 @@ A line that says "not confirmed" is tried by hand with the person before its ada
 
 ## The page
 
-Command **AI Services**, a tab of the editor. A service is moved by dragging its row or with its arrow, and the model of each one can be typed. "Asks first" is beside a service that asks each time. **Bring keys from .env files** opens the [import](#import-from-env-files) in the place of the lists. Limits, cancel and the status bar are not there yet:
+Command **AI Services**, a tab of the editor. A service is moved by dragging its row or with its arrow, and the model of each one can be typed. "Asks first" is beside a service that asks each time. **Bring keys from .env files** opens the [import](#import-from-env-files) in the place of the lists. Below the lists, **Programs that you write** has the [address](#programs-of-the-developer) and the projects that have a token. Limits, cancel and the status bar are not there yet:
 
 ```
 AI Services                                             [Import keys...]
@@ -291,7 +312,7 @@ Being made
 
 A word with every mark, never only a colour. The status bar shows something only when it matters: a job in progress, or a kind of work without any service.
 
-Messages of the page, only for a window: `services.list {"after", "seconds"}`, which waits for news, `services.order {"kind", "services"}`, `services.set {"service", "isOn", "models"}`, `services.key {"service", "sealed"}`, which forgets it without `sealed`, `services.retry {"service"}`, `services.asks {"after", "seconds"}`, which waits for news, and `services.allow {"id", "answer", "most"}` with `once`, `today` or `no`. After a press in the page, and only for the window with it: `services.look {"folder", "press"}` → `{"keys": [{"file", "variable", "service", "name", "hasKey", "same", "isOfServer"}], "files", "others", "withoutKey", "isCut"}`, and `services.import {"folder", "press", "keys": [{"service", "file", "variable"}]}` → `{"kept", "problems"}`.
+Messages of the page, only for a window: `services.list {"after", "seconds"}`, which waits for news, `services.order {"kind", "services"}`, `services.set {"service", "isOn", "models"}`, `services.key {"service", "sealed"}`, which forgets it without `sealed`, `services.retry {"service"}`, `services.asks {"after", "seconds"}`, which waits for news, and `services.allow {"id", "answer", "most"}` with `once`, `today` or `no`. After a press in the page, and only for the window with it: `services.look {"folder", "press"}` → `{"keys": [{"file", "variable", "service", "name", "hasKey", "same", "isOfServer"}], "files", "others", "withoutKey", "isCut"}`, and `services.import {"folder", "press", "keys": [{"service", "file", "variable"}]}` → `{"kept", "problems"}`. `services.programs {"folder", "press", "sealed"}` gives a project its token, and without `sealed` takes it back, which needs no press. `services.list` has `"programs": {"address", "problem", "projects"}`, and never a token.
 
 ## Done when
 
@@ -300,4 +321,4 @@ Messages of the page, only for a window: `services.list {"after", "seconds"}`, w
 - [x] A job goes on when the host is killed in the middle, also one that goes on at a service (tested with a stand-in for Meshy).
 - [x] Nothing that costs goes out before the person said yes.
 - [x] A test looks for the value of a key in every file, log, answer and command line that the editor wrote, and finds none.
-- [ ] A script works through the address of the host, without a `.env`.
+- [x] A program works through the address of the host, without a key of a service: a press in the page gives the token, and a question with it gets its answer (tested with a stand-in for OpenRouter).

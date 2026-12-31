@@ -7,6 +7,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
+import re
 import secrets
 import shutil
 import socket
@@ -1121,6 +1122,54 @@ class ProgramTest(ServicesTest):
         self.assertEqual(said[0], status, said)
         self.assertIn(words, said[1]["error"]["message"])
 
+    def play_page(self, *steps):
+        """The states that the page printed, in a window that is tall enough for all of it."""
+        return self.play_remembering("run tools.services", 'until "programs":{', "wait 5", *steps, extra=(*ON, "--size", "1600x1900"))
+
+    def test_a_press_in_the_page_gives_a_token(self):
+        """The token goes to the clipboard and nowhere else. A field for a key takes it from there, and so the test gets it."""
+        self.start(openrouter=chat("It greets."))
+        printed = self.play_page("state", "see Let this project ask", 'click "Let this project ask"', 'until "isCopied":true', 'until "projects":["', "wait 5", "state", "names",
+                                 'click "Type the key"', "wait 5", "key ctrl+v", "wait 5", 'click "Keep"', "wait 30", "state")
+        states = [each for each in printed if "programAccess" in each]
+        self.assertEqual(states[0]["aiServices"]["programs"], {"address": "", "problem": "", "projects": []})
+        self.assertEqual(states[1]["programAccess"], {"isWaiting": False, "isCopied": True, "problem": ""})
+        self.assertEqual(states[1]["aiServices"]["programs"]["projects"], [self.folder.as_posix()])
+        tokens = [key for key in self.kept_keys().values() if re.fullmatch(r"sk-nexteditor-[\w-]{43}", key)]
+        self.assertEqual(len(tokens), 1, "the clipboard had no token")
+        self.says_yes()
+        status, answer = self.ask("What does main do?", token=tokens[0])
+        self.assertEqual((status, answer["choices"][0]["message"]["content"]), (200, "It greets."))
+        self.assert_never_written(printed, answer, self.log(), keys=[*self.own_keys.values(), *tokens])
+
+    def test_the_page_changes_the_token_and_turns_it_off(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        self.says_yes()
+        self.assertEqual(self.ask("Hello")[0], 200)
+        self.play_page('click "New token"', 'until "isCopied":true')
+        self.assert_refused(401, "of no project", self.ask("Hello"))
+        self.play_page('click "Turn off"', 'until "projects":[]')
+        self.assertEqual(self.programs(), {"address": "", "problem": "", "projects": []})
+
+    def test_the_page_says_what_keeps_the_token_away(self):
+        """A folder that is not trusted, and a window that the host cannot ask."""
+        self.trust()
+        (self.store / "settings.json").write_text('{"remote.enabled": false}', encoding="utf-8")
+        self.start(openrouter=chat("Yes."))
+        printed = self.play_page('click "Let this project ask"', "wait 30", "state", 'click "Turn it on"', "wait 5", 'click "Let this project ask"', 'until has to trust this folder', "state")
+        self.assertEqual([each["programAccess"]["isCopied"] for each in printed if "programAccess" in each], [False, False])
+        self.assertEqual(printed[0]["programAccess"]["problem"], "")
+        self.assertEqual(self.programs()["projects"], [])
+
+    def test_an_agent_does_not_press_for_a_token(self):
+        self.start(openrouter=chat("Yes."))
+        _, editor = self.window(None, "--step", "wait 20", "--step", "run tools.services", "--step", "wait 1000000", "--size", "1600x1900")
+        wait_until(lambda: "Let this project ask" in json.dumps(editor.window(search="Let this project ask")), 40)
+        self.refuses("AI Services", editor.window_input, steps=['click "Let this project ask"'])
+        self.refuses("Only the host of the editor asks", editor.call, "service_press", press="00" * 32)
+        self.assertEqual(self.programs()["projects"], [])
+
     def test_nothing_listens_until_the_person_says_so(self):
         self.start(openrouter=chat("Yes."))
         self.assertEqual(self.programs(), {"address": "", "problem": "", "projects": []})
@@ -1545,7 +1594,7 @@ class PageTest(ServicesTest):
             import editor, json, time
             PIPE = {nexteditor.PIPES + chr(92) + pipe_of(self.store)!r}
             GIVEN = {{"folder": {self.folder.as_posix()!r}, "press": "00" * 32}}
-            CALLS = [("services.look", GIVEN), ("services.import", {{**GIVEN, "keys": [{{"service": "meshy", "file": ".env", "variable": "MESHY_API_KEY"}}]}}), ("services.list", {{}})]
+            CALLS = [("services.look", GIVEN), ("services.import", {{**GIVEN, "keys": [{{"service": "meshy", "file": ".env", "variable": "MESHY_API_KEY"}}]}}), ("services.programs", {{**GIVEN, "sealed": "00"}}), ("services.list", {{}})]
             lines = []
 
             def connect():
@@ -1567,7 +1616,7 @@ class PageTest(ServicesTest):
                     print("heard", method, line.read(1 << 16)[:200])
 
             def call():
-                for method in ("services.look", "services.import", "service_press"):
+                for method in ("services.look", "services.import", "services.programs", "service_press"):
                     try:
                         print("called", method, editor.call(method, **GIVEN))
                     except Exception as wrong:
@@ -1584,7 +1633,7 @@ class PageTest(ServicesTest):
         def said(text):
             return wait_until(lambda: [line for line in editor.log(limit=500)["messages"] if text in line], 20, f"the mod never said {text}")[0]
         editor.command("thief.call")
-        for method in ("services.look", "services.import", "service_press"):
+        for method in ("services.look", "services.import", "services.programs", "service_press"):
             said(f"refused {method}")
         editor.command("thief.ask")
         time.sleep(3)  # the host asks the window in the meantime, which the mod must not hold up
@@ -1592,6 +1641,7 @@ class PageTest(ServicesTest):
         self.assertIn('{"result":{"kinds":', said("heard services.list"))  # so it did speak as the window
         for method in ("services.look", "services.import"):
             self.assertIn("Only the person brings keys", said(f"heard {method}"))
+        self.assertIn("Only the person lets programs ask", said("heard services.programs"))
         self.assertEqual(self.kept_keys(), {})
 
     def open_page(self, *steps):

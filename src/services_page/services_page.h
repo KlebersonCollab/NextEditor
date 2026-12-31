@@ -43,6 +43,8 @@ private:
     std::string m_edited, m_model;
     /// The import of keys as it was drawn last, for State.
     Json m_import;
+    /// The same of the address for programs.
+    Json m_programs;
 };
 
 } // namespace next

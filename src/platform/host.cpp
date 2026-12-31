@@ -743,6 +743,12 @@ void Host::PickFile(Later<std::filesystem::path>& result, const wchar_t* name, c
     result.Start([owner = m_state->window, filter = FilterOf(name, pattern)] { return AskForPath(owner, filter); });
 }
 
+bool Host::CopySecret(const std::string& token) const {
+    if (!m_state->hidden) return GiveSecret(token, m_state->window);
+    ImGui::SetClipboardText(token.c_str());
+    return true;
+}
+
 void Host::PickFolder(Later<std::filesystem::path>& result) const {
     result.Start([owner = m_state->window] {
         const std::vector<std::filesystem::path> chosen = AskForItems(owner, FOS_PICKFOLDERS, nullptr);
