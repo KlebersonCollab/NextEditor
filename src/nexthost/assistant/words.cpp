@@ -17,7 +17,7 @@ const std::vector<std::pair<Kind, std::vector<std::string_view>>> kWords = { // 
     {Kind::Open, {"abre", "abre a barra", "abrir a barra", "mostra a barra", "open", "open the bar", "show the bar"}},
 };
 constexpr std::string_view kConfirm[] = {"confirma", "confirmo", "confirmar", "confirm"};
-constexpr std::string_view kChoose[] = {"opcao ", "escolho ", "option ", "choose "};
+constexpr std::string_view kChoose[] = {"", "opcao ", "escolho ", "option ", "choose "};
 
 /// Beginnings of words, as PlainWords. No setting takes one away. With a space after it, one is a whole word.
 constexpr std::string_view kAlwaysAsks[] = {
@@ -60,7 +60,7 @@ SpokenWord WordOf(std::string_view sentence) {
         if (plain.starts_with(each) && plain[each.size()] == ' ') return {Kind::Confirm, plain.substr(each.size() + 1)};
     }
     for (const std::string_view each : kChoose)
-        if (plain.starts_with(each) && plain.size() == each.size() + 1 && plain.back() >= '1' && plain.back() <= '9') return {Kind::Choose};
+        if (plain.starts_with(each) && plain.size() == each.size() + 1 && plain.back() >= '1' && plain.back() <= '9') return {Kind::Choose, plain.substr(each.size())};
     return {};
 }
 

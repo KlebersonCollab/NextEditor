@@ -5,7 +5,7 @@
 - [x] 1.4 take_order in the window, with the mark by Jarvis, and the text with and without a confirmation (OrderTest in tests/test_assistant.py; the text without a confirmation is written and gets its test with 1.6, which is the first to send one)
 - [ ] 1.5 Global shortcut, icon beside the clock, and the answer about the open windows from their reports
 - [x] 1.6 Confirmation: list of words, project on the bar, click, Enter, and the order without a risky word that goes after 2 seconds (test_what_waits_for_the_person_and_what_goes_by_itself, test_a_sentence_for_two_projects_waits_in_both, BarTest and OrderTest in tests/test_assistant.py)
-- [ ] 1.7 Questions and permissions of the windows on the bar, answered by their id
+- [x] 1.7 Questions and permissions of the windows on the bar, answered by their id (QuestionTest, test_questions_wait_on_the_bar_and_a_number_answers_without_a_model, and the press and the order out of sight in BarTest, tests/test_assistant.py)
 - [ ] 1.8 News with fixed sentences, by kind, and CI after a push
 - [x] 1.9 Test that a model that claims an approval never gets one through (test_a_model_that_claims_an_approval_reaches_no_conversation, test_an_order_without_a_confirmation_goes_by_itself_and_never_reads_as_confirmed)
 - [ ] 1.10 nextvoice.exe: microphone, name and mute, with the dot on the bar and the icon; false calls and CPU measured for a day — moved to 1.1 by the owner on 2026-12-31

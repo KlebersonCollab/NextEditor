@@ -12,7 +12,7 @@ std::string PlainWords(std::string_view text);
 struct SpokenWord {
     enum class Kind { None, Cancel, Stop, Mute, Confirm, Choose, Repeat, Open };
     Kind kind = Kind::None;
-    /// What comes after "confirm", as PlainWords.
+    /// What comes after "confirm", as PlainWords, or the digit of a choice.
     std::string rest = {};
 };
 SpokenWord WordOf(std::string_view sentence);

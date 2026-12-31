@@ -18,7 +18,7 @@ std::optional<BarState> BarStateFrom(const Json& json) {
         for (const Json& each : json.value("talk", Json::array())) state.talk.push_back({TextIn(each, "who"), TextIn(each, "text")});
         if (json.contains("question")) {
             const Json& asked = json["question"];
-            state.question = {TextIn(asked, "id"), TextIn(asked, "project"), TextIn(asked, "title"), TextIn(asked, "detail"), asked.value("choices", std::vector<std::string>()), asked.value("isRisky", false)};
+            state.question = {TextIn(asked, "id"), TextIn(asked, "project"), TextIn(asked, "title"), TextIn(asked, "detail"), asked.value("choices", std::vector<std::string>()), asked.value("isRisky", false), asked.value("process", 0UL), TextIn(asked, "session"), asked.value("others", 0)};
         }
         if (json.contains("order")) {
             const Json& order = json["order"];

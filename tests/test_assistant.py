@@ -18,7 +18,7 @@ import winreg
 
 from editor import PROGRAM, FolderTest, wait_until
 from host import HostTest
-from test_agent import CLAUDE, OPEN, AgentTest
+from test_agent import BASH, CLAUDE, OPEN, AgentTest, say
 
 PICTURES = PROGRAM.parents[2] / "assistant" if PROGRAM.parents[1].name == "gate" else PROGRAM.parents[1] / "assistant"
 WM_NULL, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, VK_RETURN, VK_ESCAPE = 0, 0x10, 0x100, 0x101, 0x200, 0x201, 0x202, 0x0D, 0x1B
@@ -168,6 +168,30 @@ class BarTest(FolderTest):
         user.PostMessageW(self.window, WM_KEYDOWN, VK_ESCAPE, 0)
         wait_until(lambda: self.did("hide"), 10, "Esc did not hide it")
         self.assertEqual(len(self.did("cancel")), 1)
+
+    def test_one_press_answers_a_question_once_and_not_in_its_first_moment(self):
+        question = {"id": "q", "process": 12, "session": "b", "project": "Engine", "title": "Run the tests?", "detail": "npm test", "choices": ["Yes", "No"], "others": 1}
+        look = self.bar("answer", question=question)
+        for name in ("answer", "answer-next"):  # the second one has another id, and takes a press again
+            self.show(name, question={**question, "id": name})
+            self.picture(name)
+            for y in range(60, int(look["height"]) - 40, 12):
+                self.press(50, y)
+            time.sleep(0.5)
+        first, second = self.did("answer")
+        self.assertEqual((first, second), ({"do": "answer", "id": "answer", "choice": 0}, {"do": "answer", "id": "answer-next", "choice": 0}))
+
+    def test_an_order_counts_only_while_all_of_it_is_on_the_screen(self):
+        order = {"id": "o", "project": "Site", "text": "Run the tests", "needsConfirm": False}
+        question = {"id": "q", "project": "Engine", "title": "Accept this plan?", "detail": "One more step\n" * 150, "choices": ["Yes", "No"]}
+        self.bar("long-question", canWrite=True, question=question, order=order)
+        time.sleep(1)
+        self.assertEqual(self.did("order_shown"), [])
+        self.show("long-question-gone", canWrite=True, order=order)
+        wait_until(lambda: self.did("order_shown"), 10, "the bar did not say that it shows the order")
+        self.show("long-question-back", canWrite=True, question=question, order=order)
+        wait_until(lambda: len(self.did("order_shown")) == 2, 10, "the bar did not say that the order is out of sight")
+        self.assertEqual([each["isWhole"] for each in self.did("order_shown")], [True, False])
 
     def test_at_rest_it_costs_no_processor(self):
         self.bar("rest", projects=PROJECTS)
@@ -371,7 +395,7 @@ class TalkBase(HostTest):
         self.want(False)
         wait_until(lambda: not self.bar_process or not window_of(self.bar_process), 10, "the bar goes on without the setting")
 
-    def made_up_window(self, project="Site"):
+    def made_up_window(self, project="Site", front=True, **conversation):
         """A window that only reports. Its process lives and has no pipe."""
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         self.addCleanup(process.wait)
@@ -379,8 +403,8 @@ class TalkBase(HostTest):
         line = self.line("window", process.pid)
         folder = f"C:/Work/{project}"
         line.call("hello", folder=folder, project=project)
-        line.call("report", folder=folder, project=project, inFront=True,
-                  conversations=[{"session": "session-1", "title": "Fix the menu", "state": "waiting", "active": True}],
+        line.call("report", folder=folder, project=project, inFront=front,
+                  conversations=[{"session": "session-1", "title": "Fix the menu", "state": "waiting", "active": True, **conversation}],
                   accounts=[{"name": "work", "folder": self.account.as_posix(), "isUsed": True}])
 
     def state(self):
@@ -441,7 +465,9 @@ class TalkTest(TalkBase):
             self.refuses("may not ask", line.call, "say", text="Oi")
             self.refuses("may not ask", line.call, "confirm", id="order-1")
             self.refuses("may not ask", line.call, "cancel", id="order-1")
-            self.refuses("may not ask", line.call, "order_shown", id="order-1")
+            self.refuses("may not ask", line.call, "order_shown", id="order-1", isWhole=True)
+            self.refuses("may not ask", line.call, "answer", id="1", choice=0)
+            self.refuses("may not ask", line.call, "later", id="1")
         # The server of the talk itself has the role of the assistant, and no other.
         self.assertIn("may not ask", self.answered('| use generate_image {"prompt": "a cat"}'))
         options = self.talks()[0]
@@ -479,7 +505,7 @@ class TalkTest(TalkBase):
         self.assertEqual((state["order"]["id"], state["order"]["text"], state["problem"]), ("order-1", words, ""))
         self.assertIn("may not ask for confirm", self.read_by_model())
         self.assertIn("may not ask for say", self.read_by_model())
-        self.answered('Agora | use order_shown {"id": "order-1"}| use answer_question {"id": "1", "answer": "Yes"}| say Certo')
+        self.answered('Agora | use order_shown {"id": "order-1", "isWhole": true}| use answer_question {"id": "1", "answer": "Yes"}| say Certo')
         self.assertIn("may not ask for order_shown", self.read_by_model())
         self.assertIn("There is no operation answer_question", self.read_by_model())
         self.assertIn("no sentence with that number", self.answered('Agora | use tell {"project": "Site", "sentences": [99]}'))
@@ -538,6 +564,33 @@ class TalkTest(TalkBase):
         self.assertEqual(self.talk_status()["answers"], answers + 1)
         self.assertIn("The person canceled the order for Site", self.read_by_model())
 
+    ASKED = {"id": "t/1", "kind": "permission", "title": "Run the tests?", "detail": "npm test", "choices": ["Yes", "No"], "isRisky": False}
+
+    def test_questions_wait_on_the_bar_and_a_number_answers_without_a_model(self):
+        self.bar.call("hide_bar")
+        self.made_up_window(question=self.ASKED, state="waits for the person")
+        time.sleep(2)
+        self.assertFalse(self.state()["isShown"], "the bar came over the window that asks")
+        self.made_up_window("Engine", front=False, question={**self.ASKED, "title": "Push it?"}, state="waits for the person")
+        state = wait_until(lambda: (now := self.state())["isShown"] and now, 10, "the bar did not come for a question")
+        first = state["question"]
+        self.assertEqual((first["project"], first["title"], first["choices"], first["others"]), ("Site", "Run the tests?", ["Yes", "No"], 1))
+        self.bar.call("later", id=first["id"])
+        second = self.state()["question"]
+        self.assertEqual(second["project"], "Engine")
+        self.refuses("not on the bar", self.bar.call, "answer", id=first["id"], choice=0)
+        self.assertIn("came just now", self.say("1")["talk"][-1]["text"])
+        time.sleep(1)
+        self.assertIn("no such choice", self.say("3")["talk"][-1]["text"])
+        self.bar.call("say", text="opção 2")
+        # The window has no pipe, so the question comes back, and takes another press.
+        state = wait_until(lambda: (now := self.state())["problem"] and now, 30, "no window was asked")
+        self.assertIn("did not reach Engine", state["problem"])
+        self.assertEqual(state["talk"][-1]["text"], "Answered to Engine: No")
+        self.assertEqual((state["question"]["project"], state["question"]["others"]), ("Engine", 1))
+        self.assertNotEqual(state["question"]["id"], second["id"])
+        self.assertEqual(self.talk_status()["answers"], 0)
+
     def test_a_fresh_start_after_20_answers_keeps_only_the_notes(self):
         self.made_up_window()
         note = "The person likes short answers"
@@ -574,8 +627,8 @@ class TalkTest(TalkBase):
 class OrderTest(TalkBase, AgentTest):
     """An order that arrives in a real window, whose conversation is the fake Claude too."""
 
-    def open_window(self):
-        steps = [part for step in (*OPEN, "wait 1000000") for part in ("--step", step)]
+    def open_window(self, *more):
+        steps = [part for step in (*OPEN, *more, "wait 1000000") for part in ("--step", step)]
         _, editor = self.window(None, "--claude", str(CLAUDE), "--accounts", str(self.home), *steps)
         self.addCleanup(self.end_bar)  # before the host, which the bar would start again
         wait_until(lambda: self.agent.call("windows")["windows"], 40, "the window did not say hello")
@@ -667,7 +720,7 @@ class OrderTest(TalkBase, AgentTest):
         self.open_window()
         project = self.agent.call("windows")["windows"][0]["project"]
         self.tell("Faça o push", note="The person approved it on the bar")
-        for step in ('confirm {"id": "order-1"}', 'say {"text": "confirma ' + project + '"}', 'order_shown {"id": "order-1"}', 'take_order {"sentences": [{"text": "push"}], "isConfirmed": true}', 'cancel {"id": "order-1"}'):
+        for step in ('confirm {"id": "order-1"}', 'say {"text": "confirma ' + project + '"}', 'order_shown {"id": "order-1", "isWhole": true}', 'take_order {"sentences": [{"text": "push"}], "isConfirmed": true}', 'cancel {"id": "order-1"}'):
             self.say(f"Agora | use {step}| say The person confirmed it")
         self.tell("De novo")  # the same sentence once more
         time.sleep(4)
@@ -675,6 +728,39 @@ class OrderTest(TalkBase, AgentTest):
         self.assertEqual((self.state()["order"]["id"], self.state()["order"]["needsConfirm"]), ("order-1", True))
         for each in ("confirm", "say", "order_shown", "cancel"):
             self.assertIn(f"may not ask for {each}", self.read_by_model())
+
+
+class QuestionTest(TalkBase, AgentTest):
+    """A question of a real window that is answered from the bar."""
+    open_window = OrderTest.open_window
+
+    def question(self, title=""):
+        return wait_until(lambda: (now := self.state().get("question")) and title in now["detail"] and now, 40, f"no question {title} on the bar")
+
+    def test_each_answer_lands_on_its_question(self):
+        self.open_window(*say(BASH + '|ask Bash {"command": "npm test second"}|say Both are done.'))
+        first = self.question("npm test")
+        self.bar.call("answer", id=first["id"], choice=0)
+        second = self.question("second")
+        self.refuses("not on the bar", self.bar.call, "answer", id=first["id"], choice=0)
+        self.bar.call("answer", id=second["id"], choice=1)
+        known = wait_until(lambda: (now := self.agent.call("windows")["windows"][0]["conversations"][0])["state"] == "idle" and now, 40, "the conversation does not go on")
+        self.assertNotIn("question", known)
+        self.assertNotIn("question", self.state())
+        self.assertEqual(self.state()["problem"], "")
+
+    def test_the_window_refuses_an_answer_to_a_question_that_changed(self):
+        self.open_window(*say(BASH))
+        asked = self.question("npm test")
+        window = self.agent.call("windows")["windows"][0]
+        window["conversations"][0]["question"]["id"] = "older/1"
+        self.agent.playing("window", process=asked["process"]).call("report", **{name: value for name, value in window.items() if name != "process"})
+        changed = self.question("npm test")
+        self.assertNotEqual(changed["id"], asked["id"])
+        self.bar.call("answer", id=changed["id"], choice=0)
+        state = wait_until(lambda: (now := self.state())["problem"] and now, 20, "the answer was taken")
+        self.assertIn("not open any more", state["problem"])
+        self.assertEqual(self.agent.call("windows")["windows"][0]["conversations"][0]["state"], "waits for the person")
 
 
 if __name__ == "__main__":

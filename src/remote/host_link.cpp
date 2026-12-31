@@ -361,7 +361,7 @@ void HostLink::Update(App& app) {
     m_nextLook = now + kLookEvery;
     std::string states = app.host.IsInUse() ? "in front" : "";
     for (const Json& each : app.chat.Describe()) states += each["session"].get<std::string>() + each["state"].get<std::string>() + (each.contains("active") ? "+" : "-");
-    for (const auto& tab : app.chat.Tabs()) states += tab->Questions().empty() ? "" : tab->Questions().front().id;
+    for (const auto& tab : app.chat.Tabs()) states += tab->Questions().empty() ? "" : tab->Questions().front().Handle();
     if (states == m_states && now < m_nextReport) return;
     m_states = std::move(states), m_nextReport = now + kReportEvery;
     Json report = ReportOf(app);

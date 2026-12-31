@@ -8,6 +8,7 @@
 #include "settings/settings.h"
 #include <algorithm>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <windows.h>
 
@@ -70,11 +71,11 @@ public:
             if (std::exchange(m_settings, GetSettings().Version()) != GetSettings().Version()) m_window.Restyle(), m_frames = kFramesOfChange;
             if (m_window.ClosesToReopen()) return Leave(bar_end::kUpdate);
             FollowShow();
-            if (!m_window.IsShown()) m_drawn.clear(); // the host forgets it too, and its time begins again
+            if (!m_window.IsShown()) m_drawn.clear(), m_told.clear(); // the host forgets the order too, and its time begins again
             const bool isAwake = m_window.IsShown() && (m_frames > 0 || GetTickCount64() < awakeUntil);
             if (isAwake) {
                 if (!m_window.Frame(m_state, [this](const Json& act) { Do(act); })) return EXIT_FAILURE; // the host opens it again on the card of then
-                TellOrder();
+                LookAtDrawn();
                 if (m_frames > 0) {
                     --m_frames;
                     if (m_frames == 0) TakePicture();
@@ -153,12 +154,17 @@ private:
         m_window.Show(m_state.isAsked);
     }
 
-    /// The time of an order that goes by itself begins when it was on the screen.
-    void TellOrder() {
-        const std::string now = m_state.order ? m_state.order->id : "";
-        if (std::exchange(m_drawn, now) == now || now.empty()) return;
-        m_drawnAt = GetTickCount64();
-        Do({{"do", "order_shown"}, {"id", now}});
+    /// What stands above the projects. When a part of it comes or goes, the others move under the mouse.
+    std::string Standing() const { return std::format("{}\n{}\n{}", m_state.question ? m_state.question->id : "", m_state.order ? m_state.order->id : "", m_state.problem.empty() ? "" : "problem"); }
+
+    /// The time of an order that goes by itself runs only while the person sees all of it.
+    void LookAtDrawn() {
+        if (std::string now = Standing(); m_drawn != now) m_drawn = std::move(now), m_drawnAt = GetTickCount64();
+        const std::string order = m_state.order ? m_state.order->id : "", seen = m_window.Look().isOrderWhole ? order : "";
+        if (m_frames > 1 || seen == m_told) return; // the window can still get another size
+        const std::string before = std::exchange(m_told, seen);
+        if (!seen.empty()) Do({{"do", "order_shown"}, {"id", seen}, {"isWhole", true}});
+        else if (before == order) Do({{"do", "order_shown"}, {"id", before}, {"isWhole", false}});
     }
 
     /// Esc stops the order that goes by itself, and else hides the bar.
@@ -168,15 +174,18 @@ private:
     }
 
     /// Not in the first moment, and only once.
-    bool TakesPress(const std::string& order) const { return order == m_drawn && order != m_pressed && GetTickCount64() >= m_drawnAt + kJustCame; }
+    bool TakesPress(const std::string& id) const {
+        const bool isThere = (m_state.order && m_state.order->id == id) || (m_state.question && m_state.question->id == id);
+        return isThere && m_drawn == Standing() && id != m_pressed && GetTickCount64() >= m_drawnAt + kJustCame;
+    }
 
     void Do(const Json& act) {
         const std::string what = act.value("do", "");
         if (what == "escape") return Escape();
-        if (what == "confirm" || what == "cancel") {
-            const std::string order = act.value("id", "");
-            if (!TakesPress(order)) return;
-            m_pressed = order;
+        if (what == "confirm" || what == "cancel" || what == "answer" || what == "later") {
+            const std::string id = act.value("id", "");
+            if (!TakesPress(id)) return;
+            m_pressed = what == "later" ? "" : id; // the same question comes back later
         }
         if (what == "hide") m_wantsShow = false, m_window.Hide();
         if (what == "zoom") Zoom(act.value("by", 0));
@@ -192,15 +201,16 @@ private:
             AllowSetForegroundWindow(act.value("process", 0UL)); // Windows lets only who was pressed bring another one to the front
             m_link.Ask("open_window", {{"process", act["process"]}, {"session", act["session"]}}, tell);
         }
-        if (what == "say" || what == "confirm" || what == "cancel") {
+        if (what == "say" || what == "confirm" || what == "cancel" || what == "answer" || what == "later") {
             AllowSetForegroundWindow(ASFW_ANY); // the assistant may be asked to show any of the windows
-            const bool isText = what == "say";
-            m_link.Ask(what, {{isText ? "text" : "id", act[isText ? "text" : "id"]}}, [this](const Json&, const std::string& problem) {
+            Json parameters = act;
+            parameters.erase("do");
+            m_link.Ask(what, std::move(parameters), [this](const Json&, const std::string& problem) {
                 if (!problem.empty()) m_state.problem = problem, m_frames = kFramesOfChange, m_pressed.clear();
             });
         }
-        if (what == "order_shown") m_link.Ask(what, {{"id", act["id"]}}, [this](const Json&, const std::string& problem) {
-            if (!problem.empty()) m_drawn.clear(); // the next frame tells it again
+        if (what == "order_shown") m_link.Ask(what, {{"id", act["id"]}, {"isWhole", act["isWhole"]}}, [this](const Json&, const std::string& problem) {
+            if (!problem.empty()) m_told.clear(); // the next frame tells it again
         });
     }
 
@@ -231,9 +241,11 @@ private:
     long long m_version = 0;
     ULONGLONG m_asksAgain = 0;
     std::string m_text, m_picture;
-    /// The order that the last frame had, and since when.
+    /// What the last frame had, and since when.
     std::string m_drawn;
-    /// The one that the person sent or stopped already.
+    /// The order that the host knows to be on the screen.
+    std::string m_told;
+    /// The order or the question that got its press already.
     std::string m_pressed;
     ULONGLONG m_drawnAt = 0;
 };

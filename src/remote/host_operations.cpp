@@ -97,7 +97,7 @@ Json Describe(const App& app, const Question& question) {
     }
     // Nobody says yes by voice to what they do not see whole.
     const bool isRisky = IsRisky(app, question, words) || (!isPlan && detail.size() > kLongestDetail);
-    return {{"id", question.id}, {"kind", isAsked ? kChoice : isPlan ? kPlan : kPermission}, {"title", title}, {"detail", Start(detail, kLongestDetail)}, {"choices", ChoicesOf(question)}, {"isRisky", isRisky}};
+    return {{"id", question.Handle()}, {"kind", isAsked ? kChoice : isPlan ? kPlan : kPermission}, {"title", title}, {"detail", Start(detail, kLongestDetail)}, {"choices", ChoicesOf(question)}, {"isRisky", isRisky}};
 }
 
 // ─── What the host asks ─────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ Conversation& Asked(App& app, const RemoteCall& call) {
 std::optional<Json> AnswerQuestion(App& app, RemoteCall& call) {
     Conversation& tab = Asked(app, call);
     const std::string id = call.Get<std::string>("id", "");
-    if (tab.Questions().empty() || tab.Questions().front().id != id) throw std::runtime_error("That question is not open any more");
+    if (tab.Questions().empty() || tab.Questions().front().Handle() != id) throw std::runtime_error("That question is not open any more");
     const Question& question = tab.Questions().front();
     const std::vector<std::string> choices = ChoicesOf(question);
     const int choice = call.Get<int>("choice", -1);

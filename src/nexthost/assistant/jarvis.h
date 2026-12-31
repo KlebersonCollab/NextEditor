@@ -1,4 +1,5 @@
 #pragma once
+#include "nexthost/assistant/open_questions.h"
 #include "nexthost/assistant/talk.h"
 #include "nexthost/part.h"
 #include <deque>
@@ -26,6 +27,8 @@ private:
     std::optional<Json> Confirm(HostBase& host, HostCall& call);
     std::optional<Json> Cancel(HostBase& host, HostCall& call);
     std::optional<Json> OrderShown(HostBase& host, HostCall& call);
+    std::optional<Json> Answer(HostBase& host, HostCall& call);
+    std::optional<Json> Later(HostBase& host, HostCall& call);
     // The tools of the assistant
     std::optional<Json> GiveLastAnswer(HostBase& host, HostCall& call);
     std::optional<Json> ShowWindow(HostBase& host, HostCall& call);
@@ -57,6 +60,7 @@ private:
 
     Talk m_talk;
     SpokenOrders m_orders;
+    OpenQuestions m_questions;
     /// The last ones, for `news`.
     std::deque<HostEvent> m_events;
 

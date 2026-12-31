@@ -1,6 +1,6 @@
 # The assistant "Jarvis"
 
-Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`), the typed talk (`talk.cpp`), the words that need no model (`words.cpp`) and the orders that wait on the bar (`orders.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. Send gives the order to the conversation, with the mark "by Jarvis" (`take_order` in `src/remote/host_operations.cpp`). An order without a risky word goes by itself 2 seconds after it is on the screen, and says that nobody confirmed it. Not built: questions on the bar, news by itself, the shortcut and the voice.
+Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`), the typed talk (`talk.cpp`), the words that need no model (`words.cpp`) and the orders that wait on the bar (`orders.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. Send gives the order to the conversation, with the mark "by Jarvis" (`take_order` in `src/remote/host_operations.cpp`). An order without a risky word goes by itself 2 seconds after it is on the screen, and says that nobody confirmed it. A question or a permission of a window stands on the bar with its choices (`open_questions.cpp`). Not built: news by itself, the shortcut and the voice.
 
 As it is built now, where the rest of this spec says more:
 
@@ -11,6 +11,7 @@ As it is built now, where the rest of this spec says more:
 - The assistant gets no tool that spends money: `generate_image`, `generate_3d`, `generate_sound`, `generate_speech`, `ask_model`, `judge` and `job` are refused to its role.
 - A talk keeps its account while an open window knows it. With no window open, no account is known and the bar says so. No change of account by itself yet.
 - The notes are not in the settings page yet.
+- A question on the bar and its answer cost no tokens of the assistant: the program draws it and passes the answer on. The conversation goes on after it, as after an answer in its window.
 - The voice (`nextvoice.exe`) is for 1.1, by the owner on 2026-12-31.
 - An order costs the conversation that gets it one request, as if the person typed there, and about 100 tokens for its frame. A conversation with an open question, without its login or at its limit takes none, and the bar says why.
 
@@ -89,12 +90,12 @@ Every order shows on the bar with the project, for 2 seconds, and "cancela", "Do
 
 The 2 seconds:
 
-- They begin when the bar has drawn the order on the screen (`order_shown`, which only the bar may call), and only for the first order. The host looks once a second, so it can be 3.
+- They begin when the bar has drawn the order on the screen (`order_shown`, which only the bar may call), with all of it in sight, and only for the first order. The host looks once a second, so it can be 3.
 - They do not run while the assistant answers, because the same answer can still give the sentence to another project. Something that the person types meanwhile starts them again after its answer.
-- They do not run on a bar that is hidden, fell, or waits behind a program in full screen, and begin again when it is back.
+- They do not run while a part of the order is out of sight, such as under a long question, nor on a bar that is hidden, fell, or waits behind a program in full screen, and begin again when it is back.
 - When the window took it, the bar says "Sent to Site." The assistant hears that it went without a confirmation.
 
-In the first 0.7 seconds of an order, Send, "Do not send", Enter, Esc and "confirma" with its project do not count for it: they were meant for what was there before. Esc hides the bar then, and also while an order waits for the person.
+In the first 0.7 seconds of an order, and after a question, an order or a problem above it came or went, Send, "Do not send", Enter, Esc and "confirma" with its project do not count for it: they were meant for what was there before. Esc hides the bar then, and also while an order waits for the person.
 
 | Confirms | Does not |
 |----------|----------|
@@ -104,16 +105,21 @@ In the first 0.7 seconds of an order, Send, "Do not send", Enter, Esc and "confi
 
 ### Questions and permissions of a window
 
-The program draws them on the bar from the `report` of the window, with the words of the window. The model does not see a tool to answer, only one to show a question.
+The program draws them on the bar from the `report` of the window, with the words of the window. The model has no tool for them.
 
-| Question | Click or number | Voice |
+- The one that waits longest is on the bar. "Later" puts it behind the others, and "Open the window" brings its window to the front. A question with several parts, or where more than one choice can be taken, has only that button.
+- An answer is a click, or the number of the choice in the field with Enter ("2", "option 2", "opção 2"). It counts once, and not in the first 0.7 seconds.
+- A question brings the bar to the screen by itself, without the keyboard, unless its window is in front.
+- When the answer does not reach the window, the bar says why and the question is back.
+
+| Question | Click or number | Voice (not built) |
 |----------|-----------------|-------|
 | Options to choose | yes | "opção dois", or the whole text of one option; then "confirma" and the project |
 | Permission for this one time | yes | "permite" and the project, only when `isRisky` is false |
 | Permission that `isRisky`: push, delete, outside of the folder, network, money | yes | no |
 | "Do not ask again" | only in the window | no |
 
-`answer_question` has the id of the question, so an answer never lands on another one that came meanwhile.
+`answer_question` has the id of the question and of the request, and the window compares both with what is open there, so an answer never lands on another one that came meanwhile. Only the bar may call `answer` and `later` of the host.
 
 ## The model
 
@@ -138,7 +144,6 @@ The program draws them on the bar from the `report` of the window, with the word
 | `news(minutes)` | What happened in the last minutes, 60 to begin with, at most 20 events |
 | `tell(project, session, sentences, note)` | An order of the person, by the rule above |
 | `show(project, session)` | Brings the window to the front. Opening the folder of a closed one is not built |
-| `show_question(project)` | Puts the question on the bar (not built) |
 | `remember(text)`, `forget(text)` | Its notes |
 | `services` | Credit and jobs |
 
@@ -198,5 +203,5 @@ microphone ──► name ──► speech ends ──► text ──► host �
 - [ ] With no window open, the shortcut shows the bar, and "how is it going" names the projects that were open.
 - [x] A typed order arrives word for word in the right window, with the mark and with the confirmation that it had.
 - [x] A test makes the model claim an approval in every way that its tools allow, and none arrives as words of the person.
-- [ ] A question is answered from the bar, and an answer to a question that changed is refused.
+- [x] A question is answered from the bar, and an answer to a question that changed is refused.
 - [ ] The voice works for a day with the numbers above written in this spec.

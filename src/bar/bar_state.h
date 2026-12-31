@@ -12,7 +12,7 @@ namespace next {
 ///     {"opens": 1, "isShown": true, "isAsked": false, "microphone": "hearing", "canWrite": true, "problem": "",
 ///      "projects": [{"process": 12, "session": "…", "project": "Site", "title": "Fix the menu", "state": "working"}],
 ///      "talk": [{"who": "you", "text": "…"}],
-///      "question": {"id": "…", "project": "Site", "title": "…", "detail": "…", "choices": ["Yes", "No"], "isRisky": true},
+///      "question": {"id": "…", "process": 12, "session": "…", "project": "Site", "title": "…", "detail": "…", "choices": ["Yes", "No"], "isRisky": true, "others": 0},
 ///      "order": {"id": "…", "project": "Site", "text": "…", "needsConfirm": false, "goesIn": 2}}
 ///
 /// What is not in it is not shown.
@@ -35,8 +35,14 @@ struct BarState {
         std::string project;
         std::string title;
         std::string detail;
+        /// None when only the window has them.
         std::vector<std::string> choices;
         bool isRisky = false;
+        /// Of its window.
+        unsigned long process = 0;
+        std::string session;
+        /// How many more wait.
+        int others = 0;
     };
     /// What the person said for a project, before it goes there.
     struct Order {
@@ -83,6 +89,8 @@ struct BarLook {
     /// The smallest text in pixels, and the lowest contrast between a text and what is behind it.
     float smallestText = 0;
     float lowestContrast = 0;
+    /// The whole order is on the screen, and not only a part of it.
+    bool isOrderWhole = false;
 };
 
 /// The colours of the bar, which is read from further away than the editor, so each text has a contrast of 7 to 1 or more.

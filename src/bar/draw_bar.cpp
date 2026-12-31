@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
+#include <utility>
 
 namespace next {
 namespace {
@@ -20,6 +21,8 @@ constexpr size_t kLinesOfTalk = 6;
 constexpr const char *kWorking = "working", *kWaits = "waits for the person";
 
 BarLook g_look;
+/// The end of the order is on the screen, with its buttons. A long one has no room to be there whole.
+bool g_seesSend = false;
 
 /// Of a part of a colour, by the rule of WCAG 2.
 float Light(ImU32 color) {
@@ -157,20 +160,32 @@ void DrawQuestion(const BarState::Question& question, const BarAct& act) {
         Write(question.title, color::kText, color::kSurface);
         if (!question.detail.empty()) Write(question.detail, color::kMuted, color::kSurface);
         if (question.isRisky) Write("This can destroy something. Read it before you answer", color::kRed, color::kSurface);
+        if (question.choices.empty()) Write("Only its window has the answers", color::kMuted, color::kSurface);
+        bool isFirst = true;
+        const auto button = [&](const std::string& text) {
+            const float width = ImGui::CalcTextSize(text.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
+            if (!std::exchange(isFirst, false) && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+            return TextButton("", text.c_str());
+        };
         for (size_t i = 0; i < question.choices.size(); ++i) {
-            const std::string& choice = question.choices[i];
-            const float width = ImGui::CalcTextSize(choice.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
-            if (i && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+            const std::string number = std::to_string(i + 1);
+            std::string text = number + "  " + question.choices[i];
+            if (ImGui::CalcTextSize(text.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x > ImGui::GetContentRegionAvail().x) { // a button cuts what does not fit in it
+                Write(text, color::kText, color::kSurface);
+                text = number, isFirst = true;
+            }
             ImGui::PushID(static_cast<int>(i));
-            if (TextButton("", choice.c_str())) act({{"do", "answer"}, {"id", question.id}, {"choice", choice}});
+            if (button(text)) act({{"do", "answer"}, {"id", question.id}, {"choice", i}});
             ImGui::PopID();
         }
+        if (button("Open the window")) act({{"do", "open"}, {"process", question.process}, {"session", question.session}});
+        if (question.others && button(std::format("Later ({} more)", question.others))) act({{"do", "later"}, {"id", question.id}});
     });
 }
 
 std::string WhenItGoes(const BarState::Order& order) {
     if (order.needsConfirm) return std::format("Waits for you: Enter, Send, or write \"confirm {}\"", order.project);
-    if (!order.goesIn) return "Goes by itself after the answer. Esc stops it";
+    if (!order.goesIn) return "Goes by itself when the answer is done and you see all of this. Esc stops it";
     return std::format("Goes in {} second{}. Esc stops it", order.goesIn, order.goesIn == 1 ? "" : "s");
 }
 
@@ -186,6 +201,9 @@ void DrawOrder(const BarState::Order& order, const BarAct& act) {
         ImGui::SameLine();
         if (TextButton("", "Do not send")) act({{"do", "cancel"}, {"id", order.id}});
     });
+    const ImRect& seen = ImGui::GetCurrentWindow()->InnerRect;
+    g_look.isOrderWhole = ImGui::GetItemRectMin().y >= seen.Min.y && ImGui::GetItemRectMax().y <= seen.Max.y;
+    g_seesSend = ImGui::GetItemRectMin().y < seen.Max.y && ImGui::GetItemRectMax().y <= seen.Max.y && ImGui::GetItemRectMax().y > seen.Min.y;
 }
 
 } // namespace
@@ -235,7 +253,7 @@ BarLook DrawBar(const BarState& state, float width, float most, bool takesKeyboa
         Note(color::kFaint, color::kField);
         if (ImGui::InputTextWithHint("##say", "Write to the assistant", &written, ImGuiInputTextFlags_EnterReturnsTrue)) {
             if (!written.empty()) act({{"do", "say"}, {"text", written}});
-            else if (state.order && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) act({{"do", "confirm"}, {"id", state.order->id}});
+            else if (state.order && g_seesSend && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) act({{"do", "confirm"}, {"id", state.order->id}});
             written.clear(); // and a key that is held sends no order
             ImGui::SetKeyboardFocusHere(-1); // Enter leaves the field, and the next one is for the order that comes
         }

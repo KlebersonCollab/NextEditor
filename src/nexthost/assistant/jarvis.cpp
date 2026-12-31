@@ -139,7 +139,9 @@ std::vector<HostOperation> Jarvis::Operations() {
         {"say", "What the person typed for the assistant.", R"({"text": {"type": "string"}})", {"text"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Say), true},
         {"confirm", "The person sends the order that is on the bar.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Confirm), true},
         {"cancel", "The person does not send the order that is on the bar.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Cancel), true},
-        {"order_shown", "The bar has drawn this order.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::OrderShown), true},
+        {"order_shown", "The bar has drawn this order, all of it or, without `isWhole`, not any more.", R"({"id": {"type": "string"}, "isWhole": {"type": "boolean"}})", {"id", "isWhole"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::OrderShown), true},
+        {"answer", "The person answers the question that is on the bar.", R"({"id": {"type": "string"}, "choice": {"type": "integer"}})", {"id", "choice"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Answer), true},
+        {"later", "The person wants the next question first.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Later), true},
         // The help is short because the assistant reads it with each request.
         {"last_answer", "The end of the last answer in a project.", kOfProject, {"project"}, RemoteEffect::Reads, kAssistant, of(&Jarvis::GiveLastAnswer)},
         {"show", "Brings the window of a project to the front.", kOfProject, {"project"}, RemoteEffect::Reads, kAssistant, of(&Jarvis::ShowWindow)},
@@ -206,6 +208,7 @@ void Jarvis::Update(HostBase& host) {
     else m_talk.Close();
     if (host.Setting("assistant.enabled")) m_orders.Update(host, m_talk.IsAnswering()); // after the talk, which begins to answer what was just typed
     for (const std::string& project : m_orders.TakeSent()) m_talk.AddLine("assistant", std::format("Sent to {}.", project));
+    if (m_questions.Update(host.Windows()) && host.Setting("assistant.enabled")) ShowNews(host);
     if (m_talk.TakeNews()) ShowNews(host);
     Renew(host);
 }
@@ -234,7 +237,10 @@ void Jarvis::Renew(HostBase& host) {
         for (const Talk::Line& line : m_talk.Lines()) talk.push_back({{"who", line.who}, {"text", line.text}});
         if (m_talk.IsAnswering()) talk.push_back({{"who", "assistant"}, {"text", "…"}});
         state["talk"] = std::move(talk);
-        state["problem"] = m_orders.problem.empty() ? m_talk.problem : m_orders.problem;
+        state["problem"] = !m_questions.problem.empty() ? m_questions.problem : m_orders.problem.empty() ? m_talk.problem : m_orders.problem;
+        if (const OpenQuestion* open = m_questions.First())
+            state["question"] = {{"id", open->Id()}, {"process", open->process}, {"session", open->session}, {"project", open->project}, {"title", open->asked.title}, {"detail", open->asked.detail}, {"choices", open->asked.choices},
+                                 {"isRisky", open->asked.isRisky}, {"others", m_questions.Others()}};
         if (const SpokenOrder* order = m_orders.First()) {
             std::string text;
             for (const Sentence& each : order->sentences) text += (text.empty() ? "" : "\n") + each.text;
@@ -299,6 +305,8 @@ bool Jarvis::DoWord(HostBase& host, const std::string& text) {
     using Kind = SpokenWord::Kind;
     const SpokenWord word = WordOf(text);
     const SpokenOrder* order = m_orders.First();
+    const OpenQuestion* question = m_questions.First();
+    const auto choice = word.kind == Kind::Choose ? static_cast<size_t>(word.rest.front() - '1') : 0;
     std::string answer;
     switch (word.kind) {
     case Kind::None: return false;
@@ -314,13 +322,20 @@ bool Jarvis::DoWord(HostBase& host, const std::string& text) {
     case Kind::Cancel: answer = order ? "The order was canceled." : "No order waits."; break;
     case Kind::Stop: answer = m_talk.IsAnswering() ? "" : "Nothing is being answered."; break;
     case Kind::Mute: answer = "There is no voice yet."; break;
-    case Kind::Choose: answer = "There is no question on the bar."; break;
+    case Kind::Choose:
+        if (!question && PlainWords(text).size() == 1) return false; // a number alone can be an answer to the assistant
+        if (!question) answer = "There is no question on the bar.";
+        else if (SteadySeconds() < m_questions.Since() + kJustCame) answer = "Another question came just now. Read it and write that again.", question = nullptr;
+        else if (choice >= question->asked.choices.size()) answer = "That question has no such choice.", question = nullptr;
+        else answer = std::format("Answered to {}: {}", question->project, question->asked.choices[choice]);
+        break;
     case Kind::Repeat: answer = m_talk.LastAnswer().empty() ? "There is no answer yet." : m_talk.LastAnswer(); break;
     case Kind::Open: break; // it was typed on the bar, so that is on the screen
     }
     m_talk.AddLine("you", text);
     if (word.kind == Kind::Confirm && !word.rest.empty()) m_orders.Confirm(host, order->id);
     if (word.kind == Kind::Cancel && order) m_orders.Cancel(order->id);
+    if (word.kind == Kind::Choose && question) m_questions.Answer(host, question->Id(), static_cast<int>(choice));
     if (word.kind == Kind::Stop) m_talk.Stop();
     if (!answer.empty()) m_talk.AddLine("assistant", answer);
     return true;
@@ -330,7 +345,7 @@ std::optional<Json> Jarvis::Say(HostBase& host, HostCall& call) {
     if (!host.Setting("assistant.enabled")) throw std::runtime_error("The assistant is off. The person turns it on in the settings");
     std::string text = call.Get<std::string>("text", "");
     if (PlainWords(text).empty()) throw std::runtime_error("There is nothing to say");
-    m_orders.problem.clear(), m_talk.problem.clear();
+    m_questions.problem.clear(), m_orders.problem.clear(), m_talk.problem.clear();
     if (!DoWord(host, text)) m_talk.Say(std::move(text));
     return Json::object(); // the Update after this one sends it
 }
@@ -346,7 +361,19 @@ std::optional<Json> Jarvis::Cancel(HostBase&, HostCall& call) {
 }
 
 std::optional<Json> Jarvis::OrderShown(HostBase&, HostCall& call) {
-    m_orders.Show(call.Get<std::string>("id", ""));
+    const std::string id = call.Get<std::string>("id", "");
+    if (call.Get<bool>("isWhole", false)) m_orders.Show(id);
+    else if (const SpokenOrder* first = m_orders.First(); first && first->id == id) m_orders.Hide();
+    return Json::object();
+}
+
+std::optional<Json> Jarvis::Answer(HostBase& host, HostCall& call) {
+    m_questions.Answer(host, call.Get<std::string>("id", ""), call.Get<int>("choice", -1));
+    return Json::object();
+}
+
+std::optional<Json> Jarvis::Later(HostBase&, HostCall& call) {
+    m_questions.Later(call.Get<std::string>("id", ""));
     return Json::object();
 }
 
