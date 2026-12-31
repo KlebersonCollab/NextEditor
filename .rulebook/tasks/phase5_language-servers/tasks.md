@@ -1,5 +1,5 @@
 ## 1. Implementation
-- [ ] 1.1 Client over standard input and output
+- [x] 1.1 Client over standard input and output
 - [ ] 1.2 Errors in the text and in the Problems tab
 - [ ] 1.3 Completion, hover, signature, go to definition, references, rename, format
 - [ ] 1.4 Settings per language, tried with clangd and a Python server

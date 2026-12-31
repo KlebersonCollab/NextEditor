@@ -576,7 +576,7 @@ std::string ProblemsOf(const App& app, const Document* document) {
     size_t count = 0;
     if (const auto* code = document ? dynamic_cast<const CodeEditor*>(document->editor.get()) : nullptr)
         for (const CodeProblem& problem : code->Problems())
-            if (count++ < kMost) text += std::format("- {}:{}: {}\n", code->Path(), problem.line, problem.text);
+            if (problem.level <= ProblemLevel::Warning && count++ < kMost) text += std::format("- {}:{}: {}\n", code->Path(), problem.line, problem.text);
     if (count) return text;
     for (size_t i = app.log.size(); i-- > 0 && count < kMost;)
         if (app.log[i].level == LogLevel::Error) ++count, text.insert(0, std::format("- {}: {}{}\n", app.log[i].source, app.log[i].text, app.log[i].file.empty() ? "" : std::format(" ({}:{})", app.log[i].file, app.log[i].line)));

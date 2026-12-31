@@ -80,6 +80,10 @@ public:
     TextBuffer& Buffer() { return m_buffer; }
     const TextBuffer& Buffer() const { return m_buffer; }
     const std::vector<CodeProblem>& Problems() const { return m_problems; }
+    /// What the language server found in the text as it is now, in the place of what it found before.
+    void SetServerProblems(std::vector<CodeProblem> problems);
+    /// Keeps them with their lines after so many lines came at the cursor, or went. The server says the exact places soon.
+    void MoveServerProblems(int lines);
     /// Functions and types of the file, looked for when somebody asks.
     const std::vector<Symbol>& Symbols() const;
     const std::string& Path() const { return m_path; }
@@ -119,6 +123,10 @@ private:
 
     std::vector<CodeProblem> m_problems;
     std::vector<CodeProblem> m_checked;
+    /// What the editor, plugins and mods found, and what the language server did. m_problems is both.
+    std::vector<CodeProblem> m_found;
+    std::vector<CodeProblem> m_served;
+    void JoinProblems();
     mutable std::vector<Symbol> m_symbols;
     mutable int m_symbolsRevision = -1;
     int m_checkedRevision = -1;

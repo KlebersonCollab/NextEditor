@@ -24,10 +24,14 @@ struct WaitingProgram {
     void* thread = nullptr;
     void* input = nullptr;
     void* output = nullptr;
+    /// Only from CreateWaitingApart. In the others the errors come with the output.
+    void* errors = nullptr;
     unsigned long id = 0;
     unsigned long problem = 0;
 };
 WaitingProgram CreateWaiting(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables);
+/// The same with its errors apart from its output. It ends with the editor from its first moment on.
+WaitingProgram CreateWaitingApart(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables);
 
 /// The folder of the person in Windows, for a program that must not run in the one of the project. Empty when Windows does not say it.
 std::filesystem::path HomeOfUser();

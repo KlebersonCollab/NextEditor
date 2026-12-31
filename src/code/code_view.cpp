@@ -894,25 +894,46 @@ void CodeView::DrawSpaces(const Layout& layout, Position from, Position to) {
 
 float CodeView::EndOf(const Layout& layout, const Row& row) const { return layout.origin.x + static_cast<float>(ColumnsTo(row, row.end)) * layout.cell.x; }
 
-/// Underlines the line and writes the message after it.
-void CodeView::DrawProblem(const Layout& layout, const CodeProblem& problem) const {
+static ImU32 ColorOf(ProblemLevel level) { return level == ProblemLevel::Error ? color::kRed : level == ProblemLevel::Warning ? color::kGold : color::kBlue; }
+
+/// Underlines the letters, or the whole line when the problem has none, and writes the message after the line. The mouse over the
+/// letters shows all of it.
+void CodeView::DrawProblem(const Layout& layout, const CodeProblem& problem, bool hasMessage) const {
     const int line = std::clamp(problem.line - 1, 0, static_cast<int>(m_buffer.Lines().size()) - 1);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const std::string& text = m_buffer.Lines()[Index(line)];
     for (auto row = std::ranges::lower_bound(layout.rows, line, {}, &Row::line); row != layout.rows.end() && row->line == line; ++row) {
         const float x = layout.origin.x, top = layout.Top(row->number);
-        const float from = x + static_cast<float>(row->start > 0 ? Index(row->hang) : std::min(text.find_first_not_of(' '), text.size())) * layout.cell.x;
-        const float to = std::max(EndOf(layout, *row), from + layout.cell.x * 2);
-        const float step = Px(3), y = top + layout.cell.y - Px(2);
-        for (float at = from; at < std::min(to, x + static_cast<float>(layout.lastColumn) * layout.cell.x); at += step * 2) {
-            draw->AddLine({at, y}, {at + step, y - Px(2)}, color::kRed, Px(1));
-            draw->AddLine({at + step, y - Px(2)}, {at + step * 2, y}, color::kRed, Px(1));
+        const float start = x + static_cast<float>(row->start > 0 ? Index(row->hang) : std::min(text.find_first_not_of(' '), text.size())) * layout.cell.x;
+        const float end = std::max(EndOf(layout, *row), start + layout.cell.x * 2);
+        float from = start, to = end;
+        if (problem.level != ProblemLevel::Error || problem.from != problem.to || problem.from.column > 0) { // a server says the letters
+            const int last = problem.to.line > line ? static_cast<int>(text.size()) : problem.to.column;
+            const auto place = [&](int column) { return x + static_cast<float>(ColumnsTo(*row, std::clamp(column, row->start, row->end))) * layout.cell.x; };
+            from = place(problem.from.column), to = std::max(place(last), from + layout.cell.x);
+            if (problem.from.column > row->end || (last <= row->start && row->start > 0)) to = from; // in another row of the line
         }
-        if (!row->isLast) continue;
+        const ImU32 tint = ColorOf(problem.level);
+        if (to > from && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect({from, top}, {to, top + layout.cell.y})) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(Px(520));
+            ImGui::TextUnformatted(problem.text.c_str());
+            NameItem(problem.text);
+            ImGui::TextDisabled("%s", problem.source.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        const float step = Px(3), bottom = top + layout.cell.y - Px(2), waveEnd = std::min(to, x + static_cast<float>(layout.lastColumn) * layout.cell.x);
+        for (float at = from, rise = -Px(2), y = bottom; at < waveEnd; at += step, y += rise, rise = -rise) {
+            const float width = std::min(step, waveEnd - at); // the last one ends with the letters
+            draw->AddLine({at, y}, {at + width, y + rise * width / step}, tint, Px(1));
+        }
+        if (!row->isLast || !hasMessage) continue;
         const float inset = (layout.cell.y - ImGui::GetFontSize()) * 0.5f;
         const next::Fold* fold = m_folds.At(line);
         const float room = fold && fold->isClosed ? CountWidth(*fold) + layout.cell.x : 0;
-        draw->AddText({to + layout.cell.x * 3 + room, top + inset}, IM_COL32(200, 120, 115, 255), problem.text.c_str());
+        const char* const text = problem.text.c_str();
+        draw->AddText({end + layout.cell.x * 3 + room, top + inset}, problem.level == ProblemLevel::Error ? IM_COL32(200, 120, 115, 255) : IM_COL32(178, 148, 96, 255), text, text + std::min(problem.text.find('\n'), problem.text.size()));
     }
 }
 
@@ -939,7 +960,11 @@ void CodeView::DrawText(const Layout& layout, const std::vector<CodeProblem>& pr
     DrawGuides(layout);
     for (const Row& row : layout.rows) DrawRow(layout, row, layout.Top(row.number));
     DrawSpaces(layout, carets);
-    for (const CodeProblem& problem : problems) DrawProblem(layout, problem);
+    for (int told = 0; const CodeProblem& problem : problems) { // sorted by line, and each line has room for one message
+        const bool isTold = problem.level <= ProblemLevel::Warning && problem.line != told;
+        if (isTold) told = problem.line;
+        DrawProblem(layout, problem, isTold);
+    }
     if (const bool isBlinkOn = std::fmod(ImGui::GetTime() - m_blinkStart, 1.0) < 0.55; ImGui::IsWindowFocused() && isBlinkOn)
         for (const Caret& caret : carets) DrawCursor(layout, caret);
 
@@ -947,9 +972,10 @@ void CodeView::DrawText(const Layout& layout, const std::vector<CodeProblem>& pr
     draw->AddRectFilled({window.x, window.y}, {window.x + layout.gutter - Px(kGutterEnd), window.y + ImGui::GetWindowHeight()}, color::kBackground);
     for (const Row& row : layout.rows) {
         if (row.start > 0) continue;
-        const bool isWrong = std::ranges::contains(problems, row.line + 1, &CodeProblem::line);
+        const auto worst = std::ranges::min_element(problems, {}, [&](const CodeProblem& each) { return each.line == row.line + 1 ? static_cast<int>(each.level) : 9; });
+        const bool isWrong = worst != problems.end() && worst->line == row.line + 1 && worst->level <= ProblemLevel::Warning;
         const bool isCurrent = std::ranges::any_of(carets, [&](const Caret& caret) { return caret.cursor.line == row.line; });
-        DrawNumber(layout, row.line, layout.Top(row.number), isWrong ? color::kRed : isCurrent ? kCurrentNumber : kLineNumber);
+        DrawNumber(layout, row.line, layout.Top(row.number), isWrong ? ColorOf(worst->level) : isCurrent ? kCurrentNumber : kLineNumber);
     }
     if (diff) DrawMarks(layout, *diff);
 }
@@ -1087,8 +1113,9 @@ void CodeView::DrawMinimap(ImVec2 from, ImVec2 size, const std::vector<CodeProbl
         }
     }
     for (const CodeProblem& problem : problems) {
+        if (problem.level > ProblemLevel::Warning) continue;
         const float y = top(static_cast<float>(m_folds.RowOf(problem.line - 1)));
-        draw->AddRectFilled({from.x, y}, {from.x + size.x, y + step * static_cast<float>(m_folds.RowsOf(problem.line - 1))}, IM_COL32(231, 148, 142, 120));
+        draw->AddRectFilled({from.x, y}, {from.x + size.x, y + step * static_cast<float>(m_folds.RowsOf(problem.line - 1))}, (ColorOf(problem.level) & 0x00FFFFFF) | 0x78000000);
     }
     const float height = m_viewHeight / lineHeight * step, slider = top(m_scrollY / lineHeight), travel = std::min(size.y, static_cast<float>(count) * step) - height;
     ImGui::SetCursorScreenPos(from);

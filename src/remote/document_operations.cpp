@@ -64,7 +64,11 @@ std::optional<Json> CloseDocument(App& app, RemoteCall& call) {
 
 Json Describe(const std::vector<CodeProblem>& problems) {
     Json list = Json::array();
-    for (const CodeProblem& problem : problems) list.push_back(std::format("{}: {}", problem.line, problem.text));
+    constexpr size_t kMost = 20; // each one costs tokens in every answer about the document
+    const auto matters = [](const CodeProblem& problem) { return problem.level <= ProblemLevel::Warning; };
+    for (const CodeProblem& problem : problems)
+        if (matters(problem) && list.size() < kMost) list.push_back(std::format("{}: {}{}", problem.line, problem.level == ProblemLevel::Warning ? "warning: " : "", problem.text));
+    if (const auto count = static_cast<size_t>(std::ranges::count_if(problems, matters)); count > kMost) list.push_back(std::format("and {} more", count - kMost));
     return list;
 }
 
@@ -92,7 +96,7 @@ std::optional<Json> ReadCode(App& app, RemoteCall& call) {
     const TextBuffer& buffer = code->Buffer();
     answer["open"] = true, answer["unsaved"] = code->IsDirty(), answer["cursor"] = buffer.cursor.line + 1;
     if (buffer.HasSelection()) answer["selected"] = {{"from", buffer.SelectionStart().line + 1}, {"to", buffer.SelectionEnd().line + 1}, {"text", buffer.SelectedText()}};
-    if (!code->Problems().empty()) answer["problems"] = Describe(code->Problems());
+    if (Json problems = Describe(code->Problems()); !problems.empty()) answer["problems"] = std::move(problems);
     return answer;
 }
 

@@ -1,0 +1,291 @@
+#include "lsp/language_servers.h"
+#include "agent/agent_link.h"
+#include "app/app.h"
+#include "code/editor_code.h"
+#include "lsp/protocol.h"
+#include "platform/files.h"
+#include "platform/host.h"
+#include "platform/process.h"
+#include "settings/settings.h"
+#include <algorithm>
+#include <format>
+#include <imgui.h>
+#include <iterator>
+#include <thread>
+
+namespace next {
+namespace {
+
+constexpr std::size_t kMostText = 1 << 20;
+constexpr double kQuiet = 0.2;       // seconds after the last change before the text goes
+constexpr double kWithoutFiles = 30; // seconds before a server that nobody needs stops
+constexpr double kFallsCount = 180;  // seconds that a fall counts
+constexpr double kPauses[] = {1, 5, 25};
+
+struct Candidate {
+    const wchar_t* program;
+    std::vector<std::string> arguments;
+};
+
+/// Finds the program, in another thread. `own` is what the person wrote in the settings.
+PipedProgram::Launch FindServer(const std::string& own, const std::vector<Candidate>& candidates, const char* name) {
+    PipedProgram::Launch launch;
+    launch.folder = HomeOfUser(); // not the project, which could have a program with the name of a usual one
+    if (std::vector<std::string> words = SplitCommandLine(own); !words.empty()) {
+        std::filesystem::path program = PathFrom(words.front());
+        words.erase(words.begin());
+        if (program.extension() == ".py") words.insert(words.begin(), PathText(program)), program = FindPython();
+        else if (!program.is_absolute()) program = FindProgram(program.has_extension() ? program.c_str() : (program.wstring() + L".exe").c_str());
+        std::error_code problem;
+        if (program.empty() || !std::filesystem::is_regular_file(program, problem)) launch.problem = "the program of the settings was not found";
+        launch.program = program, launch.arguments = std::move(words);
+        return launch;
+    }
+    for (const Candidate& each : candidates)
+        if (launch.program = FindProgram(each.program); !launch.program.empty()) {
+            launch.arguments = each.arguments;
+            return launch;
+        }
+    launch.problem = std::string(name) + " is not installed";
+    return launch;
+}
+
+std::string TextOf(const CodeEditor& editor) {
+    std::string text;
+    for (const std::string& line : editor.Buffer().Lines()) {
+        if (text.size() > kMostText) break;
+        if (&line != &editor.Buffer().Lines().front()) text += '\n';
+        text += line;
+    }
+    return text;
+}
+
+CodeProblem ProblemIn(const std::vector<std::string>& lines, const ServerProblem& found) {
+    const int last = static_cast<int>(lines.size()) - 1;
+    const auto place = [&](int line, int units) {
+        if (line > last) return Position{last, static_cast<int>(lines[static_cast<std::size_t>(last)].size())};
+        line = std::max(line, 0);
+        return Position{line, BytesFromUnits(lines[static_cast<std::size_t>(line)], units)};
+    };
+    const Position from = place(found.line, found.from);
+    return {from.line + 1, found.text, found.source, static_cast<ProblemLevel>(found.severity - 1), from, std::max(from, place(found.endLine, found.end))};
+}
+
+} // namespace
+
+struct LanguageServers::Kind {
+    const char* name;
+    const char* setting;
+    std::vector<std::pair<const char*, const char*>> languages; // of the editor, and of the protocol
+    std::vector<Candidate> candidates;
+};
+
+struct LanguageServers::File {
+    std::weak_ptr<Editor> editor;
+    std::filesystem::path path;
+    std::string key;
+    const char* language = "";
+    /// Of the buffer when the server got it, and when a change was seen.
+    int sentRevision = -1;
+    int seenRevision = -1;
+    double changedAt = 0;
+    int version = 0;
+    std::size_t lines = 0;
+    bool isOpen = false;
+    bool isSeen = false;
+};
+
+struct LanguageServers::Server {
+    explicit Server(Kind given) : kind(std::move(given)) {}
+    Kind kind;
+    std::string own;
+    std::unique_ptr<LanguageClient> client;
+    std::map<const CodeEditor*, File> files;
+    std::vector<double> falls;
+    double startsAt = 0;
+    double emptySince = 0;
+    bool isOff = false;
+    bool needsTrust = false;
+    std::string notice;
+};
+
+LanguageServers::LanguageServers() {
+    const unsigned int threads = std::max(1u, std::thread::hardware_concurrency() / 4);
+    m_servers.push_back(std::make_unique<Server>(Kind{"clangd", "code.cpp-server", {{"C++", "cpp"}, {"C", "c"}}, {{L"clangd.exe", {"--log=error", "-j=" + std::to_string(threads)}}}}));
+    m_servers.push_back(std::make_unique<Server>(Kind{"A language server for Python",
+                                                      "code.python-server",
+                                                      {{"Python", "python"}},
+                                                      {{L"basedpyright-langserver.exe", {"--stdio"}}, {L"pyright-langserver.exe", {"--stdio"}}, {L"pyright-langserver.cmd", {"--stdio"}}, {L"pylsp.exe", {}}}}));
+}
+
+LanguageServers::~LanguageServers() = default;
+
+void LanguageServers::StopAll() {
+    for (const std::unique_ptr<Server>& server : m_servers) {
+        for (auto& [editor, file] : server->files)
+            if (const std::shared_ptr<Editor> held = file.editor.lock()) static_cast<CodeEditor*>(held.get())->SetServerProblems({});
+        *server = Server(std::move(server->kind));
+    }
+}
+
+void LanguageServers::Restart() { StopAll(); }
+
+void LanguageServers::Update(App& app) {
+    if (!GetSettings().On("code.language-servers") || !app.HasFolder()) {
+        if (std::ranges::any_of(m_servers, [](const auto& server) { return !server->files.empty() || server->client; })) StopAll();
+        return;
+    }
+    const double now = ImGui::GetTime();
+    for (const std::unique_ptr<Server>& server : m_servers) {
+        if (const std::string own = GetSettings().Text(server->kind.setting); own != server->own) {
+            *server = Server(std::move(server->kind)); // its files come again below
+            server->own = own;
+        }
+        Follow(app, *server, now);
+        Begin(app, *server, now);
+        if (!server->client) continue;
+        server->client->Update();
+        Take(app, *server);
+        if (server->client->GetStage() == LanguageClient::Stage::Ended) Ended(app, *server, now);
+        else Send(app, *server, now);
+        if (!server->client) continue;
+        if (const auto wait = server->client->WaitTime()) app.host.WakeIn(std::chrono::duration<double>(*wait).count());
+    }
+}
+
+/// Finds the files that are open now, and moves their problems with the lines.
+void LanguageServers::Follow(App& app, Server& server, double now) {
+    for (auto& [editor, file] : server.files) file.isSeen = false;
+    for (const Document& document : app.documents) {
+        const auto* code = dynamic_cast<const CodeEditor*>(document.editor.get());
+        if (!code || document.path.empty()) continue;
+        const auto language = std::ranges::find(server.kind.languages, code->Speech().name, [](const auto& each) { return std::string_view(each.first); });
+        if (language == server.kind.languages.end() || !code->CanSave() || PathFrom(document.path).is_absolute()) continue; // outside of the folder
+        const auto known = server.files.find(code);
+        if (known != server.files.end() && !known->second.editor.expired()) {
+            known->second.isSeen = true;
+            continue;
+        }
+        File& file = server.files[code];
+        if (file.isOpen && server.client) server.client->Close(file.path); // another one was at the same address
+        file = {};
+        file.editor = document.editor, file.path = app.folder / PathFrom(document.path), file.key = FileKeyOf(file.path), file.language = language->second, file.isSeen = true;
+        file.lines = code->Buffer().Lines().size();
+    }
+    std::erase_if(server.files, [&](const auto& each) {
+        if (!each.second.isSeen && each.second.isOpen && server.client) server.client->Close(each.second.path);
+        return !each.second.isSeen;
+    });
+    if (!server.files.empty()) server.emptySince = now;
+    for (auto& [code, file] : server.files) {
+        const int revision = code->Buffer().Revision();
+        if (file.seenRevision == revision) continue;
+        file.seenRevision = revision, file.changedAt = now;
+        const std::size_t lines = code->Buffer().Lines().size(), before = std::exchange(file.lines, lines);
+        if (lines != before) static_cast<CodeEditor*>(file.editor.lock().get())->MoveServerProblems(static_cast<int>(lines) - static_cast<int>(before));
+    }
+}
+
+void LanguageServers::Begin(App& app, Server& server, double now) {
+    server.needsTrust = !server.files.empty() && !app.chat.IsTrusted();
+    if (server.client || server.files.empty() || server.isOff || server.needsTrust) return;
+    if (now < server.startsAt) return app.host.WakeIn(server.startsAt - now);
+    LanguageClient::Setup setup;
+    setup.root = app.folder;
+    setup.wake = [host = &app.host] { host->Wake(); };
+    setup.find = [own = server.own, candidates = server.kind.candidates, name = server.kind.name] { return FindServer(own, candidates, name); };
+    server.client = std::make_unique<LanguageClient>(std::move(setup));
+    for (auto& [code, file] : server.files) file.isOpen = false, file.sentRevision = -1;
+}
+
+void LanguageServers::Send(App& app, Server& server, double now) {
+    LanguageClient& client = *server.client;
+    if (client.GetStage() == LanguageClient::Stage::Ready) server.notice.clear();
+    if (server.files.empty()) {
+        if (now - server.emptySince >= kWithoutFiles) client.Stop();
+        else app.host.WakeIn(server.emptySince + kWithoutFiles - now);
+        return;
+    }
+    for (auto& [code, file] : server.files) {
+        const int revision = code->Buffer().Revision();
+        if (file.sentRevision == revision) continue;
+        if (const double due = file.changedAt + kQuiet; file.isOpen && now < due) {
+            app.host.WakeIn(due - now);
+            continue;
+        }
+        if (client.Unsent() > kMostText) {
+            app.host.WakeIn(kQuiet); // it is behind. Then it gets only the last text
+            continue;
+        }
+        file.sentRevision = revision;
+        std::string text = TextOf(*code);
+        if (text.size() > kMostText) {
+            if (std::exchange(file.isOpen, false)) client.Close(file.path);
+            static_cast<CodeEditor*>(file.editor.lock().get())->SetServerProblems({});
+        } else if (std::exchange(file.isOpen, true)) file.version = client.Change(file.path, std::move(text));
+        else client.Open(file.path, file.language, std::move(text)), file.version = 1;
+    }
+}
+
+void LanguageServers::Take(App& app, Server& server) {
+    for (const std::string& text : server.client->TakeMessages()) app.Log(LogLevel::Warning, server.kind.name, text);
+    for (const ServerProblems& each : server.client->TakeProblems()) {
+        const auto found = std::ranges::find_if(server.files, [&](const auto& file) { return file.second.key == each.file; });
+        if (found == server.files.end()) continue;
+        const File& file = found->second;
+        const std::vector<std::string>& lines = found->first->Buffer().Lines();
+        // Of a text that is no more on the screen. The answer to the last one comes.
+        if ((each.version && *each.version < file.version) || file.sentRevision != found->first->Buffer().Revision()) continue;
+        std::vector<CodeProblem> problems;
+        problems.reserve(each.problems.size());
+        for (const ServerProblem& problem : each.problems) problems.push_back(ProblemIn(lines, problem));
+        static_cast<CodeEditor*>(file.editor.lock().get())->SetServerProblems(std::move(problems));
+    }
+}
+
+void LanguageServers::Ended(App& app, Server& server, double now) {
+    const std::string reason = server.client->Reason();
+    const bool wasFound = !reason.ends_with("is not installed") && !reason.ends_with("was not found");
+    server.client.reset();
+    for (auto& [code, file] : server.files) static_cast<CodeEditor*>(file.editor.lock().get())->SetServerProblems({});
+    if (reason.empty()) return; // it stopped because nobody needed it
+    const std::string name = server.kind.name;
+    if (!wasFound) {
+        server.isOff = true;
+        server.notice = reason.starts_with(name) ? reason : name + ": " + reason;
+        return;
+    }
+    std::erase_if(server.falls, [&](double fall) { return now - fall > kFallsCount; });
+    const std::size_t count = server.falls.size();
+    server.falls.push_back(now);
+    server.isOff = count >= std::size(kPauses);
+    if (!server.isOff) server.startsAt = now + kPauses[count];
+    server.notice = std::format("{} ended: {}. {}", name, reason, server.isOff ? "It ended too often and stays off until the command Language Servers: Restart" : "It starts again");
+    app.Log(LogLevel::Warning, name, server.notice);
+}
+
+void LanguageServers::FileSaved(const std::string& path) {
+    for (const std::unique_ptr<Server>& server : m_servers)
+        for (const auto& [code, file] : server->files)
+            if (server->client && file.isOpen && code->Path() == path) server->client->Save(file.path, TextOf(*code));
+}
+
+std::vector<LanguageServers::Notice> LanguageServers::Notices() const {
+    std::vector<Notice> notices;
+    for (const std::unique_ptr<Server>& server : m_servers) {
+        if (server->files.empty()) continue;
+        if (server->needsTrust) notices.push_back({std::string(server->kind.name) + " does not run, because this folder is not trusted", true});
+        else if (!server->notice.empty()) notices.push_back({server->notice, false});
+    }
+    return notices;
+}
+
+std::string LanguageServers::State() const {
+    Json all = Json::array();
+    for (const std::unique_ptr<Server>& server : m_servers)
+        if (!server->files.empty() || server->client)
+            all.push_back({{"name", server->kind.name}, {"stage", server->client ? static_cast<int>(server->client->GetStage()) : -1}, {"process", server->client ? server->client->ProcessId() : 0}, {"files", server->files.size()}, {"notice", server->notice}, {"needsTrust", server->needsTrust}, {"falls", server->falls.size()}});
+    return all.dump();
+}
+
+} // namespace next

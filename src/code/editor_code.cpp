@@ -160,11 +160,38 @@ void CodeEditor::BeginFrame(App& app, float seconds) {
     m_quietSeconds += seconds;
     if (m_checkedRevision != m_buffer.Revision() && (m_checkedRevision < 0 || (GetSettings().On("code.check") && m_quietSeconds > GetSettings().Number("code.check-delay") / 1000))) Check();
     ReadPythonCheck();
-    m_problems = m_checked;
+    std::vector<CodeProblem> found = m_checked;
     for (const Plugin& plugin : app.plugins.all)
-        if (plugin.errorPath == m_path && plugin.state == PluginState::Failed && plugin.errorLine > 0 && m_checked.empty()) m_problems.push_back({plugin.errorLine, plugin.error, "Plugin"});
+        if (plugin.errorPath == m_path && plugin.state == PluginState::Failed && plugin.errorLine > 0 && m_checked.empty()) found.push_back({plugin.errorLine, plugin.error, "Plugin"});
     for (const Mod& mod : app.mods.all)
-        if (mod.errorPath == m_path && mod.errorLine > 0 && m_checked.empty()) m_problems.push_back({mod.errorLine, mod.error, "Mod"});
+        if (mod.errorPath == m_path && mod.errorLine > 0 && m_checked.empty()) found.push_back({mod.errorLine, mod.error, "Mod"});
+    if (found == m_found) return;
+    m_found = std::move(found);
+    JoinProblems();
+}
+
+void CodeEditor::JoinProblems() {
+    m_problems = m_served;
+    for (const CodeProblem& each : m_found) // the server says the same with the exact letters
+        if (std::ranges::none_of(m_served, [&](const CodeProblem& other) { return other.line == each.line && other.level == ProblemLevel::Error; })) m_problems.push_back(each);
+    std::ranges::stable_sort(m_problems, {}, &CodeProblem::line);
+}
+
+void CodeEditor::SetServerProblems(std::vector<CodeProblem> problems) {
+    if (problems == m_served) return;
+    m_served = std::move(problems);
+    JoinProblems();
+}
+
+void CodeEditor::MoveServerProblems(int lines) {
+    if (m_served.empty()) return;
+    const int cursor = m_buffer.cursor.line, first = cursor - std::max(lines, 0); // the line that the change began in
+    for (CodeProblem& each : m_served) {
+        if (each.from.line <= first) continue;
+        const int moved = std::max(each.from.line + lines, first) - each.from.line;
+        each.line += moved, each.from.line += moved, each.to.line += moved;
+    }
+    JoinProblems();
 }
 
 void CodeEditor::Check() {

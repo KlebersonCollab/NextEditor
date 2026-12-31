@@ -14,12 +14,19 @@
 
 namespace next {
 
+enum class ProblemLevel { Error, Warning, Information, Hint };
+
 /// A line with something wrong in it.
 struct CodeProblem {
     int line = 0;
     std::string text;
     /// Who found it: "Python", "Plugin".
     std::string source;
+    ProblemLevel level = ProblemLevel::Error;
+    /// The exact letters. The whole line when both are the same.
+    Position from{};
+    Position to{};
+    bool operator==(const CodeProblem&) const = default;
 };
 
 /// Git diff mark on a line in the editor gutter.
@@ -198,7 +205,7 @@ private:
     float EndOf(const Layout& layout, const Row& row) const;
     static std::string CountOf(const next::Fold& fold);
     static float CountWidth(const next::Fold& fold);
-    void DrawProblem(const Layout& layout, const CodeProblem& problem) const;
+    void DrawProblem(const Layout& layout, const CodeProblem& problem, bool hasMessage) const;
     void DrawMinimap(ImVec2 from, ImVec2 size, const std::vector<CodeProblem>& problems);
 
     TextBuffer& m_buffer;

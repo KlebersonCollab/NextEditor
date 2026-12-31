@@ -58,6 +58,8 @@ struct LinkStart : ClaudeStart {
 
 /// If an agent in this mode does everything with no question. The protocols have no field that says so: it is a guess from the words of its id, name and
 /// description. One that only changes files without a question is not such a mode.
+/// The words of a command. Quotes hold words with spaces together.
+std::vector<std::string> SplitCommandLine(std::string_view text);
 bool NeverAsks(std::string_view id, std::string_view name = {}, std::string_view description = {});
 
 /// The agents that the editor knows by itself, still without the place of their program.

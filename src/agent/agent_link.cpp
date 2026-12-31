@@ -42,6 +42,8 @@ std::string Slugify(std::string_view name) {
     return out.empty() ? "acp-custom" : out;
 }
 
+} // namespace
+
 std::vector<std::string> SplitCommandLine(std::string_view text) {
     std::vector<std::string> tokens;
     std::string current;
@@ -64,6 +66,8 @@ std::vector<std::string> SplitCommandLine(std::string_view text) {
     if (!current.empty()) tokens.push_back(std::move(current));
     return tokens;
 }
+
+namespace {
 
 fs::path ResolveCommandPath(const std::string& command) {
     if (command.empty()) return {};

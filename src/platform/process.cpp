@@ -300,6 +300,20 @@ WaitingProgram CreateWaiting(const std::filesystem::path& program, const std::ve
     return made;
 }
 
+WaitingProgram CreateWaitingApart(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::wstring& variables) {
+    WaitingProgram made;
+    HANDLE childInput = nullptr, childOutput = nullptr, childErrors = nullptr;
+    PROCESS_INFORMATION information{};
+    if (CreatePipeFor(childInput, made.input, true) && CreatePipeFor(made.output, childOutput, false) && CreatePipeFor(made.errors, childErrors, false) &&
+        CreateHidden(program, arguments, folder, variables, childInput, childOutput, childErrors, information, ChildrenJob()))
+        made.process = information.hProcess, made.thread = information.hThread, made.id = information.dwProcessId;
+    else made.problem = GetLastError();
+    Close(childInput);
+    Close(childOutput);
+    Close(childErrors);
+    return made;
+}
+
 std::filesystem::path HomeOfUser() {
     const wchar_t* home = _wgetenv(L"USERPROFILE");
     return home ? home : L"";
