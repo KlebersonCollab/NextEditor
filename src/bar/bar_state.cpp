@@ -12,7 +12,7 @@ std::optional<BarState> BarStateFrom(const Json& json) {
     try {
         BarState state;
         state.opens = json.value("opens", 0LL), state.isShown = json.value("isShown", false), state.isAsked = json.value("isAsked", false);
-        state.microphone = json.value("microphone", "none");
+        state.microphone = json.value("microphone", "none"), state.waiting = json.value("waiting", 0);
         state.canWrite = json.value("canWrite", false), state.problem = TextIn(json, "problem");
         for (const Json& each : json.value("projects", Json::array())) state.projects.push_back({each.value("process", 0UL), TextIn(each, "session"), TextIn(each, "project"), TextIn(each, "title"), TextIn(each, "state")});
         for (const Json& each : json.value("talk", Json::array())) state.talk.push_back({TextIn(each, "who"), TextIn(each, "text")});

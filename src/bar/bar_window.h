@@ -21,6 +21,10 @@ public:
     void Show(bool isAsked);
     void Hide();
     bool IsShown() const;
+    /// The person writes in it. A hidden one has the keyboard when it was asked for.
+    bool HasKeyboard() const;
+    /// For what sends messages to it.
+    void* Handle() const;
     /// The sizes again, because a setting changed.
     void Restyle();
     /// Draws once. Returns false when the graphics card is gone.

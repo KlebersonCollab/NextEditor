@@ -241,6 +241,7 @@ std::vector<std::string> HostServer::EditorArguments() const {
 
 // Without a stand-in a check would use the login of the person.
 std::filesystem::path HostServer::Claude() const { return m_options.isHidden || m_options.owner ? m_options.claude : ClaudeLink::Find(); }
+ForgePrograms HostServer::Forge() const { return {(m_options.isHidden || m_options.owner) && m_options.forge.empty(), m_options.forge}; }
 
 // ─── The life ───────────────────────────────────────────────────────────────
 

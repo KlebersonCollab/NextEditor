@@ -1,4 +1,5 @@
 #include "bar/bar_window.h"
+#include "bar/bar_call.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "ui/theme.h"
@@ -14,6 +15,7 @@
 #include <utility>
 #include <windows.h>
 
+#include <shellapi.h>
 #include <windowsx.h>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND window, UINT message, WPARAM wide, LPARAM low);
@@ -40,6 +42,7 @@ struct BarWindow::State {
     bool isHidden = false, isShown = false, hasMoved = false, closesToReopen = false;
     /// The next frame puts the keyboard in the field.
     bool takesKeyboard = false;
+    bool isAsked = false;
     float givenScale = 0, scale = 1;
     int width = 0, height = kFirstHeight;
     BarLook look;
@@ -56,10 +59,16 @@ struct BarWindow::State {
     }
 
     LRESULT Handle(UINT message, WPARAM wide, LPARAM low) {
+        static const UINT kBarOfWindowsBegan = RegisterWindowMessageW(L"TaskbarCreated");
+        if (message == kBarOfWindowsBegan) return acts.push_back({{"do", "icon_again"}}), 0;
         switch (message) {
         case WM_CLOSE:
             if (wide == kClosesToReopen) closesToReopen = true;
             else acts.push_back({{"do", "hide"}});
+            return 0;
+        case WM_HOTKEY: return acts.push_back({{"do", "call"}, {"by", "keys"}}), 0;
+        case kFromIcon:
+            if (low == WM_LBUTTONUP || low == WM_RBUTTONUP || low == NIN_BALLOONUSERCLICK) acts.push_back({{"do", "call"}, {"by", "icon"}});
             return 0;
         case WM_KEYDOWN:
             if (wide == VK_ESCAPE) return acts.push_back({{"do", "escape"}}), 0;
@@ -187,7 +196,7 @@ bool BarWindow::Open(const std::filesystem::path& root, bool isHidden, float sca
 
 void BarWindow::Show(bool isAsked) {
     State& state = *m_state;
-    state.isShown = true, state.takesKeyboard = isAsked;
+    state.isShown = true, state.takesKeyboard = state.isAsked = isAsked;
     if (!state.hasMoved || !MonitorFromWindow(state.window, MONITOR_DEFAULTTONULL)) {
         state.hasMoved = false;
         const RECT area = state.Monitor().rcWork;
@@ -204,6 +213,8 @@ void BarWindow::Hide() {
 }
 
 bool BarWindow::IsShown() const { return m_state->isShown; }
+bool BarWindow::HasKeyboard() const { return m_state->isShown && (m_state->isHidden ? m_state->isAsked : GetForegroundWindow() == m_state->window); }
+void* BarWindow::Handle() const { return m_state->window; }
 void BarWindow::Restyle() { m_state->Restyle(); }
 const BarLook& BarWindow::Look() const { return m_state->look; }
 int BarWindow::Width() const { return m_state->width; }

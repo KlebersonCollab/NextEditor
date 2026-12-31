@@ -1,13 +1,16 @@
 # The assistant "Jarvis"
 
-Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`), the typed talk (`talk.cpp`), the words that need no model (`words.cpp`) and the orders that wait on the bar (`orders.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. Send gives the order to the conversation, with the mark "by Jarvis" (`take_order` in `src/remote/host_operations.cpp`). An order without a risky word goes by itself 2 seconds after it is on the screen, and says that nobody confirmed it. A question or a permission of a window stands on the bar with its choices (`open_questions.cpp`). Not built: news by itself, the shortcut and the voice.
+Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`), the typed talk (`talk.cpp`), the words that need no model (`words.cpp`) and the orders that wait on the bar (`orders.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. Send gives the order to the conversation, with the mark "by Jarvis" (`take_order` in `src/remote/host_operations.cpp`). An order without a risky word goes by itself 2 seconds after it is on the screen, and says that nobody confirmed it. A question or a permission of a window stands on the bar with its choices (`open_questions.cpp`). `assistant.shortcut` and an icon beside the clock call the bar (`src/bar/bar_call.cpp`), and news are fixed sentences (`news.cpp`), also of the runs of CI after a push (`ci_watch.cpp`). Not built: the voice.
 
 As it is built now, where the rest of this spec says more:
 
 - The text of the talk is in the memory of the host only: the last 12 lines, none on the disk and none in the log. A host that is replaced loses them, and the orders that wait.
 - An order that goes by itself costs no more than one that is sent: one request in its conversation. The two seconds and the look at the words cost none.
 - At most 5 orders wait, and the first is on the bar. The words are those of this talk: a fresh start forgets the numbers of the sentences.
-- `show` opens no folder of a window that is closed. That comes later (1.5).
+- `show` opens no folder of a window that is closed.
+- "How is it going", "como tá o andamento" and a few sentences like them (`words.cpp`) are answered from the reports, without a model, so they cost no tokens and need no account. The answer has what each conversation does and the start of its last answer, and the last 6 windows that closed in the last 3 days, which the host keeps in `assistant/bar.json` with these lines. The assistant gets the closed ones only while no window is open.
+- The keys show the bar with the keyboard, and hide it when it has the keyboard already. Keys that another program has, or that are none, are refused: those of before go on, and the bar and a notice of Windows say it.
+- The number on the icon is the questions that wait and the news since the bar was hidden. Windows 11 can keep a new icon under the arrow beside the clock, until the person drags it out.
 - The assistant gets no tool that spends money: `generate_image`, `generate_3d`, `generate_sound`, `generate_speech`, `ask_model`, `judge` and `job` are refused to its role.
 - A talk keeps its account while an open window knows it. With no window open, no account is known and the bar says so. No change of account by itself yet.
 - The notes are not in the settings page yet.
@@ -44,13 +47,13 @@ It is a messenger. The work is done by the conversations of the projects.
 
 | | |
 |---|---|
-| Open and hide | `assistant.shortcut` (Ctrl+Alt+J to begin with) from any program, its icon beside the clock, or its name said aloud. Esc hides it, and what it does goes on |
+| Open and hide | `assistant.shortcut` (Ctrl+Alt+J to begin with) from any program, its icon beside the clock, or, with the voice, its name said aloud. Esc hides it, and what it does goes on |
 | Size | The zoom of the editor counts here too, and `assistant.zoom` over it (1.25 to begin with). High contrast, never under 16 px at 100% |
 | Microphone | A dot on the bar and on the icon beside the clock, with a word and not only a colour: **Listening** (waits for its name), **Hearing you**, **Muted**, **No microphone**. The icon is there while the bar is hidden |
 | Mute | A click on the dot, or the shortcut with Shift. `nextvoice.exe` ends, so nothing can listen. It stays muted after a restart |
 | Status bar of each window | The same dot, and how many questions wait in all the windows |
 
-The bar does not take the keyboard when it opens by itself. It opens by itself for a question or for an answer that the person asked for, and never over a program in full screen: there it only speaks, or only shows the number on the icon (`assistant.full-screen`).
+The bar does not take the keyboard when it opens by itself. It opens by itself for a question or for an answer that the person asked for, and never over a program in full screen: there only the icon has the number, and the bar comes when that program is gone. With the voice, `assistant.full-screen` will let it speak there.
 
 ## Words of the person
 
@@ -155,14 +158,23 @@ To read "how is it going" aloud, the answer of a project goes through the model.
 
 The host makes them from the reports, without a model, with fixed sentences:
 
-| Event | To begin with |
-|-------|---------------|
-| Somebody waits for the person; an account or a credit ended | Bar and voice |
-| An answer ended, after more than 2 minutes of work | Voice, one short sentence |
-| A window crashed, a job failed, CI failed | Bar and voice |
-| The rest | Only the number on the icon |
+| Event | Setting | To begin with |
+|-------|---------|---------------|
+| Somebody waits for the person; an account is at its limit, or a service has no credit | `assistant.news-person` | Bar |
+| An answer ended, after more than 2 minutes of work and not in the window in front | `assistant.news-ended` | Number |
+| A window ended without a goodbye, a job failed | `assistant.news-failed` | Bar |
+| CI failed after a push. When it passed, only the number, also with Bar | `assistant.news-ci` | Bar |
 
-Events of the same 10 seconds are one sentence. Each kind can be off, only on the screen or also aloud, and nothing is spoken while muted for the night (`assistant.quiet`). CI is watched by the program with `gh run list`, once a minute and only from a push until its run ends.
+**Bar** brings the bar to the screen without the keyboard. **Number** only counts on the icon, and the sentence is on the bar when the person opens it. **Off** says nothing. Any other event says nothing here: the tool `news` has it. The voice will say aloud what has Bar, and one short sentence for an answer that ended.
+
+Events of the same 10 seconds come together, with 5 sentences at most. With the voice, nothing will be spoken while muted for the night (`assistant.quiet`).
+
+CI after a push (`src/nexthost/assistant/ci_watch.cpp`):
+
+- A push is seen in the log that git keeps of each branch of a server (`logs/refs/remotes`), in the repository of the folder of each open window, whoever pushed: the editor, a terminal or an agent. The program looks every 5 seconds, on this computer only. A push of a tag, of a submodule or to another server than github.com is not seen.
+- `gh run list` with the login of the person is asked about that commit a minute after the push, and then once a minute until all its runs ended. It gives up when no run began in 3 minutes, after 2 hours, when `gh` is missing or when it fails 5 times in a row. A newer push of the same branch takes the place of the one before.
+- No model is asked, so it costs no tokens. It is about one request to GitHub for each minute of the runs. The editor never sees the token of `gh`, and the log has only the number that `gh` ended with, never its words or the address of the repository.
+- Nothing of it runs while the assistant or `assistant.news-ci` is off.
 
 ## Voice
 
@@ -190,7 +202,7 @@ microphone ──► name ──► speech ends ──► text ──► host �
 
 ## Settings
 
-`assistant.enabled`, `.name`, `.shortcut`, `.model`, `.account`, `.zoom`, `.voice` (off, only listen, listen and talk), `.voice-name`, `.confirm-words`, `.news`, `.quiet`, `.full-screen`. Only the person changes them: `set_settings` refuses them to agents, as it does those of the agent.
+`assistant.enabled`, `.shortcut`, `.news-person`, `.news-ended`, `.news-failed`, `.news-ci`, `.zoom`, `.model`, `.account`, `.confirm-words`. They come with the voice, in 1.1: `.name`, `.voice` (off, only listen, listen and talk), `.voice-name`, `.quiet`, `.full-screen`. Only the person changes them: `set_settings` refuses them to agents, as it does those of the agent.
 
 ## Limits
 
@@ -200,8 +212,8 @@ microphone ──► name ──► speech ends ──► text ──► host �
 
 ## Done when
 
-- [ ] With no window open, the shortcut shows the bar, and "how is it going" names the projects that were open.
+- [x] With no window open, the shortcut shows the bar, and "how is it going" names the projects that were open.
 - [x] A typed order arrives word for word in the right window, with the mark and with the confirmation that it had.
 - [x] A test makes the model claim an approval in every way that its tools allow, and none arrives as words of the person.
 - [x] A question is answered from the bar, and an answer to a question that changed is refused.
-- [ ] The voice works for a day with the numbers above written in this spec.
+- [ ] In 1.1: the voice works for a day with the numbers above written in this spec.

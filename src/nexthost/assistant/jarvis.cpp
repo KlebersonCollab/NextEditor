@@ -20,7 +20,10 @@ constexpr double kFallsCount = 300, kLongestUpdate = 120; // seconds
 /// Seconds after which the bar gets the same state again, before the host says that the operation took too long.
 constexpr double kLongestWait = 300;
 constexpr const char* kNone = "{}";
-constexpr size_t kMostWindowLines = 1024, kLongestTitle = 80, kLongestEvent = 200, kLongestNote = 500; // bytes
+constexpr size_t kMostWindowLines = 1024, kLongestTitle = 80, kLongestEvent = 200, kLongestNote = 500, kLongestStart = 120; // bytes
+/// Closed windows that are remembered, and for how long.
+constexpr size_t kMostClosed = 6;
+constexpr int64_t kClosedCount = 3 * 24 * 3600; // seconds
 /// Letters of an order that the person reads before it goes by itself.
 constexpr size_t kMostUnasked = 400;
 /// Seconds in which a word for the order of before can still arrive.
@@ -54,21 +57,25 @@ std::string TimeOf(const HostWindow& window, size_t conversation) {
     return since > 0 ? std::format(" for {} min", std::max<int64_t>(Now() - since, 0) / 60) : "";
 }
 
-/// What each window does, for the assistant. The titles are text of others, so each stays in its line.
-std::string WindowLines(const std::vector<HostWindow>& windows) {
-    if (windows.empty()) return "No window is open.\n";
-    std::string lines = "Windows now:\n";
-    for (const HostWindow& window : windows) {
+/// What a window does. The titles are text of others, so each stays in its line.
+std::string LinesOf(const HostWindow& window, bool hasAnswers) {
+    std::string lines;
+    {
         if (window.conversations.empty()) lines += std::format("- {}: no conversation\n", NameOf(window));
         for (size_t i = 0; i < window.conversations.size(); ++i) {
             const HostConversation& each = window.conversations[i];
             const std::string session = window.conversations.size() > 1 && !each.session.empty() ? std::format(" [{}]", InOneLine(each.session, kLettersOfSession)) : "";
             const std::string asks = each.question ? std::format(", asks \"{}\"", InOneLine(each.question->title, kLongestTitle)) : "";
-            lines += std::format("- {}{}: {}{}, \"{}\"{}\n", NameOf(window), session, InOneLine(each.state, kLongestTitle), TimeOf(window, i), InOneLine(each.title, kLongestTitle), asks);
+            const std::string answer = hasAnswers && !each.question && !each.answer.empty() ? std::format(". It said: {}", InOneLine(each.answer, kLongestStart)) : "";
+            lines += std::format("- {}{}: {}{}, \"{}\"{}{}\n", NameOf(window), session, InOneLine(each.state, kLongestTitle), TimeOf(window, i), InOneLine(each.title, kLongestTitle), asks, answer);
         }
     }
-    if (lines.size() <= kMostWindowLines) return lines;
-    return lines.substr(0, lines.rfind('\n', kMostWindowLines) + 1) + "- and more, see the tool windows\n";
+    return lines;
+}
+
+std::string Ago(int64_t time) {
+    const int64_t minutes = std::max<int64_t>(Now() - time, 0) / 60;
+    return minutes < 60 ? std::format("{} min ago", minutes) : minutes < 48 * 60 ? std::format("{} h ago", minutes / 60) : std::format("{} days ago", minutes / (24 * 60));
 }
 
 struct Place {
@@ -160,12 +167,16 @@ void Jarvis::Open(HostBase& host) {
     m_version = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     const Json kept = Json::parse(ReadFile(host.Store(kPart) / kFile), nullptr, false);
     if (kept.is_object() && kept.contains("isShown") && kept["isShown"].is_boolean()) m_isShown = kept["isShown"];
+    for (const Json& each : PartOf(kept, "closed"))
+        if (each.is_object()) m_closed.push_back({TextOf(each, "folder"), static_cast<int64_t>(NumberOf(each, "time")), TextOf(each, "lines")});
 }
 
 void Jarvis::Keep(HostBase& host) const {
     std::error_code failed;
     std::filesystem::create_directories(host.Store(kPart), failed);
-    if (const std::string problem = WriteWhole(host.Store(kPart) / kFile, Json{{"isShown", m_isShown}}.dump() + "\n"); !problem.empty()) host.Log(LogLevel::Warning, kPart, "The place of the bar was not kept: " + problem);
+    Json closed = Json::array();
+    for (const Closed& each : m_closed) closed.push_back({{"folder", each.folder}, {"time", each.time}, {"lines", each.lines}});
+    if (const std::string problem = WriteWhole(host.Store(kPart) / kFile, Json{{"isShown", m_isShown}, {"closed", closed}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n"); !problem.empty()) host.Log(LogLevel::Warning, kPart, "The place of the bar was not kept: " + problem);
 }
 
 void Jarvis::Forget() {
@@ -188,6 +199,30 @@ void Jarvis::LookAtBar(HostBase& host) {
     host.Log(LogLevel::Warning, kPart, m_isStopped ? "The bar fell 3 times in 5 minutes and stays closed" : "The bar fell and is opened again");
 }
 
+void Jarvis::LookAtClosed(HostBase& host) {
+    bool isNews = false;
+    for (const HostWindow& before : m_windows) {
+        if (before.folder.empty() || std::ranges::contains(host.Windows(), before.process, &HostWindow::process)) continue;
+        std::erase_if(m_closed, [&](const Closed& each) { return each.folder == before.folder; });
+        m_closed.insert(m_closed.begin(), {before.folder, Now(), LinesOf(before, true)});
+        isNews = true;
+    }
+    if (m_closed.size() > kMostClosed) m_closed.resize(kMostClosed);
+    isNews |= std::erase_if(m_closed, [&](const Closed& each) { return each.time < Now() - kClosedCount || std::ranges::contains(host.Windows(), each.folder, &HostWindow::folder); }) > 0;
+    m_windows = host.Windows();
+    if (isNews) Keep(host);
+}
+
+std::string Jarvis::WindowLines(HostBase& host, bool isForModel) const {
+    std::string lines = host.Windows().empty() ? "No window is open.\n" : isForModel ? "Windows now:\n" : "";
+    for (const HostWindow& window : host.Windows()) lines += LinesOf(window, !isForModel);
+    // Each request pays for these, so the assistant gets them only while no window is there to ask.
+    if (!isForModel || host.Windows().empty())
+        for (const Closed& each : m_closed) lines += std::format("Closed {}:\n{}", Ago(each.time), each.lines);
+    if (lines.size() <= kMostWindowLines) return lines;
+    return lines.substr(0, lines.rfind('\n', kMostWindowLines) + 1) + (isForModel ? "- and more, see the tool windows\n" : "- and more\n");
+}
+
 void Jarvis::StartBar(HostBase& host) {
     std::vector<std::string> arguments = host.EditorArguments();
     arguments.insert(arguments.begin(), "--bar");
@@ -199,27 +234,37 @@ void Jarvis::StartBar(HostBase& host) {
 
 void Jarvis::Update(HostBase& host) {
     LookAtBar(host);
+    LookAtClosed(host);
     if (std::exchange(m_settings, GetSettings().Version()) != GetSettings().Version()) m_isStopped = false, m_falls.clear();
     if (host.Setting("assistant.enabled") && !m_bar && !m_isStopped && SteadySeconds() >= m_waitsUntil && !HasBar(host)) StartBar(host);
     if (host.Setting("assistant.enabled")) m_talk.Update(host, [&] {
         const std::string results = m_orders.TakeResults();
-        return WindowLines(host.Windows()) + (results.empty() ? "" : "Since the last message:\n" + results);
+        return WindowLines(host, true) + (results.empty() ? "" : "Since the last message:\n" + results);
     });
     else m_talk.Close();
     if (host.Setting("assistant.enabled")) m_orders.Update(host, m_talk.IsAnswering()); // after the talk, which begins to answer what was just typed
     for (const std::string& project : m_orders.TakeSent()) m_talk.AddLine("assistant", std::format("Sent to {}.", project));
-    if (m_questions.Update(host.Windows()) && host.Setting("assistant.enabled")) ShowNews(host);
+    if (m_questions.Update(host.Windows()) && host.Setting("assistant.enabled") && News::WayOf(host, "assistant.news-person") == News::Way::Bar) ShowNews(host);
+    if (const News::Said news = m_news.TakeDue(); !news.text.empty()) {
+        m_talk.AddLine("assistant", news.text);
+        if (news.comes) ShowNews(host);
+        if (!m_isShown) m_unread += news.count;
+    }
+    if (host.Setting("assistant.enabled") && News::WayOf(host, "assistant.news-ci") != News::Way::Off) m_ci.Update(host);
+    else m_ci.Stop();
     if (m_talk.TakeNews()) ShowNews(host);
     Renew(host);
 }
 
 void Jarvis::ShowNews(HostBase& host) {
     if (m_isShown) return;
+    m_unread = 0;
     ++m_opens, m_isShown = true, m_isAsked = false;
     Keep(host);
 }
 
-void Jarvis::TakeEvent(HostBase&, const HostEvent& event) {
+void Jarvis::TakeEvent(HostBase& host, const HostEvent& event) {
+    if (host.Setting("assistant.enabled")) m_news.Take(host, event);
     m_events.push_back(event);
     if (m_events.size() > kMostEvents) m_events.pop_front();
     if (event.kind == "window.opened") m_waitsUntil = 0;
@@ -228,6 +273,8 @@ void Jarvis::TakeEvent(HostBase&, const HostEvent& event) {
 void Jarvis::Renew(HostBase& host) {
     // The settings are in it so that a bar at rest wakes up for another size, or to end.
     Json state = {{"opens", m_opens}, {"isShown", m_isShown}, {"isAsked", m_isAsked}, {"microphone", "none"}, {"settings", m_settings}};
+    const size_t questions = m_questions.First() && News::WayOf(host, "assistant.news-person") != News::Way::Off ? m_questions.Others() + 1 : 0;
+    state["waiting"] = questions + static_cast<size_t>(m_unread); // the icon has it while the bar is hidden
     if (m_isShown) { // nobody wakes a bar that is hidden for them
         Json projects = Json::array();
         for (const HostWindow& window : host.Windows()) AddWindow(projects, window);
@@ -277,7 +324,7 @@ std::optional<Json> Jarvis::GiveState(HostBase& host, HostCall& call) {
 
 std::optional<Json> Jarvis::ShowBar(HostBase& host, HostCall&) {
     if (!host.Setting("assistant.enabled")) throw std::runtime_error("The assistant is off. The person turns it on in the settings");
-    ++m_opens, m_isShown = m_isAsked = true, m_isStopped = false, m_waitsUntil = 0;
+    ++m_opens, m_isShown = m_isAsked = true, m_isStopped = false, m_waitsUntil = 0, m_unread = 0;
     m_falls.clear();
     Keep(host), Renew(host);
     return Json{{"process", m_process}};
@@ -330,6 +377,7 @@ bool Jarvis::DoWord(HostBase& host, const std::string& text) {
         else answer = std::format("Answered to {}: {}", question->project, question->asked.choices[choice]);
         break;
     case Kind::Repeat: answer = m_talk.LastAnswer().empty() ? "There is no answer yet." : m_talk.LastAnswer(); break;
+    case Kind::Windows: answer = WindowLines(host, false); break;
     case Kind::Open: break; // it was typed on the bar, so that is on the screen
     }
     m_talk.AddLine("you", text);
@@ -362,8 +410,9 @@ std::optional<Json> Jarvis::Cancel(HostBase&, HostCall& call) {
 
 std::optional<Json> Jarvis::OrderShown(HostBase&, HostCall& call) {
     const std::string id = call.Get<std::string>("id", "");
-    if (call.Get<bool>("isWhole", false)) m_orders.Show(id);
-    else if (const SpokenOrder* first = m_orders.First(); first && first->id == id) m_orders.Hide();
+    const SpokenOrder* first = m_orders.First();
+    if (call.Get<bool>("isWhole", false) && m_isShown) m_orders.Show(id); // what the bar said just before it was hidden can come after that
+    else if (first && first->id == id) m_orders.Hide();
     return Json::object();
 }
 

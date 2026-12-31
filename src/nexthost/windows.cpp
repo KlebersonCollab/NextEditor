@@ -1,4 +1,5 @@
 #include "nexthost/windows.h"
+#include "agent/claude_link.h"
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
@@ -83,9 +84,12 @@ void HostWindows::Report(unsigned long process, const Json& report) {
     const std::vector<HostConversation> before = std::exchange(*window, now).conversations;
     // A conversation gets its session with its first answer, so until then it is known by its place.
     for (size_t i = 0; i < now.conversations.size(); ++i) {
-        const HostConversation& each = now.conversations[i];
+        HostConversation& each = now.conversations[i];
         auto same = std::ranges::find_if(before, [&](const HostConversation& old) { return !old.session.empty() && old.session == each.session; });
         if (same == before.end() && i < before.size() && before[i].session.empty()) same = before.begin() + static_cast<std::ptrdiff_t>(i);
+        const auto since = static_cast<int64_t>(NumberOf(ArrayIn(report, "conversations")[i], "since"));
+        if (IsInTurn(&each)) each.turnSince = same != before.end() && same->turnSince ? same->turnSince : since > 0 ? std::min(since, Now()) : Now();
+        window->conversations[i].turnSince = each.turnSince;
         Compare(now, same == before.end() ? nullptr : &*same, &each);
     }
     for (const HostConversation& old : before)
@@ -105,7 +109,7 @@ void HostWindows::Compare(const HostWindow& window, const HostConversation* befo
     if (!now || !before || before->state == now->state) return;
     if (now->state == kLimit) return tell("account.limit", now->account);
     if (!IsInTurn(before) || IsInTurn(now)) return;
-    tell(now->state == kInterrupted ? "turn.failed" : "turn.ended", now->answer);
+    tell(now->state == kInterrupted ? "turn.failed" : "turn.ended", now->answer, {{"seconds", Now() - before->turnSince}});
 }
 
 void HostWindows::Forget(unsigned long process, const char* kind, const std::string& text) {

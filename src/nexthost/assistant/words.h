@@ -10,7 +10,7 @@ std::string PlainWords(std::string_view text);
 /// A sentence that the host understands by itself, so that it costs no request. Only a whole sentence is one: "stop the tests of Site"
 /// is for the assistant.
 struct SpokenWord {
-    enum class Kind { None, Cancel, Stop, Mute, Confirm, Choose, Repeat, Open };
+    enum class Kind { None, Cancel, Stop, Mute, Confirm, Choose, Repeat, Open, Windows };
     Kind kind = Kind::None;
     /// What comes after "confirm", as PlainWords, or the digit of a choice.
     std::string rest = {};

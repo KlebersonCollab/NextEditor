@@ -9,7 +9,7 @@ namespace next {
 
 /// All that the bar of the assistant shows. It comes from the host, or in a check from a file:
 ///
-///     {"opens": 1, "isShown": true, "isAsked": false, "microphone": "hearing", "canWrite": true, "problem": "",
+///     {"opens": 1, "isShown": true, "isAsked": false, "microphone": "hearing", "canWrite": true, "problem": "", "waiting": 0,
 ///      "projects": [{"process": 12, "session": "…", "project": "Site", "title": "Fix the menu", "state": "working"}],
 ///      "talk": [{"who": "you", "text": "…"}],
 ///      "question": {"id": "…", "process": 12, "session": "…", "project": "Site", "title": "…", "detail": "…", "choices": ["Yes", "No"], "isRisky": true, "others": 0},
@@ -71,6 +71,8 @@ struct BarState {
     /// Somebody answers what is written, so there is a field for it.
     bool canWrite = false;
     std::string problem;
+    /// How many things wait for the person, for the icon beside the clock. It counts while the bar is hidden too.
+    int waiting = 0;
 };
 
 /// Nothing when it is not a state.

@@ -1,5 +1,6 @@
 #pragma once
 #include "platform/json_text.h"
+#include "pulls/forge_program.h"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -9,14 +10,6 @@
 #include <vector>
 
 namespace next {
-
-/// The official programs of GitHub and GitLab, with the logins of the person. The editor asks through them and never sees a token.
-struct ForgePrograms {
-    /// No server is asked.
-    bool isOff = false;
-    /// A script in Python that stands for both, for the checks.
-    std::filesystem::path script;
-};
 
 /// A repository of GitHub or a project of GitLab.
 struct ForgeRepository {

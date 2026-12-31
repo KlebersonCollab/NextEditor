@@ -1,0 +1,12 @@
+{
+  "id": "2026-12-31T19-06-52-codex-sandbox-help-is-no-help-it-runs-and-changes-permissions",
+  "title": "codex sandbox --help is no help: it runs and changes permissions",
+  "content": "'codex sandbox windows --help' took --help as the command, and before it the sandbox gave the group CodexSandboxUsers read access to six folders of the profile. Fix: read the docs or 'codex --help' only; never 'codex sandbox' in a try.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2026-12-31T19:06:52.589Z",
+  "occurrences": 1,
+  "lastSeenAt": "2026-12-31T19:06:52.589Z",
+  "technique": "coordination",
+  "check": "grep the brief of an agent for codex sandbox; Get-Acl of the profile shows no new CodexSandboxUsers"
+}

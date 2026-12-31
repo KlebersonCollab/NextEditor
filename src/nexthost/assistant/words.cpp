@@ -15,6 +15,8 @@ const std::vector<std::pair<Kind, std::vector<std::string_view>>> kWords = { // 
     {Kind::Mute, {"mudo", "fica mudo", "silencio", "mute", "silence"}},
     {Kind::Repeat, {"repete", "repita", "repetir", "repeat", "repeat that", "say that again"}},
     {Kind::Open, {"abre", "abre a barra", "abrir a barra", "mostra a barra", "open", "open the bar", "show the bar"}},
+    {Kind::Windows, {"como ta", "como esta", "como ta indo", "como esta indo", "como tao as coisas", "como estao as coisas", "como ta o andamento", "como esta o andamento", "como estao os projetos", "como tao os projetos", "andamento", "o que ta rodando", "o que esta rodando", "status",
+                     "how is it going", "hows it going", "how are they going", "how are the projects", "what is running", "whats running", "what is going on", "whats going on"}},
 };
 constexpr std::string_view kConfirm[] = {"confirma", "confirmo", "confirmar", "confirm"};
 constexpr std::string_view kChoose[] = {"", "opcao ", "escolho ", "option ", "choose "};

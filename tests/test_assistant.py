@@ -23,6 +23,7 @@ from test_agent import BASH, CLAUDE, OPEN, AgentTest, say
 PICTURES = PROGRAM.parents[2] / "assistant" if PROGRAM.parents[1].name == "gate" else PROGRAM.parents[1] / "assistant"
 WM_NULL, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, VK_RETURN, VK_ESCAPE = 0, 0x10, 0x100, 0x101, 0x200, 0x201, 0x202, 0x0D, 0x1B
 CLOSES_TO_REOPEN = 1
+WM_HOTKEY, FROM_ICON = 0x312, 0x8000 + 21
 BAR = ("--set", "assistant.enabled=true")
 PROJECTS = [
     {"process": 11, "session": "a", "project": "Site", "title": "Fix the menu of the phone", "state": "working"},
@@ -108,6 +109,7 @@ class BarTest(FolderTest):
             "order": {"microphone": "muted", "projects": PROJECTS[:1], "order": {"id": "o", "project": "Site", "text": "Run the tests of the menu and tell me what fails"}, "canWrite": True},
             "order-counts": {"projects": PROJECTS[:1], "order": {"id": "p", "project": "Site", "text": "Run the tests of the menu and tell me what fails", "note": "the branch is the one of the menu", "needsConfirm": False, "goesIn": 2}, "canWrite": True},
             "talk": {"microphone": "off", "projects": PROJECTS[:2], "canWrite": True, "problem": "The microphone is used by another program", "talk": [{"who": "you", "text": "What is Engine doing?"}, {"who": "assistant", "text": "It waits for you: it wants to delete the old build folder."}]},
+            "news": {"projects": PROJECTS[:2], "canWrite": True, "talk": [{"who": "assistant", "text": 'CI failed in Site: Tests, Installer. Assets3D finished "Hair of the second character".'}]},
         }
         looks = [self.bar("first", projects=PROJECTS)]
         for name, state in states.items():
@@ -192,6 +194,33 @@ class BarTest(FolderTest):
         self.show("long-question-back", canWrite=True, question=question, order=order)
         wait_until(lambda: len(self.did("order_shown")) == 2, 10, "the bar did not say that the order is out of sight")
         self.assertEqual([each["isWhole"] for each in self.did("order_shown")], [True, False])
+
+    def test_the_keys_and_the_icon_call_the_bar_and_taken_keys_change_nothing(self):
+        def last(what):
+            return (self.did(what) or [{}])[-1]
+        self.bar("called", taken=["Ctrl+Alt+K"])
+        self.show("away", isShown=False, waiting=2)  # one that is hidden draws no picture
+        wait_until(lambda: last("icon")["waiting"] == 2, 10, "the icon has no number")
+        self.assertEqual((last("keys")["keys"], last("keys")["problem"]), ("Ctrl+Alt+J", ""))
+        self.assertEqual((last("icon")["waiting"], last("icon")["text"]), (2, "NextEditor, assistant (Ctrl+Alt+J): 2 new"))
+        user.PostMessageW(self.window, WM_HOTKEY, 1, 0)
+        wait_until(lambda: self.did("show"), 10, "the keys did not call it")
+        self.show("called-2", opens=2, isAsked=True)
+        self.picture("called-2")
+        user.PostMessageW(self.window, WM_HOTKEY, 1, 0)
+        wait_until(lambda: self.did("hide"), 10, "the keys did not hide it")
+        user.PostMessageW(self.window, FROM_ICON, 7, WM_LBUTTONUP)
+        wait_until(lambda: len(self.did("show")) == 2, 10, "the icon did not call it")
+        for number, (keys, problem) in enumerate({"Ctrl+Alt+K": "Another program has", "J": "are no keys"}.items()):
+            self.store.mkdir(exist_ok=True)
+            (self.store / "settings.json").write_text(json.dumps({"assistant.shortcut": keys}), encoding="utf-8")
+            time.sleep(1.1)
+            self.show(f"taken-{number}", opens=3 + number)
+            self.picture(f"taken-{number}")
+            told = wait_until(lambda problem=problem: problem in last("keys")["problem"] and last("keys"), 10, f"{keys} were taken")
+            self.assertEqual(told["keys"], "Ctrl+Alt+J")
+            self.assertIn("Ctrl+Alt+J goes on", told["problem"])
+            self.assertEqual(last("icon")["news"], told["problem"])
 
     def test_at_rest_it_costs_no_processor(self):
         self.bar("rest", projects=PROJECTS)
@@ -372,12 +401,13 @@ class TalkBase(HostTest):
 
     def setUp(self):
         super().setUp()
+        self.windows, self.lines = [], {}
         self.account = self.folder / "account-7f3a"
         self.account.mkdir()
         (self.account / "fake.json").write_text('{"in": true}', encoding="utf-8")
         self.want(True)
         self.addCleanup(self.end_host)  # after the bar, which would start it again
-        self.agent = self.host("--claude", str(self.FAKE))
+        self.agent = self.host("--claude", str(self.FAKE), "--forge", str(self.folder / "gh.py"))
         self.addCleanup(self.end_bar)
 
         def look():
@@ -401,9 +431,14 @@ class TalkBase(HostTest):
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         line = self.line("window", process.pid)
+        self.windows.append(process)
+        self.lines[project] = line
+        line.call("hello", folder=f"C:/Work/{project}", project=project)
+        self.report(project, front, **conversation)
+
+    def report(self, project, front=False, **conversation):
         folder = f"C:/Work/{project}"
-        line.call("hello", folder=folder, project=project)
-        line.call("report", folder=folder, project=project, inFront=front,
+        self.lines[project].call("report", folder=folder, project=project, inFront=front,
                   conversations=[{"session": "session-1", "title": "Fix the menu", "state": "waiting", "active": True, **conversation}],
                   accounts=[{"name": "work", "folder": self.account.as_posix(), "isUsed": True}])
 
@@ -454,6 +489,90 @@ class TalkBase(HostTest):
 
 class TalkTest(TalkBase):
     """The talk and its orders, with made-up windows."""
+
+    def test_with_no_window_open_the_keys_show_the_bar_and_it_names_the_projects_of_before(self):
+        self.made_up_window(answer="The menu is right now")
+        self.assertIn('- Site: waiting, "Fix the menu". It said: The menu is right now', self.say("Como tá o andamento?")["talk"][-1]["text"])
+        self.windows.pop().kill()
+        wait_until(lambda: not self.agent.call("windows")["windows"], 10, "the window is still there")
+        self.bar.call("hide_bar")
+        user.PostMessageW(window_of(self.bar_process), WM_HOTKEY, 1, 0)
+        wait_until(lambda: self.state()["isShown"], 10, "the keys did not show the bar")
+        told = self.say("How is it going?")["talk"][-1]["text"]
+        self.assertIn("No window is open.", told)
+        self.assertIn("Closed 0 min ago:\n- Site: waiting", told)
+        self.assertEqual(self.talks(), [], "it asked a model")
+
+    def test_news_are_fixed_sentences_by_kind(self):
+        self.made_up_window("Site", front=False, state="working", since=int(time.time()) - 200)
+        self.made_up_window("Quick", front=False, state="working")
+        self.bar.call("hide_bar")
+        self.report("Quick")
+        self.report("Site")
+        # A long answer is only a number, and one that ended soon is nothing.
+        wait_until(lambda: self.state()["waiting"] == 1, 25, "no news of the answer")
+        self.assertFalse(self.state()["isShown"])
+        self.windows[1].kill()
+        state = wait_until(lambda: (now := self.state())["isShown"] and now, 25, "the bar did not come for a window that fell")
+        self.assertEqual([each["text"] for each in state["talk"]], ['Site finished "Fix the menu".', "The window of Quick ended without a goodbye."])
+        self.assertEqual((state["waiting"], self.talks()), (0, []))
+
+    # Stands for gh: it answers from a file and keeps what it was asked.
+    GH = """import pathlib, sys
+place = pathlib.Path(__file__)
+with place.with_name("asked.txt").open("a") as asked: asked.write(" ".join(sys.argv[2:]) + chr(10))
+print(place.with_name("runs.json").read_text())"""
+
+    def asked_of_gh(self):
+        file = self.folder / "asked.txt"
+        return file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+
+    def test_after_a_push_the_runs_are_watched_until_they_end(self):
+        (self.folder / "gh.py").write_text(self.GH, encoding="utf-8")
+        commit, secret = "0123456789abcdef" * 2 + "01234567", "gho_" + "madeUp123"
+        logs = self.folder / "Shop/.git/logs/refs/remotes/origin"
+        logs.mkdir(parents=True)
+        (self.folder / "Shop/.git/config").write_text(f'[remote "origin"]\n\turl = https://someone:{secret}@github.com/acme/shop.git\n', encoding="utf-8")
+
+        def log(how, age=0):
+            with (logs / "main").open("a", encoding="utf-8", newline="\n") as file:
+                file.write(f"{'0' * 40} {commit} Some One <one@example.com> {int(time.time()) - age} +0000\t{how}\n")
+
+        def runs(**ends):
+            (self.folder / "runs.json").write_text(json.dumps([{"name": name, "status": "completed" if end else "in_progress", "conclusion": end} for name, end in ends.items()]), encoding="utf-8")
+        runs(Build="", Notes="success")
+        self.bar.call("hide_bar")
+        log("update by push", age=300)  # before the assistant was there
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.line("window", process.pid).call("hello", folder=(self.folder / "Shop").as_posix(), project="Shop")
+        time.sleep(8)
+        log("fetch origin: fast-forward")
+        time.sleep(8)
+        self.assertEqual(self.asked_of_gh(), [])
+        log("update by push")
+        wait_until(lambda: len(self.asked_of_gh()) > 1, 30, "GitHub was not asked about the push")
+        self.assertEqual(set(self.asked_of_gh()), {f"run list -R github.com/acme/shop --commit {commit} --limit 30 --json status,conclusion,name"})
+        self.assertFalse(self.state()["isShown"])
+        runs(Build="failure", Notes="success")
+        state = wait_until(lambda: (now := self.state())["isShown"] and now, 30, "the bar did not come for CI that failed")
+        self.assertEqual([each["text"] for each in state["talk"]], ["CI failed in Shop: Build."])
+        asked = len(self.asked_of_gh())
+        time.sleep(7)  # it ended, so nobody asks any more, also while the log has the same push
+        self.assertEqual(len(self.asked_of_gh()), asked)
+        self.bar.call("hide_bar")
+        runs(Build="success")
+        log("update by push")
+        wait_until(lambda: self.state()["waiting"] == 1, 40, "no news of CI that passed")
+        self.assertFalse(self.state()["isShown"])
+        self.assertNotIn(secret, self.log() + json.dumps(self.agent.call("status")))
+        # Nothing is asked while the assistant is off.
+        asked = len(self.asked_of_gh())
+        self.end_bar()
+        log("update by push")
+        time.sleep(8)
+        self.assertEqual(len(self.asked_of_gh()), asked)
 
     def test_the_assistant_gets_no_tool_that_spends_money(self):
         self.made_up_window()
@@ -701,6 +820,7 @@ class OrderTest(TalkBase, AgentTest):
         self.open_window()
         self.tell("Rode os testes")
         self.bar.call("hide_bar")
+        self.bar.call("order_shown", id="order-1", isWhole=True)  # said just before it was hidden, and late
         time.sleep(4)
         self.assertIsNone(self.heard())
         self.agent.playing("window").call("show_bar")

@@ -1,4 +1,5 @@
 #include "bar/run_bar.h"
+#include "bar/bar_call.h"
 #include "bar/bar_window.h"
 #include "platform/crash_report.h"
 #include "platform/files.h"
@@ -47,6 +48,7 @@ public:
             if (GetLastError() == ERROR_ALREADY_EXISTS) return bar_end::kIsAnother;
         }
         if (!m_window.Open(m_options.root, m_options.isHidden, m_options.scale)) return EXIT_FAILURE;
+        OpenCall();
         std::vector<HANDLE> handles{m_wake};
         if (!m_options.stateFile.empty()) {
             handles.push_back(FindFirstChangeNotificationW(m_options.stateFile.parent_path().c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME));
@@ -70,6 +72,7 @@ public:
             if (IsUnwanted()) return Leave(bar_end::kNotWanted);
             if (std::exchange(m_settings, GetSettings().Version()) != GetSettings().Version()) m_window.Restyle(), m_frames = kFramesOfChange;
             if (m_window.ClosesToReopen()) return Leave(bar_end::kUpdate);
+            FollowCall();
             FollowShow();
             if (!m_window.IsShown()) m_drawn.clear(), m_told.clear(); // the host forgets the order too, and its time begins again
             const bool isAwake = m_window.IsShown() && (m_frames > 0 || GetTickCount64() < awakeUntil);
@@ -98,7 +101,7 @@ private:
     bool IsUnwanted() const { return m_options.stateFile.empty() && (!GetSettings().On("host.enabled") || !GetSettings().On("assistant.enabled")); }
 
     int Leave(int code) {
-        m_window.Hide(); // the goodbye can take a moment
+        m_window.Hide(), m_call.Close(); // the goodbye can take a moment
         m_link.Close();
         return code;
     }
@@ -110,12 +113,37 @@ private:
         return std::strtoul((name + 1)->c_str(), nullptr, 10);
     }
 
+    /// The keys and the icon. In a check they are only written down, and it presses with a message to the window.
+    void OpenCall() {
+        BarCall::Check check;
+        if (!m_options.stateFile.empty()) {
+            const Json json = Json::parse(ReadFile(m_options.stateFile), nullptr, false);
+            if (json.is_object()) check.taken = json.value("taken", std::vector<std::string>());
+            check.note = [this](const Json& did) { WriteDown(did); };
+        }
+        m_call.Open(m_window.Handle(), m_options.isHidden || check.note ? &check : nullptr);
+    }
+
+    void FollowCall() {
+        const std::string before = m_call.Problem();
+        if (m_call.SetKeys(GetSettings().Text("assistant.shortcut"))) {
+            if (m_state.problem == before) m_state.problem = m_call.Problem(), m_frames = kFramesOfChange;
+            if (!m_call.Problem().empty()) WriteLog("warning", "Assistant", m_call.Problem());
+        }
+        m_call.SetWaiting(m_state.waiting);
+    }
+
+    void WriteDown(const Json& did) const {
+        std::ofstream(fs::path(m_options.stateFile).concat(".did"), std::ios::app | std::ios::binary) << did.dump(-1, ' ', false, Json::error_handler_t::replace) << "\n";
+    }
+
     void Take(const Json& json) {
         std::optional<BarState> state = BarStateFrom(json);
         if (!state) return;
         if (!m_hasState && m_isHideDue) state->isShown = false; // the person was faster than the host
         m_wantsShow = state->isShown && (m_wantsShow || !m_hasState || state->opens > m_state.opens);
         if (!state->isShown && m_window.IsShown()) m_window.Hide();
+        if (state->problem.empty()) state->problem = m_call.Problem();
         m_state = std::move(*state), m_hasState = true, m_frames = kFramesOfChange;
     }
 
@@ -133,6 +161,10 @@ private:
         if (m_isHideDue && m_link.Now() == HostLink::State::On) {
             m_isHideDue = false;
             m_link.Ask("hide_bar", Json::object(), [this](const Json&, const std::string& problem) { m_isHideDue |= !problem.empty() && !m_window.IsShown(); });
+        }
+        if (m_isShowDue && m_link.Now() == HostLink::State::On) {
+            m_isShowDue = false;
+            m_link.Ask("show_bar", Json::object(), [this](const Json&, const std::string& problem) { m_isShowDue |= !problem.empty() && !m_window.IsShown(); });
         }
         if (m_isAsking || m_link.Now() != HostLink::State::On || GetTickCount64() < m_asksAgain) return;
         m_isAsking = true;
@@ -182,6 +214,9 @@ private:
     void Do(const Json& act) {
         const std::string what = act.value("do", "");
         if (what == "escape") return Escape();
+        if (what == "icon_again") return m_call.ShowAgain();
+        // The keys bring the keyboard to a bar that is there without it. A press on the icon took the keyboard away already.
+        if (what == "call") return Do({{"do", m_window.IsShown() && (act.value("by", "") == "icon" || m_window.HasKeyboard()) ? "hide" : "show"}});
         if (what == "confirm" || what == "cancel" || what == "answer" || what == "later") {
             const std::string id = act.value("id", "");
             if (!TakesPress(id)) return;
@@ -190,13 +225,14 @@ private:
         if (what == "hide") m_wantsShow = false, m_window.Hide();
         if (what == "zoom") Zoom(act.value("by", 0));
         if (!m_options.stateFile.empty()) {
-            std::ofstream(fs::path(m_options.stateFile).concat(".did"), std::ios::app | std::ios::binary) << act.dump(-1, ' ', false, Json::error_handler_t::replace) << "\n";
+            WriteDown(act);
             return;
         }
         const auto tell = [](const Json&, const std::string& problem) {
             if (!problem.empty()) WriteLog("warning", "Assistant", problem);
         };
-        if (what == "hide") m_isHideDue = true;
+        if (what == "hide") m_isHideDue = true, m_isShowDue = false;
+        if (what == "show") m_isShowDue = true, m_isHideDue = false; // it comes with all that is on it now
         if (what == "open") {
             AllowSetForegroundWindow(act.value("process", 0UL)); // Windows lets only who was pressed bring another one to the front
             m_link.Ask("open_window", {{"process", act["process"]}, {"session", act["session"]}}, tell);
@@ -232,11 +268,14 @@ private:
     const BarOptions& m_options;
     HANDLE m_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr); // the threads of the link use it until the program ends
     BarWindow m_window;
+    BarCall m_call; // after the window, which it uses
     HostLink m_link;
     BarState m_state;
     bool m_hasState = false, m_wantsShow = false, m_isAsking = false;
     /// The person hid the bar and the host does not know it yet, because it was not there.
     bool m_isHideDue = false;
+    /// The person called it, and the host has to say what is on it.
+    bool m_isShowDue = false;
     int m_frames = 0, m_settings = -1, m_settingsOfHost = -1;
     long long m_version = 0;
     ULONGLONG m_asksAgain = 0;

@@ -117,6 +117,7 @@ An event:
 | `person.answered` | It goes away, by whatever way |
 | `account.limit` | A state goes to "stopped at the limit of the account" |
 | `job.ended`, `job.failed`, `service.changed`, `service.empty` | From the services |
+| `ci.failed`, `ci.passed` | The runs of GitHub after a push ended, while the assistant watches them. `text` has the names of those that failed |
 | `order.waits`, `order.sent`, `reply`, `say`, `voice` | From the assistant |
 
 An unknown kind is ignored, so a new one needs no new protocol.
@@ -273,7 +274,7 @@ Today they end with the window, and the next one starts them again with `session
 
 ## Tests
 
-- `--store <folder>` gives a host of its own, `--owner <process>` ends it with the test, `--hidden` is for the bar, `--break <file>` breaks it for real when that file is there, to look at its report, `--claude <file>` stands for Claude Code in the talk (a check without it has none, and it is refused outside of a check), `--sign-in <key>` writes the start with Windows in a key of the registry of the check, under `Software\NextEditor checks\`. A hidden editor starts a host only when it has `--settings`, with itself as the owner.
+- `--store <folder>` gives a host of its own, `--owner <process>` ends it with the test, `--hidden` is for the bar, `--break <file>` breaks it for real when that file is there, to look at its report, `--claude <file>` stands for Claude Code in the talk (a check without it has none, and it is refused outside of a check), `--forge <script>` stands for `gh` in the same way, `--sign-in <key>` writes the start with Windows in a key of the registry of the check, under `Software\NextEditor checks\`. A hidden editor starts a host only when it has `--settings`, with itself as the owner.
 - A part is tested through the pipe by `tests/test_host.py` and one file for each part. `tests/fake_claude.py` stands for Claude, `tests/fake_services.py` for the services, and a file of sound for the microphone.
 - Nothing of a test looks for the folder of the person, so without `--store` a hidden program refuses to start.
 

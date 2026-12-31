@@ -10,9 +10,7 @@
 #include <ctime>
 #include <format>
 #include <iomanip>
-#include <ranges>
 #include <sstream>
-#include <windows.h>
 
 namespace next {
 namespace {
@@ -33,57 +31,14 @@ constexpr const char* kGitLabFields = "iid title webUrl draft author{username} s
 
 // ─── The programs ───────────────────────────────────────────────────────────
 
-/// A program of the variable PATH, or where the installer puts it, also when the editor was opened by a program that does not know the
-/// new PATH. Never one of the current folder, which can be one that the person only opened to read: Windows also takes an empty folder
-/// in PATH, or one without a drive, for a place in it.
-fs::path FindProgram(bool isGitLab) {
-    std::wstring folders(32767, L'\0');
-    folders.resize(GetEnvironmentVariableW(L"PATH", folders.data(), static_cast<DWORD>(folders.size())));
-    std::wstring whole;
-    for (const auto each : std::views::split(folders, L';'))
-        if (const fs::path folder(std::wstring(each.begin(), each.end())); folder.is_absolute()) whole += folder.wstring() + L";";
-    wchar_t path[MAX_PATH] = {};
-    const DWORD size = whole.empty() ? 0 : SearchPathW(whole.c_str(), isGitLab ? L"glab.exe" : L"gh.exe", nullptr, MAX_PATH, path, nullptr);
-    if (size && size < MAX_PATH) return path;
-    std::error_code problem;
-    for (const wchar_t* name : {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"})
-        if (const wchar_t* folder = _wgetenv(name))
-            for (const wchar_t* inside : {isGitLab ? L"glab/glab.exe" : L"GitHub CLI/gh.exe", isGitLab ? L"Programs/glab/glab.exe" : L"Programs/GitHub CLI/gh.exe"})
-                if (const fs::path program = fs::path(folder) / inside; fs::is_regular_file(program, problem)) return program;
-    return {};
-}
-
-/// Runs gh or glab. Not in the open folder, because both would take the repository of that one.
-ProgramResult Run(const ForgePrograms& programs, bool isGitLab, std::vector<std::string> arguments, const std::string& input = {}, size_t mostOutput = 0) {
-    fs::path program = programs.script.empty() ? FindProgram(isGitLab) : FindPython();
-    if (program.empty()) return {};
-    if (programs.isOff) return {1, "", isGitLab ? "glab is off in this window" : "gh is off in this window", false, false};
-    if (!programs.script.empty()) arguments.insert(arguments.begin(), {"-X", "utf8", PathText(programs.script), isGitLab ? "glab" : "gh"});
-    const std::wstring variables = VariablesWith({L"GH_HOST", L"GH_REPO", L"GH_DEBUG", L"DEBUG", L"GH_FORCE_TTY", L"GITLAB_HOST", L"GL_HOST", L"GITLAB_REPO", L"GITLAB_GROUP", L"GLAB_DEBUG_HTTP"},
-                                                 {L"GH_PROMPT_DISABLED=1", L"GH_NO_UPDATE_NOTIFIER=1", L"NO_PROMPT=1", L"GLAB_CHECK_UPDATE=false", L"NO_COLOR=1"});
-    return RunProgram(program, arguments, program.parent_path(), input, variables, mostOutput);
-}
-
-/// The first line that says something, for people.
-std::string WhyFailed(const ProgramResult& result, bool isGitLab) {
-    if (!result.started && !result.errors.empty()) return result.errors;
-    if (!result.started) return isGitLab ? "glab was not found on this computer" : "gh was not found on this computer";
-    std::istringstream lines(result.errors.empty() ? result.output : result.errors);
-    for (std::string line; std::getline(lines, line);) {
-        const size_t from = line.find_first_not_of(" \t\r"), to = line.find_last_not_of(" \t\r");
-        if (from != std::string::npos && std::ranges::any_of(line, [](unsigned char letter) { return std::isalnum(letter); })) return line.substr(from, std::min<size_t>(to - from + 1, 300));
-    }
-    return std::format("{} ended with code {}", isGitLab ? "glab" : "gh", result.code);
-}
-
 /// Asks the API of a server. The answer is null, with the reason, when it is not JSON.
 Json Ask(const ForgePrograms& programs, const ForgeRepository& server, std::vector<std::string> what, std::string& problem) {
     what.insert(what.begin(), {"api", "--hostname", server.host});
-    const ProgramResult result = Run(programs, server.isGitLab, std::move(what));
+    const ProgramResult result = RunForge(programs, server.isGitLab, std::move(what));
     Json answer = Json::parse(result.output, nullptr, false);
     // GraphQL gives what it could read also when one of the repositories is gone, and the program ends with a code then.
     if (!answer.is_discarded() && (!result.code || answer.contains("data"))) return answer;
-    problem = WhyFailed(result, server.isGitLab);
+    problem = WhyForgeFailed(result, server.isGitLab);
     return {};
 }
 
@@ -194,8 +149,8 @@ void ReadSome(const ForgePrograms& programs, const std::vector<ForgeRepository>&
 std::vector<ForgeRepository> Servers(const ForgePrograms& programs, bool isGitLab, std::vector<std::string>& problems) {
     std::vector<ForgeRepository> servers;
     const std::string login = isGitLab ? "glab auth login" : "gh auth login";
-    const ProgramResult result = Run(programs, isGitLab, isGitLab ? std::vector<std::string>{"auth", "status", "--all"} : std::vector<std::string>{"auth", "status", "--json", "hosts"});
-    if (!result.started) return problems.push_back(WhyFailed(result, isGitLab)), servers;
+    const ProgramResult result = RunForge(programs, isGitLab, isGitLab ? std::vector<std::string>{"auth", "status", "--all"} : std::vector<std::string>{"auth", "status", "--json", "hosts"});
+    if (!result.started) return problems.push_back(WhyForgeFailed(result, isGitLab)), servers;
     const auto refuse = [&](const std::string& host, const std::string& why) { problems.push_back(std::format("{}: {}. When it stays so, type in a terminal: {} --hostname {}", host, why.empty() ? "the login does not work" : why, login, host)); };
     bool isAny = false;
     if (isGitLab) { // each server is a line of its own, and what glab says about it is under it
@@ -223,7 +178,7 @@ std::vector<ForgeRepository> Servers(const ForgePrograms& programs, bool isGitLa
         end();
     } else {
         const Json answer = Json::parse(result.output, nullptr, false), &hosts = PartOf(answer, "hosts");
-        if (!hosts.is_object()) return problems.push_back("gh did not tell its logins: " + WhyFailed(result, isGitLab)), servers;
+        if (!hosts.is_object()) return problems.push_back("gh did not tell its logins: " + WhyForgeFailed(result, isGitLab)), servers;
         for (const auto& [host, logins] : hosts.items()) {
             if (!logins.is_array() || logins.empty()) continue;
             isAny = true;
@@ -328,8 +283,8 @@ PullContent ReadPull(const ForgePrograms& programs, const PullRequest& pull) {
         content.pull = PullOf(node, pull.repository);
         content.body = TextOf(node, isGitLab ? "description" : "body");
         content.base = TextOf(PartOf(node, "diffRefs"), "baseSha"), content.start = TextOf(PartOf(node, "diffRefs"), "startSha");
-        const ProgramResult diff = Run(programs, isGitLab, what);
-        if (!diff.started || diff.code) return content.problem = "The changes could not be read: " + WhyFailed(diff, isGitLab), content;
+        const ProgramResult diff = RunForge(programs, isGitLab, what);
+        if (!diff.started || diff.code) return content.problem = "The changes could not be read: " + WhyForgeFailed(diff, isGitLab), content;
         content.diff = diff.output;
         content.missing = WhatIsMissing(node, isGitLab, content.diff);
         // Both servers give the changes of now, and not those of a commit.
@@ -345,7 +300,7 @@ PullContent ReadPull(const ForgePrograms& programs, const PullRequest& pull) {
 std::string ReadArchive(const ForgePrograms& programs, const ForgeRepository& repository, const std::string& commit) {
     constexpr size_t kLargest = 64u << 20;
     const std::string address = repository.isGitLab ? std::format("projects/{}/repository/archive.zip?sha={}", Encoded(repository.path), commit) : std::format("repos/{}/zipball/{}", repository.path, commit);
-    const ProgramResult result = Run(programs, repository.isGitLab, {"api", "--hostname", repository.host, address}, {}, kLargest);
+    const ProgramResult result = RunForge(programs, repository.isGitLab, {"api", "--hostname", repository.host, address}, {}, kLargest);
     return !result.started || result.code ? "" : result.output;
 }
 
@@ -356,14 +311,14 @@ ForgeAnswer Write(const ForgePrograms& programs, const PullRequest& pull, const 
     const bool isGitLab = pull.repository.isGitLab;
     std::vector<std::string> arguments = {"api", "--hostname", pull.repository.host, AddressOf(pull) + where, "--method", method, "--input", "-"};
     if (isGitLab) arguments.insert(arguments.end(), {"-H", "Content-Type: application/json"});
-    const ProgramResult result = Run(programs, isGitLab, std::move(arguments), OneLine(what));
+    const ProgramResult result = RunForge(programs, isGitLab, std::move(arguments), OneLine(what));
     ForgeAnswer answer;
     if (result.started && !result.code) {
         const Json said = Json::parse(result.output, nullptr, false);
         answer.isMerged = FlagOf(said, "merged") || TextOf(said, "state") == "merged";
         return answer;
     }
-    answer.problem = WhyFailed(result, isGitLab);
+    answer.problem = WhyForgeFailed(result, isGitLab);
     answer.isUnsure = result.started && !(result.output + result.errors).contains("HTTP 4"); // the server refused it, so it is not there
     return answer;
 }

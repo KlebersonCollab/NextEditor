@@ -1,4 +1,6 @@
 #pragma once
+#include "nexthost/assistant/ci_watch.h"
+#include "nexthost/assistant/news.h"
 #include "nexthost/assistant/open_questions.h"
 #include "nexthost/assistant/talk.h"
 #include "nexthost/part.h"
@@ -40,6 +42,11 @@ private:
     /// The bar comes to the screen by itself, without the keyboard, for something that the person has to see.
     void ShowNews(HostBase& host);
 
+    /// Keeps what a window did last when it is gone.
+    void LookAtClosed(HostBase& host);
+    /// What each window does and what the closed ones did, for the assistant or for the bar.
+    std::string WindowLines(HostBase& host, bool isForModel) const;
+
     void StartBar(HostBase& host);
     /// Looks at how the bar ended.
     void LookAtBar(HostBase& host);
@@ -63,6 +70,20 @@ private:
     OpenQuestions m_questions;
     /// The last ones, for `news`.
     std::deque<HostEvent> m_events;
+    News m_news;
+    CiWatch m_ci;
+    /// News that came while the bar was hidden.
+    int m_unread = 0;
+
+    /// A window that is not open any more, so that "how is it going" still names its project.
+    struct Closed {
+        std::string folder;
+        int64_t time = 0;
+        /// What its conversations did, as in the lines of the windows.
+        std::string lines;
+    };
+    std::vector<Closed> m_closed;
+    std::vector<HostWindow> m_windows;
 
     long long m_opens = 1;
     bool m_isShown = true;

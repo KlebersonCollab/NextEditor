@@ -1,4 +1,5 @@
 #pragma once
+#include "pulls/forge_program.h"
 #include "remote/operations.h"
 #include "remote/parameters.h"
 #include <cstdint>
@@ -73,6 +74,8 @@ struct HostConversation {
     /// Start of its last answer.
     std::string answer;
     std::optional<HostQuestion> question;
+    /// When it began to work, in seconds since 1970, also over a question. 0 while it does not.
+    int64_t turnSince = 0;
 };
 
 /// A login of Claude Code that a window knows. Only its name and its folder: what is in the folder belongs to that program.
@@ -171,6 +174,8 @@ public:
     virtual bool IsHidden() const = 0;
     /// Claude Code of this computer, or in a check only the one that the check gave. Empty when there is none.
     virtual std::filesystem::path Claude() const = 0;
+    /// The gh of the person, with their login, or in a check only the script that the check gave.
+    virtual ForgePrograms Forge() const = 0;
     /// A switch gives 0 or 1. A name that is not in settings/editor-default.json throws.
     virtual double Setting(std::string_view name) const = 0;
     virtual std::string SettingText(std::string_view name) const = 0;
