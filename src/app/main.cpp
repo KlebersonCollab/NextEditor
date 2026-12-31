@@ -3,6 +3,7 @@
 #include "app/driver.h"
 #include "app/panels.h"
 #include "app/session.h"
+#include "bar/run_bar.h"
 #include "platform/agent_ceiling.h"
 #include "platform/crash_report.h"
 #include "platform/file_types.h"
@@ -92,6 +93,8 @@ For checks
                                        hidden window without it has no guard
   --try-every <seconds>                between two tries of Windows and of Git Bash while agents work
   --scale <number>                     scale instead of the one of the monitor
+  --bar                                be the bar of the assistant and not a window. The host starts it
+  --bar-state <file>                   the bar, drawn from this file of JSON in the place of the host, as in src/bar/bar_state.h
 )";
 
 struct Arguments {
@@ -104,6 +107,9 @@ struct Arguments {
     bool isEmpty = false;
     /// The window goes on when the editor ends whose agent or terminal opened it.
     bool isApart = false;
+    /// The bar of the assistant, and what it shows in a check.
+    bool isBar = false;
+    fs::path barState;
     /// What the person asked to open.
     std::vector<fs::path> targets;
     /// More arguments for the host that a check starts.
@@ -163,6 +169,7 @@ bool TakeSwitch(Arguments& arguments, std::wstring_view name) {
     if (name == L"--empty") return arguments.isEmpty = true;
     if (name == L"--windows") return arguments.window.hasWindows = true;
     if (name == L"--apart") return arguments.isApart = true;
+    if (name == L"--bar") return arguments.isBar = true;
     for (const wchar_t* action : {L"--help", L"--register", L"--unregister", L"--operations"})
         if (name == action) return arguments.action = Utf8(action + 2), true;
     return false;
@@ -182,6 +189,7 @@ std::vector<std::string> Words(const std::string& text) {
 /// Options followed by a value.
 bool TakeValue(Arguments& arguments, std::wstring_view name, const wchar_t* value) {
     if (name == L"--classes") arguments.classes = value;
+    else if (name == L"--bar-state") arguments.barState = fs::absolute(value), arguments.isBar = true;
     else if (name == L"--forge") arguments.forge = PlainText(value);
     else if (name == L"--github") arguments.github = PlainText(value);
     else if (name == L"--host") arguments.host = Words(PlainText(value));
@@ -437,6 +445,14 @@ void ShowPast(App& app, const std::vector<next::CrashSummary>& found) {
     }
 }
 
+/// The bar has no session and no folder, and never waits for the editor.
+int RunBar(const Arguments& arguments, const fs::path& store) {
+    if (store.empty() && arguments.barState.empty()) return Refuse(arguments, "--bar needs --settings when it is hidden");
+    ImGui::CreateContext(); // the settings have the names of the keys, which come from it
+    if (const std::string problem = PrepareSettings(arguments, store, {}, {}); !problem.empty()) return Refuse(arguments, problem);
+    return next::RunBar({.root = arguments.root, .store = store, .stateFile = arguments.barState, .forced = arguments.forced, .host = arguments.host, .isHidden = arguments.window.hidden, .scale = arguments.window.scale});
+}
+
 /// Runs the window until it closes.
 void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, next::WindowEntry& entry, next::SessionStore& sessions, const fs::path& folder, const next::WorkspaceFile& workspace, const std::vector<fs::path>& files) {
     next::Recorder recorder; // before the agents, which end with the App, so that it has their end
@@ -451,10 +467,11 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     const bool hasNoForge = arguments.forge == "off" || ((arguments.window.hidden || !arguments.steps.empty()) && arguments.forge.empty()); // a step never presses for the person
     app.pulls.Open(store, {hasNoForge, hasNoForge ? fs::path() : next::PathFrom(arguments.forge)});
     app.updates.Open(store, arguments.carried);
+    app.releases.Open(store);
     // Only the installed editor offers it: a build is written again and again. A check offers it only for a place of its own.
     const bool isOfCheck = arguments.window.hidden || !arguments.settings.empty();
     if (isOfCheck ? arguments.classes != next::kUserClasses : !next::AppFolder().empty()) app.registerOffer.Open(RegistrationOf(arguments));
-    app.link.Open(app, {.store = store, .forced = arguments.forced, .isHidden = arguments.window.hidden, .options = arguments.host});
+    app.link.Open(app.folder, app.ProjectName(), {.store = store, .forced = arguments.forced, .isHidden = arguments.window.hidden, .options = arguments.host});
     next::GetAgentCeiling().Open(next::HostIdOf(store), LimitsOfAgents());
     // A check has no windows of before: the others that run now are not its own.
     if (!store.empty()) recorder.Open(app.reports, std::format("NextEditor, process {}, {}", next::OwnId(), folder.empty() ? "no folder" : next::PathText(folder)), arguments.pace, next::GetAgentCeiling().All(), next::GetAgentCeiling().Own());
@@ -465,6 +482,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.rulebook.Open(app, store); // before the agents, which would start with the permissions of an install that was cut off
     app.chat.Open(app, AgentPlaces(arguments, store, entry.WasCutOff())); // before the session, whose tabs of the agent are its conversations
     if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts)); // a step never answers for the person
+    app.storagePage.isDriven = !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts); // nor moves or cleans a folder
     app.supervisor.steps.Open(app.chat.Folder(), store, store.empty() ? fs::path() : store / "steps" / sessions.File().filename());
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
@@ -543,8 +561,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (!arguments.action.empty()) return RunAction(arguments);
 
     const fs::path store = StoreOf(arguments), reports = ReportsOf(store);
-    next::StartCrashReports(reports, arguments.window.hidden);
+    next::StartCrashReports(reports, arguments.window.hidden || arguments.isBar); // the host opens a bar that fell again
     if (arguments.root.empty()) return Refuse(arguments, std::string("The files that come with the editor were not found: ") + kDefaults);
+    if (arguments.isBar) return RunBar(arguments, store);
     next::SessionStore sessions(store);
     fs::path folder;
     next::WorkspaceFile workspace;

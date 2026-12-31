@@ -167,6 +167,7 @@ void DrawWindowButtons(Host& host, float height) {
     if (ImGui::Button(icon::kMinus, {width, height})) host.Minimize();
     ImGui::SameLine();
     if (ImGui::Button(host.IsMaximized() ? icon::kCopy : icon::kSquare, {width, height})) host.ToggleMaximize();
+    NameItem(host.IsMaximized() ? "Restore" : "Maximize");
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(196, 43, 28, 255));
     if (ImGui::Button(icon::kX, {width, height})) host.RequestClose();
@@ -218,10 +219,32 @@ bool StatusButton(const char* id, const std::string& text, const std::string& to
     return pressed;
 }
 
-size_t CountProblems(const App& app) {
+/// The release that GitHub has, for as long as it is not installed. Not the same as a new build of this computer.
+void DrawUpgrade(App& app) {
+    const Release* release = app.releases.Found();
+    if (!release) return;
+    const bool isDownloading = app.releases.IsDownloading();
+    const std::string text = isDownloading ? std::format("Downloading {}: {:.0f}%", release->version, app.releases.Progress() * 100) : "Upgrade to " + release->version;
+    const std::string news = release->news.empty() ? "" : "\n\nWhat is new in " + release->version + ":\n\n" + release->news;
+    const std::string detail = std::format("Click to download {} MB from GitHub and install it. The windows close and open again with everything in them{}", (release->size >> 20) + 1, news);
+    ImGui::PushStyleColor(ImGuiCol_Button, brand::kBlue);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, brand::kViolet);
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
+    const bool isPressed = ImGui::Button((Labeled(icon::kDownload, text) + "###upgrade").c_str());
+    ImGui::PopStyleColor(3);
+    NameItem(text);
+    // Above the button: where the tip would go by itself it covers the text, and with it how much has come.
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetNextWindowPos({ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y - Px(6)}, ImGuiCond_Always, {0, 1});
+    Tooltip(detail.c_str());
+    ImGui::SameLine(0, Px(6));
+    if (isPressed && !isDownloading) RunCommand(app, "app.upgrade");
+}
+
+/// Errors, or warnings.
+size_t CountProblems(const App& app, ProblemLevel level) {
     size_t count = 0;
     for (const Document& document : app.documents)
-        if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(document.editor.get())) count += code->Problems().size();
+        if (const CodeEditor* code = dynamic_cast<const CodeEditor*>(document.editor.get())) count += static_cast<size_t>(std::ranges::count(code->Problems(), level, &CodeProblem::level));
     return count;
 }
 
@@ -355,7 +378,9 @@ void DrawStatusBar(App& app) {
         if (const int64_t until = app.ssh.Expires()) {
             if (StatusButton("ssh", Labeled(icon::kLockKeyholeOpen, "SSH " + ClockText(until)), "SSH key unlocked for git until " + ClockText(until) + ". Click to lock it")) RunCommand(app, "ssh.lock");
         } else if (app.ssh.IsOpen() && StatusButton("ssh", icon::kLockKeyhole, "SSH keys locked: git asks for the passphrase. Click to unlock one")) RunCommand(app, "ssh.unlock");
-        if (StatusButton("problems", Labeled(icon::kCircleX, std::to_string(CountProblems(app))), TitleWithKeys("panel.problems"))) RunCommand(app, "panel.problems");
+        std::string counts = Labeled(icon::kCircleX, std::to_string(CountProblems(app, ProblemLevel::Error)));
+        if (const size_t warnings = CountProblems(app, ProblemLevel::Warning)) counts += "  " + Labeled(icon::kTriangleAlert, std::to_string(warnings));
+        if (StatusButton("problems", counts, TitleWithKeys("panel.problems"))) RunCommand(app, "panel.problems");
         DrawAccountStatus(app);
         if (const std::string& used = GetAgentCeiling().Text(); !used.empty()) {
             const bool opens = StatusButton("agent-cpu", used, "What the agents of all the windows use of the processors of this computer, with the programs that they start. Click for the settings, where Agent has the limit");
@@ -374,6 +399,7 @@ void DrawStatusBar(App& app) {
             if (StatusButton("update", Labeled(icon::kRotateCcw, "Restart to update"), "There is a new build of the editor. Everything that is open comes back")) RunCommand(app, "app.restart");
             ImGui::PopStyleColor();
         }
+        DrawUpgrade(app);
         const std::string status = app.CurrentEditor() ? app.CurrentEditor()->Status() : "";
         DrawPluginStatus(app, ImGui::CalcTextSize(status.c_str()).x + Px(6));
         ImGui::AlignTextToFramePadding();

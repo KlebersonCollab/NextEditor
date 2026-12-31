@@ -19,6 +19,8 @@ struct WebRequest {
     double seconds = 60;
     /// How long the connection may take, 0 for the usual time.
     double connects = 0;
+    /// Another address that the answer names is not followed, but comes back in the header "location".
+    bool staysThere = false;
 };
 
 struct WebReply {

@@ -218,7 +218,7 @@ WebReply Send(const WebRequest& request, const WebKeys& keys, Read read) {
     const WebHandle web(connection ? WinHttpOpenRequest(connection.get(), method.c_str(), parts->path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, parts->isSafe ? WINHTTP_FLAG_SECURE : 0) : nullptr);
     if (!web) return {.problem = Named(GetLastError())};
     // Another address in an answer is not followed with a key, and nothing of the login of Windows goes out.
-    DWORD follows = hasKey ? WINHTTP_OPTION_REDIRECT_POLICY_NEVER : WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, without = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    DWORD follows = hasKey || request.staysThere ? WINHTTP_OPTION_REDIRECT_POLICY_NEVER : WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, without = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     if (!WinHttpSetOption(web.get(), WINHTTP_OPTION_REDIRECT_POLICY, &follows, sizeof follows) || !WinHttpSetOption(web.get(), WINHTTP_OPTION_DISABLE_FEATURE, &without, sizeof without)) return {.problem = Named(GetLastError())};
     // Windows gives up on the headers of an answer after 90 seconds, which is less than a picture takes.
     if (DWORD patience = static_cast<DWORD>(request.seconds * 1000); !WinHttpSetOption(web.get(), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &patience, sizeof patience)) return {.problem = Named(GetLastError())};

@@ -735,6 +735,7 @@ void DrawWorkbench(App& app) {
     app.chat.DrawTrust(app);
     app.ssh.DrawQuestion(app);
     app.serviceQuestion.Draw(app);
+    app.storagePage.DrawQuestion(app);
     app.serviceKey.Draw(app);
     DrawCrashNotice(app);
     DrawGuardNotice(app);

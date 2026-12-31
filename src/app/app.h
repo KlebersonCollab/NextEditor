@@ -8,6 +8,7 @@
 #include "git/git.h"
 #include "git/push_all.h"
 #include "git/ssh_vault.h"
+#include "lsp/language_servers.h"
 #include "mods/mods.h"
 #include "platform/crash_report.h"
 #include "platform/later.h"
@@ -21,8 +22,10 @@
 #include "services_page/key_box.h"
 #include "services_page/key_import.h"
 #include "services_page/question.h"
+#include "settings/storage_page.h"
 #include "storage/places.h"
 #include "ui/register_offer.h"
+#include "update/release.h"
 #include "update/update.h"
 #include <filesystem>
 #include <functional>
@@ -331,6 +334,12 @@ public:
     RegisterOffer registerOffer;
     /// Newer builds of the editor, and the restart into them.
     Updates updates;
+    /// The folders of caches of a project, in Settings.
+    StoragePage storagePage;
+    /// Newer releases on GitHub, for an editor that is one.
+    Releases releases;
+    /// Programs that know a language and find errors in the open files.
+    LanguageServers servers;
 
     /// The tabs of all the groups. Those of one group are in their order here.
     std::vector<Document> documents;

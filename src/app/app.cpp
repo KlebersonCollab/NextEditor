@@ -204,6 +204,7 @@ void App::WatchStorage() {
 
 void App::BeginFrame(float seconds) {
     WatchSettings();
+    storagePage.Update(*this);
     git.Update(ImGui::GetTime());
     push.Update(*this, ImGui::GetTime());
     pulls.Update(*this, ImGui::GetTime());
@@ -213,11 +214,13 @@ void App::BeginFrame(float seconds) {
     rulebook.Update(*this);
     registerOffer.Update(*this);
     updates.Update(ImGui::GetTime());
+    releases.Update(*this, ImGui::GetTime());
     chat.Update(*this);
     supervisor.Update(*this);
     if (GetSettings().On("agent.board")) board.Update(*this);
     plugins.Update(*this, seconds);
     mods.Update(*this);
+    servers.Update(*this);
     if (const std::optional<fs::path> picked = pickedFolder.Take(); picked && !picked->empty()) OpenFolder(*picked);
     if (const std::optional<fs::path> picked = pickedFile.Take(); picked && !picked->empty()) OpenChosen(*picked);
     if (const std::optional<fs::path> picked = pickedWorkspace.Take(); picked && !picked->empty()) SaveWorkspace(*picked);
@@ -641,6 +644,7 @@ std::string App::TitleOf(const Document& document) const {
 void App::FileSaved(const std::string& path) {
     plugins.FileSaved(*this, path);
     mods.FileSaved(path);
+    servers.FileSaved(path);
     ScanNow();
 }
 

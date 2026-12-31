@@ -67,7 +67,7 @@ void ForgetWindow(const std::filesystem::path& store, unsigned long process);
 /// Brings the window of this process to the front. False when nobody can see it, or Windows does not let it come.
 bool ShowOwnWindow();
 
-/// Looks for a newer build, and restarts the editor into it.
+/// Looks for a newer build of this computer, and restarts the editor into it.
 class Updates {
 public:
     /// `store` is the folder of what the editor remembers, and `carried` the arguments that every window of it gets.
@@ -77,7 +77,16 @@ public:
     /// A build that is not the one in use.
     bool HasNew() const { return !m_build.empty(); }
     /// Closes this window and opens it again, with the new build when there is one. Everything that is open comes back.
-    void Restart(App& app);
+    void Restart(App& app) { RestartInto(app, {.build = m_build}); }
+    /// Where the next program comes from. Without any, the same one opens again.
+    struct Source {
+        std::filesystem::path build = {};
+        /// The MSI of a release, for an editor that Windows Installer put there.
+        std::filesystem::path installer = {};
+        /// With an installer: a folder outside of the editor, for the updater and for a copy of the editor of now.
+        std::filesystem::path keep = {};
+    };
+    void RestartInto(App& app, const Source& source);
     const std::vector<std::string>& Carried() const { return m_carried; }
 
 private:

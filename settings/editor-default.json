@@ -25,7 +25,10 @@
                 {"id": "code.auto-close", "title": "Close brackets and quotes", "detail": "Typing one puts the other after it, or both around the selection", "type": "switch", "default": true},
                 {"id": "code.suggestions", "title": "Suggest words while typing", "detail": "", "type": "switch", "default": true},
                 {"id": "code.check", "title": "Look for errors while typing", "detail": "In Python. Off checks only when the file opens", "type": "switch", "default": true},
-                {"id": "code.check-delay", "title": "Wait before looking for errors", "detail": "After the last key", "type": "number", "default": 250, "minimum": 50, "maximum": 3000, "step": 50, "unit": "ms"}
+                {"id": "code.check-delay", "title": "Wait before looking for errors", "detail": "After the last key", "type": "number", "default": 250, "minimum": 50, "maximum": 3000, "step": 50, "unit": "ms"},
+                {"id": "code.language-servers", "title": "Language servers", "detail": "Programs that find errors in C++, C and Python, such as clangd. Only in folders that you trust, for files up to 1 MB. The editor uses the ones that are installed and downloads none", "type": "switch", "default": true},
+                {"id": "code.cpp-server", "userOnly": true, "title": "Language server for C++", "detail": "The program with its arguments. Empty: clangd, when it is in PATH", "type": "text", "default": ""},
+                {"id": "code.python-server", "userOnly": true, "title": "Language server for Python", "detail": "The program with its arguments. Empty: basedpyright, pyright or pylsp, the first that is in PATH", "type": "text", "default": ""}
             ]
         },
         {
@@ -47,7 +50,8 @@
             "title": "Storage",
             "settings": [
                 {"id": "storage.temp-folder", "userOnly": true, "title": "Temporary files", "detail": "Folder for what the programs that the editor starts write as temporary: terminals, agents and commands. Each project gets a folder of its own inside, such as L:/NextCache/Game-1a2b/temp. Empty: where Windows puts them. Counts for what starts from now on", "type": "text", "default": ""},
-                {"id": "storage.build-folder", "userOnly": true, "title": "Caches of builds", "detail": "Folder for the caches of Zig, Python, pip and npm. A fast disk is better: a build reads thousands of small files. Empty: where each program puts them. Counts for what starts from now on", "type": "text", "default": ""}
+                {"id": "storage.build-folder", "userOnly": true, "title": "Caches of builds", "detail": "Folder for the caches of Zig, Python, pip and npm. A fast disk is better: a build reads thousands of small files. Empty: where each program puts them. Counts for what starts from now on", "type": "text", "default": ""},
+                {"id": "storage.folders", "title": "More folders", "detail": "Other folders of a project that the list below shows, from the folder of the project and with a comma between them, such as renders, tools/old. Those with a known name are there without this", "type": "text", "default": ""}
             ]
         },
         {
@@ -78,6 +82,13 @@
                 {"id": "host.with-windows", "userOnly": true, "title": "Start it with Windows", "detail": "When you sign in. It counts only with the assistant on", "type": "switch", "default": true},
                 {"id": "keep.programs", "userOnly": true, "title": "A small program holds Claude Code and the terminals", "detail": "Not finished: leave it off. What runs there goes on when the editor restarts or falls, and the window that opens again has it. From the next start of Claude Code, and for each new terminal", "type": "switch", "default": false},
                 {"id": "keep.hours", "userOnly": true, "title": "Hours without a window", "detail": "After that Claude Code gets no more messages and ends after its answer", "type": "number", "default": 2, "minimum": 0.5, "maximum": 24, "step": 0.5, "unit": "h"}
+            ]
+        },
+        {
+            "title": "Assistant",
+            "settings": [
+                {"id": "assistant.enabled", "userOnly": true, "title": "Show the bar of the assistant", "detail": "A small bar over any program, with the open windows and what each conversation does. It needs the host above, and uses no tokens by itself", "type": "switch", "default": false},
+                {"id": "assistant.zoom", "userOnly": true, "title": "Size of the bar", "detail": "Times the size of the editor. The buttons - and + of the bar change it too", "type": "number", "default": 1.25, "minimum": 1, "maximum": 3, "step": 0.25, "unit": "x"}
             ]
         },
         {
@@ -141,6 +152,12 @@
             "title": "Windows",
             "settings": [
                 {"id": "windows.register", "userOnly": true, "title": "When it does not have the command \"next\"", "detail": "It opens a folder from any terminal, and comes with \"Open with NextEditor\" in the menu of the Explorer. Ask offers both when the editor opens", "type": "choice", "default": "Ask", "options": ["Ask", "Never"]}
+            ]
+        },
+        {
+            "title": "Updates",
+            "settings": [
+                {"id": "updates.look", "userOnly": true, "title": "Look for a new release", "detail": "At most once a day, on GitHub. It sends nothing about you or your files. A button at the bottom offers a newer one, and nothing is downloaded before you click it", "type": "switch", "default": true}
             ]
         },
         {

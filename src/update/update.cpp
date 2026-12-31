@@ -266,7 +266,7 @@ void Updates::Update(double now) {
     m_build = !app.empty() && IsAnotherBuild(build / OwnProgram().filename()) ? build : fs::path();
 }
 
-void Updates::Restart(App& app) {
+void Updates::RestartInto(App& app, const Source& source) {
     if (app.host.mayClose && !app.host.mayClose()) return; // the person has to decide first
     const fs::path own = OwnProgram(), folder = AppFolder();
     fs::path updater = own.parent_path() / kUpdater;
@@ -280,14 +280,17 @@ void Updates::Restart(App& app) {
     } else {
         // It runs from outside of the folder that it moves.
         std::error_code problem;
-        fs::copy_file(updater, folder / kUpdater, fs::copy_options::overwrite_existing, problem);
+        const fs::path place = (source.installer.empty() ? folder : source.keep) / kUpdater; // the installer changes the one of the editor too
+        fs::copy_file(updater, place, fs::copy_options::overwrite_existing, problem);
         if (problem) return app.Notify(LogLevel::Error, "Update", "The updater could not be copied: " + problem.message());
-        updater = folder / kUpdater;
+        updater = place;
         arguments.insert(arguments.end(), {"--app", PathText(folder)});
-        if (HasNew()) arguments.insert(arguments.end(), {"--from", PathText(m_build)});
+        if (!source.build.empty()) arguments.insert(arguments.end(), {"--from", PathText(source.build)});
+        if (!source.installer.empty()) arguments.insert(arguments.end(), {"--msi", PathText(source.installer), "--keep", PathText(source.keep / "before")});
+        if (!source.keep.empty()) arguments.insert(arguments.end(), {"--release", PathText(source.keep)});
     }
     if (!OpenProgram(updater, arguments)) return app.Notify(LogLevel::Error, "Update", PathText(updater) + " could not be started");
-    app.link.leaves = HasNew() ? "update" : "restart";
+    app.link.leaves = !source.build.empty() || !source.installer.empty() ? "update" : "restart";
     app.host.reopens = true;
     app.remote.CloseSoon(); // the agent that asked gets its answer first
 }

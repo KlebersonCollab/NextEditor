@@ -71,7 +71,9 @@ After each step there has to be one shortcut and one entry with the right versio
 | A tag `v<version>` | Have to pass first, for the commit of the tag | A **draft** of the release, with the text of `.github/release-notes.md`. Only a person publishes it |
 | Hand | Not awaited | The files are the artifact of the run, for 14 days. Nothing is published |
 
-To make a version: raise it in `build.zig.zon`, collect the changelog, start the workflow by hand and try the installer, push the tag, read the draft and publish it. A tag that is not `v` and three numbers, or not the version of `build.zig.zon`, fails in the first minute and says which one it has to be.
+The workflow builds with `-Dofficial=true`, which makes the programs look for newer releases. Leave it out here.
+
+To make a version: raise it in `build.zig.zon`, the only place that has it, collect the changelog, start the workflow by hand and try the installer, push the tag, read the draft and publish it. A tag that is not `v` and three numbers, or not the version of `build.zig.zon`, fails in the first minute and says which one it has to be.
 
 ### Signature, off until there is a certificate
 
@@ -91,7 +93,7 @@ What has a signature already, such as the files of Python, keeps it. The release
 ## Not done yet
 
 - **A certificate.** The owner decided to go without one for now. Windows can show ["Windows protected your PC"](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) for the downloaded installer, and the person chooses **More info**, then **Run anyway**. Smart App Control of Windows 11, where it is on, can block it without that choice.
-- **An installed editor does not look for new releases.** `nextupdate.exe` puts only a build of this computer in place, so a new version is installed with its MSI.
+- **An upgrade from one release to the next** ([update-and-reopen](update-and-reopen.md)) is tried here with a server and releases of a test. With GitHub and with the MSI it needs two published versions.
 - **What the person turned on in the editor** stays in Windows after the removal: the menu of the Explorer and the command `next` (`--register`), the bridge of Chrome, and the start with Windows.
 - **The host** ([nexthost](nexthost.md)) runs from a copy in `%APPDATA%\NextEditor`, which stays. It ends 1 minute after the last window, but with the assistant on it goes on after the removal.
 - **An upgrade while Chrome uses its bridge**, or while Claude works in a window, is not tried.

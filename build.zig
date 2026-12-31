@@ -10,7 +10,8 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode") orelse .ReleaseFast;
     if (target.result.os.tag != .windows) @panic("the editor runs only on Windows for now");
-    const resource: std.Build.Module.RcSourceFile = .{ .file = b.path("assets/nexteditor.rc"), .flags = b.dupeStrings(&.{ "/DVERSION=" ++ version, "/DVERSION_NUMBERS=" ++ version_numbers }) };
+    const official = b.option(bool, "official", "Only for the release workflow: the editor looks for newer releases on GitHub") orelse false;
+    const resource: std.Build.Module.RcSourceFile = .{ .file = b.path("assets/nexteditor.rc"), .flags = b.dupeStrings(if (official) &.{ "/DVERSION=" ++ version, "/DVERSION_NUMBERS=" ++ version_numbers, "/DOFFICIAL" } else &.{ "/DVERSION=" ++ version, "/DVERSION_NUMBERS=" ++ version_numbers }) };
 
     const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
     for ([_][]const u8{ "imgui", "imgui/backends", "imgui/misc/cpp", "stb", "nlohmann" }) |path|

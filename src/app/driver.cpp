@@ -116,6 +116,8 @@ std::string StateOf(App& app) {
     if (const auto place = app.host.Place()) text += std::format(",\"window\":[{},{},{},{}],\"maximized\":{}", place->left, place->top, place->right, place->bottom, place->isMaximized);
     if (const std::string agent = app.chat.State(app); !agent.empty()) text += "," + agent;
     if (IsInFront(app, BottomTab::Terminal)) text += "," + ShellState();
+    if (const std::string storage = app.storagePage.State(); !storage.empty()) text += "," + storage;
+    text += ",\"servers\":" + app.servers.State();
     if (const std::string own = editor ? editor->State() : ""; !own.empty()) text += "," + own;
     return text + "}";
 }

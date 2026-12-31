@@ -110,7 +110,56 @@ The search of Windows finds only what has a shortcut in the Start menu. The inst
 ## Where a new build comes from
 
 1. **Local build** (first): the editor sees that `zig build` made a newer program and shows "Restart to update" in the status bar. An agent can ask for the same through the control channel.
-2. **GitHub release** (after the first release): download, check of the SHA-256, same swap. The person decides whether it is automatic.
+2. **GitHub release**: an installed release sees a newer one and shows the button "Upgrade to <version>". The next section has the rules.
+
+The two are never the same button. "Restart to update" is for a build of this computer, "Upgrade to" for a release, and no program has both: only a release looks at GitHub, and only a build has a `zig-out/bin` beside its `app/`.
+
+## A release from GitHub
+
+`src/update/release.cpp` looks, downloads and checks. `nextupdate.exe` installs.
+
+| Question | Decision |
+|----------|----------|
+| Who looks | Only a program that the release workflow made. It builds with `-Dofficial=true`, which puts the resource `RELEASES` into the programs. A build of this computer has none: it sends no request and shows no button, whatever the setting says, and the setting says why. The folder does not count |
+| Where | `https://api.github.com/repos/andrehrferreira/NextEditor/releases/latest`, without a login. GitHub never gives a draft or a pre-release there |
+| When | At most once a day for all the windows (`release.json` in the settings), while a window is drawn. There is no timer of Windows. A look that did not reach GitHub is tried again after an hour. "Look for a New Release" looks at once |
+| What it sends | The address, and `release-look` as the name of the client. No version, account, folder or number of this computer. GitHub sees the IP address, as with every request |
+| What the person sees | A button in the status bar that stays, with the version. With the mouse over it: what is new and the size. Nothing is downloaded before the click |
+| The click | Downloads, checks, closes the windows and opens them again in the new version, with everything as after "Restart Editor" |
+| The setting | `updates.look`, on at first. Off sends nothing, and the button is not there |
+
+### How it installs
+
+| How this one was installed | What the click downloads | What puts it in place |
+|----------------------------|--------------------------|-----------------------|
+| With the MSI: `HKCU\Software\NextEditor\AppFolder` names this `app\` | The MSI | `nextupdate.exe`, from a copy in the settings, because the MSI changes the one in `app\`. It closes the windows, keeps a copy of `current\`, runs `msiexec /i` and opens the windows. So the version in the installed apps of Windows stays right |
+| From the zip | The zip | `nextupdate.exe`, in the same way as a build of this computer: `current\` goes to `previous\` |
+
+The MSI takes what `nextupdate.exe` left in `app\` with it. When Windows Installer fails, it puts the old version back itself. When the new one does not open, `nextupdate.exe` puts the copy back; the installed apps then name the new version until the next upgrade.
+
+### Safety
+
+- Only the person starts an upgrade, with the button or the command in the palette. The remote operation `command`, which agents, scripts and MCP use, refuses `app.upgrade` and says why. `app.restart` stays open to them.
+- Only https, only the addresses of this repository, which are in the program and not in a setting. The answer gives only version, text, size and SHA-256; the address of a file is made here from the version.
+- A download may go on only to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`, where GitHub keeps the files, at most three times. Any other address ends it.
+- At most 512 MB for a file, and 1 GB and 4096 files after unpacking. A file of another size than announced is refused.
+- A version has to be three numbers and larger than the one that runs. The program inside of the zip has to say that version too. Windows Installer refuses an older one by itself.
+- A name in the zip that leaves its folder, names a drive or that Windows would change is refused, and then nothing of it is written.
+- Everything goes to `updates\` in the settings. From the check until the windows are open again, no other window cleans that folder or downloads into it. Half of a download is never used, and `app\` is not touched before every check passed.
+
+### What the SHA-256 proves
+
+Two are compared: the one that GitHub calculated when the file was uploaded (`digest` in its answer) and the one of `SHA256SUMS.txt`, which the workflow wrote.
+
+| It proves | It does not prove |
+|-----------|-------------------|
+| The file came whole, and is the one that GitHub has | Who made it. Somebody with the right to write in the repository, or with a stolen account, can publish another file with a fitting SHA-256 and fitting sums |
+| One file that was changed alone after the release, without the sums | That the program is harmless, or known to Windows. There is no certificate, by the decision of the owner |
+
+GitHub has two things that give more. Neither is on:
+
+- **[Immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)**: a setting of the repository. After the publication nobody changes the files or the tag. It costs nothing and needs no code, so it is recommended before 0.9.0. A new, false release is still possible.
+- **[Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)**: the workflow signs which commit and which workflow made a file, and `gh attestation verify` checks it. That closes the case of a file uploaded by hand, but not of a changed workflow. The editor would have to check the chain of Sigstore itself, which is a part of its own.
 
 ## The program in use
 
@@ -130,4 +179,6 @@ Windows locks a running program, so the build must not write over it. `zig build
 - [x] The installed editor writes its shortcut and corrects a wrong one. A build and a check write none.
 - [x] An editor that began in `app/current`, as the Explorer starts it, gets a new build.
 - [x] A window opens again after a crash with the same `--settings`.
+- [x] An installed release sees a newer one, and a click brings the windows back in it. A build of this computer asks nobody.
+- [ ] The same with two releases on GitHub, and with the MSI.
 - [ ] An agent conversation asks for the restart and continues after it.

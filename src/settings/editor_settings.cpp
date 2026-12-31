@@ -145,6 +145,7 @@ void SettingsEditor::DrawList(App& app) {
         ImGui::Spacing();
     }
     ImGui::EndDisabled();
+    if (!isSearching && sections[m_section].title == "Storage") app.storagePage.Draw(app);
     if (m_shown == 0) EmptyState(icon::kSearch, "No setting found", m_onlyChanged ? "Nothing was changed here" : "Try another word");
 }
 
@@ -160,6 +161,7 @@ void SettingsEditor::DrawSetting(App& app, const Setting& setting) {
     ImGui::TextUnformatted(setting.title.c_str());
     Tooltip(setting.id.c_str());
     if (!setting.detail.empty()) Muted(setting.detail.c_str());
+    if (setting.id == "updates.look" && !app.releases.WhyOff().empty()) ImGui::TextUnformatted(app.releases.WhyOff().c_str());
     DrawOrigin(setting);
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
