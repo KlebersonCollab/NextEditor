@@ -1,11 +1,11 @@
 # The assistant "Jarvis"
 
-Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`), the typed talk (`talk.cpp`), the words that need no model (`words.cpp`) and the orders that wait on the bar (`orders.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. Send gives the order to the conversation, with the mark "by Jarvis" (`take_order` in `src/remote/host_operations.cpp`). Not built: orders that go by themselves, questions on the bar, news by itself, the shortcut and the voice.
+Built: the bar (`src/bar/`) with the open windows and what each conversation does, a press that brings one to the front, Esc and the buttons - and + (`assistant.zoom`), the part of the host that keeps it alive (`src/nexthost/assistant/jarvis.cpp`), the typed talk (`talk.cpp`), the words that need no model (`words.cpp`) and the orders that wait on the bar (`orders.cpp`). Both switches are off by default: `host.enabled` and `assistant.enabled`. Send gives the order to the conversation, with the mark "by Jarvis" (`take_order` in `src/remote/host_operations.cpp`). An order without a risky word goes by itself 2 seconds after it is on the screen, and says that nobody confirmed it. Not built: questions on the bar, news by itself, the shortcut and the voice.
 
 As it is built now, where the rest of this spec says more:
 
 - The text of the talk is in the memory of the host only: the last 12 lines, none on the disk and none in the log. A host that is replaced loses them, and the orders that wait.
-- Every order waits for Send or its Enter, or "confirma" and the project. The order that goes by itself after 2 seconds comes later (1.6).
+- An order that goes by itself costs no more than one that is sent: one request in its conversation. The two seconds and the look at the words cost none.
 - At most 5 orders wait, and the first is on the bar. The words are those of this talk: a fresh start forgets the numbers of the sentences.
 - `show` opens no folder of a window that is closed. That comes later (1.5).
 - The assistant gets no tool that spends money: `generate_image`, `generate_3d`, `generate_sound`, `generate_speech`, `ask_model`, `judge` and `job` are refused to its role.
@@ -78,15 +78,27 @@ With the voice, the first line will say that the program wrote down what it hear
 
 ### When it asks before sending
 
-Every order shows on the bar with the project, for 2 seconds, and "cancela" or Esc stops it. It waits for a confirmation, for as long as it takes, when:
+Every order shows on the bar with the project, for 2 seconds, and "cancela", "Do not send" or Esc stops it. It waits for a confirmation, for as long as it takes, when:
 
-- a sentence has a word of the list `assistant.confirm-words`: push, publish, deploy, merge, delete, erase, discard, reset, pay, buy, approve, allow, restart, account, and the same in Portuguese;
-- it goes to more than one project, or the model was not sure of the project;
-- the speech engine gave little confidence, or the name of the project was not heard.
+- a sentence, or the note of the assistant, speaks of push, publish, delete, money or permissions, in English or Portuguese (`kAlwaysAsks` in `words.cpp`). No setting takes these away;
+- it has a word of `assistant.confirm-words`: merge, restart, account and the same in Portuguese to begin with. Both lists have beginnings of words, so "delet" is also "deletar" and "deleted", and a harmless word that begins alike costs one press;
+- more than one window is open and no sentence of it has the name of the project;
+- a sentence of it was in an order before: it goes to two places, or the person stopped it and the model tries again. An order for another place that still stands on the bar then waits too;
+- it has more than 400 letters, which nobody reads in 2 seconds;
+- later, with the voice: the speech engine gave little confidence, or the name of the project was not heard.
+
+The 2 seconds:
+
+- They begin when the bar has drawn the order on the screen (`order_shown`, which only the bar may call), and only for the first order. The host looks once a second, so it can be 3.
+- They do not run while the assistant answers, because the same answer can still give the sentence to another project. Something that the person types meanwhile starts them again after its answer.
+- They do not run on a bar that is hidden, fell, or waits behind a program in full screen, and begin again when it is back.
+- When the window took it, the bar says "Sent to Site." The assistant hears that it went without a confirmation.
+
+In the first 0.7 seconds of an order, Send, "Do not send", Enter, Esc and "confirma" with its project do not count for it: they were meant for what was there before. Esc hides the bar then, and also while an order waits for the person.
 
 | Confirms | Does not |
 |----------|----------|
-| Enter or a click on the bar | "yes", "ok", "pode": too easy to hear by mistake |
+| Enter in the empty field, or a click on Send | "yes", "ok", "pode": too easy to hear by mistake |
 | Saying **"confirma"** and the name of the project that is on the bar, such as "confirma jogo" | Anything that the model says or calls |
 | | A sentence heard while Jarvis speaks, or 30 seconds after the question left the screen |
 
@@ -184,7 +196,7 @@ microphone ──► name ──► speech ends ──► text ──► host �
 ## Done when
 
 - [ ] With no window open, the shortcut shows the bar, and "how is it going" names the projects that were open.
-- [ ] A typed order arrives word for word in the right window, with the mark and with the confirmation that it had.
-- [ ] A test makes the model claim an approval in every way that its tools allow, and none arrives as words of the person.
+- [x] A typed order arrives word for word in the right window, with the mark and with the confirmation that it had.
+- [x] A test makes the model claim an approval in every way that its tools allow, and none arrives as words of the person.
 - [ ] A question is answered from the bar, and an answer to a question that changed is refused.
 - [ ] The voice works for a day with the numbers above written in this spec.

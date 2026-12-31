@@ -17,4 +17,10 @@ struct SpokenWord {
 };
 SpokenWord WordOf(std::string_view sentence);
 
+/// If a text speaks of something that needs the click or the key of the person: push, publish, delete, money and permissions, and
+/// the words of `more`, with commas between them. Each stands for all the words that begin like it.
+bool NeedsConfirm(std::string_view text, std::string_view more);
+/// If a text has this name in it, as whole words.
+bool HasName(std::string_view text, std::string_view name);
+
 } // namespace next

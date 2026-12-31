@@ -23,6 +23,8 @@ constexpr int kFramesOfChange = 3;
 /// Milliseconds: a note under the mouse comes a moment after the mouse stops, and until then there are frames.
 constexpr ULONGLONG kAfterMouse = 1000;
 constexpr DWORD kNextFrame = 30, kLooksForHost = 1000;
+/// Milliseconds in which a press was still meant for what was there before the order.
+constexpr ULONGLONG kJustCame = 700;
 constexpr double kZoomStep = 0.25;
 
 double Now() { return static_cast<double>(GetTickCount64()) / 1000; }
@@ -68,9 +70,11 @@ public:
             if (std::exchange(m_settings, GetSettings().Version()) != GetSettings().Version()) m_window.Restyle(), m_frames = kFramesOfChange;
             if (m_window.ClosesToReopen()) return Leave(bar_end::kUpdate);
             FollowShow();
+            if (!m_window.IsShown()) m_drawn.clear(); // the host forgets it too, and its time begins again
             const bool isAwake = m_window.IsShown() && (m_frames > 0 || GetTickCount64() < awakeUntil);
             if (isAwake) {
                 if (!m_window.Frame(m_state, [this](const Json& act) { Do(act); })) return EXIT_FAILURE; // the host opens it again on the card of then
+                TellOrder();
                 if (m_frames > 0) {
                     --m_frames;
                     if (m_frames == 0) TakePicture();
@@ -149,8 +153,31 @@ private:
         m_window.Show(m_state.isAsked);
     }
 
+    /// The time of an order that goes by itself begins when it was on the screen.
+    void TellOrder() {
+        const std::string now = m_state.order ? m_state.order->id : "";
+        if (std::exchange(m_drawn, now) == now || now.empty()) return;
+        m_drawnAt = GetTickCount64();
+        Do({{"do", "order_shown"}, {"id", now}});
+    }
+
+    /// Esc stops the order that goes by itself, and else hides the bar.
+    void Escape() {
+        const bool stops = m_state.order && !m_state.order->needsConfirm && TakesPress(m_state.order->id);
+        Do(stops ? Json{{"do", "cancel"}, {"id", m_state.order->id}} : Json{{"do", "hide"}});
+    }
+
+    /// Not in the first moment, and only once.
+    bool TakesPress(const std::string& order) const { return order == m_drawn && order != m_pressed && GetTickCount64() >= m_drawnAt + kJustCame; }
+
     void Do(const Json& act) {
         const std::string what = act.value("do", "");
+        if (what == "escape") return Escape();
+        if (what == "confirm" || what == "cancel") {
+            const std::string order = act.value("id", "");
+            if (!TakesPress(order)) return;
+            m_pressed = order;
+        }
         if (what == "hide") m_wantsShow = false, m_window.Hide();
         if (what == "zoom") Zoom(act.value("by", 0));
         if (!m_options.stateFile.empty()) {
@@ -169,9 +196,12 @@ private:
             AllowSetForegroundWindow(ASFW_ANY); // the assistant may be asked to show any of the windows
             const bool isText = what == "say";
             m_link.Ask(what, {{isText ? "text" : "id", act[isText ? "text" : "id"]}}, [this](const Json&, const std::string& problem) {
-                if (!problem.empty()) m_state.problem = problem, m_frames = kFramesOfChange;
+                if (!problem.empty()) m_state.problem = problem, m_frames = kFramesOfChange, m_pressed.clear();
             });
         }
+        if (what == "order_shown") m_link.Ask(what, {{"id", act["id"]}}, [this](const Json&, const std::string& problem) {
+            if (!problem.empty()) m_drawn.clear(); // the next frame tells it again
+        });
     }
 
     static void Zoom(int by) {
@@ -201,6 +231,11 @@ private:
     long long m_version = 0;
     ULONGLONG m_asksAgain = 0;
     std::string m_text, m_picture;
+    /// The order that the last frame had, and since when.
+    std::string m_drawn;
+    /// The one that the person sent or stopped already.
+    std::string m_pressed;
+    ULONGLONG m_drawnAt = 0;
 };
 
 } // namespace

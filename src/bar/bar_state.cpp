@@ -20,7 +20,10 @@ std::optional<BarState> BarStateFrom(const Json& json) {
             const Json& asked = json["question"];
             state.question = {TextIn(asked, "id"), TextIn(asked, "project"), TextIn(asked, "title"), TextIn(asked, "detail"), asked.value("choices", std::vector<std::string>()), asked.value("isRisky", false)};
         }
-        if (json.contains("order")) state.order = {TextIn(json["order"], "id"), TextIn(json["order"], "project"), TextIn(json["order"], "text"), TextIn(json["order"], "note")};
+        if (json.contains("order")) {
+            const Json& order = json["order"];
+            state.order = {TextIn(order, "id"), TextIn(order, "project"), TextIn(order, "text"), TextIn(order, "note"), order.value("needsConfirm", true), order.value("goesIn", 0)};
+        }
         return state;
     } catch (const Json::exception&) {
         return std::nullopt;

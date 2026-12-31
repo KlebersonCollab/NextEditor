@@ -21,6 +21,10 @@ constexpr double kFallsCount = 300, kLongestUpdate = 120; // seconds
 constexpr double kLongestWait = 300;
 constexpr const char* kNone = "{}";
 constexpr size_t kMostWindowLines = 1024, kLongestTitle = 80, kLongestEvent = 200, kLongestNote = 500; // bytes
+/// Letters of an order that the person reads before it goes by itself.
+constexpr size_t kMostUnasked = 400;
+/// Seconds in which a word for the order of before can still arrive.
+constexpr double kJustCame = 0.7;
 constexpr size_t kLettersOfSession = 8, kMostEvents = 100, kMostNews = 20;
 /// Letters of an answer that the assistant gets, about 500 tokens.
 constexpr int kLettersOfAnswer = 2000;
@@ -135,11 +139,12 @@ std::vector<HostOperation> Jarvis::Operations() {
         {"say", "What the person typed for the assistant.", R"({"text": {"type": "string"}})", {"text"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Say), true},
         {"confirm", "The person sends the order that is on the bar.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Confirm), true},
         {"cancel", "The person does not send the order that is on the bar.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::Cancel), true},
+        {"order_shown", "The bar has drawn this order.", R"({"id": {"type": "string"}})", {"id"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Bar), of(&Jarvis::OrderShown), true},
         // The help is short because the assistant reads it with each request.
         {"last_answer", "The end of the last answer in a project.", kOfProject, {"project"}, RemoteEffect::Reads, kAssistant, of(&Jarvis::GiveLastAnswer)},
         {"show", "Brings the window of a project to the front.", kOfProject, {"project"}, RemoteEffect::Reads, kAssistant, of(&Jarvis::ShowWindow)},
         {"news", "What happened in the last minutes.", R"({"minutes": {"type": "integer"}})", {}, RemoteEffect::Reads, kAssistant, of(&Jarvis::GiveNews)},
-        {"tell", "Sends sentences of the person to a project, word for word, once the person confirms. `note` is for what the project has to know besides, never for an order of your own.",
+        {"tell", "Sends sentences of the person to a project, word for word, after they stood on the bar. The answer says if the person has to confirm. `note` is for what the project has to know besides, never for an order of your own.",
          R"({"project": {"type": "string"}, "session": {"type": "string"}, "sentences": {"type": "array", "items": {"type": "integer"}}, "note": {"type": "string"}})", {"project", "sentences"}, RemoteEffect::Changes, kAssistant,
          of(&Jarvis::Tell)},
         {"remember", "Keeps a short note for later talks.", kText, {"text"}, RemoteEffect::Changes, kAssistant,
@@ -164,6 +169,7 @@ void Jarvis::Keep(HostBase& host) const {
 void Jarvis::Forget() {
     if (m_bar) CloseHandle(m_bar);
     m_bar = nullptr, m_process = 0;
+    m_orders.Hide();
 }
 
 void Jarvis::LookAtBar(HostBase& host) {
@@ -198,6 +204,8 @@ void Jarvis::Update(HostBase& host) {
         return WindowLines(host.Windows()) + (results.empty() ? "" : "Since the last message:\n" + results);
     });
     else m_talk.Close();
+    if (host.Setting("assistant.enabled")) m_orders.Update(host, m_talk.IsAnswering()); // after the talk, which begins to answer what was just typed
+    for (const std::string& project : m_orders.TakeSent()) m_talk.AddLine("assistant", std::format("Sent to {}.", project));
     if (m_talk.TakeNews()) ShowNews(host);
     Renew(host);
 }
@@ -230,7 +238,7 @@ void Jarvis::Renew(HostBase& host) {
         if (const SpokenOrder* order = m_orders.First()) {
             std::string text;
             for (const Sentence& each : order->sentences) text += (text.empty() ? "" : "\n") + each.text;
-            state["order"] = {{"id", order->id}, {"project", order->project}, {"text", text}, {"note", order->note}};
+            state["order"] = {{"id", order->id}, {"project", order->project}, {"text", text}, {"note", order->note}, {"needsConfirm", order->needsConfirm}, {"goesIn", m_orders.SecondsLeft()}};
         }
     }
     if (state != m_state) m_state = std::move(state), ++m_version;
@@ -271,6 +279,7 @@ std::optional<Json> Jarvis::ShowBar(HostBase& host, HostCall&) {
 
 std::optional<Json> Jarvis::HideBar(HostBase& host, HostCall&) {
     m_isShown = m_isAsked = false;
+    m_orders.Hide();
     Keep(host), Renew(host);
     return Json::object();
 }
@@ -296,6 +305,10 @@ bool Jarvis::DoWord(HostBase& host, const std::string& text) {
     case Kind::Confirm:
         // With more words it is one only for the project that is on the bar, and else a sentence such as "confirm that the tests pass".
         if (!word.rest.empty() && (!order || word.rest != PlainWords(order->project))) return false;
+        if (!word.rest.empty() && order->shownAt && SteadySeconds() < order->shownAt + kJustCame) {
+            m_talk.AddLine("you", text), m_talk.AddLine("assistant", "Another order came just now. Read it and write that again.");
+            return true;
+        }
         if (word.rest.empty()) answer = order ? std::format("To send it, write \"confirm {}\" or press Send.", order->project) : "No order waits.";
         break;
     case Kind::Cancel: answer = order ? "The order was canceled." : "No order waits."; break;
@@ -332,6 +345,11 @@ std::optional<Json> Jarvis::Cancel(HostBase&, HostCall& call) {
     return Json::object();
 }
 
+std::optional<Json> Jarvis::OrderShown(HostBase&, HostCall& call) {
+    m_orders.Show(call.Get<std::string>("id", ""));
+    return Json::object();
+}
+
 // ─── The tools of the assistant ─────────────────────────────────────────────
 
 std::optional<Json> Jarvis::GiveLastAnswer(HostBase& host, HostCall& call) {
@@ -364,9 +382,16 @@ std::optional<Json> Jarvis::Tell(HostBase& host, HostCall& call) {
     if (note.size() > kLongestNote) throw std::runtime_error("The note is too long. It has at most 500 letters");
     const Place place = FindPlace(host, call);
     order.process = place.process, order.project = place.project, order.session = place.session, order.note = InOneLine(note, kLongestNote);
-    const std::string id = m_orders.Add(std::move(order));
+    const std::string words = host.SettingText("assistant.confirm-words");
+    const auto asks = [&](const std::string& text) { return NeedsConfirm(text, words); };
+    size_t letters = order.note.size();
+    for (const Sentence& each : order.sentences) letters += each.text.size();
+    // With one window open there is no other project that the person can mean.
+    const bool isNamed = host.Windows().size() == 1 || std::ranges::any_of(order.sentences, [&](const Sentence& each) { return HasName(each.text, order.project); });
+    order.needsConfirm = !isNamed || letters > kMostUnasked || asks(order.note) || std::ranges::any_of(order.sentences, asks, &Sentence::text);
+    const SpokenOrder& added = m_orders.Add(std::move(order));
     ShowNews(host), Renew(host);
-    return Json{{"order", id}, {"state", "It waits on the bar until the person confirms it. It was not sent yet"}};
+    return Json{{"order", added.id}, {"state", added.needsConfirm ? "It waits on the bar until the person confirms it. It was not sent yet" : "It goes by itself in 2 seconds, unless the person stops it on the bar. It was not sent yet, and the person did not confirm it"}};
 }
 
 } // namespace next

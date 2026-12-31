@@ -90,7 +90,8 @@
                 {"id": "assistant.enabled", "userOnly": true, "title": "Show the bar of the assistant", "detail": "A small bar over any program, with the open windows and what each conversation does. It needs the host above, and uses no tokens by itself", "type": "switch", "default": false},
                 {"id": "assistant.zoom", "userOnly": true, "title": "Size of the bar", "detail": "Times the size of the editor. The buttons - and + of the bar change it too", "type": "number", "default": 1.25, "minimum": 1, "maximum": 3, "step": 0.25, "unit": "x"},
                 {"id": "assistant.model", "userOnly": true, "title": "Model of the assistant", "detail": "For the talk on the bar. A small one is enough and costs the least. Each answer uses tokens of the account below", "type": "text", "default": "haiku"},
-                {"id": "assistant.account", "userOnly": true, "title": "Account of the assistant", "detail": "The name of one of your accounts of Claude. Empty is the one of the window that you had in front last", "type": "text", "default": ""}
+                {"id": "assistant.account", "userOnly": true, "title": "Account of the assistant", "detail": "The name of one of your accounts of Claude. Empty is the one of the window that you had in front last", "type": "text", "default": ""},
+                {"id": "assistant.confirm-words", "userOnly": true, "title": "Words that wait for you", "detail": "An order with one of these, or with a word that begins like it, waits for Send or Enter. The others go after 2 seconds on the bar. Push, publish, delete, money and permissions always wait. With commas between them", "type": "text", "default": "merge, mescl, restart, reinici, account, a conta, da conta, de conta, na conta, minha conta, outra conta"}
             ]
         },
         {

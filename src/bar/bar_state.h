@@ -13,7 +13,7 @@ namespace next {
 ///      "projects": [{"process": 12, "session": "…", "project": "Site", "title": "Fix the menu", "state": "working"}],
 ///      "talk": [{"who": "you", "text": "…"}],
 ///      "question": {"id": "…", "project": "Site", "title": "…", "detail": "…", "choices": ["Yes", "No"], "isRisky": true},
-///      "order": {"id": "…", "project": "Site", "text": "…"}}
+///      "order": {"id": "…", "project": "Site", "text": "…", "needsConfirm": false, "goesIn": 2}}
 ///
 /// What is not in it is not shown.
 struct BarState {
@@ -45,6 +45,10 @@ struct BarState {
         std::string text;
         /// What the assistant adds, which are not words of the person.
         std::string note;
+        /// Only the person sends it. Without this it goes by itself.
+        bool needsConfirm = true;
+        /// Seconds until then, 0 while its time does not run.
+        int goesIn = 0;
     };
 
     /// Grows each time that something wants the bar on the screen.

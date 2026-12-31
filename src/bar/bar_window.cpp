@@ -62,7 +62,7 @@ struct BarWindow::State {
             else acts.push_back({{"do", "hide"}});
             return 0;
         case WM_KEYDOWN:
-            if (wide == VK_ESCAPE) return acts.push_back({{"do", "hide"}}), 0;
+            if (wide == VK_ESCAPE) return acts.push_back({{"do", "escape"}}), 0;
             if (GetKeyState(VK_CONTROL) < 0 && (wide == VK_OEM_PLUS || wide == VK_ADD)) return acts.push_back({{"do", "zoom"}, {"by", 1}}), 0;
             if (GetKeyState(VK_CONTROL) < 0 && (wide == VK_OEM_MINUS || wide == VK_SUBTRACT)) return acts.push_back({{"do", "zoom"}, {"by", -1}}), 0;
             break;

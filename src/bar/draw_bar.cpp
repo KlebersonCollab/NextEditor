@@ -168,13 +168,20 @@ void DrawQuestion(const BarState::Question& question, const BarAct& act) {
     });
 }
 
+std::string WhenItGoes(const BarState::Order& order) {
+    if (order.needsConfirm) return std::format("Waits for you: Enter, Send, or write \"confirm {}\"", order.project);
+    if (!order.goesIn) return "Goes by itself after the answer. Esc stops it";
+    return std::format("Goes in {} second{}. Esc stops it", order.goesIn, order.goesIn == 1 ? "" : "s");
+}
+
 void DrawOrder(const BarState::Order& order, const BarAct& act) {
-    Block("order", color::kBlue, [&] {
+    Block("order", order.needsConfirm ? color::kGold : color::kBlue, [&] {
         PushText(GetFonts().bold, kBarText);
-        Write("For " + order.project, color::kBlue, color::kSurface);
+        Write("For " + order.project, order.needsConfirm ? color::kGold : color::kBlue, color::kSurface);
         ImGui::PopFont();
         Write(order.text, color::kText, color::kSurface);
         if (!order.note.empty()) Write("The assistant adds: " + order.note, color::kMuted, color::kSurface);
+        Write(WhenItGoes(order), order.needsConfirm ? color::kGold : color::kBlue, color::kSurface);
         if (TextButton(icon::kSend, "Send", true)) act({{"do", "confirm"}, {"id", order.id}});
         ImGui::SameLine();
         if (TextButton("", "Do not send")) act({{"do", "cancel"}, {"id", order.id}});
@@ -226,9 +233,11 @@ BarLook DrawBar(const BarState& state, float width, float most, bool takesKeyboa
         ImGui::SetNextItemWidth(-1);
         if (takesKeyboard) ImGui::SetKeyboardFocusHere();
         Note(color::kFaint, color::kField);
-        if (ImGui::InputTextWithHint("##say", "Write to the assistant", &written, ImGuiInputTextFlags_EnterReturnsTrue) && !written.empty()) {
-            act({{"do", "say"}, {"text", written}});
-            written.clear();
+        if (ImGui::InputTextWithHint("##say", "Write to the assistant", &written, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            if (!written.empty()) act({{"do", "say"}, {"text", written}});
+            else if (state.order && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) act({{"do", "confirm"}, {"id", state.order->id}});
+            written.clear(); // and a key that is held sends no order
+            ImGui::SetKeyboardFocusHere(-1); // Enter leaves the field, and the next one is for the order that comes
         }
     }
     ImGui::PopFont();

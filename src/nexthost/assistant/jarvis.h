@@ -25,6 +25,7 @@ private:
     std::optional<Json> Say(HostBase& host, HostCall& call);
     std::optional<Json> Confirm(HostBase& host, HostCall& call);
     std::optional<Json> Cancel(HostBase& host, HostCall& call);
+    std::optional<Json> OrderShown(HostBase& host, HostCall& call);
     // The tools of the assistant
     std::optional<Json> GiveLastAnswer(HostBase& host, HostCall& call);
     std::optional<Json> ShowWindow(HostBase& host, HostCall& call);

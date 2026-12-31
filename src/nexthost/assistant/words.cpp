@@ -1,5 +1,6 @@
 #include "nexthost/assistant/words.h"
 #include <algorithm>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,14 @@ const std::vector<std::pair<Kind, std::vector<std::string_view>>> kWords = { // 
 };
 constexpr std::string_view kConfirm[] = {"confirma", "confirmo", "confirmar", "confirm"};
 constexpr std::string_view kChoose[] = {"opcao ", "escolho ", "option ", "choose "};
+
+/// Beginnings of words, as PlainWords. No setting takes one away. With a space after it, one is a whole word.
+constexpr std::string_view kAlwaysAsks[] = {
+    "push", "publi", "releas", "lanca", "deploy", "upload", "sobe", "suba ", "subir", "github", "gitlab", "production", "producao", "prod ",
+    "delet", "apag", "exclu", "remov", "eras", "wipe", "limp", "discard", "descart", "destr", "elimin", "reset", "revert", "drop", "trunc", "purge", "overwrit", "sobrescrev", "force ", "rm ",
+    "pay", "paid", "paga", "pago", "pagu", "buy", "bought", "purchas", "compra", "compre ", "spend", "spent", "gast", "money", "dinheiro", "charge", "cobr", "credit", "invoice", "fatura", "boleto", "subscri", "assina",
+    "approv", "aprov", "allow", "permi", "authori", "autoriz", "grant", "libera", "unlock",
+};
 
 /// The letter without its accent, for U+00C0 to U+00FF. The others stay as they are.
 constexpr std::string_view kLatin = "aaaaaa*ceeeeiiii*nooooo*ouuuuy**aaaaaa*ceeeeiiii*nooooo*ouuuuy*y";
@@ -53,6 +62,21 @@ SpokenWord WordOf(std::string_view sentence) {
     for (const std::string_view each : kChoose)
         if (plain.starts_with(each) && plain.size() == each.size() + 1 && plain.back() >= '1' && plain.back() <= '9') return {Kind::Choose};
     return {};
+}
+
+bool NeedsConfirm(std::string_view text, std::string_view more) {
+    const std::string plain = " " + PlainWords(text) + " ";
+    const auto has = [&](std::string_view beginning) { return plain.contains(" " + std::string(beginning)); };
+    if (std::ranges::any_of(kAlwaysAsks, has)) return true;
+    return std::ranges::any_of(std::views::split(more, ','), [&](const auto& each) {
+        const std::string beginning = PlainWords(std::string_view(each));
+        return !beginning.empty() && has(beginning);
+    });
+}
+
+bool HasName(std::string_view text, std::string_view name) {
+    const std::string plain = PlainWords(name);
+    return !plain.empty() && (" " + PlainWords(text) + " ").contains(" " + plain + " ");
 }
 
 } // namespace next
