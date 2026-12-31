@@ -795,10 +795,16 @@ class Claude:
         parts = [{"type": "tool_result", "tool_use_id": id, "is_error": False, "content": text}]
         send({"type": "user", "uuid": self.transcript.say("user", parts, toolUseResult=details), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": parts}, "tool_use_result": details})
 
+    def parts(self):
+        return [(record, part) for record in self.transcript.records for part in (record.get("message") or {}).get("content", []) if isinstance(part, dict)]
+
+    def call_of(self, name):
+        """The id of the call that began the agent with this name."""
+        return next(part["id"] for _, part in self.parts() if part["type"] == "tool_use" and part["name"] == "Agent" and part["input"]["name"] == name)
+
     def resume_agent(self, order):
         """The file of the conversation says which agent has the name, as it does after a restart."""
-        parts = [(record, part) for record in self.transcript.records for part in (record.get("message") or {}).get("content", []) if isinstance(part, dict)]
-        began = next(part["id"] for _, part in parts if part["type"] == "tool_use" and part["name"] == "Agent" and part["input"]["name"] == order["name"])
+        parts, began = self.parts(), self.call_of(order["name"])
         task = next(record["toolUseResult"]["agentId"] for record, part in parts if part.get("tool_use_id") == began)
         id = f"toolu_{time.time_ns()}"
         self.answer([{"type": "tool_use", "id": id, "name": "SendMessage", "input": {"to": task, "summary": "go on", "message": "Go on."}}])
@@ -881,6 +887,8 @@ class Claude:
             self.resume_agent(json.loads(rest))
         elif word == "relay":  # a message of "user" that the person did not write: {"text": ..., "origin": {...}, "isMeta": true}
             order = json.loads(rest)
+            if "of" in order:  # the agent that ended, by its name
+                order["text"] = order["text"].replace("</task-id>", f"</task-id>\n<tool-use-id>{self.call_of(order.pop('of'))}</tool-use-id>")
             if order.pop("isMeta", False):  # the name that it has in the file, and the stream has another one for all that is not for people
                 order["isSynthetic"] = True
             send({"type": "user", "uuid": str(uuid.uuid4()), "parent_tool_use_id": None, "session_id": self.transcript.session, "message": {"role": "user", "content": order.pop("text")}, **order})

@@ -212,6 +212,8 @@ struct ChatEntry {
         ChatEntry::Fold fold = Fold::Own;
         bool isEnd = false;
         int view = -1;
+        /// The name over it.
+        std::string speaker;
     };
     Drawn drawn;
 };
@@ -266,6 +268,8 @@ public:
     /// The use of a tool, also inside of a subagent. Null when nobody told of it.
     ChatEntry* FindTool(const std::string& id);
     const ChatEntry* FindTool(const std::string& id) const { return const_cast<Timeline*>(this)->FindTool(id); }
+    /// The use of the Agent tool of the agent that used this tool. Null for the conversation itself, and when nobody told.
+    const ChatEntry* AgentOf(const std::string& tool) const;
     /// The use of the tool that has the steps of an agent: the one that began it, also for the one that called it again.
     const std::string& BegunBy(const std::string& id) const;
     /// The same, made now when the question about it comes before it.
@@ -321,6 +325,8 @@ private:
     std::vector<std::pair<int, size_t>> m_live;
 };
 
+/// What a relayed message says, without the frame of a notice of a task: what the agent answered, or else its summary.
+std::string ReportText(const std::string& relayed);
 /// The text of the answer of a tool, which is one string or a list of parts.
 std::string AnswerText(const Json& content);
 /// The line between brackets in front of a message, that says what is open in the editor.

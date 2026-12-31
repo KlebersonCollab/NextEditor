@@ -665,6 +665,37 @@ def face(name):
     return "c{}h{}e{}m{}x{}".format(*parts)
 
 
+class CopyTest(AgentTest):
+    """The buttons that copy. A button that only shows under the mouse stays while it is held down, or its click never ends."""
+    ANSWER = "Here it is:\n\n```bash\nnpm test\n```\n\nThat is **all**."
+    PASTE = ("wait 5", 'click "##message"', "key ctrl+v", "wait 5", "state")
+
+    def copied(self, *steps, script=None):
+        """What the steps left in the clipboard, as the message box gets it."""
+        self.forget()
+        self.scripts(t=script or "say " + self.ANSWER)
+        return self.play("run agent.focus", "wait 5", *say("do t"), ENDS, "wait 60", *steps, *self.PASTE, extra=self.options())[-1]["agentDraft"]
+
+    def over(self, name, button):
+        """Goes to the item with this name, so that the buttons of its message show, and presses one."""
+        return f'move "{name}"', "wait 5", f'click "{button}"'
+
+    def test_each_part_of_the_conversation(self):
+        self.assertEqual(self.copied(*self.over("Said by you", "Copy this message")), "do t")
+        self.assertEqual(self.copied(*self.over("Answer", "Copy this message")), self.ANSWER)
+        self.assertEqual(self.copied(*self.over("Answer", "Copy")), "npm test\n")
+
+    def test_whole_answer_has_what_was_said_after_the_agents_too(self):
+        done = self.copied('until "agentLast":"castle ended"', ENDS, "wait 60", 'click "Copy the whole answer"', script=agent("castle", seconds=1) + "|say begun")
+        self.assertEqual(done, "begun\n\ncastle ended")
+
+    def test_button_says_that_it_copied(self):
+        self.forget()
+        self.scripts(t="say " + self.ANSWER)
+        names = self.play("run agent.focus", "wait 5", *say("do t"), ENDS, "wait 60", 'click "Copy the whole answer"', "wait 3", "names", extra=self.options())[-1]["names"]
+        self.assertIn("Copied", [each[1] for each in names])
+
+
 class AgentStepsInWorkTest(AgentTest):
     """The work shows what the agents behind the answer do, as they do it, among the steps of the conversation."""
     SCRIPT = agent("castle", seconds=60) + "|" + agent("farm", seconds=3) + "|say begun"
@@ -701,6 +732,14 @@ class AgentStepsInWorkTest(AgentTest):
         self.assertEqual((farm["agentWorkOwner"], farm["agentWorkRows"]), ("farm", ["farm: text I look first.", "farm: tool Bash", "farm: text All is well."]))
         self.assertEqual(everyone["agentWorkOwner"], None)
         self.assertEqual(everyone["agentWorkRows"], ended["agentWorkRows"])
+
+    def test_names_of_the_agents_are_over_their_steps_and_their_questions(self):
+        script = agent("castle", asks=True) + "|" + agent("farm", seconds=1) + "|say begun"
+        names = [each[1] for each in self.wide(script, 'until "farm: text All is well."', ASKS, "wait 60", "names")[-1]["names"]]
+        for name in ("Steps of castle", "Steps of farm", "castle asks"):
+            self.assertIn(name, names)
+        own = self.wide(self.SCRIPT, 'until "castle: tool Bash"', 'click "Show the steps of castle"', "wait 60", "names")[-1]["names"]
+        self.assertNotIn("Steps of castle", [each[1] for each in own], "the filter says whose steps they are")
 
     def test_question_of_an_agent_in_the_background_stays_after_the_answer_ends(self):
         """As the person saw on 2026-12-28: the work said that an agent waited for an answer, and there was nothing to answer."""
@@ -1790,6 +1829,14 @@ class ChatAndWorkTest(AgentTest):
         names = self.panel(*say("do t"), ENDS, "wait 10", 'click "Show the work"', "wait 10", "names")[-2]["names"]
         self.assertIn("From workbench-groups", [each[1] for each in names])
         self.assertIn("From agent-layout", [each[1] for each in names])
+
+    def test_report_of_an_agent_has_its_name_and_reads_as_text(self):
+        report = {"text": "<task-notification>\n<task-id>a1</task-id>\n<summary>Agent finished</summary>\n<result>Found **two** errors.</result>\n</task-notification>", "origin": {"kind": "task-notification"}, "of": "castle"}
+        self.forget()
+        self.scripts(t=agent("castle", seconds=60) + "|relay " + json.dumps(report) + "|say done")
+        done = self.play("run agent.focus", "wait 5", *say("do t"), 'until "agentLast":"done"', "wait 30", 'click "From castle"', "wait 5", 'move "From castle"', "wait 5",
+                         'click "Copy this message"', "wait 5", 'click "##message"', "key ctrl+v", "wait 5", "state", extra=self.options())[-1]
+        self.assertEqual(done["agentDraft"], "Found **two** errors.")
 
     def test_what_claude_code_writes_for_itself_is_not_of_the_person(self):
         own = ["Stop hook feedback:\nThe tests did not run.", "Continue from where you left off.", "[Image: source: C:/pictures/ref.png]", "Base directory for this skill: C:/skills/paint"]

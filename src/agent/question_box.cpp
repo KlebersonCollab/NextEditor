@@ -1,5 +1,6 @@
 #include "agent/question_box.h"
 #include "agent/agent_words.h"
+#include "agent/draw_entries.h"
 #include "agent/draw_markdown.h"
 #include "agent/tool_look.h"
 #include "app/app.h"
@@ -174,6 +175,16 @@ void QuestionBox::DrawTitle(App& app, const Conversation& tab, float width) {
     if (!m_folder.empty()) pieces.push_back({.text = "  "}), pieces.push_back({.text = m_folder, .tint = color::kFaint, .size = metric::kSmallText});
     if (CountOf(m_diff, DiffLine::Kind::Added)) pieces.push_back({.text = added, .tint = color::kGreen, .size = metric::kSmallText});
     if (CountOf(m_diff, DiffLine::Kind::Removed)) pieces.push_back({.text = removed, .tint = color::kRed, .size = metric::kSmallText});
+    if (const ChatEntry* agent = tab.Lines().AgentOf(tab.Questions().front().id)) { // with many at work, the command alone does not say whose it is
+        const std::string name = AgentNameOf(agent->tool);
+        const float face = Px(14), line = ReadingLine();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        DrawFace(ImGui::GetWindowDrawList(), {at.x + face / 2, at.y + line / 2}, face, FaceOf(name));
+        ImGui::SetCursorPosX(left + face + Px(metric::kGap));
+        m_page.Draw({{.text = name, .tint = FaceOf(name).tint, .face = GetFonts().bold}, {.text = " asks", .tint = color::kMuted}}, width - counter - face - Px(metric::kGap));
+        NameItem(name + " asks");
+        ImGui::SetCursorPosX(left);
+    }
     const ImVec2 from = ImGui::GetCursorScreenPos();
     OpenLink(app, m_page.Draw(pieces, width - counter));
     if (counter > 0) {

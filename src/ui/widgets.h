@@ -20,6 +20,11 @@ struct FieldRow {
 
 /// Square button with only an icon, in the middle of what is already on the line. The tooltip is its name, so it is required.
 bool IconButton(const char* id, const char* icon, const char* tooltip, bool active = false, bool enabled = true);
+/// The button that copies something. Returns if it was pressed, and says for a moment that it did.
+bool CopyButton(const char* id, const char* tooltip);
+/// The mouse is over this part of the window, also while a button on it is held down. A button that only shows then would go
+/// away under the mouse, and its click would never end.
+bool IsOver(ImVec2 from, ImVec2 to);
 /// Button with icon and text, or with only text when the icon is empty.
 bool TextButton(const char* icon, const char* text, bool primary = false, float width = 0);
 bool SearchField(const char* id, const char* hint, std::string& text, float width);
