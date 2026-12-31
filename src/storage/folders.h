@@ -18,6 +18,8 @@ struct StorageScope {
     std::filesystem::path temporary, builds;
     /// More folders of the project, from it: "tools/old".
     std::vector<std::string> more;
+
+    bool operator==(const StorageScope&) const = default;
 };
 
 enum class StorageKind {
@@ -36,6 +38,8 @@ struct StorageRow {
     std::string name;
     /// `place` is where the project looks for it, and `files` where they really are.
     std::filesystem::path place, files;
+    /// Where Move takes it, empty when it goes nowhere.
+    std::filesystem::path target;
     TreeSize size;
     /// Why the button does nothing, empty when it can be pressed.
     std::string noMove, noClean, noBack;
@@ -45,6 +49,10 @@ struct StorageRow {
 std::vector<StorageRow> FindStorage(const StorageScope& scope, const std::atomic<bool>& isStopped);
 /// Counts what is inside, and says what may be done with it.
 void LookAtStorage(const StorageScope& scope, StorageRow& row, const std::atomic<bool>& isStopped);
+/// Only says it, for a folder whose size is known.
+void JudgeStorage(const StorageScope& scope, StorageRow& row);
+/// "1.2 GB", counted as the Explorer of Windows does.
+std::string StorageText(uint64_t bytes);
 
 enum class StorageStep { Look, Copy, Compare, Aside, Link, Check, Delete };
 

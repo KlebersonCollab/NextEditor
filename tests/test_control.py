@@ -252,8 +252,8 @@ class SettingOperationTest(ControlTest):
     def test_what_agents_may_do_is_changed_only_by_the_person(self):
         ed = self.start()
         listed = self.listed(ed)
-        own = sorted(id for id in listed if id.startswith(("agent.", "remote.")) or id == "terminal.shell")
-        self.assertLessEqual({"agent.permission", "agent.bypass", "remote.enabled", "terminal.shell"}, set(own))
+        own = sorted(id for id in listed if id.startswith(("agent.", "remote.", "storage.")) or id == "terminal.shell")
+        self.assertLessEqual({"agent.permission", "agent.bypass", "remote.enabled", "terminal.shell", "storage.temp-folder", "storage.build-folder", "storage.folders"}, set(own))
         for id in own:
             for of in ("user", "folder"):
                 with self.subTest(id=id, of=of):

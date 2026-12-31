@@ -90,7 +90,7 @@ struct Finding {
     bool Has(const fs::path& place) const {
         return std::ranges::any_of(rows, [&](const StorageRow& row) { return IsSamePath(row.place, place); });
     }
-    void Add(StorageKind kind, std::string name, fs::path place, fs::path files) { rows.push_back({kind, std::move(name), place.make_preferred(), files.make_preferred(), {}, {}, {}, {}}); }
+    void Add(StorageKind kind, std::string name, fs::path place, fs::path files) { rows.push_back({kind, std::move(name), place.make_preferred(), files.make_preferred(), {}, {}, {}, {}, {}}); }
 
     void AddFolder(const std::string& name, const fs::path& place) {
         const fs::path target = TargetOf(place);
@@ -224,8 +224,6 @@ std::string WhyNotTouched(const StorageScope& scope, const StorageRow& row) {
     return row.kind == StorageKind::Cache || row.kind == StorageKind::Rest ? "" : WhyGitKeeps(scope.project, row.place);
 }
 
-std::string InGigabytes(uint64_t bytes) { return std::format("{:.1f} GB", static_cast<double>(bytes) / 1e9); }
-
 std::string WhyNotMoved(const StorageScope& scope, const StorageRow& row) {
     if (row.kind != StorageKind::Folder) return "Only a folder of the project can be moved";
     const char* const setting = IsOneOf(row.place.filename(), kTemporary) ? "storage.temp-folder" : "storage.build-folder";
@@ -243,7 +241,7 @@ std::string WhyNotMoved(const StorageScope& scope, const StorageRow& row) {
     ULARGE_INTEGER free{};
     const uint64_t needed = row.size.bytes + (row.size.files + row.size.folders) * kPerFile + kSpare;
     if (!GetDiskFreeSpaceExW(disk.c_str(), &free, nullptr, nullptr)) return std::format("The disk {} does not answer", PathText(target.root_path()));
-    if (free.QuadPart < needed) return std::format("It needs {}, and the disk {} has only {}", InGigabytes(needed), PathText(target.root_path()), InGigabytes(free.QuadPart));
+    if (free.QuadPart < needed) return std::format("It needs {}, and the disk {} has only {}", StorageText(needed), PathText(target.root_path()), StorageText(free.QuadPart));
     return "";
 }
 
@@ -391,6 +389,15 @@ std::string TurnOf(const StorageScope& scope, const StorageRow& row) { return ro
 
 } // namespace
 
+std::string StorageText(uint64_t bytes) {
+    constexpr const char* kUnits[] = {"KB", "MB", "GB", "TB"};
+    if (bytes < 1024) return bytes == 1 ? "1 byte" : std::format("{} bytes", bytes);
+    double size = static_cast<double>(bytes) / 1024;
+    size_t unit = 0;
+    while (size >= 999.95 && unit + 1 < std::size(kUnits)) size /= 1024, ++unit;
+    return std::format("{:.1f} {}", size, kUnits[unit]);
+}
+
 std::vector<StorageRow> FindStorage(const StorageScope& scope, const std::atomic<bool>& isStopped) {
     Finding finding{scope, isStopped, {}};
     if (scope.project.empty()) return {};
@@ -402,13 +409,20 @@ std::vector<StorageRow> FindStorage(const StorageScope& scope, const std::atomic
 
 void LookAtStorage(const StorageScope& scope, StorageRow& row, const std::atomic<bool>& isStopped) {
     row.size = LookInside(row.files, isStopped);
+    if (isStopped) row.noMove = row.noClean = row.noBack = kCanceled; // the size is only of a part
+    else JudgeStorage(scope, row); // git after the count, which can take long
+}
+
+void JudgeStorage(const StorageScope& scope, StorageRow& row) {
+    row.noMove = row.noClean = row.noBack = "";
+    row.target = row.kind == StorageKind::Folder ? TargetFor(scope, row).make_preferred() : fs::path();
     if (row.kind == StorageKind::Interrupted) {
         row.noMove = row.noClean = "A move of it was interrupted, and this is the only one. Put it back first";
         row.noBack = IsThere(row.place) ? "Something else is in its place now: " + PathText(row.place) : WhyElsewhere(scope, row);
         return;
     }
     row.noBack = "Nothing of it was put aside";
-    row.noClean = isStopped ? kCanceled : WhyNotTouched(scope, row); // git after the count, which can take long
+    row.noClean = WhyNotTouched(scope, row);
     row.noMove = row.noClean.empty() ? WhyNotMoved(scope, row) : row.noClean;
 }
 
