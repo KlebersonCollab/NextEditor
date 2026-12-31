@@ -959,7 +959,7 @@ Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string
     // Each window counts, and the smaller one is right: the person wrote in that window since then.
     int& count = InARow(from);
     const int next = std::min(count + 1, inARow);
-    if (next > kMostInARow) throw std::runtime_error(std::format("{} messages went between these two windows without a word of the person. Tell the person what you need, and wait until they write in one of the two", kMostInARow));
+    if (next > kMostInARow) throw std::runtime_error(std::format("{} messages went between these windows or conversations without a word of the person. Tell the person what you need, and wait until they write in one of them", kMostInARow));
     const bool wasWorking = tab.IsWorking();
     if (!tab.Relay(app, project, text, agent)) throw std::runtime_error("The agent does not start in that window. It shows the reason to the person");
     count = next;
