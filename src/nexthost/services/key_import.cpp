@@ -1,8 +1,8 @@
 #include "nexthost/services/env_files.h"
+#include "nexthost/services/press.h"
 #include "nexthost/services/services.h"
 #include "platform/files.h"
 #include <format>
-#include <memory>
 #include <set>
 #include <stdexcept>
 
@@ -12,31 +12,10 @@ namespace {
 
 constexpr HostRoles kOnlyWindow = static_cast<HostRoles>(HostRole::Window);
 
-/// Asks the window if this is the number of the button that the person just pressed there. A mod runs inside of a window, so what
-/// Windows says of the program is not enough here.
-std::function<Json()> AskForPress(HostBase& host, const HostCall& call) {
-    struct Said {
-        bool isThere = false;
-        bool isPressed = false;
-        std::string problem;
-    };
-    const auto said = std::make_shared<Said>();
-    host.AskWindow(call.process, "service_press", {{"press", call.Get<std::string>("press", "")}}, [said](const Json& answer, const std::string& problem) {
-        said->isThere = true, said->problem = problem;
-        said->isPressed = problem.empty() && answer.is_object() && answer.value("isPressed", false);
-    });
-    return [said]() -> Json {
-        if (!said->isThere) return {};
-        if (!said->problem.empty()) throw std::runtime_error("The window could not say that its button was pressed: " + said->problem);
-        if (!said->isPressed) throw std::runtime_error("Only the person brings keys, with the button of the page AI Services");
-        return true;
-    };
-}
-
 /// What `start` prepares on another thread, which begins only after the window said that the person pressed the button.
 template <typename Start>
 std::optional<Json> AfterPress(HostBase& host, HostCall& call, Start start) {
-    if (!call.take) call.take = AskForPress(host, call);
+    if (!call.take) call.take = AskForPress(host, call, "Only the person brings keys, with the button of the page AI Services");
     Json answer = call.take();
     if (answer.is_null()) return std::nullopt;
     if (call.notes.contains("isPressed")) return answer;

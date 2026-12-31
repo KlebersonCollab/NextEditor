@@ -64,6 +64,13 @@ void Services::Open(HostBase& host) {
         .save = [](const Job& job, const std::string& bytes) { return SaveMade(job.project, job.work->kind, job.to, static_cast<int>(job.files.size()) + 1, bytes); },
         .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); }});
     Resume(host);
+    m_programs.Open(store, [this, &host, arrived = m_arrived](std::shared_ptr<ProgramRequest> request) {
+        {
+            const std::scoped_lock lock(arrived->mutex);
+            arrived->all.push_back([this, &host, request = std::move(request)] { TakeProgram(host, request); });
+        }
+        host.Wake();
+    });
     m_version = Now() * 1000; // of another life of the host than any before
     m_board = Board(), m_asksVersion = m_version;
 }
@@ -169,6 +176,8 @@ void Services::Update(HostBase& host) {
     for (const std::function<void()>& each : arrived) each();
     LookAtKeys(host);
     m_jobs->Update();
+    m_programs.Update();
+    AnswerPrograms();
     LookAtCredits(host);
     if (Json asks = Questions(); asks != m_asks) m_asks = std::move(asks), ++m_asksVersion;
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;

@@ -3,6 +3,7 @@
 #include "nexthost/services/choices.h"
 #include "nexthost/services/jobs.h"
 #include "nexthost/services/keys.h"
+#include "nexthost/services/programs.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -37,6 +38,14 @@ private:
     std::vector<HostOperation> OfPage();
     /// Those that bring keys from .env files.
     std::vector<HostOperation> OfImport();
+    /// The switch of the person for the programs of the developer.
+    std::vector<HostOperation> OfPrograms();
+    /// The service that a program named, empty for the order of the person. Throws what it can write as the model.
+    std::string ServiceFor(const std::string& model) const;
+    /// Makes a job of what a program asks, or says no to it at once.
+    void TakeProgram(HostBase& host, const std::shared_ptr<ProgramRequest>& request);
+    /// Gives the programs the answers that are there.
+    void AnswerPrograms();
     /// After the key of a service was typed, brought or forgotten, which `how` says for the log.
     void KeyChanged(HostBase& host, const Service& service, const char* how);
     /// The answer to what the person did, which is on the disk by then.
@@ -81,6 +90,9 @@ private:
     double m_lookedAt = 0;
     std::string m_keysProblem;
     std::unique_ptr<Jobs> m_jobs;
+    ProgramAddress m_programs;
+    /// The programs that wait, each with the id of its job.
+    std::vector<std::pair<std::shared_ptr<ProgramRequest>, std::string>> m_programJobs;
     /// What services/jobs.json has.
     std::string m_kept;
     /// What is left at each service, as it said last.

@@ -33,7 +33,7 @@ WebRequest BeginImage(const Service& service, const Work& work) {
 
 WebRequest BeginQuestion(const Service& service, const Work& work) {
     // By its number, because Windows tries the name in two ways, and each takes its time when the router is off.
-    WebRequest request = PostJson(service.addresses.back() + "v1/chat/completions", {{"model", work.model}, {"messages", MessagesOf(work)}, {"stream", false}, {"max_tokens", kMostWritten}, {"reasoning_effort", "low"}}, kPatience);
+    WebRequest request = PostJson(service.addresses.back() + "v1/chat/completions", {{"model", work.model}, {"messages", MessagesOf(work)}, {"stream", false}, {"max_tokens", MostWritten(work)}, {"reasoning_effort", "low"}}, kPatience);
     request.connects = kConnects;
     return request;
 }

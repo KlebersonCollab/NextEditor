@@ -62,6 +62,14 @@ struct Work {
     /// What is decided, and the only answers there are: one of `options`, or how far it is on `levels`, which begin with the lowest.
     /// Without both it is yes or no. `prompt` is then what the questions are about.
     std::vector<std::string> questions = {}, options = {}, levels = {};
+    /// A conversation that a program of the developer keeps itself, in the place of `prompt` and `files`. It goes out as it is.
+    struct Message {
+        /// "system", "user" or "assistant".
+        std::string role, text;
+    };
+    std::vector<Message> messages = {};
+    /// The most tokens that who asked wants back, 0 for as many as the host allows.
+    int mostWritten = 0;
     /// Given by the host, by the choice of the person for this service.
     std::string model = {};
 };
@@ -103,6 +111,10 @@ struct Outcome {
     std::vector<Result> results = {};
     /// The answer to a question. Of decisions: a list in JSON, one for each question.
     std::string text = {};
+    /// Of a question, 0 when the service does not say.
+    int64_t tokensIn = 0, tokensOut = 0;
+    /// The answer ends at the limit of what is written.
+    bool isCut = false;
 };
 
 /// What is left at a service.

@@ -5,9 +5,11 @@ Build first (zig build), then: python scripts/test.py services
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import http.client
 import json
 import secrets
 import shutil
+import socket
 import subprocess
 import textwrap
 import threading
@@ -1065,6 +1067,233 @@ class QuestionTest(ServicesTest):
         self.trust()
         self.refuses("has to trust this folder", self.call, "ask_model", question="Why?")
         self.assertEqual([fake.asked for fake in self.fakes.values()], [[], []])
+
+
+class ProgramTest(ServicesTest):
+    """The address for the programs of the developer: who may ask there, and what a question of one leads to."""
+
+    def allow(self, *folders):
+        """The tokens of these projects, as a window seals them, before the host reads them."""
+        self.tokens = {folder: "sk-nexteditor-" + secrets.token_hex(21) for folder in folders or [self.folder]}
+        lines = ["keys 1", *(line for folder, token in self.tokens.items() for line in (folder.as_posix(), token)), ""]
+        (self.services / "programs.dat").write_bytes(by_windows("CryptProtectData", "\n".join(lines).encode()))
+        self.token = next(iter(self.tokens.values()))
+
+    def programs(self):
+        return self.page.call("services.list")["programs"]
+
+    def port(self):
+        return int(wait_until(lambda: self.programs()["address"], 20, "nothing listens").removesuffix("/v1").rpartition(":")[2])
+
+    def connect(self):
+        line = http.client.HTTPConnection("127.0.0.1", self.port(), timeout=60)
+        self.addCleanup(line.close)
+        return line
+
+    def send(self, line, body, token=None, **headers):
+        body = body if isinstance(body, dict) else {"model": "auto", "messages": [{"role": "user", "content": body}]}
+        line.request("POST", "/v1/chat/completions", json.dumps(body), {"Authorization": f"Bearer {token or self.token}", **headers})
+
+    def ask(self, body, token=None, **headers):
+        """Status and answer, as the program gets them."""
+        line = self.connect()
+        self.send(line, body, token, **headers)
+        return self.answer_of(line)
+
+    def answer_of(self, line):
+        answer = line.getresponse()
+        self.head = {name.lower(): value for name, value in answer.getheaders()}
+        text = answer.read().decode()
+        return answer.status, json.loads(text) if self.head["content-type"] == "application/json" else text
+
+    def asking(self, body, **more):
+        """The same, while the person is asked."""
+        line, pool = self.connect(), ThreadPoolExecutor(1)
+        self.addCleanup(pool.shutdown)
+        self.send(line, body, **more)
+        return pool.submit(self.answer_of, line)
+
+    def sent(self):
+        """What the service was asked, without the looks at its credit for the page."""
+        return [each for each in self.fakes["openrouter"].asked if each["path"].endswith("chat/completions")]
+
+    def assert_refused(self, status, words, said):
+        self.assertEqual(said[0], status, said)
+        self.assertIn(words, said[1]["error"]["message"])
+
+    def test_nothing_listens_until_the_person_says_so(self):
+        self.start(openrouter=chat("Yes."))
+        self.assertEqual(self.programs(), {"address": "", "problem": "", "projects": []})
+        self.assertFalse((self.services / "programs.json").exists())
+        for role in (None, "assistant", "voice", "bar"):
+            self.refuses("may not ask for services.programs", self.line(role).call, "services.programs", folder=self.folder.as_posix(), sealed="00", press="00" * 32)
+        self.refuses("could not say that its button was pressed", self.page.call, "services.programs", folder=self.folder.as_posix(), sealed=self.sealed(new_key()), press="00" * 32)
+        self.assertEqual((self.programs()["projects"], (self.services / "programs.dat").exists()), ([], False))
+
+    def test_a_program_gets_its_answer_after_the_yes(self):
+        self.allow()
+        self.start(openrouter=chat("It greets.", cost=0.002))
+        messages = [{"role": "developer", "content": "Be short."}, {"role": "user", "content": [{"type": "text", "text": "What does "}, {"type": "text", "text": "it do?"}]}]
+        asking = self.asking({"model": "openrouter", "messages": messages, "max_tokens": 100, "temperature": 0.2})
+        question = self.question()
+        self.assertEqual((question["things"], question["sends"], question["project"]), ("1 answer", "the text of a program of this project", self.folder.name))
+        self.assertIn("at most 100 come back", question["price"])
+        self.assertEqual(self.sent(), [], "it went out before the yes")
+        self.answer("once")
+        status, said = asking.result(30)
+        self.assertEqual((status, said["object"], said["model"], said["choices"]), (200, "chat.completion", "minimax/minimax-m3", [{"index": 0, "message": {"role": "assistant", "content": "It greets."}, "finish_reason": "stop"}]))
+        self.assertEqual((said["usage"]["total_tokens"], said["nexteditor"]), (940, {"service": "OpenRouter", "cost": "0.002 credits"}))
+        sent = json.loads(self.sent()[0]["body"])
+        self.assertEqual((sent["max_tokens"], sent["messages"]), (100, [{"role": "system", "content": "Be short."}, {"role": "user", "content": "What does it do?"}]))
+        self.assertNotIn(self.token, json.dumps(self.sent()[0]["headers"]))
+        for word in ("greets", "Be short", "What does"):
+            self.assertNotIn(word, self.jobs_file() + self.log())
+        self.assertEqual(self.call("job"), {"jobs": []}, "a session hears of the question of a program")
+        self.assertEqual([each["to"] for each in self.page.call("services.list")["jobs"]], ["1 answer for a program"])
+        self.assert_never_written(said, self.page.call("services.list"), keys=[self.token, *self.own_keys.values()])
+
+    def test_a_no_and_an_amount_for_today(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        asking = self.asking("Really?")
+        self.answer("no")
+        self.assert_refused(503, "OpenRouter", asking.result(30))
+        self.assertEqual((self.head["x-should-retry"], self.sent()), ("false", []))
+        asking = self.asking("And now?")
+        self.answer("today", most=2)
+        self.assertEqual(asking.result(30)[0], 200)
+        self.assertEqual(self.ask("Again?")[0], 200, "the amount of the person counts for programs too")
+        asking = self.asking("Once more?")
+        self.question()
+        self.assertEqual(len(self.sent()), 2)
+        self.answer("no")
+        asking.result(30)
+
+    def test_a_program_that_leaves_pays_nothing(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        line = self.connect()
+        self.send(line, "Really?")
+        self.question()
+        line.close()
+        wait_until(lambda: not self.page.call("services.asks")["asks"], 20, "the person is still asked")
+        self.assertEqual((self.sent(), self.page.call("status")["jobs"]), ([], 0))
+
+    def test_four_programs_at_once(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        lines = [self.connect() for _ in range(4)]
+        for line in lines:
+            self.send(line, "Really?")
+        wait_until(lambda: len(self.page.call("services.asks")["asks"]) == 4)
+        self.assert_refused(429, "Four questions", self.ask("And I?"))
+        self.assertEqual(self.head["retry-after"], "5")
+
+    def test_who_may_not_ask(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        port = self.port()
+        self.assert_refused(401, "of no project", self.ask("Hello", token="sk-nexteditor-" + "a" * 43))
+        self.assert_refused(401, "of no project", self.ask("Hello", Authorization="Basic abc"))
+        self.assert_refused(403, "not for a page of a browser", self.ask("Hello", Origin=f"http://127.0.0.1:{port}"))
+        for host in ("evil.example", f"evil.example:{port}", f"localhost:{port}", "127.0.0.1"):
+            self.assert_refused(403, "not for a page of a browser", self.ask("Hello", Host=host))
+        for method, path in (("GET", "/v1/chat/completions"), ("OPTIONS", "/v1/chat/completions"), ("GET", "/v1/models"), ("POST", "/v1/images/generations")):
+            line = self.connect()
+            line.request(method, path, headers={"Authorization": f"Bearer {self.token}"})
+            self.assert_refused(404, "Only POST /v1/chat/completions", self.answer_of(line))
+            self.assertEqual([name for name in self.head if name.startswith("access-control")], [])
+        self.assert_refused(413, "at most 1 MB", self.ask("a" * (1 << 20)))
+        line = self.connect()
+        line.request("POST", "/v1/chat/completions", iter([b"{}"]), {"Authorization": f"Bearer {self.token}"})
+        self.assert_refused(413, "how long it is", self.answer_of(line))
+        self.assertEqual((self.sent(), self.page.call("services.asks")["asks"]), ([], []))
+
+    def test_what_does_not_go_through(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        user = [{"role": "user", "content": "Hello"}]
+        for words, body in {
+            "Give messages": {"messages": []},
+            '"tools" does not go through': {"messages": user, "tools": [{"type": "function"}]},
+            '"n" does not': {"messages": user, "n": 2},
+            "Only text": {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:"}}]}]},
+            "The role of a message": {"messages": [{"role": "tool", "content": "Hello"}]},
+            "looks like a key": {"messages": [{"role": "user", "content": f"Use {new_key()}"}]},
+            "longer than 96 KB": {"messages": [{"role": "user", "content": "a " * (50 << 10)}]},
+            'Write "auto" as the model': {"messages": user, "model": "gpt-9"},
+            "is a number from 1": {"messages": user, "max_tokens": 0},
+        }.items():
+            with self.subTest(words):
+                self.assert_refused(400, words, self.ask(body))
+        line = self.connect()
+        line.request("POST", "/v1/chat/completions", "{", {"Authorization": f"Bearer {self.token}"})
+        self.assert_refused(400, "Give messages", self.answer_of(line))
+        self.assertEqual((self.sent(), self.page.call("services.asks")["asks"]), ([], []))
+
+    def test_a_stream_is_one_piece(self):
+        self.allow()
+        self.start(openrouter=chat("It gre", end="length"))
+        self.says_yes()
+        status, said = self.ask({"model": "minimax/minimax-m3", "messages": [{"role": "user", "content": "Hello"}], "stream": True})
+        self.assertEqual((status, self.head["content-type"]), (200, "text/event-stream"))
+        pieces = [each.removeprefix("data: ") for each in said.split("\n\n") if each]
+        self.assertEqual(pieces.pop(), "[DONE]")
+        choices = [json.loads(each)["choices"][0] for each in pieces]
+        self.assertEqual((choices[0]["delta"]["content"], choices[1]["finish_reason"]), ("It gre", "length"))
+
+    def test_the_problem_of_a_service_has_no_key(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        self.fakes["openrouter"].answers = [error(400, f"wrong key {self.own_keys['openrouter']}")]
+        self.says_yes()
+        said = self.ask("Hello")
+        self.assertEqual(said[0], 503)
+        self.assertNotIn(self.own_keys["openrouter"], json.dumps(said))
+
+    def test_the_person_takes_it_back(self):
+        other = self.place / "other"
+        other.mkdir()
+        self.trust(self.folder, other)
+        self.allow(self.folder, other)
+        self.start(openrouter=chat("Yes."))
+        asking = self.asking("Really?")
+        self.question()
+        self.page.call("services.programs", folder=self.folder.as_posix())
+        self.assert_refused(503, "does not let the programs", asking.result(30))
+        self.assert_refused(401, "of no project", self.ask("Hello"))
+        self.assertEqual(self.programs()["projects"], [other.as_posix()])
+        self.says_yes()
+        self.assertEqual(self.ask("Hello", token=self.tokens[other])[0], 200)
+        port = self.port()
+        self.page.call("services.programs", folder=other.as_posix())
+        self.assertEqual(self.programs()["address"], "")
+        with self.assertRaises(OSError):
+            http.client.HTTPConnection("127.0.0.1", port, timeout=10).request("GET", "/")
+
+    def test_a_folder_that_is_not_trusted(self):
+        self.allow()
+        self.trust()
+        self.start(openrouter=chat("Yes."))
+        self.assert_refused(403, "has to trust this folder", self.ask("Hello"))
+
+    def test_the_address_stays_after_a_restart(self):
+        self.allow()
+        self.start(openrouter=chat("Yes."))
+        port = self.port()
+        self.page.disconnect()
+        self.again()
+        self.page = self.line("window")
+        self.assertEqual(self.port(), port)
+
+    def test_another_program_has_the_port(self):
+        self.allow()
+        with socket.create_server(("127.0.0.1", 0)) as taken:
+            (self.services / "programs.json").write_text(json.dumps({"port": taken.getsockname()[1]}), encoding="utf-8")
+            self.start(openrouter=chat("Yes."))
+            self.assertIn("Another program has the port", self.programs()["problem"])
+        self.port()
+        self.assertEqual(self.programs()["problem"], "")
 
 
 class PaidTest(ServicesTest):

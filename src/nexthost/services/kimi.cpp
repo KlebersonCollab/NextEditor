@@ -9,7 +9,7 @@ namespace {
 
 WebRequest BeginQuestion(const Service& service, const Work& work) {
     // Without an effort it thinks as much as it can, which is paid.
-    return PostJson(service.addresses.front() + "v1/chat/completions", {{"model", work.model}, {"messages", MessagesOf(work)}, {"max_completion_tokens", kMostWritten}, {"reasoning_effort", "low"}}, kPatience);
+    return PostJson(service.addresses.front() + "v1/chat/completions", {{"model", work.model}, {"messages", MessagesOf(work)}, {"max_completion_tokens", MostWritten(work)}, {"reasoning_effort", "low"}}, kPatience);
 }
 
 Outcome ReadAnswer(const WebReply& reply, int64_t now) {

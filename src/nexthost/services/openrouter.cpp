@@ -17,7 +17,7 @@ constexpr double kUsualIn = 0.45e-6, kUsualOut = 1.80e-6;
 Json ThinkingOf(const std::string& model) { return model == kUsualModel ? Json{{"enabled", false}} : Json{{"effort", "low"}}; }
 
 WebRequest BeginQuestion(const Service& service, const Work& work) {
-    return PostJson(service.addresses.front() + "v1/chat/completions", {{"model", work.model}, {"messages", MessagesOf(work)}, {"max_tokens", kMostWritten}, {"reasoning", ThinkingOf(work.model)}}, kPatience);
+    return PostJson(service.addresses.front() + "v1/chat/completions", {{"model", work.model}, {"messages", MessagesOf(work)}, {"max_tokens", MostWritten(work)}, {"reasoning", ThinkingOf(work.model)}}, kPatience);
 }
 
 /// "0.0021 credits", without the zeros at the end.
@@ -57,7 +57,7 @@ Outcome ReadAnswer(const WebReply& reply, int64_t now) {
 
 std::string PriceOf(const Work& work) {
     if (work.model != kUsualModel) return TokenWords(work) + ". What they cost is on the page of the model at openrouter.ai";
-    return std::format("less than US${:.2f}: {} (openrouter.ai, 2026-12-29)", static_cast<double>(TokensOf(work)) * kUsualIn + kMostWritten * kUsualOut + 0.01, TokenWords(work));
+    return std::format("less than US${:.2f}: {} (openrouter.ai, 2026-12-29)", static_cast<double>(TokensOf(work)) * kUsualIn + MostWritten(work) * kUsualOut + 0.01, TokenWords(work));
 }
 
 WebRequest AskBalance(const Service& service) { return GetJson(service.addresses.front() + "v1/key"); }

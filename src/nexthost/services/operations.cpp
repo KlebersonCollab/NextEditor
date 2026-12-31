@@ -84,6 +84,7 @@ Kind KindNamed(const std::string& id) {
 
 /// What leaves this computer with a question, for the person: "the question, src/a.cpp, src/b.cpp and 4 more files".
 std::string SentWords(const Job& job) {
+    if (job.isOfProgram) return "the text of a program of this project";
     constexpr size_t kMostNamed = 6;
     std::string words = job.work->kind == Kind::Chat ? "the question" : "the questions";
     for (const std::string& file : job.from | std::views::take(kMostNamed)) words += ", " + file;
@@ -157,7 +158,7 @@ std::optional<Json> Services::WaitForJob(HostCall& call) const {
     if (!call.Has("id") && !call.notes.contains("id")) return JobsOf(call.from.folder);
     const std::string id = call.notes.value("id", call.Get<std::string>("id", ""));
     const Job* job = m_jobs->Find(id);
-    if (!job) throw std::runtime_error(std::format("There is no job {} now. One that ended is kept for an hour", id));
+    if (!job || job->isOfProgram) throw std::runtime_error(std::format("There is no job {} now. One that ended is kept for an hour", id));
     if (job->state == Job::State::Working && call.seconds < (call.notes.contains("id") ? kLongestWait : std::min(kLongestWait, call.Get<double>("seconds", kLongestWait)))) return std::nullopt;
     return ToJson(m_services, *job);
 }
@@ -165,7 +166,7 @@ std::optional<Json> Services::WaitForJob(HostCall& call) const {
 Json Services::JobsOf(const std::string& folder) const {
     Json all = Json::array();
     for (const auto& job : m_jobs->All())
-        if (!folder.empty() && IsSameProject(job->project, PathFrom(folder))) all.push_back({{"job", job->id}, {"state", StateOf(*job)}, {"to", job->to}, {"files", job->files}, {"note", job->state == Job::State::Failed ? job->problem : job->note}});
+        if (!job->isOfProgram && !folder.empty() && IsSameProject(job->project, PathFrom(folder))) all.push_back({{"job", job->id}, {"state", StateOf(*job)}, {"to", job->to}, {"files", job->files}, {"note", job->state == Job::State::Failed ? job->problem : job->note}});
     return {{"jobs", std::move(all)}};
 }
 
@@ -256,10 +257,10 @@ Json Services::Board() const {
     }
     for (const auto& job : m_jobs->All()) {
         const Service* service = Find(m_services, job->service);
-        jobs.push_back({{"id", job->id}, {"state", StateOf(*job)}, {"service", service ? service->name : ""}, {"to", IsAnswer(job->work->kind) ? Jobs::ThingsOf(*job) : job->to}, {"project", PathText(job->project.filename())}, {"began", job->began}, {"ended", job->ended},
+        jobs.push_back({{"id", job->id}, {"state", StateOf(*job)}, {"service", service ? service->name : ""}, {"to", job->isOfProgram ? "1 answer for a program" : IsAnswer(job->work->kind) ? Jobs::ThingsOf(*job) : job->to}, {"project", PathText(job->project.filename())}, {"began", job->began}, {"ended", job->ended},
                         {"words", job->question ? job->question->why : job->state == Job::State::Failed ? job->problem : job->note}});
     }
-    return {{"kinds", std::move(kinds)}, {"order", Standings()}, {"services", std::move(more)}, {"jobs", std::move(jobs)}};
+    return {{"kinds", std::move(kinds)}, {"order", Standings()}, {"services", std::move(more)}, {"jobs", std::move(jobs)}, {"programs", m_programs.State()}};
 }
 
 Json Services::Questions() const {
@@ -352,6 +353,7 @@ std::vector<HostOperation> Services::Operations() {
     std::vector<HostOperation> all = Tools();
     std::ranges::move(OfPage(), std::back_inserter(all));
     std::ranges::move(OfImport(), std::back_inserter(all));
+    std::ranges::move(OfPrograms(), std::back_inserter(all));
     return all;
 }
 

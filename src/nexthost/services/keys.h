@@ -18,6 +18,7 @@ namespace next::services {
 /// FileTurn, and who only uses the keys calls Look now and then.
 class KeyBook {
 public:
+    using Secrets = std::map<std::string, std::shared_ptr<const SecretText>>;
     /// The file from now on, which the next Look reads.
     void Open(const std::filesystem::path& file) { m_file = file; }
     /// Reads the file if somebody wrote it since the last time, which costs one question about its time when nobody did. Waits up to
@@ -34,8 +35,10 @@ public:
     /// For SendWeb, with the only addresses that they go to.
     WebKeys For(const Service& service) const;
 
+    /// All of them, by the name of whom they are of.
+    const Secrets& All() const { return m_keys; }
+
 private:
-    using Secrets = std::map<std::string, std::shared_ptr<const SecretText>>;
     /// Reads the file, in the turn of who calls. False when it is there and cannot be read at this moment.
     bool Load();
     /// Reads the newest, changes it and writes it, while nobody else does.

@@ -8,6 +8,8 @@ namespace next::services {
 
 /// The most tokens that a model writes, with those that it thinks in. It is the limit of what an answer costs.
 inline constexpr int kMostWritten = 16000;
+/// The same for one question: who asked may want less, never more.
+int MostWritten(const Work& work);
 
 /// The question with its files, as the messages of a chat.
 Json MessagesOf(const Work& work);

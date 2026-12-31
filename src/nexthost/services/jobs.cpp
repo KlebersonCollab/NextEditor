@@ -26,6 +26,8 @@ constexpr int64_t kLongestWork = 2 * 3600;
 constexpr int64_t kKept = 3600;
 /// The same for answers, of which there can be hundreds: whoever asked has them by then.
 constexpr int64_t kAnswerKept = 600;
+/// The one for a program, which has it by then.
+constexpr int64_t kProgramKept = 60;
 /// Seconds that the person has to answer a question. After them it is a no.
 constexpr int64_t kWaitsForAnswer = 600;
 constexpr int64_t kHour = 3600;
@@ -277,6 +279,8 @@ void Jobs::Keep(Job& job, const Outcome& outcome) {
         // Each decision belongs to its question, so a list that is not whole is none.
         if (job.work->kind == Kind::Judge && Json::parse(outcome.text, nullptr, false).size() != job.work->questions.size()) return Fail(job, std::format("{} did not answer every question", service.name));
         job.state = Job::State::Done, job.ended = m_outside.now(), job.cost = outcome.cost, job.text = outcome.text, job.model = m_choices.ModelOf(service, job.work->kind);
+        job.tokensIn = outcome.tokensIn, job.tokensOut = outcome.tokensOut, job.isCut = outcome.isCut;
+        if (job.isOfProgram) return;
         return m_outside.tell("job.ended", ThingsOf(job), service, &job);
     }
     try {
@@ -294,18 +298,25 @@ void Jobs::Keep(Job& job, const Outcome& outcome) {
 void Jobs::Fail(Job& job, const std::string& problem) {
     const std::string last = job.service.empty() && !job.left.empty() ? job.left.back().service : job.service;
     job.state = Job::State::Failed, job.ended = m_outside.now(), job.problem = problem, job.note.clear(), job.service = last;
+    if (job.isOfProgram) return;
     if (const Service* service = services::Find(m_services, last)) m_outside.tell("job.failed", problem, *service, &job);
+}
+
+void Jobs::Drop(std::string_view id, const std::string& why) {
+    for (const auto& job : m_jobs)
+        if (job->id == id && job->state == Job::State::Working && !job->isSending) return job->question.reset(), Fail(*job, why);
 }
 
 void Jobs::Update() {
     for (size_t i = 0; i < m_jobs.size(); ++i)
         if (Job& job = *m_jobs[i]; job.state == Job::State::Working && !job.isSending && job.at <= m_outside.steady() && !WaitsForPerson(job)) Send(job);
-    std::erase_if(m_jobs, [&](const auto& job) { return job->state != Job::State::Working && job->ended < m_outside.now() - (IsAnswer(job->work->kind) ? kAnswerKept : kKept); });
+    std::erase_if(m_jobs, [&](const auto& job) { return job->state != Job::State::Working && job->ended < m_outside.now() - (job->isOfProgram ? kProgramKept : IsAnswer(job->work->kind) ? kAnswerKept : kKept); });
 }
 
 Json Jobs::Kept() const {
     Json all = Json::array();
     for (const auto& job : m_jobs) {
+        if (job->isOfProgram) continue;
         Json& each = all.emplace_back(Json{{"id", job->id}, {"kind", WordsOf(job->work->kind).id}, {"state", job->state == Job::State::Working ? "working" : job->state == Job::State::Done ? "done" : "failed"}, {"count", job->count}, {"project", PathText(job->project)},
                                            {"to", job->to}, {"session", job->session}, {"asked", job->asked}, {"service", job->service}, {"files", job->files}, {"note", job->note}, {"problem", job->problem}, {"cost", job->cost}, {"began", job->began}, {"ended", job->ended}, {"sent", job->wasSent}});
         if (job->state != Job::State::Working) continue; // what was asked for is not kept longer than it is needed

@@ -24,6 +24,8 @@ struct Job {
     std::string session = {};
     /// The service that was asked for by name. No other one is used then.
     std::string asked = {};
+    /// A program of the developer asked, which waits itself for the answer. So no session hears of it, and nothing of it is on the disk.
+    bool isOfProgram = false;
 
     enum class State { Working, Done, Failed } state = State::Working;
     /// The service that makes it now, or that made it.
@@ -37,6 +39,8 @@ struct Job {
     std::string cost = {};
     /// The answer to a question, as in Outcome, and the model that gave it. Only in memory.
     std::string text = {}, model = {};
+    int64_t tokensIn = 0, tokensOut = 0;
+    bool isCut = false;
     int64_t began = 0;
     int64_t ended = 0;
 
@@ -111,6 +115,8 @@ public:
     /// all until midnight, from the same service. That is only in memory, so another host asks again. Throws when the question is
     /// not there any more.
     void Answer(std::string_view question, Reply reply, int most);
+    /// Nobody wants it any more. What a service has already goes on, because it is paid by then.
+    void Drop(std::string_view id, const std::string& why);
     /// What it makes, such as "3 pictures".
     static std::string ThingsOf(const Job& job);
     /// What it costs at the service that it is at, and what the last one cost there. Empty when neither is known.
