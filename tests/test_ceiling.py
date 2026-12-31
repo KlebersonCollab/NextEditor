@@ -7,10 +7,12 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import subprocess
+import threading
 import time
 import unittest
 
@@ -396,7 +398,7 @@ time.sleep(120)
 
 @unittest.skipUnless((os.cpu_count() or 1) in range(8, 65), "a small computer leaves the same at all times, and a big one nothing")
 class PersonTest(WindowsTest):
-    """Half of the processors is of the person while they are at the computer. A test never moves a mouse: it says how long they did nothing."""
+    """Half of the processors is of the person while they are at the computer, or less when they chose a higher limit. A test never moves a mouse: it says how long they did nothing."""
 
     def now(self, job):
         return job.fence()[1]
@@ -447,6 +449,69 @@ class PersonTest(WindowsTest):
         self.person.rest(0)
         self.stays(job, self.now(job))
         self.comes(job, there=False)
+
+    def test_a_limit_above_the_half_is_what_they_reach_while_the_person_is_there(self):
+        self.choose(40)
+        self.window(self.folder)
+        self.window(self.other)
+        job = Job(self.store, self)
+        half = self.comes(job, there=True, seconds=10)
+        self.choose(0)
+        most = self.comes(job, there=False, seconds=10)
+
+        def is_right(processors, percent):
+            asked = math.ceil(os.cpu_count() * (percent or 100) / 100)
+            return 0 <= processors.bit_count() - min(asked, most.bit_count()) < 2 if asked > half.bit_count() else processors == half  # whole cores
+
+        for percent in (80, 100, 60, 50, 0, 80, 40):
+            self.choose(percent)
+            wait_until(lambda percent=percent: job.limit() == (percent or None) and is_right(self.now(job), percent), 10, f"{percent}% never counted")
+            processors = self.now(job)
+            self.assertEqual((half & ~processors, processors & ~most), (0, 0), "they get more of the half of the person, and never the first cores")
+            if percent != 50 and percent != 40:
+                self.person.rest(60)  # the minutes change nothing here
+            self.stays(job, processors, 3)
+            self.person.rest(0)
+
+    def test_an_editor_of_before_does_not_take_the_processors_back_again_and_again(self):
+        self.choose(40)
+        self.window(self.folder)
+        job = Job(self.store, self)
+        half = self.comes(job, there=True)
+        self.person.rest(60)
+        most = self.comes(job, there=False)
+        self.person.rest(0)
+        self.comes(job, there=True)
+        before = wintypes.HANDLE(kernel.OpenJobObjectW(6, False, name_of("agents", self.store)))
+        self.addCleanup(kernel.CloseHandle, before)
+        ends, changes = threading.Event(), []
+
+        def follow():
+            """What such an editor does, which knows only the half and all but the first cores."""
+            while not ends.wait(0.5):
+                limits, wanted = job.ask(9, Extended()), half if self.person.rested < self.person.away * 60 else most
+                if limits.basic.processors != wanted:
+                    limits.basic.processors = wanted
+                    kernel.SetInformationJobObject(before, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+                    changes.append(wanted)
+
+        thread = threading.Thread(target=follow)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(ends.set)
+        self.choose(80)
+        for away in (10, 15):
+            self.person.away = away  # it also writes the minutes that the person chose
+            wait_until(lambda: job.limit() == 80 and self.now(job) == most, 10, "the limit never counted beside it")
+            time.sleep(3)
+            count = len(changes)
+            self.stays(job, most, 6)
+            self.assertEqual(len(changes), count)
+        self.choose(40)
+        self.stays(job, self.comes(job, there=True, seconds=10))
+        for minutes, there in ((16, False), (14, True)):  # and the minutes are still those
+            self.person.rest(minutes)
+            self.stays(job, self.comes(job, there), 3)
 
     def test_a_job_of_a_program_inside_of_the_fence_goes_on(self):
         self.choose(10)

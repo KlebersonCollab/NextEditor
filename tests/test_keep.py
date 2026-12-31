@@ -473,7 +473,7 @@ class FenceTest(KeptTest):
     def test_half_of_the_processors_is_of_the_person_also_while_no_window_is_there(self):
         person, half = Person.of(self.store, self), os.cpu_count() // 2
         person.rest(60)
-        self.start(limits={"away": 10})[2].leave()
+        self.start(limits={"processor": 40, "away": 10})[2].leave()
         job = Job(self.store, self)
         self.assertLess(left_out(job.fence()[1]), half)
         for minutes, there in ((0, True), (11, False)):

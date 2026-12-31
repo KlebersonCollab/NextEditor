@@ -33,7 +33,7 @@ class KeptWorkTest(InstalledTest, KeptTest):
     def begin_all(self):
         """Two agents and a command behind the answer, which asks the person something, and a message that waits."""
         self.settle({"trusted": [self.folder.as_posix()]})  # so a window says how its conversations are
-        (self.store / "settings.json").write_text(json.dumps({"agent.cpu-limit": 60, "agent.program-limit": 77, "agent.cpu-away": 10}), encoding="utf-8")
+        (self.store / "settings.json").write_text(json.dumps({"agent.cpu-limit": 50, "agent.program-limit": 77, "agent.cpu-away": 10}), encoding="utf-8")
         self.scripts(t="|".join((self.order("agent", name="castle"), self.order("agent", name="door", seconds=SECONDS + 3), self.order("background", description="checks"), "say begun|pause 4", BASH, "say went on")))
         editor = self.open_installed(*say("do t"), 'until "agentLast":"begun"', *say("say third"), ASKS)
         wait_until(lambda: (kept := self.saved().get("keeper")) and kept["ready"] and kept["queue"], 40, "the work did not begin")
@@ -53,7 +53,7 @@ class KeptWorkTest(InstalledTest, KeptTest):
         """The same program, with its agents, inside of the same ceiling."""
         self.assertEqual((self.claudes(), self.processes()), (claude, 1))
         self.assertTrue(job.holds(claude[0]))
-        self.assertEqual((job.limit(), job.fence()[0]), (60, 77))
+        self.assertEqual((job.limit(), job.fence()[0]), (50, 77))
         if (os.cpu_count() or 1) in range(8, 65):
             wait_until(lambda: left_out(job.fence()[1]) == os.cpu_count() // 2, 6, "half of the processors is not of the person any more")
 

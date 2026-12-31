@@ -17,7 +17,7 @@ struct AgentLimits {
     /// Programs that run at the same time. The next one does not start.
     double programs = 0;
     /// Minutes without the mouse and the keyboard until the person counts as away. Before that half of the processors is theirs alone,
-    /// and with 0 it never is.
+    /// and with 0 it never is. Counts only for a limit of the processor up to that half: with more, or none, they always get what it says.
     double away = 0;
 };
 
@@ -27,8 +27,8 @@ inline constexpr unsigned long kNoRoomForAgent = 1816;
 /// The fence around the programs of the agents, with all that they start: a build that an agent runs counts too, and the computer goes
 /// on answering. It is one for all the windows that remember in the same folder, and not one for each. The programs also come after
 /// the usual ones and never run on the first cores, so that what the person does goes first, and on none of the first half while the
-/// person is at the computer. None of them can leave it or choose the
-/// processors of a program (docs/specs/agent-ceiling.md).
+/// person is at the computer and chose no higher limit. None of them can leave it or choose the processors of a program
+/// (docs/specs/agent-ceiling.md).
 class AgentCeiling {
 public:
     /// The windows with the same name share the ceiling, and an empty name is of this window alone. The first window that opens it
@@ -59,7 +59,8 @@ private:
         std::atomic<int> isSet;
         /// A test says how long the person did nothing. Without it Windows does.
         std::atomic<int> isGiven;
-        /// As in the limits. The last change of any window counts.
+        /// As in the limits, and the last change of any window counts. Below zero while the limit is above the half and they do not count:
+        /// an editor of before, which does not know that, then does not keep the half free either.
         std::atomic<double> away;
         /// Seconds.
         std::atomic<double> rested;
@@ -74,8 +75,8 @@ private:
     void Fence();
     /// The same with the part of the processor.
     void Cap();
-    /// The processors that they may use now, and 0 when all of them.
-    uint64_t Processors() const;
+    /// The processors that they may use now, and 0 when all of them. Also puts right whether the minutes count.
+    uint64_t Processors();
     /// Puts them on the job when it has others.
     void PutProcessors();
     /// On a thread of its own: does it again and again.
@@ -95,6 +96,8 @@ private:
     std::string m_text;
     unsigned long long m_measuredAt = 0; // milliseconds
     long long m_used = 0;                // time of processor, in units of 100 nanoseconds
+    /// What this window wanted for them the last time.
+    uint64_t m_processors = 0;
     bool m_refusesProcessors = false;
     bool m_isFull = false;
     bool m_isOutOfMemory = false;
