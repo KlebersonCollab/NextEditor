@@ -671,6 +671,8 @@ void EntryView::DrawPerson(ChatEntry& entry, float width, size_t index) {
     const std::string shown = isShort ? Joined({lines.begin(), lines.begin() + kShownPerson}) : entry.text;
     if (!shown.empty()) m_page.Draw({{.text = std::string_view(shown).substr(0, shown.size() - (isShort ? 1 : 0))}}, width - 2 * pad);
     if (isLong) DrawMore(entry, isShort ? lines.size() - kShownPerson : 0);
+    if (!entry.from.empty()) m_page.Draw({{.text = entry.from, .tint = color::kFaint}}, width - 2 * pad);
+    if (!entry.note.empty()) m_page.Draw({{.text = "The assistant adds: ", .tint = color::kBlue, .face = GetFonts().bold}, {.text = entry.note, .tint = color::kBlue}}, width - 2 * pad);
     ImGui::EndGroup();
     const ImVec2 to{from.x + width, ImGui::GetItemRectMax().y + pad};
     draw->ChannelsSetCurrent(0);
@@ -797,7 +799,7 @@ void EntryView::DrawOne(std::vector<ChatEntry>& entries, const EntryRow& row, fl
     }
     ImGui::Dummy({0, 0});
     ImGui::EndGroup();
-    if (entry.kind == Kind::Person || entry.kind == Kind::Text) NameItem(entry.kind == Kind::Person ? "Said by you" : "Answer");
+    if (entry.kind == Kind::Person || entry.kind == Kind::Text) NameItem(entry.kind != Kind::Person ? "Answer" : entry.from.empty() ? "Said by you" : "Said by you " + entry.from);
     ImGui::Dummy({0, Px(kStepPadding)});
 }
 

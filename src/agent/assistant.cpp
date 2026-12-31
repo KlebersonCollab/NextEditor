@@ -948,15 +948,27 @@ int& Assistant::InARow(const OtherWindow& other) {
     return m_inARow[other.editor + " " + key];
 }
 
+void Assistant::CheckTakes(const Conversation& tab) const {
+    if (!HasProgram()) throw std::runtime_error("No agent CLI (Claude Code or Antigravity) is on this computer");
+    if (!tab.Questions().empty()) throw std::runtime_error("That conversation has a question that only the person answers. Try again after it");
+    if (tab.IsLoggedOut()) throw std::runtime_error("That conversation stopped because its account is logged out, and the person chooses how it goes on");
+    if (tab.IsBlocked()) throw std::runtime_error("That conversation stopped at the limit of its account, and the person chooses how it goes on");
+}
+
+Json Assistant::TakeOrder(App& app, Conversation& tab, const CarriedOrder& order) {
+    CheckTakes(tab);
+    if (MustAskTrust(tab)) throw std::runtime_error("The person did not say in that window that they trust its folder");
+    m_inARow.clear(); // these are words of the person, as those of the box
+    if (!tab.RelayFramed(app, "you, " + MarkOf(order), OrderText(order), false)) throw std::runtime_error("The agent does not start in that window. It shows the reason to the person");
+    return {{"conversation", tab.Title()}, {"session", tab.Session()}};
+}
+
 Json Assistant::TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow, const std::string& agent) {
     if (const std::string problem = WhyNoMessages(from); !problem.empty()) throw std::runtime_error(problem);
     const auto found = session.empty() ? m_tabs.begin() + static_cast<std::ptrdiff_t>(m_active) : std::ranges::find_if(m_tabs, [&](const auto& tab) { return tab->Session() == session; });
     if (found == m_tabs.end()) throw std::runtime_error("No open conversation there has the session " + session + ". The operation windows lists them");
     Conversation& tab = **found;
-    if (!HasProgram()) throw std::runtime_error("No agent CLI (Claude Code or Antigravity) is on this computer");
-    if (!tab.Questions().empty()) throw std::runtime_error("That conversation has a question that only the person answers. Try again after it");
-    if (tab.IsLoggedOut()) throw std::runtime_error("That conversation stopped because its account is logged out, and the person chooses how it goes on");
-    if (tab.IsBlocked()) throw std::runtime_error("That conversation stopped at the limit of its account, and the person chooses how it goes on");
+    CheckTakes(tab);
     // Each window counts, and the smaller one is right: the person wrote in that window since then.
     int& count = InARow(from);
     const int next = std::min(count + 1, inARow);

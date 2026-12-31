@@ -375,6 +375,14 @@ Written ReadWritten(const Json& content) {
 
 } // namespace
 
+ChatEntry& Timeline::AddRelayed(const std::string& whole, const std::string& id, std::string from) {
+    const std::optional<CarriedOrder> order = ReadOrder(whole);
+    ChatEntry& entry = Add(order ? Kind::Person : Kind::Relayed, order ? order->words : SentText(whole));
+    entry.id = id, entry.from = order ? MarkOf(*order) : std::move(from);
+    if (order) entry.note = order->note;
+    return entry;
+}
+
 void Timeline::TakePerson(const Json& message, const Json& whole) {
     const std::string id = TextOf(message, "uuid");
     const auto isShown = [&](const ChatEntry& entry) { return (entry.kind == Kind::Person || entry.kind == Kind::Relayed) && entry.id == id; };
@@ -386,17 +394,14 @@ void Timeline::TakePerson(const Json& message, const Json& whole) {
         for (const Json& part : whole) {
             const std::string text = TextOf(part, "text");
             if (!IsRelayed(text)) continue;
-            ChatEntry& entry = Add(Kind::Relayed, SentText(text));
-            entry.id = id, entry.from = SenderOf(Json::object(), text), hasRelayed = true;
+            AddRelayed(text, id, SenderOf(Json::object(), text)), hasRelayed = true;
         }
         if (hasRelayed) content.erase(std::remove_if(content.begin(), content.end(), [](const Json& part) { return IsRelayed(TextOf(part, "text")); }), content.end());
         if (content.empty()) return;
     }
     const std::string all = AllText(content);
-    const auto relay = [&](std::string from) {
-        ChatEntry& entry = Add(Kind::Relayed, SentText(all));
-        entry.id = id, entry.from = std::move(from);
-    };
+    const auto relay = [&](std::string from) { AddRelayed(all, id, std::move(from)); };
+    if (all.starts_with(kFromBar)) return relay("");
     if (std::string from = SenderOf(message, all); !from.empty()) {
         // "Task" does not say which one, and with many agents each answer would look the same.
         const ChatEntry* agent = from == "Task" ? FindTool(BegunBy(Between(all.substr(0, all.find("<result>")), "tool-use-id"))) : nullptr;

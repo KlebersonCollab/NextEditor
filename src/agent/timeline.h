@@ -170,8 +170,11 @@ struct ChatEntry {
     };
     Kind kind = Kind::Text;
     std::string text;
-    /// Who sent what is relayed, such as the name of an agent.
+    /// Who sent what is relayed, such as the name of an agent. For words of the person, how they came when it was not from the box
+    /// of the conversation: "by Jarvis".
     std::string from;
+    /// What the assistant added to an order of the person. Not their words.
+    std::string note;
     /// Of the message in the file of the conversation.
     std::string id;
     /// The last message before this one, where the conversation can be cut. Only for what the person wrote.
@@ -263,6 +266,8 @@ public:
     void SetLast(std::string id) { m_last = std::move(id); }
 
     ChatEntry& Add(ChatEntry::Kind kind, std::string text);
+    /// A message that is not from the box of the conversation: of another window or an agent, or an order of the person from the bar.
+    ChatEntry& AddRelayed(const std::string& whole, const std::string& id, std::string from);
     /// Takes a message of the stream or a line of the file.
     News Take(const Json& message, bool isPast);
     /// The use of a tool, also inside of a subagent. Null when nobody told of it.

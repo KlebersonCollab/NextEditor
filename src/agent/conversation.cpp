@@ -187,7 +187,7 @@ std::string BuildHandoff(const Timeline& timeline, std::string_view fromName, si
                 while (end > 0 && end < entry.text.size() && (static_cast<unsigned char>(entry.text[end]) & 0xc0) == 0x80) --end; // not in the middle of a letter
                 goal = Indented(entry.text.substr(0, end));
             }
-            lines.push_back("User: " + Indented(entry.text));
+            lines.push_back("User" + (entry.from.empty() ? "" : " (" + entry.from + ")") + ": " + Indented(entry.text));
         } else if (entry.kind == Kind::Relayed && !entry.text.empty()) {
             lines.push_back("Relayed: " + Indented(entry.text));
         } else if (entry.kind == Kind::Text && !entry.text.empty()) {
@@ -340,7 +340,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     }
     for (const Json& each : PartOf(saved, "relayed")) { // an editor of before may have written it, so it gets the frame of now
         const std::string from = NameFromOutside(TextOf(each, "from")), whole = TextOf(each, "text");
-        m_relayed.emplace_back(from, whole.starts_with(kFromAgent) || IsOfOwnAgent(whole) ? whole : RelayText(from, SentText(whole))); // no editor of before wrote one of another agent
+        m_relayed.emplace_back(from, whole.starts_with(kFromAgent) || ReadOrder(whole) || IsOfOwnAgent(whole) ? whole : RelayText(from, SentText(whole))); // no editor of before wrote one of another agent
     }
     const std::string session = TextOf(saved, "session"), account = TextOf(saved, "account");
     const bool beginsAgain = own && own->state == OwnAgent::State::Works && session.empty() && !own->next.empty();
@@ -913,10 +913,7 @@ void Conversation::Update(App& app) {
 // ─── Messages of the person ─────────────────────────────────────────────────
 
 void Conversation::Show(const Queued& message) {
-    for (const auto& [from, whole] : message.relayed) {
-        ChatEntry& entry = m_timeline.Add(Kind::Relayed, SentText(whole));
-        entry.id = message.id, entry.from = from;
-    }
+    for (const auto& [from, whole] : message.relayed) m_timeline.AddRelayed(whole, message.id, from);
     if (!message.relayed.empty() && message.draft.IsEmpty()) return;
     ChatEntry& entry = m_timeline.Add(Kind::Person, message.draft.text);
     entry.id = message.id;
@@ -1025,7 +1022,7 @@ bool Conversation::RelayFramed(App& app, const std::string& from, std::string fr
     if (!joins) m_relayedUntil = 0;
     else if (m_relayed.empty()) m_relayedUntil = ImGui::GetTime() + GetSettings().Number("agent.join-messages");
     m_wasAlone = false; // somebody asks it for something now
-    m_work.TakeWords(SentText(framed), false);
+    m_work.TakeWords(SentText(framed), ReadOrder(framed).has_value());
     m_relayed.emplace_back(from, std::move(framed));
     Changed();
     return !SendRelayed(app) || m_leaves || IsWorking(); // also while the lessons of the project are read for it

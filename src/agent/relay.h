@@ -14,7 +14,9 @@ inline constexpr const char* kFromAgent = "A session of another agent, ";
 /// The same for the report of an agent of the editor, whose name comes after it, and for what such an agent is told.
 inline constexpr const char* kFromOwnAgent = "The report of an agent that you started, ";
 inline constexpr const char* kFromParent = "You are an agent of the editor. The conversation that started you says this, ";
-/// If a text is a message from the window of another project, or from or to an agent of the editor.
+/// The same for what the person typed on the bar of the assistant. See docs/specs/assistant.md.
+inline constexpr const char* kFromBar = "The person typed this to the assistant of the editor, which passes it on. ";
+/// If a text is a message from the window of another project, from or to an agent of the editor, or an order from the bar.
 bool IsRelayed(std::string_view text);
 
 /// What Claude gets from another window: a line of the editor, and the text between two tags. The text and the name come from
@@ -24,7 +26,20 @@ std::string RelayText(const std::string& from, const std::string& text, const st
 /// The same frame between a conversation and an agent of the editor. `start` is one of the two above, `name` is that of who speaks,
 /// and `state` is what the editor says about it.
 std::string OwnAgentText(const char* start, const std::string& name, const std::string& state, const std::string& text);
-/// Of such a frame, which has nothing of a window.
+/// What the person said to the assistant for a conversation: their words, whole, and apart from them what the assistant adds.
+struct CarriedOrder {
+    std::string words;
+    std::string note;
+    /// The person read it with the name of the project and sent it. Otherwise it went by itself and approves nothing.
+    bool isConfirmed = false;
+};
+/// The order for the agent, in a frame that neither the words nor the note can end.
+std::string OrderText(const CarriedOrder& order);
+/// The other way around. Nothing for any other text.
+std::optional<CarriedOrder> ReadOrder(const std::string& text);
+/// The mark of an order on the screen of the project.
+std::string MarkOf(const CarriedOrder& order);
+/// Of the frame of an agent of the editor, which has nothing of a window.
 bool IsOfOwnAgent(std::string_view text);
 /// The project for people, with the agent when it is not Claude.
 std::string SenderName(const std::string& from, const std::string& agent);

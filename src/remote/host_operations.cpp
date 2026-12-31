@@ -1,4 +1,5 @@
 #include "agent/agent_words.h"
+#include "agent/relay.h"
 #include "agent/tool_look.h"
 #include "app/app.h"
 #include "platform/files.h"
@@ -153,6 +154,16 @@ std::optional<Json> ComeForward(App& app, RemoteCall& call) {
     return Json::object();
 }
 
+std::optional<Json> TakeOrder(App& app, RemoteCall& call) {
+    Conversation& tab = Asked(app, call);
+    CarriedOrder order{.words = "", .note = call.Get<std::string>("note", ""), .isConfirmed = call.Get<bool>("isConfirmed", false)};
+    for (const Json& each : call.Get<Json>("sentences", Json::array())) order.words += (order.words.empty() ? "" : "\n") + TextOf(each, "text");
+    if (order.words.find_first_not_of(" \t\r\n") == std::string::npos) throw std::runtime_error("The order has no words of the person");
+    Json taken = app.chat.TakeOrder(app, tab, order);
+    app.Log(LogLevel::Info, "Host", "The person sent an order to a conversation from the bar of the assistant");
+    return taken;
+}
+
 std::optional<Json> TakePress(App& app, RemoteCall& call) {
     CheckHost(app, call);
     return Json{{"isPressed", app.keyImport.TakePress(call.Get<std::string>("press", ""))}};
@@ -197,6 +208,8 @@ std::vector<RemoteOperation> HostOperations() {
          RemoteEffect::Changes, AnswerQuestion, true},
         {"last_answer", "The end of the last answer of a conversation.", R"({"session": {"type": "string"}, "letters": {"type": "integer"}})", {}, RemoteEffect::Reads, GiveLastAnswer, true},
         {"come_forward", "Brings this window to the front, with the conversation.", R"({"session": {"type": "string"}})", {}, RemoteEffect::Reads, ComeForward, true},
+        {"take_order", "What the person said to the assistant for a conversation, word for word.",
+         R"({"session": {"type": "string"}, "sentences": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}, "isConfirmed": {"type": "boolean"}})", {"sentences", "isConfirmed"}, RemoteEffect::Changes, TakeOrder, true},
         {"service_press", "If this is the number of the button that the person just pressed to bring keys. It counts once.", R"({"press": {"type": "string"}})", {"press"}, RemoteEffect::Reads, TakePress, true},
     };
 }

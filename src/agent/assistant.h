@@ -2,6 +2,7 @@
 #include "agent/account_change.h"
 #include "agent/conversation.h"
 #include "agent/plan_usage.h"
+#include "agent/relay.h"
 #include "platform/later.h"
 #include <filesystem>
 #include <functional>
@@ -235,6 +236,8 @@ public:
     /// Gives a message of another window to a conversation, the active one without a `session`. `inARow` is how many went between
     /// the two windows since the person wrote in the other one, with this. Throws std::runtime_error with the reason of a no.
     Json TakeMessage(App& app, const OtherWindow& from, const std::string& project, const std::string& text, const std::string& session, int inARow, const std::string& agent = "");
+    /// Gives a conversation what the person said for it on the bar of the assistant. Throws std::runtime_error with the reason of a no.
+    Json TakeOrder(App& app, Conversation& tab, const CarriedOrder& order);
     /// Messages that went between this window and another one since the person wrote in one of them.
     int& InARow(const OtherWindow& other);
 
@@ -271,6 +274,8 @@ private:
     };
     /// The folders that a message between the two windows needs and that the person did not say they trust.
     std::vector<std::string> Untrusted(const OtherWindow& other) const;
+    /// Throws with the reason when a conversation can take nothing from outside now.
+    void CheckTakes(const Conversation& tab) const;
     /// The person said it in another window after this one read the file.
     bool IsTrustedElsewhere(const std::string& key) const;
     /// The folder of the person needs no yes.
