@@ -1,6 +1,6 @@
 # The network of a team
 
-Nothing of this is built. It is a part of the [host](nexthost.md) and uses the [AI services](ai-services.md). What is marked with (?) was not tried or confirmed.
+Built: step 1, the list of members and `nextlink` ([link/](../../link/README.md)). Nothing of it is in the editor yet. It is a part of the [host](nexthost.md) and uses the [AI services](ai-services.md). What is marked with (?) was not tried or confirmed.
 
 ## Goal
 
@@ -64,7 +64,7 @@ A member who lends decides alone about their accounts: the owner of the network 
 
 ### The list of members
 
-A chain of small signed changes: `{"number": 12, "before": "<hash of 11>", "change": "add", "key", "person", "name", "pc", "by", "time", "sign"}`. The others are `remove`, `second`, `not-second`, `takes-over`, `rename`. The first one makes the network, and its hash is the name of the network. A change counts when its signer had that right in the list just before it.
+A chain of small signed changes: `{"number": 12, "before": "<hash of 11>", "change": "add", "key", "person", "name", "pc", "by", "time", "sign"}`. The others are `make`, `remove`, `second`, `not-second`, `takes-over`, `rename`. `make` is the first one, and its hash is the name of the network. What is signed are the fields with their lengths and not the JSON, and a change or field that is not known refuses the list, so a new kind of change needs a new build on all PCs first. A second owner cannot add a PC to the owner or to another second owner, and `takes-over` puts out every PC of the old owner. A change counts when its signer had that right in the list just before it.
 
 - The whole chain is at the door and on each PC. A PC that was away asks for what comes after its last number and checks one after the other. An older chain than its own is refused, so neither the server nor a member can hide a removal from who knows it.
 - **Two owners at once:** a PC writes a change only while the door answers, and the door takes only one change for each number. The second one is asked to look again. The door cannot write a change itself.
@@ -117,7 +117,7 @@ A stream `pieces` is for one file: `file {"id"}`, then `list {"count"}` and the 
 
 A stream `ask` is for one request: `ask {"number", "kind", "service", "work"}`, then `waits {"place"}`, `working {"seconds"}`, and at the end `done {"cost", "files"}` with the bytes, or `no {"why", "until"}`. `ask` with a known number gives the state of that request and makes nothing twice. When the stream ends, what did not go out to the service is dropped, and what went out is finished and kept for an hour.
 
-A PC is `off`, `calling`, `direct` or `through the server`. After a failure it is called again after 5, 15 and 60 s, then every 5 minutes, and at once when it calls itself. `nextlink` keeps the port that it chose the first time, and the last addresses are remembered, so two PCs find each other while the server is off. A PC that dies without a word is seen by iroh only after 34 s, so a small question without an answer in 5 s is `is-off`.
+A PC is `off`, `calling`, `direct` or `through the server`. After a failure it is called again after 5, 15 and 60 s, then every 5 minutes, and at once when it calls itself. `nextlink` keeps the port that it chose the first time, and the last addresses are remembered, so two PCs find each other while the server is off. A PC that dies without a word is seen by iroh only after 34 s, so a small question goes every 3 s, and without an answer in 5 s the PC is `is-off`. When both call at once one of the two connections ends, and the host says `hello` after each `is-on`.
 
 ## Assets
 

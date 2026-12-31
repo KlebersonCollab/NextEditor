@@ -68,6 +68,32 @@ jobs:
           path: zig-out/bin
           retention-days: 14
 
+  # rust-toolchain.toml in link/ names the version, and rustup gets it at the first call.
+  link:
+    name: Network of a team
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: link
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/zig-out/link
+      NEXTLINK: ${{ github.workspace }}/zig-out/link/release/nextlink.exe
+      IROH_RELAY: ${{ github.workspace }}/zig-out/relay/bin/iroh-relay.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked --package nextlink
+      - run: cargo install iroh-relay --version 1.7.0 --locked --features server --root ${{ github.workspace }}/zig-out/relay
+      - run: python tests/test_nextlink.py
+
   # The same build for each part, and the one that is kept. Every class of the tests is in one part.
   test:
     name: Test, part ${{ matrix.part }}

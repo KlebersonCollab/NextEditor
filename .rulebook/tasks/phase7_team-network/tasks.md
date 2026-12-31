@@ -1,7 +1,7 @@
 The owner wants the code to begin beside 1.0 (2026-12-31). It holds nothing back of 1.0: `team.enabled` is off until it is proven. Numbers are those of the steps in docs/specs/team-network.md.
 
 ## 1. Implementation
-- [ ] 1.1 Chain and link: Two processes with a chain talk, a third key is refused before its first line is read. Tests of the chain: wrong signer, missing number, shorter chain, takes over
+- [x] 1.1 Chain and link (link/chain/tests: 26 tests; link/tests/test_nextlink.py: 15 tests): Two processes with a chain talk, a third key is refused before its first line is read. Tests of the chain: wrong signer, missing number, shorter chain, takes over
 - [ ] 1.2 Server (after 1): A real server lets two PCs in different houses talk, with direct ways refused too. A key that was taken out is refused by the relay. Memory and traffic are written down
 - [ ] 1.3 Network in the host (after 1, 2): Code, knock, yes, no, second owner, takes over, and every line of the table "Taking somebody out", with 4 hosts. `nextlink` is killed and comes back
 - [ ] 1.4 Page (after 3): The owner makes a network and lets in a second PC with the mouse alone. An agent and a mod can press nothing

@@ -122,6 +122,15 @@ pub fn build(b: *std.Build) void {
     run.step.dependOn(b.getInstallStep());
     if (b.args) |args| run.addArgs(args);
     b.step("run", "Build and open the editor").dependOn(&run.step);
+
+    // The network of a team is in Rust. Nobody else needs Rust, so no other step asks for it.
+    const link = b.addSystemCommand(&.{ "cargo", "build", "--release", "--locked", "--package", "nextlink" });
+    link.setCwd(b.path("link")); // cargo reads link/.cargo only from there
+    link.setEnvironmentVariable("CARGO_TARGET_DIR", b.pathFromRoot("zig-out/link"));
+    link.has_side_effects = true;
+    const link_program = b.addInstallBinFile(b.path("zig-out/link/release/nextlink.exe"), "nextlink.exe");
+    link_program.step.dependOn(&link.step);
+    b.step("link", "Build nextlink.exe, with cargo").dependOn(&link_program.step);
 }
 
 /// The version of the programs, the installer and the zips.
