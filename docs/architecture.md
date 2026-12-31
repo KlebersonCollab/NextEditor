@@ -9,6 +9,7 @@ This is the target design. What already works is in the [README](../README.md#pr
 | `platform/` | Window, Direct3D 11, files, processes, clipboard, reports of crashes and hangs ([spec](specs/reports.md)) | Windows |
 | `ui/` | Theme, widgets, workbench, command palette, the emoji of Windows in their colours | platform, Dear ImGui |
 | `settings/` | Settings files (default, user, folder) and their page, and the files that open a project ([spec](specs/workspace-files.md)) | platform |
+| `storage/` | Where temporary files and caches of builds of a project go ([spec](specs/storage.md)) | platform |
 | `code/` | Text buffer, text view, find and the commands for lines ([spec](specs/code-editor.md)), highlighting, preview of Markdown, pictures in their tab | ui, settings |
 | `terminal/` | Terminal emulator over ConPTY, the shells of this computer side by side, each one back in its folder after a restart, wrapping of long lines at each width, signs from the fonts of Windows, search and links in the text | platform, ui, settings |
 | `git/` | State of the repository, stage, commit, branches, history, diff, pull that only moves the branch forward, with a stop and a limit of time, push with the submodules ([spec](specs/push-all.md)), passphrases of SSH keys ([spec](specs/ssh-keys.md)) | platform |
