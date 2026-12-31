@@ -71,15 +71,14 @@ std::string LostText(const std::vector<LostAgent>& lost, const std::filesystem::
     return text + "</system-reminder>";
 }
 
-/// What Kimi and Grok are told once, about 80 tokens: they have agents and do all the work in the main conversation instead.
+/// What Kimi and Grok are told once, about 85 tokens: they do all the work in the main conversation instead of giving it to agents.
+/// It names those of the editor, which the person sees in the panel and which go on after a restart. Both have some of their own too.
 /// Empty for the others, and in a folder without directives, where nobody asked for a way of working.
 std::string ShareText(const std::string& provider, const std::filesystem::path& folder) {
-    const bool isGrok = provider == "grok";
     std::error_code problem;
-    if ((!isGrok && provider != "kimi") || folder.empty()) return "";
+    if ((provider != "grok" && provider != "kimi") || folder.empty()) return "";
     if (std::ranges::none_of(std::array{"AGENTS.md", "CLAUDE.md", "AGENTS.override.md", ".rulebook"}, [&](const char* name) { return std::filesystem::exists(folder / name, problem); })) return "";
-    return std::format("<system-reminder>You coordinate here. Give each part of the work that can stand alone to a subagent of its own with {}, several at once when they do not touch the same files. {}, check it, and go on until all is done. Do only small things yourself.</system-reminder>",
-                       isGrok ? "spawn_subagent" : "Agent", isGrok ? "Fetch each report with get_command_or_subagent_output" : "Read each report");
+    return "<system-reminder>You coordinate here. Give each part of the work that can stand alone to an agent, with agent_start of nexteditor and not with a tool of your own, several at once when they do not touch the same files. Then end your turn: each report comes as a message. Check it, and go on until all is done. Do only small things yourself.</system-reminder>";
 }
 
 /// One short line that asks for an answer and for no work. "Can you correct it?" is work, so only the words of a question count.
@@ -653,6 +652,7 @@ bool Conversation::Start(App& app) {
             m_otherModel = ModelOfOthers(), start.model = others.SpelledName(m_otherModel), start.effort.clear(), start.hasHourCache = false;
             // Claude Code does not know how much such a model takes, and it would go on writing until the model refuses.
             start.compactAt = CompactAt(others.SizeOf(m_otherModel));
+            start.isWithoutAgents = true;
             start.variables = others.Join(m_line, account.service, m_otherModel);
             if (start.variables.empty()) return m_timeline.Add(Kind::Problem, "Windows gave no safe token, so nothing was sent"), false;
         } else {
@@ -1029,6 +1029,10 @@ bool Conversation::RelayFramed(App& app, const std::string& from, std::string fr
     return !SendRelayed(app) || m_leaves || IsWorking(); // also while the lessons of the project are read for it
 }
 
+void Conversation::DropRelayed(const std::string& framed) {
+    if (std::erase_if(m_relayed, [&](const auto& each) { return each.second == framed; }) > 0) Changed();
+}
+
 bool Conversation::SendRelayed(App& app) {
     if (m_relayed.empty() || ImGui::GetTime() < m_relayedUntil) return false;
     if (m_providerId != "claude" && !m_isWorking && m_link && !m_link->IsReady()) return false; // it still tells what was said before
@@ -1124,9 +1128,9 @@ std::string Conversation::TakeWorkSaid(App& app, const Json& said) {
         Json asked = {{"text", question}};
         for (const char* name : {"options", "look"})
             if (said.contains(name) && !said[name].is_null() && (!said[name].is_string() || !TextOf(said, name).empty())) asked[name] = said[name];
-        app.board.AskOfWork(app, *this, std::move(asked));
+        const std::string stands = app.board.AskOfWork(app, *this, std::move(asked));
         m_work.SayAsked();
-        return answer + "Asked on the Board. The answer comes as a message. Do now what does not need it.";
+        return answer + (stands.empty() ? "Asked on the Board." : "Your question on the Board stands for it: " + stands + ".") + " The answer comes as a message. Do now what does not need it.";
     }
     if (rest == "own") {
         if (!m_timeline.Agents().empty() || m_timeline.Background().Working()) return answer + "ok. You go on when it ends.";
@@ -1168,7 +1172,7 @@ void Conversation::KeepWorking(App& app) {
     const Work::Step step = m_work.Next(facts);
     if (step != Work::Step::Nothing || m_work.State() != before) Changed();
     // A question of these in a text alone was not seen for hours, and this costs no turn.
-    if (m_work.State() == Work::Rest::Asks && facts.isAskedWithoutList && GetSettings().On("agent.board")) return app.board.AskOfWork(app, *this, {{"text", LastLine()}});
+    if (m_work.State() == Work::Rest::Asks && facts.isAskedWithoutList && GetSettings().On("agent.board")) return void(app.board.AskOfWork(app, *this, {{"text", LastLine()}}));
     if (step == Work::Step::GiveUp) {
         m_work.StandStill(facts, Now());
         // What the server refused three times no advice mends.

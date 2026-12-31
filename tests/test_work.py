@@ -146,7 +146,8 @@ class StuckTest(SupervisorBase):
     RED = 'until "boardStuck":["'
 
     def options(self, *extra):
-        return super().options(*STILL, *extra)
+        # The advice would wait half a minute for other messages, and with that the red came just before a step gives up.
+        return super().options(*STILL, "--set", "agent.join-messages=0", *extra)
 
     def setUp(self):
         super().setUp()
@@ -441,9 +442,27 @@ class ReasonTest(WorkTest):
 
     def test_question_lives_through_a_restart(self):
         self.others('until "agentLast":"I wait', ENDS, *BOARD, "wait 90", begins=self.ASKS_PERSON, answered=self.MAKES_IT)
-        waits, done = self.others("wait 20", *BOARD, *QUIET, "state", *self.ANSWERS, 'until "agentLast":"The sheet', ENDS, *QUIET, opens=(), extra=READY)
+        # The first one closes before the editor looked at the end of the turn, so the second says why it rests only when Grok is there again.
+        waits, done = self.others("wait 20", *BOARD, rests("waits for the person on the Board"), *QUIET, "state", *self.ANSWERS, 'until "agentLast":"The sheet', ENDS, *QUIET, opens=(), extra=READY)
         self.assertEqual((waits["boardWaiting"], waits["agentKept"]["rests"]), (1, "waits for the person on the Board"))
         self.is_at_rest(done, "done", 0, 2)
+
+    def test_question_that_it_asked_with_the_board_too_is_there_once(self):
+        """As Grok on 30/12 at 23:49: the short question with one tool and the long one with the other, with the same options."""
+        short = {"id": "head", "text": "Is it right?", "options": PICTURE["options"]}
+        begins = [BUILDS, {"editor": "board", "input": {"waiting": [short]}}, work(rest="person", **PICTURE), {"say": "I wait for your word."}]
+        answers = f'click "{short["text"]}"', "wait 5", "later 1", "wait 5", 'click "Yes, go on"', "wait 5"
+        waits, done = self.others('until "agentLast":"I wait', ENDS, *BOARD, *QUIET, "state", *answers, 'until "agentLast":"The sheet', ENDS, *QUIET, begins=begins, answered=self.MAKES_IT)
+        self.assertEqual((waits["boardItems"], waits["boardWaiting"], waits["agentKept"]["rests"]), (1, 1, "waits for the person on the Board"))
+        self.assertIn(f"stands for it: {short['text']}", str(self.seen("answer")))
+        self.is_at_rest(done, "done", 0, 2)
+        self.assertIn(f"{short['text']}: Yes, go on", self.seen()[1])
+
+    def test_question_with_other_options_or_words_is_another_one(self):
+        tail = {"id": "tail", "text": "Is the tail right?", "options": ["Yes", "No"]}
+        begins = [{"editor": "board", "input": {"waiting": [tail]}}, work(rest="person", **PICTURE), work(rest="person", question="Which name?"), work(rest="person", question="Is the head right?", options=tail["options"]), {"say": "I wait."}]
+        waits = self.others('until "agentLast":"I wait', ENDS, *BOARD, begins=begins)[-1]
+        self.assertEqual(waits["boardWaiting"], 4)
 
     def test_words_of_the_person_answer_it_too(self):
         done = self.others('until "agentLast":"I wait', ENDS, *BOARD, "run agent.focus", "wait 5", *say("It is right"), "wait 20", ENDS, *BOARD, begins=self.ASKS_PERSON)[-1]

@@ -236,6 +236,8 @@ public:
     bool Relay(App& app, const std::string& project, const std::string& text, const std::string& agent = "");
     /// The same with a message that has its frame already. One that does not join others goes at once.
     bool RelayFramed(App& app, const std::string& from, std::string framed, bool joins);
+    /// Takes one back that still waits here, because the model has read it in another way.
+    void DropRelayed(const std::string& framed);
     /// Messages of other windows that are here and not sent yet.
     size_t CountRelayed() const { return m_relayed.size(); }
     /// Ends the turn, and what the person wrote meanwhile is read after it. When Claude Code does not listen in time, a second

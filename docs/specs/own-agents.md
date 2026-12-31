@@ -1,6 +1,6 @@
 # Agents that belong to the editor, for any model
 
-Status: the tools, the report and the queue are built (`agent/own_agents`, `remote/agent_operations.cpp`). So are the rows, closing and reopening the parent, and going on after a restart. Not yet: the report in the row, the text for Kimi and Grok, Claude Code without its own agents, and steps 3 to 5. From reading the code; what was not tried is marked (?).
+Status: step 1 is built (`agent/own_agents`, `remote/agent_operations.cpp`): the tools, the report, the queue, the rows, closing and reopening the parent, going on after a restart, and which maker is told what. The rest is in "Still open". What was not tried is marked (?).
 
 Today each maker runs its own agents and tells of them in its own way, or not at all. Here the editor runs them: the model asks with a tool, and the editor starts, shows, keeps, resumes and stops the agent, and delivers its report. First for Kimi, Grok and MiniMax.
 
@@ -23,7 +23,8 @@ An agent is a normal `Conversation` in `m_tabs`, with a parent (`m_parent`) and 
 
 - No tool waits: how long Kimi and Grok let a tool run is not known.
 - A parent that rests gets the report as a new turn. A parent at work reads it in between (Claude Code) or at the end of its turn (ACP).
-- The report is the last text, cut at about 6,000 letters; `agent_status` gives the rest.
+- The report is what it said after its last tool, or else the last that it said. The message has its first 6,000 letters and says when there are more; `agent_status` gives all of it, of which 24,000 are kept.
+- Each message is a turn of the parent. So a report waits up to `agent.join-messages` (30 seconds) while others are at work or in the queue, and that of the last one takes all along at once. One that the parent reads with `agent_status` in that time does not come again.
 - The effect is `Reads`, as for `hand_in`, or each start becomes a question. The names go in `ALSO_FOR_OTHERS`.
 - `AskerOf` takes the first of two equal requests, so `m_id` goes in the environment of the MCP server.
 
@@ -31,8 +32,8 @@ An agent is a normal `Conversation` in `m_tabs`, with a parent (`m_parent`) and 
 
 | Maker | How |
 |---|---|
-| Kimi, Grok | The text of `ShareText` names these tools. No switch found for their own agents (?), so both exist side by side |
-| MiniMax | Deny `Agent` in the arguments or settings of Claude Code (?) |
+| Kimi, Grok | `ShareText` names `agent_start` once, about 85 tokens (`work.md`). No switch found for their own agents (?), so both exist side by side, and the text asks for these |
+| MiniMax and all of `HasOtherModel` | `--disallowedTools Agent`. Tried with Claude Code 2.1.337 against a stand-in on localhost: the model does not get the tool, and its request is 7,000 letters shorter. An agent has it neither, so it starts none |
 | Claude | Keeps its own; these tools are not listed for it, by the filter of `hand_in` |
 | OpenCode | The rule `task` can deny its own |
 | Codex | Does not get the server of the editor yet |
@@ -57,7 +58,7 @@ The conversation of the agent shows its texts and tools, for any maker. In a lon
 
 | Case | Effect |
 |---|---|
-| Program dies | Tried 3 times, then the report "failed" with the last text |
+| Program dies | Tried 3 times, then the report "failed" with the reason and the last text |
 | Editor restarts | Comes back with the parent and goes on; for ACP and MiniMax the step in hand is lost, as they have no keeper. Without a session it begins again. One that is over starts no program. When the person closed the window, it is stopped |
 | Account changes | Follows the parent; if the session is not found there, the task and `BuildHandoff` are sent again |
 | Limit | Waits for its return, tells the parent once, starts nothing new on that plan |
@@ -76,7 +77,15 @@ The conversation of the agent shows its texts and tools, for any maker. In a lon
 
 Tests with `fake_acp.py` and `fake_claude.py`: start, end the turn, the report wakes; a restart in the middle; one over the ceiling waits; an agent that starts an agent; `setMode` refused. Then once with the true Kimi and Grok: a fake that answers sooner than the true program hides the fault.
 
-It replaces `ShareText`. `TakeSubagent` and `/tasks` stay as long as makers run agents of their own.
+`TakeSubagent` and `/tasks` stay as long as makers run agents of their own.
+
+## Still open
+
+- Steps 2 to 5. Of step 2 the queue is in sight and there is a button that stops all. The question of an agent is a row of its agent, and is answered in the agent.
+- The report in the row: a click opens the agent, where it is the last text.
+- `Workflow` of Claude Code starts agents from a script and is still offered to a model of another company. Whether it can start them without `Agent` was not tried (?).
+- A conversation of Kimi or Grok that was told of its own agents before keeps that text.
+- Nothing was tried with the true Kimi and Grok: whether they take `agent_start` and not their own tool, and what an agent costs beside one of theirs. That needs the plan of the person.
 
 ## Decisions of the owner (2026-12-30)
 

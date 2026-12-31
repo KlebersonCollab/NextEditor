@@ -486,8 +486,9 @@ class AgentsOfKimiTest(FolderTest):
         self.assertIn("show_prompt", prompt)
         self.assertNotIn("keep diffs small", prompt)
 
-    def shares(self, provider, tool):
-        """It is told once to give work to agents of its own, in the first message that is no plain question."""
+    def shares(self, provider):
+        """It is told once to give work to agents of the editor, in the first message that is no plain question."""
+        tool = "with agent_start of nexteditor"
         self.write("AGENTS.md", "keep diffs small\n")
         menu = ('click "The model, and how much it thinks"', "wait 20", f'until "agentPlansIn":["{provider}/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
         extra = [*use_plans(self, provider, logged_in=[provider]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
@@ -508,16 +509,16 @@ class AgentsOfKimiTest(FolderTest):
         self.assertIn(tool, after())
 
     def test_kimi_is_told_once_to_give_work_to_agents(self):
-        self.shares("kimi", "with Agent, several")
+        self.shares("kimi")
 
     def test_grok_is_told_once_to_give_work_to_agents(self):
-        self.shares("grok", "with spawn_subagent, several")
+        self.shares("grok")
 
     def test_without_directives_nobody_is_told(self):
         menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["grok/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
         extra = [*use_plans(self, "grok", logged_in=["grok"]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
         state = self.play(*OPEN, *menu, "type correct show_prompt", SEND, ENDS, "state", extra=extra, seconds=90)[-1]
-        self.assertNotIn("spawn_subagent", json.dumps(state["agentLines"]))
+        self.assertNotIn("agent_start", json.dumps(state["agentLines"]))
 
     def comes_back(self, provider, time=0):
         """The program tells what was said only when it opens the conversation, so the editor opens it without a message. "time" is what it tells with each line, in seconds."""

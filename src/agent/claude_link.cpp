@@ -139,6 +139,7 @@ std::vector<std::string> ArgumentsOf(const ClaudeStart& start, const fs::path& p
     Add(arguments, "--model", start.model);
     Add(arguments, "--effort", start.effort);
     Add(arguments, "--permission-mode", start.mode);
+    if (start.isWithoutAgents) Add(arguments, "--disallowedTools", "Agent");
     if (start.canBypass) arguments.emplace_back("--allow-dangerously-skip-permissions");
     if (start.suggests) arguments.emplace_back("--prompt-suggestions");
     if (start.goesOn) Add(arguments, "--resume", start.session);

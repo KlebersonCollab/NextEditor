@@ -63,6 +63,7 @@ What the person writes is the script of the turn, with | between the steps:
     remember              answers with everything that was said before, in one line
     told                  answers with what only the model was told
     seen, options         answers with what the editor said about itself, or gave at the start
+    denied                answers with the tools that it was started without
 """
 import base64
 import http.client
@@ -900,6 +901,8 @@ class Claude:
             self.say(opened)
         elif word == "options":
             self.say(f"model {self.model}, effort {self.effort}, mode {self.mode}, account {CONFIG.name}")
+        elif word == "denied":  # the tools that it does not have
+            self.say(f"without {' '.join(options('--disallowedTools')) or 'nothing'}")
         elif word == "settings":  # what the editor set for this process
             self.say(option("--settings") or "{}")
         elif word == "pause":

@@ -29,6 +29,11 @@ REFUSED = "The board is for the person"
 OPEN_CHAT = ("run agent.focus", "wait 5")
 
 
+def sent(item, answer):
+    """Until the conversation has the answer and ended its turn. On a busy computer it is still read when the seconds are over, and then the answer waits."""
+    return "later 5", f"until {item['text']}: {answer}", ENDS
+
+
 def opens(item):
     return f'click "{item["text"]}"', "wait 5"
 
@@ -68,20 +73,20 @@ class BoardTest(BoardBase):
         self.assertIn("Checks the tide", [each[1] for each in state[0]["names"]])
 
     def test_answers_of_one_moment_go_as_one_message(self):
-        state = self.board(*opens(COLOUR), 'click "Blue"', *opens(NAME), 'click "Answer"', "type Porto Azul", 'click "Send"', "wait 5", "state", *SENT, waiting=[COLOUR, NAME])
+        state = self.board(*opens(COLOUR), 'click "Blue"', *opens(NAME), 'click "Answer"', "type Porto Azul", 'click "Send"', "wait 5", "state", *sent(NAME, "Porto Azul"), waiting=[COLOUR, NAME])
         self.assertEqual([each["boardWaiting"] for each in state], [0, 0])
         self.assertEqual(self.said(), [f"My answers on the board:\n- {COLOUR['text']}: Blue\n- {NAME['text']}: Porto Azul"])
 
     def test_enter_sends_an_own_text(self):
-        self.board(*opens(NAME), 'click "Answer"', "type Porto Azul", "key enter", *SENT, waiting=[NAME])
+        self.board(*opens(NAME), 'click "Answer"', "type Porto Azul", "key enter", *sent(NAME, "Porto Azul"), waiting=[NAME])
         self.assertEqual(self.said(), [f"My answers on the board:\n- {NAME['text']}: Porto Azul"])
 
     def test_answer_can_be_changed(self):
-        self.board(*opens(COLOUR), 'click "Blue"', *SENT, ENDS, *opens(COLOUR), 'click "Red"', *SENT, waiting=[COLOUR])
+        self.board(*opens(COLOUR), 'click "Blue"', *sent(COLOUR, "Blue"), *opens(COLOUR), 'click "Red"', *sent(COLOUR, "Red"), waiting=[COLOUR])
         self.assertEqual([text.rsplit(": ", 1)[1] for text in self.said()], ["Blue", "Red"])
 
     def test_changed_mind_before_it_goes_out_is_one_message(self):
-        self.board(*opens(COLOUR), 'click "Blue"', *opens(COLOUR), 'click "Red"', *SENT, waiting=[COLOUR])
+        self.board(*opens(COLOUR), 'click "Blue"', *opens(COLOUR), 'click "Red"', *sent(COLOUR, "Red"), waiting=[COLOUR])
         self.assertEqual([text.rsplit(": ", 1)[1] for text in self.said()], ["Red"])
 
     def test_conversation_at_work_gets_the_answer_once(self):
@@ -93,15 +98,15 @@ class BoardTest(BoardBase):
     def test_same_question_again_keeps_the_answer(self):
         waiting = [COLOUR, NAME]
         self.scripts(again=own("board", waiting=waiting) + "|" + own("board", waiting=waiting) + "|say same", other=own("board", waiting=[{**COLOUR, "options": ["Green"]}, NAME]) + "|say other")
-        same, other = self.board(*opens(COLOUR), 'click "Blue"', *SENT, ENDS, "run agent.focus", "wait 5", *say("do again"), 'until "agentLast":"same"', *BOARD, "state",
+        same, other = self.board(*opens(COLOUR), 'click "Blue"', *sent(COLOUR, "Blue"), "run agent.focus", "wait 5", *say("do again"), 'until "agentLast":"same"', *BOARD, "state",
                                  "run agent.focus", "wait 5", *say("do other"), 'until "agentLast":"other"', *BOARD, waiting=waiting)
         self.assertEqual((same["boardWaiting"], other["boardWaiting"]), (1, 2))
         self.assertEqual(len(self.said()), 1)
 
     def test_it_comes_back_after_a_restart(self):
-        self.board(*opens(COLOUR), 'click "Blue"', *SENT, ENDS, *opens(NAME), 'click "Answer"', "type Cape", "wait 1", waiting=[COLOUR, NAME], queue=["One"])
+        self.board(*opens(COLOUR), 'click "Blue"', *sent(COLOUR, "Blue"), *opens(NAME), 'click "Answer"', "type Cape", "wait 1", waiting=[COLOUR, NAME], queue=["One"])
         self.assertEqual([(item["draft"], item["answer"], item["sent"]) for item in self.kept()["parts"][0]["waiting"]], [("", "Blue", True), ("Cape", "", False)])
-        state = self.play(*BOARD, *opens(NAME), 'click "Send"', *SENT, ENDS, "state", extra=self.options())[-1]
+        state = self.play(*BOARD, *opens(NAME), 'click "Send"', *sent(NAME, "Cape"), "state", extra=self.options())[-1]
         self.assertEqual((state["boardWaiting"], state["boardItems"], state["boardQueue"]), (0, 2, 1))
         self.assertEqual([text.split("\n- ")[1:] for text in self.said()], [[f"{COLOUR['text']}: Blue"], [f"{NAME['text']}: Cape"]])
         self.assertFalse(list(self.folder.rglob("boards")), "the board is not in the folder of the project")
@@ -109,7 +114,7 @@ class BoardTest(BoardBase):
     def test_answer_that_the_editor_closed_over_goes_out_later(self):
         self.board(*opens(COLOUR), 'click "Blue"', "wait 1", waiting=[COLOUR])
         self.assertEqual(self.said(), [])
-        self.play(*SENT, ENDS, extra=self.options())
+        self.play(*sent(COLOUR, "Blue"), extra=self.options())
         self.assertEqual(len(self.said()), 1)
 
     def test_without_the_setting_there_is_no_board(self):

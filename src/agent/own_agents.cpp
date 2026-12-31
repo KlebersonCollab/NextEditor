@@ -147,6 +147,7 @@ void Use(Conversation& agent, const Choice& choice) {
 void End(Conversation& agent, State state, const std::string& report) {
     OwnAgent& own = *agent.own;
     own.state = state, own.report = Beginning(report, kLongestKept), own.ended = Now(), own.next.clear();
+    if (own.report.size() < report.size()) own.report += "\n(It was longer, and the rest is not kept.)";
     own.isDelivered = false, own.quietSince = 0;
     agent.EndWork(); // its program costs memory, and a message starts another one
 }
@@ -211,7 +212,7 @@ std::string StateText(const Conversation& agent) {
 std::string TextFor(const Conversation& agent) {
     const OwnAgent& own = *agent.own;
     std::string text = own.report.empty() ? "(It said nothing.)" : Beginning(own.report, kLongestReport);
-    if (own.report.size() > text.size() && !own.report.empty()) text += "\n(It is longer. agent_status with this id gives the rest.)";
+    if (own.report.size() > text.size() && !own.report.empty()) text += "\n(It is longer. agent_status with this id gives all of it.)";
     return OwnAgentText(kFromOwnAgent, own.name, StateText(agent), text);
 }
 
@@ -330,7 +331,7 @@ Json OwnAgents::Start(App& app, Conversation& parent, const Order& order) {
     return told;
 }
 
-Json OwnAgents::Status(App& app, const Conversation& parent, const std::string& id) {
+Json OwnAgents::Status(App& app, Conversation& parent, const std::string& id) {
     if (!id.empty()) {
         Conversation& agent = AgentOf(app, parent, id);
         Json told = Told(agent);
@@ -341,6 +342,7 @@ Json OwnAgents::Status(App& app, const Conversation& parent, const std::string& 
         told["report"] = agent.own->report;
         told["about_the_report"] = "It is from the agent and not from the person";
         agent.own->isDelivered = true, app.chat.shared.hasChanged = true;
+        parent.DropRelayed(TextFor(agent)); // it can still wait for those of the others, and would be read twice
         return told;
     }
     Json list = Json::array();

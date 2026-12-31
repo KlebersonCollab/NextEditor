@@ -101,7 +101,8 @@ public:
     // ─── A question with which a conversation rests ──────────────────────
     /// Puts it here, with "text" and what else one of `waiting` has. The same one again stays as it is. Throws as Change.
     /// The list of the conversation does not take it away: its answer does, or other words of the person.
-    void AskOfWork(const App& app, const Conversation& chat, Json question);
+    /// One that the conversation put here itself and that has no answer stands for it: the same options, and the same text too when they are as short as Yes and No. It gets the picture when it has none. Gives the text of that one, else nothing.
+    std::string AskOfWork(const App& app, const Conversation& chat, Json question);
     void WithdrawOfWork(const App& app, const Conversation& chat);
 
     // ─── What the editor itself asks ─────────────────────────────────────

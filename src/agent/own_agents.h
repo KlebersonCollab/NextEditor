@@ -70,7 +70,7 @@ public:
 
     // What the tools do. They answer at once, and what is wrong is thrown with a text for the model.
     static Json Start(App& app, Conversation& parent, const Order& order);
-    static Json Status(App& app, const Conversation& parent, const std::string& id);
+    static Json Status(App& app, Conversation& parent, const std::string& id);
     static Json Tell(App& app, const Conversation& parent, const std::string& id, const std::string& text);
     /// All of them for an empty id.
     static Json Stop(App& app, const Conversation& parent, const std::string& id);

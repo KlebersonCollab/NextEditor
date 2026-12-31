@@ -169,17 +169,25 @@ BoardPart& Board::PartFor(const App& app, const Conversation& chat) {
     return *part;
 }
 
-void Board::AskOfWork(const App& app, const Conversation& chat, Json question) {
+std::string Board::AskOfWork(const App& app, const Conversation& chat, Json question) {
     question["id"] = "question";
     BoardItem item = ItemOf(question);
     BoardPart& part = PartFor(app, chat);
-    if (std::ranges::any_of(part.waiting, [&](const BoardItem& each) { return IsOfWork(each) && each.answer.empty() && IsSameQuestion(each, item); })) return;
+    if (std::ranges::any_of(part.waiting, [&](const BoardItem& each) { return IsOfWork(each) && each.answer.empty() && IsSameQuestion(each, item); })) return "";
+    // The person would have to answer both. Answers such as Yes and No fit any question, and a lost one is worse than one that is there twice.
+    const bool areOwn = std::ranges::any_of(item.options, [](const std::string& option) { return std::ranges::count(option, ' ') >= 2; });
+    const auto stands = [&](const BoardItem& each) { return !each.isOfEditor && !IsOfWork(each) && each.answer.empty() && each.options == item.options && (areOwn || each.text == item.text); };
+    if (const auto own = std::ranges::find_if(part.waiting, stands); own != part.waiting.end()) {
+        if (own->look.empty() && !item.look.empty()) own->look = item.look, m_hasChanged = true;
+        return own->text;
+    }
     int number = 1;
     while (std::ranges::contains(part.waiting, std::format("{}{}", kOfWork, number), &BoardItem::id)) ++number;
     if (number > static_cast<int>(kMostOptions)) throw std::runtime_error("Too many questions wait. Join them");
     item.id = std::format("{}{}", kOfWork, number), item.since = ImGui::GetTime();
     part.waiting.push_back(std::move(item));
     m_hasChanged = true;
+    return "";
 }
 
 void Board::WithdrawOfWork(const App& app, const Conversation& chat) {

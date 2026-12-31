@@ -70,6 +70,8 @@ struct ClaudeStart {
     bool handsIn = false;
     /// Another conversation started it, and only that one hands in. The lock of the steps counts for it all the same.
     bool isAgent = false;
+    /// Its own tool for agents is taken away: a model of another company uses those of the editor, which the person sees and which go on after a restart.
+    bool isWithoutAgents = false;
     /// Id of the conversation, for one that starts agents of the editor: its server offers the tools for them. Empty is none.
     std::string conversation;
     /// More variables, as NAME=value: those of a model of another company, which win over the login of the account.

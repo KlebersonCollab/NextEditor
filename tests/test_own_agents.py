@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -168,46 +169,82 @@ class OwnAgentsTest(AgentTest):
         project, = self.stored()["projects"].values()
         return project["open"][0]["id"]
 
-    def test_the_one_that_started_it_asks_tells_and_stops(self):
+    def beside(self, use, *steps, extra=()):
+        """Gives "use" an editor that speaks as the conversation, and a wait for the state of one of its agents, while these steps are done."""
         self.talk(*say("Hello"), ENDS, "wait 5")
         faults = []
 
-        def use(process):
+        def run(process):
             try:
                 editor = connect(process.pid, self)
-                wait_until(lambda: "working" in json.dumps(editor.windows()["this"]["conversations"]), 30, "the one that starts them never worked")
                 editor.conversation = self.parent()
 
                 def state(id, wanted):
                     wait_until(lambda: next(each["state"] for each in editor.agent_status()["agents"] if each["id"] == id) == wanted, 30, f"{id} was never {wanted}")
 
-                count = editor.agent_start(name="Count", task="Say how many boats")["id"]
-                state(count, "done")
-                self.assertIn("Say how many boats", editor.agent_status(id=count)["report"])
-                self.assertEqual(editor.agent_message(id=count, text="And the harbours")["state"], "waits")
-                state(count, "done")
-                report = editor.agent_status(id=count)["report"]
-                self.assertIn("And the harbours", report)
-                self.assertNotIn("how many boats", report)
-                slow = [editor.agent_start(name=f"Slow {number}", task="work_slow")["id"] for number in range(3)]
-                for id in slow:
-                    state(id, "works")
-                self.assertEqual(len(editor.windows()["this"]["conversations"]), 1, "nobody else talks to them")
-                wait_until(lambda: editor.agent_status(id=slow[0]).get("last") == "ACP works on it", 30, "it never said a word")
-                self.assertEqual(editor.agent_message(id=slow[0], text="Look at the north too")["state"], "works")
-                self.assertEqual([each["state"] for each in editor.agent_stop(id=slow[0])["agents"]], ["stopped"])
-                self.assertEqual([each["id"] for each in editor.agent_stop(id="all")["agents"]], slow[1:])
-                with self.assertRaisesRegex(Exception, "has no agent 12345678"):
-                    editor.agent_stop(id="12345678")
+                use(editor, state)
             except Exception as fault:  # it is not in the thread of the test
                 faults.append(fault)
                 process.kill()
 
         try:
-            state = self.play("wait 5", "run agent.focus", *say("work_slow"), 'until "Slow 2: stopped', "wait 5", "key escape", ENDS, "wait 100", "state", extra=self.options(), beside=use)[-1]
+            return self.play("wait 5", "run agent.focus", *steps, "state", extra=self.options(*extra), beside=run)[-1]
         except AssertionError as ended:
             raise (faults[0] if faults else ended) from None
+
+    def test_the_one_that_started_it_asks_tells_and_stops(self):
+        def use(editor, state):
+            wait_until(lambda: "working" in json.dumps(editor.windows()["this"]["conversations"]), 30, "the one that starts them never worked")
+            count = editor.agent_start(name="Count", task="Say how many boats")["id"]
+            state(count, "done")
+            self.assertIn("Say how many boats", editor.agent_status(id=count)["report"])
+            self.assertEqual(editor.agent_message(id=count, text="And the harbours")["state"], "waits")
+            state(count, "done")
+            report = editor.agent_status(id=count)["report"]
+            self.assertIn("And the harbours", report)
+            self.assertNotIn("how many boats", report)
+            slow = [editor.agent_start(name=f"Slow {number}", task="work_slow")["id"] for number in range(3)]
+            for id in slow:
+                state(id, "works")
+            self.assertEqual(len(editor.windows()["this"]["conversations"]), 1, "nobody else talks to them")
+            wait_until(lambda: editor.agent_status(id=slow[0]).get("last") == "ACP works on it", 30, "it never said a word")
+            self.assertEqual(editor.agent_message(id=slow[0], text="Look at the north too")["state"], "works")
+            self.assertEqual([each["state"] for each in editor.agent_stop(id=slow[0])["agents"]], ["stopped"])
+            self.assertEqual([each["id"] for each in editor.agent_stop(id="all")["agents"]], slow[1:])
+            with self.assertRaisesRegex(Exception, "has no agent 12345678"):
+                editor.agent_stop(id="12345678")
+
+        state = self.beside(use, *say("work_slow"), 'until "Slow 2: stopped', "wait 5", "key escape", ENDS, "wait 100")
         self.assertEqual((relayed(state), state["agentWorkingTabs"]), ("", 0), "it knows of all of them already")
+
+    def test_a_report_that_waits_for_others_is_not_read_twice(self):
+        def use(editor, state):
+            slow = editor.agent_start(name="Slow", task="work_slow")["id"]
+            state(slow, "works")
+            count = editor.agent_start(name="Count", task="Say how many boats")["id"]
+            state(count, "done")
+            self.assertIn("Say how many boats", editor.agent_status(id=count)["report"])
+            time.sleep(7)
+            editor.agent_stop(id=slow)
+
+        state = self.beside(use, 'until "Slow: stopped', "wait 20", extra=("--set", "agent.join-messages=5"))
+        self.assertEqual(relayed(state), "")
+
+    def test_a_long_report_is_cut_and_says_so(self):
+        reports = []
+
+        def use(editor, state):
+            for name, words in (("Long", 1500), ("Longest", 5000)):
+                id = editor.agent_start(name=name, task="north " * words)["id"]
+                state(id, "done")
+                reports.append(editor.agent_status(id=id)["report"])
+
+        state = self.beside(use, 'until "Longest: done', ENDS, "wait 20")
+        self.assertIn("(It is longer. agent_status with this id gives all of it.)", relayed(state))
+        self.assertLess(len(relayed(state).splitlines()[0]), 6100)
+        self.assertGreater(len(reports[0]), 6000)
+        self.assertNotIn("is not kept", reports[0])
+        self.assertTrue(24000 < len(reports[1]) < 24100 and reports[1].endswith("(It was longer, and the rest is not kept.)"), (len(reports[1]), reports[1][-60:]))
 
     def test_the_keys_for_the_next_conversation_pass_over_agents(self):
         alone, *states = self.slow_agent("key ctrl+tab", "wait 5", "state", "run agent.new", "wait 5", "state", *["key ctrl+tab", "wait 5", "state"] * 3)
@@ -279,6 +316,13 @@ class SmallModelTest(AgentTest):
                 self.assertEqual(asked["agentWaiting"], 1)
                 self.assertEqual([each[1] for each in names["names"] if each[1].startswith("Yes, ")], [])
                 self.assertEqual(done["agentOwn"], ["Count: done default asks 0"])
+
+    def test_it_has_no_agents_of_its_own_and_claude_keeps_them(self):
+        state = self.run_agent("denied", "until relayed: without", ENDS, "wait 5", *say("denied"), ENDS)[-1]
+        self.assertEqual((relayed(state), state["agentLast"]), ("relayed: without Agent", "without Agent"))
+        self.forget()
+        self.settle({"trusted": [self.folder.as_posix()]})
+        self.assertEqual(self.panel(*say("denied"), ENDS)[-1]["agentLast"], "without nothing")
 
     def test_an_agent_that_hands_in_a_step_is_refused(self):
         write_steps(self)
