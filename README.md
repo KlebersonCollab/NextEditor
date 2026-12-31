@@ -97,10 +97,9 @@ editor.panel("High water today", draw)
 
 ## Install
 
-No release is published yet, so for now you build it from the source, as below.
-Once there is one: open its `.msi` from the [releases](https://github.com/andrehrferreira/nexteditor/releases). It installs for you only, without an administrator. It is not signed, so Windows can show "Windows protected your PC": choose **More info**, then **Run anyway**.
+Open the `.msi` of the [newest release](https://github.com/andrehrferreira/nexteditor/releases/latest). It installs for you only, without an administrator. It is not signed, so Windows can show "Windows protected your PC": choose **More info**, then **Run anyway**. When there is a newer version, the button **Upgrade** at the bottom of the window installs it.
 
-You need:
+To build it from the source you need:
 
 - Windows 10/11 x64
 - [Zig 0.15.2](https://ziglang.org/download/0.15.2/release-notes.html) exactly, which is also the C++ compiler
@@ -162,7 +161,8 @@ NextEditor is in **early development**. Formats and settings can change at any t
 | **SSH key vault, settings import from VS Code** | Works |
 | **Mods, MCP server** | Work |
 | **Plugins in separate processes** | Being adapted |
-| **Update and reopen** | Works with local builds. Releases are planned |
+| **Update and reopen** | Works, with builds of this computer and with the releases of GitHub |
+| **Language servers** | The errors, completion, hover and Go to Definition are new. The rest is planned |
 | **Other AI providers, choice of model by task, assistant** | Planned |
 | **Pictures in their tab, preview of Markdown** | Work |
 | **Limits for what agents use of the computer, mod panels as tabs, reports of crashes and hangs** | Work |
