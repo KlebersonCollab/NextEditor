@@ -146,6 +146,16 @@ std::string AgentNameOf(const ToolUse& tool) {
     return "Agent";
 }
 
+std::string ReportText(const std::string& relayed) {
+    constexpr std::string_view kOpen = "<result>", kClose = "</result>";
+    if (!relayed.contains("<task-notification>")) return relayed;
+    // The answer of an agent can have the end of the frame in it, and the last one is that of Claude Code.
+    const size_t from = relayed.find(kOpen), to = relayed.rfind(kClose);
+    std::string report = from == std::string::npos || to == std::string::npos || to < from ? "" : relayed.substr(from + kOpen.size(), to - from - kOpen.size());
+    if (report.find_first_not_of(" \r\n\t") == std::string::npos) report = Between(relayed, "summary");
+    return report.empty() ? relayed : report;
+}
+
 std::string AnswerText(const Json& content) {
     if (content.is_string()) return WithoutColors(content.get<std::string>());
     std::string text;
@@ -182,6 +192,18 @@ void Timeline::SetMoved(const std::string& tool, const std::string& task) {
 void Timeline::CountTokens(const std::string& tool, const Json& message) {
     SetMoved(tool, "");
     if (PartOf(message, "usage").is_object()) m_tokens[tool].Take(TextOf(message, "id"), PartOf(message, "usage"));
+}
+
+const ChatEntry* Timeline::AgentOf(const std::string& tool) const {
+    const auto find = [&](const auto& self, const std::vector<ChatEntry>& entries, const ChatEntry* agent) -> std::optional<const ChatEntry*> {
+        for (const ChatEntry& entry : entries) {
+            if (entry.kind != Kind::Tool) continue;
+            if (entry.tool.id == tool) return agent;
+            if (const auto found = self(self, entry.tool.steps, IsOfAgent(entry.tool) ? &entry : agent)) return found;
+        }
+        return std::nullopt;
+    };
+    return tool.empty() ? nullptr : find(find, m_entries, nullptr).value_or(nullptr);
 }
 
 ChatEntry* Timeline::FindTool(const std::string& id) { return id.empty() ? nullptr : FindIn(m_entries, id); }
@@ -375,7 +397,11 @@ void Timeline::TakePerson(const Json& message, const Json& whole) {
         ChatEntry& entry = Add(Kind::Relayed, SentText(all));
         entry.id = id, entry.from = std::move(from);
     };
-    if (std::string from = SenderOf(message, all); !from.empty()) return relay(std::move(from));
+    if (std::string from = SenderOf(message, all); !from.empty()) {
+        // "Task" does not say which one, and with many agents each answer would look the same.
+        const ChatEntry* agent = from == "Task" ? FindTool(BegunBy(Between(all.substr(0, all.find("<result>")), "tool-use-id"))) : nullptr;
+        return relay(agent && IsOfAgent(agent->tool) ? AgentNameOf(agent->tool) : std::move(from));
+    }
     if (IsOfClaudeCode(message)) return;
     Written written = ReadWritten(content);
     std::string& text = written.text;

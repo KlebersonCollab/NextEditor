@@ -60,6 +60,19 @@ bool IconButton(const char* id, const char* icon, const char* tooltip, bool acti
     return pressed;
 }
 
+bool CopyButton(const char* id, const char* tooltip) {
+    constexpr double kShown = 1.5; // seconds
+    static ImGuiID last = 0;
+    static double until = 0;
+    const ImGuiID own = ImGui::GetID(id);
+    const bool isDone = own == last && ImGui::GetTime() < until;
+    if (!IconButton(id, isDone ? icon::kCheck : icon::kCopy, isDone ? "Copied" : tooltip, isDone)) return false;
+    last = own, until = ImGui::GetTime() + kShown;
+    return true;
+}
+
+bool IsOver(ImVec2 from, ImVec2 to) { return ImGui::IsMouseHoveringRect(from, to) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem); }
+
 bool Checkbox(const char* label, bool* value) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(74, 75, 77, 255));
