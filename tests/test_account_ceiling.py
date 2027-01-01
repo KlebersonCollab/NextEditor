@@ -156,6 +156,13 @@ class PlanCeilingTest(AgentTest):
         """What Codex says of its week from now on."""
         return codex((percent, 10080, int(time.time()) + 5000))
 
+    def reached_at_work(self):
+        """The plan of a Codex whose week is at 58% until it works, and at 70% then. The editor asks as soon as the panel is open, so on a slow
+        computer 70% would come before the message, which is not sent then."""
+        plan = self.use_codex(self.told(58))
+        (self.place / "codex/usage-at-work").write_text(json.dumps(self.told(70)), encoding="utf-8")
+        return plan
+
     def ask(self, *then, plan, provider="Codex", text="hello"):
         trusts = () if self.trusted else ("wait 10", 'click "Yes, I trust it"', "wait 5")
         self.trusted = True  # the editor asks once for a folder
@@ -206,13 +213,13 @@ class PlanCeilingTest(AgentTest):
 
     def test_reached_in_the_middle_it_stops(self):
         self.ceiling(0.58)
-        plan = self.use_codex(self.told(70))
+        plan = self.reached_at_work()
         working, state = self.ask('until Codex works on it', "state", 'until "text":"week 70%', "wait 20", "later 61", STOPPED, "wait 20", plan=plan, text="go_slow")
         self.assertEqual((working["agentAnswering"], state["agentAnswering"]), (True, False))
 
     def test_one_that_is_not_shown_stops_too(self):
         self.ceiling(0.58)
-        plan = self.use_codex(self.told(70))
+        plan = self.reached_at_work()
         state = self.ask('until Codex works on it', NEW, "wait 40", 'until "text":"week 70%', "wait 20", "later 61", "wait 100", 'click "go_slow"', "wait 20", STOPPED, plan=plan, text="go_slow")[-1]
         self.assertFalse(state["agentAnswering"])
 

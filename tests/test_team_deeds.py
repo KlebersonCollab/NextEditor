@@ -7,7 +7,7 @@ import unittest
 from editor import wait_until
 import nexteditor
 import test_team_get
-from test_team_projects_host import PROJECT, assets, content
+from test_team_projects_host import PROJECT, assets, content, project
 
 
 class DeedsTest(test_team_get.Many):
@@ -303,7 +303,7 @@ class Killed(DeedsTest):
 
                 was = assets(bia)[path]
                 self.again(bia, rui, "--team-dies", step)
-                wait_until(lambda path=path, was=was: self.shown(bia, path) == (was["what"], len(was["versions"])), 40, "the line is another one after the start")
+                wait_until(lambda path=path, was=was: self.shown(bia, path) == (was["what"], len(was["versions"])), 40, lambda path=path, was=was: f"the line was {was} and is {assets(bia).get(path)} after the start, {project(bia)}")
                 self.sees_all(bia)
                 press()
                 bia.process.wait(20)
