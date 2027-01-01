@@ -744,6 +744,7 @@ void DrawWorkbench(App& app) {
     app.storagePage.DrawQuestion(app);
     app.containers.DrawQuestion(app);
     app.serviceKey.Draw(app);
+    app.team.Draw(app);
     DrawCrashNotice(app);
     DrawGuardNotice(app);
     app.registerOffer.DrawQuestion(app);

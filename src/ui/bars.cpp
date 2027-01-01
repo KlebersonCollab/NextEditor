@@ -381,6 +381,15 @@ void DrawHostStatus(App& app) {
     }
 }
 
+/// Only what waits for the person, and without a name: the bar is seen on every page.
+void DrawTeamStatus(App& app) {
+    const std::string text = app.team.BarText();
+    if (text.empty()) return;
+    const bool opens = StatusButton("team", Labeled(icon::kUsers, text), "Click for the page Team");
+    NameItem(text);
+    if (opens) app.OpenDocument(kTeamDocument);
+}
+
 void DrawStatusBar(App& app) {
     const float height = Px(metric::kStatusBar), row = Px(metric::kRow);
     if (BeginBar("##status", ImGuiDir_Down, height, {Px(metric::kMargin), 0})) {
@@ -408,6 +417,7 @@ void DrawStatusBar(App& app) {
             if (opens) RunCommand(app, "tools.settings");
         }
         DrawHostStatus(app);
+        DrawTeamStatus(app);
         if (const int programs = app.remote.Clients())
             StatusButton("programs", Labeled(icon::kPlug, programs == 1 ? "1 program" : std::format("{} programs", programs)), "Scripts and agents that can control this editor now");
         if (app.updates.HasNew()) {

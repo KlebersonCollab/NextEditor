@@ -85,6 +85,13 @@
             ]
         },
         {
+            "title": "Team",
+            "settings": [
+                {"id": "team.enabled", "userOnly": true, "title": "Be in the network of a team", "detail": "Not finished: nothing of a project is shared yet. Needs the program for all the windows", "type": "switch", "default": false},
+                {"id": "team.stays", "userOnly": true, "title": "Stay on while no window is open", "detail": "And start with Windows, so the team reaches this PC. Counts only with a network", "type": "switch", "default": true}
+            ]
+        },
+        {
             "title": "Assistant",
             "settings": [
                 {"id": "assistant.enabled", "userOnly": true, "title": "Show the bar of the assistant", "detail": "A small bar over any program, with the open windows and what each conversation does. It needs the host above, and uses no tokens by itself", "type": "switch", "default": false},

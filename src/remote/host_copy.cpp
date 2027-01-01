@@ -15,6 +15,13 @@ std::filesystem::path CopyOfHost(const std::filesystem::path& store) {
     std::error_code failed;
     const fs::path to = fs::absolute(store) / nexthost::kFolder / build, defaults = to / nexthost::kDefaults;
     fs::path program = to / nexthost::kProgram;
+    // Without it only the network of a team does not work, so nothing waits for it. It comes before the host, which starts it from there.
+    if (const fs::path link = to / nexthost::kLinkProgram, here = from / nexthost::kLinkProgram; fs::exists(here, failed) && !fs::exists(link, failed)) {
+        fs::create_directories(to, failed);
+        const fs::path part = to / std::format("unfinished-link-{}-{}.exe", GetCurrentProcessId(), GetCurrentThreadId());
+        if (CopyFileW(here.c_str(), part.c_str(), FALSE)) fs::rename(part, link, failed);
+        fs::remove(part, failed);
+    }
     if (fs::exists(program, failed)) return program;
     fs::create_directories(defaults.parent_path(), failed);
     fs::copy_file(from / nexthost::kDefaults, defaults, fs::copy_options::overwrite_existing, failed);

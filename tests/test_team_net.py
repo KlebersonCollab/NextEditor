@@ -1,0 +1,279 @@
+"""The network of a team with the true nextlink, nextdoor and iroh-relay, all on 127.0.0.1. Each computer is a host with a store of its
+own. Skipped without those programs; TEAM_NET=1 makes that an error. See docs/specs/team-network.md.
+
+    NEXTLINK=<nextlink.exe> NEXTDOOR=<nextdoor.exe> IROH_RELAY=<iroh-relay.exe> python scripts/test.py team_net
+"""
+import os
+import signal
+import unittest
+
+from editor import wait_until
+from team import Door, Pc, Relay, TeamTest, missing, programs, unsealed
+from test_ceiling import is_running
+
+ON = ("direct", "relay")
+
+
+def setUpModule():
+    if why := missing():
+        if os.environ.get("TEAM_NET") == "1":
+            raise RuntimeError(f"TEAM_NET=1, and there is {why}")
+        raise unittest.SkipTest(why)
+
+
+class NetPc(Pc):
+    """A computer with the true nextlink. Its relay is on this computer, and not where its server is."""
+
+    def __init__(self, test, name):
+        super().__init__(test, name, programs()["NEXTLINK"])
+
+    def start(self, *extra, on=True):
+        return super().start("--team-relay", self.test.relay.url, *extra, on=on)
+
+    def status(self):
+        return self.page.call("status")["team"]
+
+    def me(self):
+        return next(pc["id"] for person in self.board()["people"] for pc in person["pcs"] if pc["isMe"])
+
+
+def pcs(board):
+    """The computers on a page by their ids, with the name of their person."""
+    return {pc["id"]: {**pc, "name": person["name"]} for person in board["people"] for pc in person["pcs"]}
+
+
+def are_on(board, count):
+    """So many computers are in the team, and this one is connected with all the others."""
+    return len(pcs(board)) == count and all(pc["isMe"] or pc["way"] in ON for pc in pcs(board).values())
+
+
+class NetTest(TeamTest):
+    def setUp(self):
+        super().setUp()
+        self.door = Door(self)
+        self.relay = Relay(self, self.door)
+
+    def pc(self, name="one", *extra, **options):
+        return NetPc(self, name).start(*extra, **options)
+
+    def owner(self, name="Rui"):
+        pc = self.pc(name.lower())
+        self.make(pc, name=name, password=self.door.password, server=self.door.address)
+        self.board(pc, lambda board: board["state"] == "member" and board["link"] == "on")
+        return pc
+
+    def new_code(self, pc):
+        """A new code, as the person would give it to somebody."""
+        self.press(pc, "team.new-code")
+        return unsealed(self.press(pc, "team.code")["sealed"])
+
+    def knock(self, pc, code, name, at):
+        """Somebody types the code. Gives the knock as the owner `at` sees it, after both sides showed the same number."""
+        self.enter(pc, name=name, code=code)
+        number = self.board(pc, lambda board: board["waits"])["waits"]["number"]
+        knocks = self.board(at, lambda board: any(each["number"] == number for each in board["knocks"]))["knocks"]
+        return next(each for each in knocks if each["number"] == number)
+
+    def let_in(self, at, name, code, folder=None, **fields):
+        """A new computer that the owner `at` says yes to."""
+        pc = self.pc(folder or name.lower())
+        self.press(at, "team.answer", knock=self.knock(pc, code, name, at)["knock"], yes=True, **fields)
+        return pc
+
+    def all_on(self, *team, seconds=20):
+        """Each of these computers is connected with all the others, and there are no more of them."""
+        for pc in team:
+            self.board(pc, lambda board: are_on(board, len(team)), seconds)
+
+    def team(self, *names, second=()):
+        """Computers of these people, all connected. The first one owns the network."""
+        first = self.owner(names[0])
+        code = self.new_code(first)
+        team = [first, *(self.let_in(first, name, code) for name in names[1:])]
+        for name in second:
+            self.press(first, "team.second", person=self.person(first, name), isSecond=True)
+        self.all_on(*team)
+        return team
+
+    def person(self, pc, name):
+        return next(each["person"] for each in pc.board()["people"] if each["name"] == name)
+
+    def remove(self, at, name):
+        self.press(at, "team.remove", person=self.person(at, name))
+
+    def is_out(self, pc):
+        """Its computer was taken out and has nothing of the network any more. The page says by whom only when the list came before
+        the word of the door, and that is chance."""
+        note = self.board(pc, lambda board: board["state"] == "none", 30)["note"]
+        self.assertEqual(note["why"], "taken-out")
+        wait_until(lambda: not list(pc.folder().rglob("key.dat")), 5, "its key is still there")
+        self.assertIsNone(pc.network())
+
+
+class Enters(NetTest):
+    def test_from_nothing_to_connected(self):
+        rui = self.owner()
+        code = self.new_code(rui)
+        self.assertEqual(code.split("/")[0], self.door.address)
+        bia = self.pc("bia")
+        knock = self.knock(bia, code, "Bia", rui)
+        self.assertEqual(knock["name"], "Bia")
+        self.assertRegex(knock["number"], r"^\d{3} \d{3}$")
+        waits = bia.board()
+        self.assertEqual((waits["state"], waits["waits"]["inviter"], waits["people"]), ("knocking", "Rui", []))
+        self.press(rui, "team.answer", knock=knock["knock"], yes=True)
+        self.all_on(rui, bia)
+        self.assertEqual([(each["name"], each["role"]) for each in bia.board()["people"]], [("Bia", "member"), ("Rui", "owner")])
+        self.assertEqual(rui.board()["knocks"], [])
+        self.assertEqual((rui.status()["on"], bia.status()["on"]), (1, 1))
+
+    def test_no_and_another_pc_of_somebody(self):
+        rui = self.owner()
+        code = self.new_code(rui)
+        bia = self.pc("bia")
+        self.press(rui, "team.answer", knock=self.knock(bia, code, "Bia", rui)["knock"], yes=False)
+        note = self.board(bia, lambda board: board["state"] == "none")["note"]
+        self.assertEqual((note["why"], note["by"]), ("no", "Rui"))
+        self.assertFalse(list(bia.folder().rglob("key.dat")))
+        self.assertEqual(len(rui.board()["people"]), 1)
+        studio = self.let_in(rui, "Rui", code, folder="studio", person=self.person(rui, "Rui"))
+        self.all_on(rui, studio)
+        for pc in (rui, studio):
+            self.assertEqual([(each["name"], each["role"], len(each["pcs"])) for each in pc.board()["people"]], [("Rui", "owner", 2)])
+
+    def test_the_answer_comes_later(self):
+        rui, bia = self.owner(), self.pc("bia")
+        knock = self.knock(bia, self.new_code(rui), "Bia", rui)
+        bia.end()
+        self.press(rui, "team.answer", knock=knock["knock"], yes=True)
+        self.board(rui, lambda board: len(board["people"]) == 2)
+        bia.start()
+        self.all_on(rui, bia)
+
+
+class Owners(NetTest):
+    def test_second_owner_answers(self):
+        rui, bia = self.team("Rui", "Bia", second=["Bia"])
+        code = self.new_code(rui)
+        self.board(bia, lambda board: board["code"])
+        self.assertEqual(unsealed(self.press(bia, "team.code")["sealed"]), code)
+        rui.end()
+        ivo = self.let_in(bia, "Ivo", code)
+        self.board(ivo, lambda board: any(pc["name"] == "Bia" and pc["way"] in ON for pc in pcs(board).values()))
+        rui.start()
+        self.all_on(rui, bia, ivo)
+
+    def test_a_code_stopped_while_its_owner_was_off(self):
+        rui, bia = self.team("Rui", "Bia", second=["Bia"])
+        self.board(bia, lambda board: board["code"])
+        rui.end()
+        self.press(bia, "team.no-code")
+        rui.start()
+        self.all_on(rui, bia)
+        for pc in (rui, bia, rui):  # she hears the letters from him again, before the door answers
+            self.board(pc, lambda board: not board["code"])
+        self.refused("There is no code now", self.press, rui, "team.code")
+        self.new_code(rui)
+        self.board(bia, lambda board: board["code"])
+
+    def test_take_over(self):
+        rui, bia, ivo = self.team("Rui", "Bia", "Ivo", second=["Bia"])
+        self.board(bia, lambda board: board["can"]["takeOver"])
+        self.press(bia, "team.take-over")
+        self.is_out(rui)
+        self.all_on(bia, ivo)
+        self.assertEqual(bia.board()["role"], "owner")
+        self.assertEqual({each["name"]: each["role"] for each in ivo.board()["people"]}, {"Bia": "owner", "Ivo": "member"})
+
+
+class Leaves(NetTest):
+    def test_taken_out_while_on(self):
+        rui, bia, ivo, eva = self.team("Rui", "Bia", "Ivo", "Eva")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        work = self.folder / "work.txt"
+        work.write_text("of the project", encoding="utf-8")
+        self.remove(rui, "Ivo")
+        self.is_out(ivo)
+        self.all_on(rui, bia, eva)
+        wait_until(lambda: not ivo.status()["process"], 10, "it still has a connection program")
+        self.assertEqual(work.read_text(encoding="utf-8"), "of the project")
+
+    def test_taken_out_while_off(self):
+        rui, bia, ivo = self.team("Rui", "Bia", "Ivo")
+        ivo.end()
+        self.remove(rui, "Ivo")
+        self.all_on(rui, bia)
+        ivo.start()
+        self.is_out(ivo)
+        self.all_on(rui, bia)
+
+    def test_another_was_off(self):
+        rui, bia, ivo, eva = self.team("Rui", "Bia", "Ivo", "Eva")
+        bia.end()
+        self.remove(rui, "Eva")
+        self.board(ivo, lambda board: len(board["people"]) == 3)
+        for pc in (rui, ivo):
+            pc.end()
+        # Nobody else is there, so what it knows now is from the door.
+        bia.start()
+        self.assertEqual({pc["name"] for pc in pcs(self.board(bia, lambda board: len(board["people"]) == 3)).values()}, {"Rui", "Bia", "Ivo"})
+        bia.end()
+        rui.start()
+        self.board(rui, lambda board: board["can"]["remove"])
+        self.remove(rui, "Ivo")
+        self.board(rui, lambda board: len(board["people"]) == 2)
+        rui.end()
+        self.door.end()
+        # Without the door these two cannot know it, and go on as before.
+        bia.start(), ivo.start()
+        for pc, other in ((bia, "Ivo"), (ivo, "Bia")):
+            self.board(pc, lambda board, other=other: any(each["name"] == other and each["way"] in ON for each in pcs(board).values()))
+        self.door.start()
+        self.is_out(ivo)
+        self.board(bia, lambda board: {each["name"] for each in board["people"]} == {"Bia", "Rui"}, 35)
+
+    def test_comes_back_with_a_new_key(self):
+        rui, bia = self.team("Rui", "Bia")
+        before = bia.me()
+        self.remove(rui, "Bia")
+        self.is_out(bia)
+        self.board(rui, lambda board: len(board["people"]) == 1 and not board["code"])
+        code = self.new_code(rui)
+        self.press(rui, "team.answer", knock=self.knock(bia, code, "Bia", rui)["knock"], yes=True)
+        self.all_on(rui, bia)
+        self.assertNotEqual(bia.me(), before)
+        self.assertNotIn(before, pcs(rui.board()))
+
+
+class Falls(NetTest):
+    def test_the_door_is_off(self):
+        rui, bia = self.team("Rui", "Bia")
+        self.door.end()
+        self.board(rui, lambda board: board["door"] is False, 40)
+        self.refused("The server does not answer", self.press, rui, "team.new-code")
+        self.all_on(rui, bia)
+        self.door.start()
+        self.board(rui, lambda board: board["door"], 40)
+        self.new_code(rui)
+        self.all_on(rui, bia)
+
+    def test_nextlink_is_killed(self):
+        team = rui, bia, _ = self.team("Rui", "Bia", "Ivo")
+        before = bia.status()["process"]
+        os.kill(before, signal.SIGTERM)
+        self.board(bia, lambda _: bia.status()["process"] not in (0, before))
+        self.all_on(*team, seconds=30)
+
+    def test_the_host_is_killed(self):
+        rui, bia = self.team("Rui", "Bia")
+        me, link = bia.me(), bia.status()["process"]
+        self.assertTrue(is_running(link))
+        bia.end()
+        wait_until(lambda: not is_running(link), 5, "nextlink outlived its host")
+        bia.start()
+        self.all_on(rui, bia, seconds=30)
+        self.assertEqual(bia.me(), me)
+
+
+if __name__ == "__main__":
+    unittest.main()

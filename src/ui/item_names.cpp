@@ -14,6 +14,7 @@ struct Item {
     std::string panel;
     std::string name;
     next::ItemPlace place;
+    bool isCut;
 };
 std::vector<Item> g_items;
 /// Names of the blocks of the workbench whose windows have another one.
@@ -60,7 +61,8 @@ void Note(std::string_view label) {
     seen.ClipWith(window->ClipRect);
     if (seen.GetWidth() <= 1 || seen.GetHeight() <= 1) return;
     const std::string panel = PanelOf(window);
-    const auto add = [&](std::string_view as) { g_items.push_back({panel, std::string(as), {seen.Min, seen.Max, context.LastItemData.ID}}); };
+    const bool isCut = seen.GetWidth() < context.LastItemData.Rect.GetWidth() - 1; // positions are rounded
+    const auto add = [&](std::string_view as) { g_items.push_back({panel, std::string(as), {seen.Min, seen.Max, context.LastItemData.ID}, isCut}); };
     add(name);
     if (name.starts_with("##") && !g_row.empty() && window == g_rowWindow) add(g_row);
 }
@@ -106,6 +108,13 @@ std::optional<ImVec2> FindItem(std::string_view name) {
 std::string ItemNames() {
     std::string text;
     for (const Item& item : g_items) text += std::format("{}[{},{},{:.0f},{:.0f}]", text.empty() ? "" : ",", Quoted(item.panel), Quoted(item.name), item.place.Middle().x, item.place.Middle().y);
+    return "[" + text + "]";
+}
+
+std::string CutNames() {
+    std::string text;
+    for (const Item& item : g_items)
+        if (item.isCut) text += std::format("{}[{},{}]", text.empty() ? "" : ",", Quoted(item.panel), Quoted(item.name));
     return "[" + text + "]";
 }
 

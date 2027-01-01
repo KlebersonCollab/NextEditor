@@ -29,6 +29,15 @@ bool IsInChat(const ImGuiWindow* window) {
     return false;
 }
 
+bool IsTeamPage(std::string_view name) { return name.contains("/##document" + std::string(kTeamDocument) + "_"); }
+
+/// The page Team or what came out of it. The names of other people there go to no conversation.
+bool IsOfTeam(const ImGuiWindow* window) {
+    for (; window; window = window->ParentWindow)
+        if (IsTeamPage(window->Name) || std::string_view(window->Name).contains(kTeamQuestion)) return true;
+    return false;
+}
+
 /// Why an agent does not touch this window, empty when it does. The menus and lists that came out of a block count as the block.
 std::string WhyNot(const App& app, const ImGuiWindow* window) {
     if (IsInChat(window)) return "This is the panel of the agent, which only the person uses";
@@ -37,6 +46,7 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
         const auto isIn = [&](std::string_view part) { return name.contains(part); };
         if (isIn(kTrustNotice)) return "Only the person says which folders they trust";
         if (isIn(kServiceQuestion)) return "Only the person says what may be paid";
+        if (isIn(kTeamQuestion) || IsTeamPage(name)) return "The team is for the person: who enters, and who is taken out";
         if (isIn(kContainerQuestion)) return "Only the person says what a container may reach, and what is done with it";
         if (isIn(kStorageQuestion)) return "Only the person says which folders are moved or cleaned";
         if (isIn("/##panel_") && IsInFront(app, BottomTab::Terminal)) return "Commands for the terminal go through your own tool for them, where the person can see and allow them";
@@ -62,6 +72,7 @@ void RefuseWhileAsking(App& app) {
     if (app.storagePage.IsAsking()) throw std::runtime_error("The editor asks the person about a folder that would be moved or cleaned. Wait for the answer");
     if (app.containers.IsAsking()) throw std::runtime_error("The editor asks the person about the container of the project. Wait for the answer");
     if (app.serviceKey.IsOpen()) throw std::runtime_error("The person types the key of a service, which nobody else sees");
+    if (app.team.HasSecretOpen()) throw std::runtime_error("The person has the password of a server or the code of a team on the screen, which nobody else sees");
     if (app.chat.TypesSecret()) throw std::runtime_error("The person fills in the form of an MCP server, which can have keys that nobody else sees");
     if (std::ranges::any_of(app.chat.Tabs(), [](const auto& tab) { return !tab->Questions().empty(); })) throw std::runtime_error("The person has a question of the agent to answer first");
 }
@@ -75,7 +86,8 @@ std::optional<Json> ReadWindow(App& app, RemoteCall& call) {
     Json panels = Json::object();
     for (const Json& item : Json::parse(ItemNames())) {
         const std::string panel = item[0].get<std::string>(), name = item[1].get<std::string>();
-        if (IsInChat(WindowAt({item[2].get<float>(), item[3].get<float>()})) || !Plain(panel + name).contains(search)) continue;
+        const ImGuiWindow* window = WindowAt({item[2].get<float>(), item[3].get<float>()});
+        if (IsInChat(window) || IsOfTeam(window) || !Plain(panel + name).contains(search)) continue;
         Json each = {name, item[2], item[3]};
         if (Json& list = panels[panel]; list.empty() || list.back() != each) list.push_back(std::move(each));
     }
@@ -116,7 +128,7 @@ void Begin(App& app, Work& work) {
 
 /// One frame of the work. True at its end.
 bool Advance(App& app, Work& work) {
-    if (app.serviceKey.IsOpen() || app.chat.TypesSecret()) RefuseWhileAsking(app); // also in the middle of a step, whose keys would go to the box
+    if (app.serviceKey.IsOpen() || app.team.HasSecretOpen() || app.chat.TypesSecret()) RefuseWhileAsking(app); // also in the middle of a step, whose keys would go to the box
     if (work.hands.WillPress())
         if (const std::string problem = WhyNot(app, WindowAt(work.hands.Next())); !problem.empty()) Fail(work, problem);
     if (work.hands.Advance()) return work.wait = kSettled, false;
@@ -159,7 +171,8 @@ std::optional<Json> UseWindow(App& app, RemoteCall& call) {
 
 std::optional<Json> Screenshot(App& app, RemoteCall& call) {
     constexpr int kUsualWidth = 1280, kWidest = 3840;
-    if (app.serviceKey.IsOpen() || app.chat.TypesSecret()) RefuseWhileAsking(app);
+    if (app.serviceKey.IsOpen() || app.team.HasSecretOpen() || app.chat.TypesSecret()) RefuseWhileAsking(app);
+    if (app.team.IsOnScreen()) throw std::runtime_error("The page Team has the names of other people. Show another tab first");
     if (app.host.IsMinimized()) throw std::runtime_error("The window of the editor is minimized");
     if (!call.frames) {
         const int widest = std::clamp(call.Get("width", kUsualWidth), 64, kWidest);

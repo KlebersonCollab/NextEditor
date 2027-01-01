@@ -43,8 +43,7 @@ bool MakeToken(std::string& token) {
 /// Beside the button of before while there is room, and below it in a narrow page.
 void StayInRow(const char* icon, const char* text) {
     ImGui::SameLine();
-    const float width = ImGui::CalcTextSize(Labeled(icon, text).c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
-    if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
+    if (ImGui::GetContentRegionAvail().x < TextButtonWidth(icon, text)) ImGui::NewLine();
 }
 
 /// Windows has one folder under every spelling of its letters.

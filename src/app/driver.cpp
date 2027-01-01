@@ -153,6 +153,7 @@ void Driver::Start(App& app, const std::string& step) {
     else if (verb == "state") std::printf("%s\n", StateOf(app).c_str());
     else if (verb == "frames") PrintFrames();
     else if (verb == "names") std::printf("{\"names\":%s}\n", ItemNames().c_str());
+    else if (verb == "cut") std::printf("{\"cut\":%s}\n", CutNames().c_str());
     else problem = "unknown step: " + step;
     if (!problem.empty()) PrintError(problem);
     std::fflush(stdout);

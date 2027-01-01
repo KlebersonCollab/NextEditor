@@ -503,6 +503,7 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.ownScript.isDriven = app.storagePage.isDriven;             // nor names a program that runs by itself
     app.keyImport.isDriven = app.storagePage.isDriven;             // nor brings the keys of .env files
     app.programAccess.isDriven = app.storagePage.isDriven;         // nor lets programs ask for models
+    app.team.isDriven = app.storagePage.isDriven;                  // nor lets somebody into a team
     app.supervisor.steps.Open(app.chat.Folder(), store, store.empty() ? fs::path() : store / "steps" / sessions.File().filename());
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));

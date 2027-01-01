@@ -27,6 +27,8 @@ bool CopyButton(const char* id, const char* tooltip);
 bool IsOver(ImVec2 from, ImVec2 to);
 /// Button with icon and text, or with only text when the icon is empty.
 bool TextButton(const char* icon, const char* text, bool primary = false, float width = 0);
+/// How wide that button is. Its padding is not that of the style, so count it only here.
+float TextButtonWidth(const char* icon, const char* text);
 bool SearchField(const char* id, const char* hint, std::string& text, float width);
 /// Name of a value on the left, under the title of its section when the panel has sections; the next control fills the rest of the line.
 void FieldLabel(const char* name);

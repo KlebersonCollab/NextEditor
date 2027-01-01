@@ -101,6 +101,11 @@ bool TextButton(const char* icon, const char* text, bool primary, float width) {
     return pressed;
 }
 
+float TextButtonWidth(const char* icon, const char* text) {
+    const FieldRow field;
+    return ImGui::CalcTextSize((*icon ? Labeled(icon, text) : text).c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
+}
+
 bool SearchField(const char* id, const char* hint, std::string& text, float width) {
     ImGui::PushID(id);
     const ImVec2 origin = ImGui::GetCursorScreenPos();

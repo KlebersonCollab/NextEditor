@@ -68,7 +68,7 @@ A member who lends decides alone about their accounts: the owner of the network 
 
 A chain of small signed changes: `{"number": 12, "before": "<hash of 11>", "change": "add", "key", "person", "name", "pc", "by", "time", "sign"}`. The others are `make`, `remove`, `second`, `not-second`, `takes-over`, `rename`. `make` is the first one, and its hash is the name of the network. What is signed are the fields with their lengths and not the JSON, and a change or field that is not known refuses the list, so a new kind of change needs a new build on all PCs first. A second owner cannot add a PC to the owner or to another second owner, and `takes-over` puts out every PC of the old owner. A change counts when its signer had that right in the list just before it.
 
-- **`nextlink` asks the door,** because it holds the key of this PC (built in `link/nextlink/src/door.rs`; proven on one PC by `link/tests/test_door_link.py` and `link/nextlink/tests/https.rs`. The host does not speak it yet). Any member may bring a signed change to the door: its own signature says if it counts. So a door that was put back from an old backup gets what it lost.
+- **`nextlink` asks the door,** because it holds the key of this PC (built in `link/nextlink/src/door.rs`; proven on one PC by `link/tests/test_door_link.py` and `link/nextlink/tests/https.rs`. The host speaks it through `nextlink`: `tests/test_team_net.py`). Any member may bring a signed change to the door: its own signature says if it counts. So a door that was put back from an old backup gets what it lost.
 - The whole chain is at the door and on each PC. A PC that was away asks for what comes after its last number and checks one after the other. An older chain than its own is refused, so neither the server nor a member can hide a removal from who knows it.
 - **Two owners at once:** a PC writes a change only while the door answers, and the door takes only one change for each number. The second one is asked to look again. The door cannot write a change itself.
 - **The door is off:** the network goes on with the list that all have. Nobody enters and nobody is taken out, and the page says so.
@@ -79,7 +79,8 @@ The press writes the change and tells the door and all PCs that are on. Each end
 
 | Case | What happens |
 |------|--------------|
-| The member is on | Their page says `Rui took this PC out of the team`. The host deletes the key, the list and the state of this network. Their files stay, because nobody can take back a copy |
+| The member is on | Their page says that this PC was taken out of the team. **Not held:** by whom. The connections end before the change arrives, and `taken-out` of the door has no name, so the page has one only when the list came first |
+| | The host deletes the key, the list and the state of this network. Their files stay, because nobody can take back a copy |
 | The member is offline | Nothing is needed from their PC. All the others refuse it when it comes back, and it learns why from the door |
 | Another PC was off during the removal | It asks the door for the list before it takes the first connection. When the door does not answer in 5 s it serves who it knew, and asks again every 30 s. In that time the removed PC could still get files from it, only by a direct way, because the relay is off too |
 | They come back | A new code and a new key. An old key never counts again |
@@ -89,6 +90,23 @@ The press writes the change and tells the door and all PCs that are on. Each end
 - **With a second owner:** they press **Take the place of the owner**. The old key is out, and all goes on.
 - **Without one:** nobody can enter or be taken out, and the rest goes on. The way out is a new network with a new code. So the page asks for a second owner as soon as there are two persons, until there is one.
 - **The PC was stolen and Windows is open to the thief:** whoever is first, they or the second owner, takes the other one out. A key is sealed by Windows for its user, so a locked or switched-off PC gives nothing. A second owner has to be somebody trusted as oneself, and the question says so.
+
+### What the host does (built)
+
+It is a part of the host, in `src/nexthost/team/`, and off until `team.enabled` is on. The operations are `team.*`: only a window asks for them, and a change needs a press of the person. Without a network no program runs, no port is open and nothing is written.
+
+- **One program:** the host starts `nextlink.exe` from its own folder, so an update of the editor is not held up. The installer does not have it yet: then the page says `This build has no program for the network`. After a fall it starts again after 1, 5, 15 and 60 s, and after five falls in ten minutes only by a press. It ends with the host.
+- **On the disk,** in `host/team/<network>/`: the key and the letters sealed by Windows, the list, and `link.json` with the port and where each PC was. The first address of a PC is written at once, the later ones once a minute. With the door off an address is the only way to a PC, because the relay asks the door.
+- **Between the PCs** the key of a line is `say`: `hello` (`build`, `number` of changes), `changes`, `code` (`letters` or null, and `time`, when it was made) and `asks-code`, which a PC says that is an owner only now.
+- **The code:** every owner has the letters, because a knock cannot be read without them. A newer one takes the place of an older one, and a removal or a new owner ends it. One that another owner stopped while its maker was off ends as soon as the door is asked: `nextlink` says `failed`, `knocks`, `no-such-code`. Until the door answers, the page still shows it.
+- **Leaving** is only of this PC, because nobody signs their own removal. The others see it as off until an owner takes it out, and the page says so.
+- **Making that is cut off** can leave a network at the door that nobody has, one of its 20. That is accepted.
+- **Starts with Windows:** the network is a reason of its own for the host to start, only with `team.stays`.
+- **Who sees what:** letters only go out sealed, by `team.code` and a press. Names are only on the board of the page, and not in the log, `status`, `events`, or what an agent reads. A mod can read the board, because it is in the window; it gets no letters and changes nothing.
+- **Tokens:** nothing of this writes to a conversation, wakes one or keeps one waiting.
+- **Not confirmed:** if Windows asks about the firewall when `nextlink` listens outside of `127.0.0.1`. Look at it by hand on a second PC before `team.enabled` is on for anybody.
+
+Tests: `tests/test_team.py` with a stand-in for `nextlink`, always; `tests/test_team_net.py` with the true `nextlink`, `nextdoor` and `iroh-relay`, skipped without them (`NEXTLINK`, `NEXTDOOR`, `IROH_RELAY`; `TEAM_NET=1` makes that an error).
 
 ## What the server sees
 
@@ -146,14 +164,23 @@ art/**
 
 ### The state
 
-The host has one record for each path, `{"path", "id", "size", "versions": {"3": 7, "5": 2}, "by": 3, "time", "sign"}`:
+The host has one record for each path, `{"path", "id", "size", "versions": {"3.51234": 117449613, "5.77": 33559213}, "by": "3.51234", "time", "from", "sign"}`:
 
 - `id` is BLAKE3 of the size and of the hashes of the pieces. So the id checks the list of pieces, and the list checks each piece, before anything is in the project.
-- `versions` counts for each PC how often it changed this path. One record is newer than another when no count is smaller. When each has a larger one, both were made without knowing of the other: a conflict. This tells the two apart without any history.
+- `versions` counts for each PC how often it changed this path. One record is newer than another when it knows each count of the other. When neither does, both were made without knowing of the other: a conflict. This tells the two apart without any history.
+- **The last 24 bits of a count are a mark of the content** of that change, and the count is above them: 117449613 is change 7. Who knows a higher count knows the lower ones. The same count with another mark is another change, and who knows the one does not know the other.
+- A PC counts under its number in the list and a random number, the life of its state: `3.51234`. When its state is lost or broken it begins another life. Counting from 1 again would make its new changes look old, and they would be lost without a word.
+- **Several versions of one path** are kept as long as none is newer than the other. Two with the same `id` are no conflict. Of one PC at most 16 are taken, so nobody can fill a path.
+- `time` is only shown. It decides one thing: which of two versions comes first in the list and so keeps the plain name when a third PC gets both.
+- The state is on the disk, `state.lines`, before a change is told.
+- **Put back from a backup,** the state alone or the whole disk, a PC gives the same counts to other changes. The marks tell them apart, so a change made here since the backup never says plain behind: the person is asked as when both changed it. **Not proven yet:** one of 210 thousand random runs with backups forgot a change, and its cause is open. When a count comes back that this PC does not know, it begins another life and tells its change again under it. **Not held:** what this PC made after the backup, and lost by it, is an old version for the others when it has changed the file more often since.
+- A change of this PC whose record is broken on the disk says both, and is told again when the files are looked at.
 - A deleted asset leaves a record without an `id`. It stays for ever, about 150 bytes, or a PC that was away for a year would bring the file back.
 - A record is signed by who changed the file. A PC refuses one whose signer may not change this project, from whoever it comes. What a person with **gets** alone changes stays a difference of their copy.
+- When somebody is taken out, a new PC would refuse what they signed. So the PC that took them out signs their current versions again, without changing them. A path with two versions waits until a person has chosen. **Not held:** a member who means harm can count so far for others that a path takes no more changes. Another name helps.
+- What is signed has the project in it and a length before each field.
 
-Two PCs that meet compare 256 digests, one for each group of paths, and send only the groups that differ. After that each record goes to all at once.
+Two PCs that meet compare 256 digests, one for each group of paths. One side begins. For the groups that differ the other one answers with 6 bytes for each record (`marks`), and then only the records that one of them does not have are given and asked for (`ask`). One record of difference among 100 thousand moves 10 KB; whole groups would be 100 KB. After that each record goes to all at once, and who got a new one gives it on to those it is connected with.
 
 ### A change is told, not sent
 
@@ -195,7 +222,8 @@ After the press, and right before the rename, on the same handle, the host looks
 ### Delete and rename
 
 - **Deleted by somebody:** the line says `Bia deleted it`, and the file stays here until the person presses **Delete here too**, which puts it in the Recycle Bin. **Keep it** makes it an asset again for all.
-- **Deleted by one and changed by another at once:** the change wins. **Renamed:** a deleted path and a new one with the same id within a minute. The line says from and to, and the press renames the file and downloads nothing.
+- **Deleted by one and changed by another at once:** the change wins. **Renamed:** a deleted path and a new one with the same id within a minute. The minute is that of the PC where it was done, and the new record names the old path in `from`, so no clocks are compared. The line says from and to, and the press renames the file and downloads nothing.
+- **Not there is not deleted:** a file that git or a program took away is **Not here**. Only what the person deletes in the editor, or says so on the page, is told as deleted.
 
 ### "Only the current version"
 
@@ -209,16 +237,21 @@ After the press, and right before the rename, on the same handle, the host looks
 
 ### Paths and kinds that are refused
 
-The path of a record comes from another computer. It is refused, with a line on the page, when it:
+The path of a record comes from another computer. **No PC takes the record**, and the page has a line, when the path:
 
-- is not relative with `/`, has `..`, `:`, a control character, a name of Windows such as `CON`, a point or space at the end, or is longer than 240 letters with the project;
+- is not relative with `/`, has `..`, `:`, another letter that Windows does not allow, a control character or one that turns the direction of the text, a name of Windows such as `CON`, a short name such as `GIT~1`, which is `.git`, a point or space at the end, or is longer than 240 letters;
+- is in a folder that begins with a point, or is a file of git such as `.gitignore`;
+- is the name of a file for keys, such as `.env` or `id_rsa`, by the rule that the AI services have already.
+
+These look at nothing but the path, so all PCs say the same. **The record is kept and given on, and only its file is neither offered nor fetched here**, when the path:
+
+- is longer than 240 letters with the folder of the project;
 - goes through a link or a junction: each folder is opened without following it;
-- is in a folder that begins with a point, or is `.gitignore`;
 - differs from another asset only by large and small letters;
 - is not named by the lines for assets in `.gitignore` of this PC, so nobody can offer what the project does not call an asset;
-- is a kind that Windows or an engine runs by itself (`.exe`, `.dll`, `.bat`, `.cmd`, `.ps1`, `.lnk`, `.js`, `.vbs`, `.py`, `.scr`, `.msi`), until the person of this PC allows that kind for the project.
+- is a kind that Windows or an engine runs by itself (`.exe`, `.dll`, `.bat`, `.cmd`, `.ps1`, `.lnk`, `.js`, `.vbs`, `.py`, `.scr`, `.msi` and about 30 more, in `records.cpp`), until the person of this PC allows that kind for the project.
 
-A file whose name is one for keys, such as `.env` or `id_rsa`, is never sent, by the rule that the AI services have already.
+These differ from PC to PC. Refusing the record for them would leave two states unequal for ever, and each meeting would send it again.
 
 ## Projects and the catalogue
 
@@ -299,6 +332,11 @@ Projects  Bridge, of Bia   2.1 GB                                    [Download..
 Lent      Meshy to Bia     12 of 20 today, 40 of 60 this week        [Stop lending]
 ```
 
+There now is the part of the people: entering with a code, making a network, who wants to enter, and the persons with their PCs, one line for each. Assets, projects and lending come with their steps.
+
+- A button that just came or moved can be pressed only after 0.7 seconds: a click that was meant for something else is no answer.
+- A program cannot take a picture of the page or press on it, and the names are not in what it reads of the window. A mod runs inside of the window, so it can read them, and its press counts for nothing.
+- It costs no tokens: nothing of it goes to a conversation.
 - **Look...** opens **Assets**, a view as Source Control has, with a number on its icon. Groups: **Behind** (somebody has a newer one), **Not here**, **Changed here**, **Changed on both sides**, **Deleted by others**. Each line has the file, who, when, the size and from how many PCs it can come; a picture shows mine and theirs side by side. Lines are in folders. **Download** is on a line, a folder, a group and all.
 - A word with every mark, never only a colour. The explorer has the same marks on files and folders, and **Download** in their menu.
 - The status bar has **Team** only when it matters: somebody knocks, a download runs, assets are behind, both sides changed one.
@@ -326,7 +364,7 @@ Settings: `team.enabled`, off until it is proven, needs `host.enabled`. `team.st
 
 Each is the work of one agent. A step begins when those that it names are done. The code of Rust is in `link/` (a workspace: `chain`, `nextlink`, `nextdoor`), built by `cargo` with a fixed `Cargo.lock` into `zig-out/`.
 
-**Tests with several computers on one:** `tests/team.py` starts a `nextdoor` and an `iroh-relay` on `127.0.0.1` and N hosts, each with its own `--store`, a project and an owner process, all in `zig-out/tests/`. `nextlink --check` has a clock that the test moves, can lose or slow the connection to one PC, and can refuse direct ways. Nothing leaves the computer. The AI is `tests/fake_services.py`.
+**Tests with several computers on one:** `tests/team.py` starts a `nextdoor` and an `iroh-relay` on `127.0.0.1` and N hosts, each with its own `--store`, a project and an owner process, all in `zig-out/tests/`. There is no clock that a test moves: who waits for the 30 s of the door waits for them. Nothing leaves the computer. The AI is `tests/fake_services.py`.
 
 | # | Step | Files | Done when |
 |---|------|-------|-----------|

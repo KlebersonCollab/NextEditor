@@ -14,6 +14,7 @@
 #include "plugins/editor_plugins.h"
 #include "pulls/pulls_screen.h"
 #include "services_page/services_page.h"
+#include "team_page/team_page.h"
 #include "rulebook/editor_learning.h"
 #include "settings/editor_settings.h"
 #include "settings/workspace_file.h"
@@ -54,6 +55,7 @@ std::shared_ptr<Editor> Make(App& app) {
 std::optional<Document> OwnDocument(const App& app, std::string_view name) {
     if (name == "Settings") return Document{"Settings", icon::kSettings, "Page", "", Make<SettingsEditor>, nullptr, {}};
     if (name == kServicesDocument) return Document{std::string(name), icon::kSparkles, "Page", "", [](App&) -> std::shared_ptr<Editor> { return std::make_shared<ServicesPage>(); }, nullptr, {}};
+    if (name == kTeamDocument) return Document{std::string(name), icon::kUsers, "Page", "", [](App&) -> std::shared_ptr<Editor> { return std::make_shared<TeamPage>(); }, nullptr, {}};
     if (name == kBoardDocument) return Document{std::string(name), icon::kListTodo, "Page", "", [](App&) -> std::shared_ptr<Editor> { return std::make_shared<BoardPage>(); }, nullptr, {}};
     if (name == "Plugins") return Document{"Plugins", icon::kPuzzle, "Page", "", Make<PluginsEditor>, nullptr, {}};
     if (name == kRepositoriesDocument) return Document{std::string(name), icon::kGitPullRequest, "Page", "", [](App&) -> std::shared_ptr<Editor> { return std::make_shared<RepositoriesPage>(); }, nullptr, {}};

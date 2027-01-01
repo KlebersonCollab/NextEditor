@@ -358,6 +358,15 @@ class PageTest(RunTestBase):
         self.assertEqual(len(keys), len(with_key), names)
         self.assertEqual(self.call("generate_3d", to="door.glb", **{"from": ["door.png"]})["files"], ["door.glb"])
 
+    def test_no_button_is_cut(self):
+        self.start(meshy=meshy)
+        for width in (1280, 960):
+            with self.subTest(width=width):
+                printed = self.play_remembering(*self.OPEN, 'click "Name a script"', "see Choose", "wait 5", "names", "cut", extra=(*ON, *self.options[:2], "--size", f"{width}x2600"))
+                names, cut = ([each[key] for each in printed if key in each][-1] for key in ("names", "cut"))
+                self.assertEqual(len([each for each in names if each[1] == "Choose"]), 2)
+                self.assertNotIn(["center", "Choose"], cut)  # the rows of the services are wider than the page on purpose
+
     def test_turning_it_off_ends_what_works_and_what_waits(self):
         self.plan(waits=True, child=True)
         self.named()

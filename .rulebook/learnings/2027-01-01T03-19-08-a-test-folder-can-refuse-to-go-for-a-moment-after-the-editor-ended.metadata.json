@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-01T03-19-08-a-test-folder-can-refuse-to-go-for-a-moment-after-the-editor-ended",
+  "title": "A test folder can refuse to go for a moment after the editor ended",
+  "content": "Cause: on the runner of GitHub a file came into the folder while the test cleaned it, and the removal failed with WinError 145 (folder not empty), so a good test was red. Fix: remove in tests/editor.py tries again for a short time (commit 823447f).",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T03:19:08.484Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T03:19:08.484Z",
+  "technique": "testing",
+  "check": "Tests clean with remove of tests/editor.py and never with a bare shutil.rmtree."
+}

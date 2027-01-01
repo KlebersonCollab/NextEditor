@@ -317,6 +317,19 @@ class Owners(Case):
         ana.say("send", to=bia.id, line={"say": "code", "letters": None})
         self.assertIsNone(bia.wait("came", id=ana.id)["line"]["letters"])
 
+    def test_a_code_that_was_stopped_while_its_owner_was_off(self):
+        ana, bia = self.team("ana", "bia", second=["bia"])
+        letters = self.code(ana)
+        ana.stop()
+        bia.say("stop-code")
+        bia.wait("no-code")
+        ana = self.again(ana)
+        ana.members(ana.changes)
+        self.assertEqual(self.why(ana, "knocks", letters=letters), "no-such-code")
+        letters = self.code(ana)
+        ana.say("knocks", letters=letters)
+        self.assertEqual(ana.wait("knocks")["knocks"], [])
+
     def test_who_was_off_during_a_removal(self):
         ana, bia, caio = self.team("ana", "bia", "caio", second=["bia"])
         old = ana.changes

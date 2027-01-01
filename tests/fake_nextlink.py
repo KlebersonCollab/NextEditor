@@ -1,0 +1,141 @@
+"""Stands for nextlink in the tests of the host: it speaks the lines of link/README.md and connects with nothing.
+
+FAKE_NEXTLINK names its folder. There it writes each order that it gets to got.jsonl, and each start with its command line. The test
+writes what else it has to do to orders.jsonl, one object in each line:
+  {"say": {...}}                 says this line
+  {"fall": true}                 ends at once, as a program that broke
+  {"answers": {"<do>": [...]}}   says these lines to an order from now on, and not its usual ones. An empty list is silence,
+                                 and null brings the usual ones back
+  {"change": {"change": ...}}    what an owner on another computer did. The key "me" is the one of this computer
+The list of the network is in list.json, so it is there after a start too. The fake checks no right and no signature.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+ROOM = Path(os.environ["FAKE_NEXTLINK"])
+LIST = ROOM / "list.json"
+NETWORK, LETTERS, WRONG = "ab" * 32, "K7QM-4TZP-9XWD-2HNC", "wrong password"
+answers, lock = {}, threading.RLock()
+me = ""
+
+
+def put(line):
+    with lock:
+        sys.stdout.write(json.dumps(line, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def say(what, /, **fields):
+    put({"is": what, **fields})
+
+
+def note(order):
+    with open(ROOM / "got.jsonl", "a", encoding="utf-8") as file:
+        file.write(json.dumps(order, ensure_ascii=False) + "\n")
+
+
+def known():
+    return json.loads(LIST.read_text(encoding="utf-8")) if LIST.exists() else None
+
+
+def change(what, **fields):
+    """One more change in the list, as the door gives it, and the lines that say so."""
+    now = known() or {"network": NETWORK, "number": 0, "persons": []}
+    now["number"] += 1
+    persons = now["persons"]
+    if what in ("make", "add"):
+        pc = {"id": fields["key"], "pc": fields["pc"]}
+        if person := next((each for each in persons if each["person"] == fields["person"]), None):
+            person["pcs"].append(pc)
+        else:
+            persons.append({"person": fields["person"], "name": fields["name"], "role": "owner" if what == "make" else "member", "pcs": [pc]})
+    elif what == "remove":
+        for person in persons:
+            person["pcs"] = [pc for pc in person["pcs"] if pc["id"] != fields["key"]]
+        now["persons"] = [person for person in persons if person["pcs"]]
+    elif what in ("second", "not-second"):
+        next(each for each in persons if each["person"] == fields["person"])["role"] = "second" if what == "second" else "member"
+    elif what == "takes-over":
+        by = fields.get("by", me)
+        now["persons"] = [{**each, "role": "owner" if any(pc["id"] == by for pc in each["pcs"]) else each["role"]} for each in persons if each["role"] != "owner"]
+    LIST.write_text(json.dumps(now), encoding="utf-8")
+    members([{"number": now["number"], "change": what, "by": me, "time": int(time.time()), **fields}])
+
+
+def members(changes=()):
+    now = known() or {"network": NETWORK, "number": 0, "persons": []}
+    mine = next((each["person"] for each in now["persons"] if any(pc["id"] == me for pc in each["pcs"])), None)
+    say("members", **now, me=mine, **({"changes": list(changes)} if changes else {}))
+
+
+def usual(order):
+    do = order["do"]
+    if do == "open":
+        say("is-open", id=me, port=order.get("port") or 41000, version="fake", protocol=1)
+        say("relay", on=True)
+        say("door", on=True)
+    elif do == "make":
+        if order["password"] == WRONG:
+            say("failed", what="make", why="wrong-password")
+        else:
+            change("make", key=me, person=order["person"], name=order["name"], pc=order["pc"])
+            say("made")
+    elif do == "members":
+        members()
+    elif do == "new-code":
+        say("code", letters=LETTERS)
+    elif do == "stop-code":
+        say("no-code")
+    elif do == "answer":
+        if "person" in order:
+            change("add", key="cd" * 32, person=order["person"], name="Bia", pc="STUDIO-02")
+        say("answered", knock=order["knock"], yes="person" in order)
+    elif do == "change":
+        change(order["change"], **{key: value for key, value in order.items() if key not in ("do", "change")})
+        say("changed")
+    elif do == "enter":
+        say("knocked", knock="0c" * 16, number="418205", network=NETWORK, relay="https://relay.example.com", by="ef" * 32, name="Rui")
+
+
+def obey():
+    """Reads what the test wants, from the start of this program on."""
+    file = ROOM / "orders.jsonl"
+    done = len(file.read_bytes()) if file.exists() else 0
+    while True:
+        text = file.read_bytes() if file.exists() else b""
+        whole = text.rfind(b"\n") + 1
+        for line in text[done:whole].splitlines():
+            order = json.loads(line)
+            if "say" in order:
+                put(order["say"])
+            if "fall" in order:
+                os._exit(1)
+            if "change" in order:
+                what = order["change"].pop("change")
+                change(what, **{key: me if value == "me" and key != "person" else value for key, value in order["change"].items()})
+            for do, lines in order.get("answers", {}).items():
+                answers.pop(do, None) if lines is None else answers.update({do: lines})
+        done = max(done, whole)
+        time.sleep(0.02)
+
+
+note({"started": os.getpid(), "line": sys.argv})
+if (ROOM / "falls").exists():  # each start breaks at once
+    sys.exit(1)
+if (ROOM / "answers.json").exists():  # from the start on
+    answers.update(json.loads((ROOM / "answers.json").read_text(encoding="utf-8")))
+threading.Thread(target=obey, daemon=True).start()
+for text in sys.stdin:
+    asked = json.loads(text)
+    note(asked)
+    if asked["do"] == "open":
+        me = hashlib.sha256(asked["key"].encode()).hexdigest()
+    for reply in answers.get(asked["do"], ()):
+        put(reply)
+    if asked["do"] not in answers:
+        usual(asked)

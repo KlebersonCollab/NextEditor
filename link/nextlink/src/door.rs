@@ -88,6 +88,8 @@ impl Turns {
 /// An owner looks who knocks with this code.
 struct Looks {
     code: Code,
+    /// The door said if it knows this code. Another owner may have stopped it while this PC was off.
+    is_asked: bool,
     turns: Turns,
     open: Vec<Open>,
     said: Option<Value>,
@@ -385,6 +387,7 @@ impl Desk {
         self.looks = match letters {
             Some(letters) => Some(Looks {
                 code: Code::read(letters).ok_or("no-such-code")?,
+                is_asked: false,
                 turns: Turns::new(),
                 open: Vec::new(),
                 said: None,
@@ -399,6 +402,20 @@ impl Desk {
             self.looks = None;
             return self.out.say(failed("knocks", "no-members-yet"));
         };
+        if let Some(looks) = self.looks.as_ref().filter(|looks| !looks.is_asked) {
+            let got = self.door.invitation(&looks.code).await;
+            let is_gone = match self.saw(got) {
+                Ok(_) => Some(false),
+                Err(Failed::No(no)) if no.why == "no-such-code" => Some(true),
+                Err(_) => None, // it is asked again with the next look
+            };
+            if is_gone == Some(true) {
+                self.out.say(failed("knocks", "no-such-code"));
+            }
+            self.looks
+                .iter_mut()
+                .for_each(|looks| looks.is_asked = is_gone.is_some());
+        }
         let got = self.door.knocks(self.members.key(), network).await;
         let got = self.saw(got);
         let Some(looks) = &mut self.looks else { return };

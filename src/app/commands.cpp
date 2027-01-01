@@ -259,6 +259,7 @@ std::vector<Command> BuildCommands() {
         {"container.take-away", "Container: Take Away...", icon::kTrash2, 0, [](App& app) { app.containers.Ask(app, ContainerDeed::TakeAway); }, [](const App& app) { return app.containers.HasFile(app); }, {}},
         {"container.use-image", "Container: Use an Image...", icon::kBox, 0, [](App& app) { app.containers.UseImage(app); }, [](const App& app) { return app.containers.CanUseImage(app); }, {}},
         {"tools.plugins", "Plugins", icon::kPuzzle, kCtrl | kShift | ImGuiKey_X, [](App& app) { app.OpenDocument("Plugins"); }, {}, {}},
+        {"tools.team", "Team", icon::kUsers, 0, [](App& app) { app.OpenDocument(kTeamDocument); }, {}, {}},
         {"tools.services", "AI Services", icon::kSparkles, 0, [](App& app) { app.OpenDocument(kServicesDocument); }, {}, {}},
         {"mods.new", "Mods: New Mod", icon::kFilePlus, 0, [](App& app) { app.mods.Make(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},
         {"mods.folder", "Mods: Open Folder", icon::kFolderOpen, 0, [](App& app) { app.mods.OpenFolder(app); }, [](const App& app) { return !app.mods.Folder(app).empty(); }, {}},

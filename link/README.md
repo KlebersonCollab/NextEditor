@@ -50,7 +50,7 @@ Out, each with `"is"`: `is-open` (`id`, `port`), `relay` (`on`, `why`), `members
 |---|---|---|
 | `make` | `password`, `person`, `name`, `pc` | `members`, then `made`. After `door-is-off` say the same again: the network is not made twice |
 | `new-code`, `stop-code` | none. The one before is stopped, with its knocks; taking somebody out stops it too | `code` with `letters`; `no-code` |
-| `knocks` | `letters`. From then on, every 5 s and after 10 minutes every 30 s; without `letters` it ends. Say it after `code` and after each start | `knocks` when they are others than before: `knocks` (`knock`, `id`, `name`, `pc`, `number`, `time`) and `others`, the count of those that these letters do not open |
+| `knocks` | `letters`. From then on, every 5 s and after 10 minutes every 30 s; without `letters` it ends. Say it after `code` and after each start | `knocks` when they are others than before: `knocks` (`knock`, `id`, `name`, `pc`, `number`, `time`) and `others`, the count of those that these letters do not open. `failed` with `no-such-code` once, when the door does not know the code at the first look |
 | `answer` | `knock`, and `person` to let them in: a new id, or the one of a person who is in the list for another PC of theirs. **Without `person` it is a no.** Only for a knock that `knocks` said | `members`, then `answered` (`knock`, `yes`) |
 | `change` | those of `sign`. The door takes it first | `members`, then `changed`. `look-again`: another owner was sooner, and `members` came before. After `door-is-off` the door can have it: a later `members` says so |
 | `enter` | `letters`, `name`, `pc` | `knocked`: `knock`, `number` (the six digits), `network`, `relay`, `by`, `name` (who invites). Later `members`, or `not-let-in` with `no` or `gone` |

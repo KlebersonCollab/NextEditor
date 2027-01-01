@@ -25,6 +25,7 @@
 #include "services_page/programs.h"
 #include "services_page/question.h"
 #include "settings/storage_page.h"
+#include "team_page/team_desk.h"
 #include "terminal/container_menu.h"
 #include "storage/places.h"
 #include "ui/register_offer.h"
@@ -368,6 +369,8 @@ public:
     StoragePage storagePage;
     /// The container of the project, in the menus and the questions.
     ContainerMenu containers;
+    /// The network of the team: its news, its question and its boxes.
+    TeamDesk team;
     /// Newer releases on GitHub, for an editor that is one.
     Releases releases;
     /// Programs that know a language and find errors in the open files.

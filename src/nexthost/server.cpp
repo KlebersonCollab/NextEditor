@@ -242,12 +242,14 @@ std::vector<std::string> HostServer::EditorArguments() const {
 // Without a stand-in a check would use the login of the person.
 std::filesystem::path HostServer::Claude() const { return m_options.isHidden || m_options.owner ? m_options.claude : ClaudeLink::Find(); }
 ForgePrograms HostServer::Forge() const { return {(m_options.isHidden || m_options.owner) && m_options.forge.empty(), m_options.forge}; }
+// Without them a check would go to the network of the person.
+TeamPrograms HostServer::Team() const { return m_options.isHidden || m_options.owner ? m_options.team : TeamPrograms{OwnProgram().parent_path() / nexthost::kLinkProgram, {}}; }
 
 // ─── The life ───────────────────────────────────────────────────────────────
 
 bool HostServer::IsNeeded() const {
     if (!m_windows.All().empty() || m_windows.HasOther(HostRole::Bar)) return true;
-    return std::ranges::any_of(m_parts, [](const Part& part) { return part.part->IsBusy(); });
+    return std::ranges::any_of(m_parts, [](const Part& part) { return part.part->IsBusy() || part.part->IsNeeded(); });
 }
 
 bool HostServer::CanLeave() const {
@@ -259,9 +261,12 @@ bool HostServer::CanLeave() const {
 void HostServer::FollowSignIn() {
     const Settings& settings = GetSettings();
     const bool isCheck = m_options.owner || m_options.isHidden;
-    if ((isCheck && m_options.signIn.empty()) || std::exchange(m_settingsVersion, settings.Version()) == settings.Version()) return; // a check changes nothing of Windows
+    if (isCheck && m_options.signIn.empty()) return; // a check changes nothing of Windows
+    const bool stays = std::ranges::any_of(m_parts, [](const Part& part) { return part.part->IsNeeded(); });
+    const bool isSame = std::exchange(m_settingsVersion, settings.Version()) == settings.Version();
+    if (std::exchange(m_staysForPart, stays) == stays && isSame) return;
     const auto isOn = [&](const char* name) { return settings.Find(name) && settings.On(name); };
-    const bool starts = isOn("host.enabled") && isOn("assistant.enabled") && isOn("host.with-windows");
+    const bool starts = isOn("host.enabled") && ((isOn("assistant.enabled") && isOn("host.with-windows")) || stays);
     const std::vector<std::string> arguments = {"--store", PathText(m_options.store), "--editor", PathText(m_options.editor)};
     const std::string wrong = isCheck ? StartWithWindows(starts, OwnProgram(), arguments, m_options.signIn) : StartWithWindows(starts, OwnProgram(), arguments);
     if (!wrong.empty()) Log(LogLevel::Warning, "Host", "Windows did not take the start at the sign-in: " + wrong);

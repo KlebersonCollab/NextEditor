@@ -1,0 +1,13 @@
+{
+  "id": "2027-01-01T03-19-08-a-guard-for-a-driven-editor-has-to-cover-each-way-to-drive-it",
+  "title": "A guard for a driven editor has to cover each way to drive it",
+  "content": "Cause: the refusal of answers that only the person may give looked at one way of starting, so an editor driven with --step and the settings of the person passed it. Fix: src/app/main.cpp refuses also when only the settings are of the person (commit f0bb195).",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T03:19:08.971Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T03:19:08.971Z",
+  "technique": "security-guards",
+  "check": "For each guard, one test per way in: own settings, settings of the person, --step; it must fail on the old build (tests/test_storage_page.py).",
+  "proven": true
+}

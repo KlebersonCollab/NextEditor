@@ -33,6 +33,8 @@ public:
         std::filesystem::path claude = {};
         /// A script in Python that stands for gh in a check.
         std::filesystem::path forge = {};
+        /// Stand for the network of a team in a check.
+        TeamPrograms team = {};
     };
 
     HostServer(Options options, std::string build);
@@ -52,6 +54,7 @@ public:
     bool IsHidden() const override { return m_options.isHidden; }
     std::filesystem::path Claude() const override;
     ForgePrograms Forge() const override;
+    TeamPrograms Team() const override;
     double Setting(std::string_view name) const override;
     std::string SettingText(std::string_view name) const override;
     void Log(LogLevel level, std::string_view part, const std::string& text) override;
@@ -119,6 +122,8 @@ private:
     double m_leavesSince = 0;
     /// Of the settings, when FollowSignIn last looked.
     int m_settingsVersion = -1;
+    /// What the parts said then.
+    bool m_staysForPart = false;
 
     std::mutex m_mutex;
     /// Answers of windows, for the thread of the host.

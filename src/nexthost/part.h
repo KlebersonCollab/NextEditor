@@ -152,6 +152,13 @@ struct HostOperation {
 
 // ─── The host and its parts ─────────────────────────────────────────────────
 
+/// The program that connects this computer with the others of a team, and in a check where its relay is.
+struct TeamPrograms {
+    /// Empty when there is none. A script in Python stands for it in a check.
+    std::filesystem::path link;
+    std::string relay;
+};
+
 /// What the host gives to a part.
 class HostBase {
 public:
@@ -176,6 +183,8 @@ public:
     virtual std::filesystem::path Claude() const = 0;
     /// The gh of the person, with their login, or in a check only the script that the check gave.
     virtual ForgePrograms Forge() const = 0;
+    /// The program of the network of a team, or in a check only what the check gave.
+    virtual TeamPrograms Team() const = 0;
     /// A switch gives 0 or 1. A name that is not in settings/editor-default.json throws.
     virtual double Setting(std::string_view name) const = 0;
     virtual std::string SettingText(std::string_view name) const = 0;
@@ -196,6 +205,8 @@ public:
     virtual void TakeEvent(HostBase&, const HostEvent&) {}
     /// The host waits for this before it lets itself be replaced or ends.
     virtual bool IsBusy() const { return false; }
+    /// The host stays for this and starts with Windows, and lets itself be replaced all the same.
+    virtual bool IsNeeded() const { return false; }
     /// Adds members to the answer of `status`, such as "jobs".
     virtual void Describe(Json&) const {}
     /// The host ends now. Its files have to be whole after this.

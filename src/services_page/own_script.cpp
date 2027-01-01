@@ -55,6 +55,7 @@ void Label(const char* text) {
 }
 
 void TextField(const char* name, const char* hint, std::string& text, float less = 0) {
+    const FieldRow field; // as high as the button beside it
     Label(name);
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - less);
     ImGui::InputTextWithHint((std::string("##") + name).c_str(), hint, &text);
@@ -102,7 +103,7 @@ void OwnScript::Tell(App& app, Json entry) {
 
 void OwnScript::DrawForm(App& app) {
     const bool canPick = !app.host.IsHidden();
-    const float button = ImGui::CalcTextSize(Labeled(icon::kFolderOpen, "Choose").c_str()).x + 2 * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x;
+    const float button = TextButtonWidth(icon::kFolderOpen, "Choose") + ImGui::GetStyle().ItemSpacing.x;
     const auto pick = [&](const char* id, bool isWorking) {
         ImGui::SameLine();
         ImGui::PushID(id);

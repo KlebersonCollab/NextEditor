@@ -36,6 +36,9 @@
 ///   --router <address>     stands for the router of the person. A check without it has none
 ///   --claude <file>        stands for Claude Code, for the assistant. A check without it has none
 ///   --forge <script>       a script in Python that stands for gh. A check without it has none
+///   --nextlink <program>   connects this computer with those of a team, or a script in Python that stands for it. A check
+///                          without it has none
+///   --team-relay <address> the relay of a team whose door is on this computer
 namespace {
 
 namespace fs = std::filesystem;
@@ -91,6 +94,8 @@ Arguments Parse() {
         else if (name == L"--router") arguments.router = text;
         else if (name == L"--claude") arguments.host.claude = fs::absolute(value);
         else if (name == L"--forge") arguments.host.forge = fs::absolute(value);
+        else if (name == L"--nextlink") arguments.host.team.link = fs::absolute(value);
+        else if (name == L"--team-relay") arguments.host.team.relay = text;
         else arguments.isUnderstood = false;
     }
     LocalFree(values);
@@ -123,7 +128,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     // The key goes to another address only in a check, and there it is not the one of the person.
     if (arguments.openRouter != next::models::kOpenRouter && (!isCheck || !next::IsOwnComputer(arguments.openRouter))) return kWrongUse;
     if (arguments.router && (!isCheck || !next::IsOwnComputer(*arguments.router))) return kWrongUse;
-    if ((!host.claude.empty() || !host.forge.empty()) && !isCheck) return kWrongUse;
+    if ((!host.claude.empty() || !host.forge.empty() || !host.team.link.empty()) && !isCheck) return kWrongUse;
+    if (!host.team.relay.empty() && (!isCheck || !next::IsOwnComputer(host.team.relay))) return kWrongUse;
     // Without a stand-in a check would ask the plans of the person.
     const std::string router = arguments.router.value_or(isCheck ? "" : next::models::kRouter);
     if (arguments.modelsPort >= 0 && isCheck && arguments.late > 0) Sleep(static_cast<DWORD>(arguments.late * 1000));

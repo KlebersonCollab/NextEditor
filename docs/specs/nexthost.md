@@ -172,6 +172,10 @@ public:
 
 `HostOperation` is `RemoteOperation` with a `HostCall` in the place of the `App`: parameters, role, process, `from`, and the same `notes`, `take` and `seconds`, so an operation that waits is written as in `src/remote/`.
 
+### The network of a team
+
+`src/nexthost/team/` is a part too: it keeps the key, the list and the code of the network, and talks with `nextlink.exe`, which is copied beside the host. `team.enabled` turns it on. With `team.stays` it keeps the host when no window is open, and starts it with Windows. A newer host still takes its place; only a change that waits for its answer holds that up. For checks: `--nextlink <program>` and `--team-relay <address>`, the relay on this computer. See [team-network](team-network.md#what-the-host-does-built).
+
 ## Tools for the agents
 
 `python/nexteditor_mcp.py` asks the host for `describe` and adds what it finds to its tools. A new operation of a part needs no change in Python. Without a host, those tools are not in the list.

@@ -34,5 +34,7 @@ std::optional<ItemPlace> FindPlace(std::string_view name);
 std::optional<ImVec2> FindItem(std::string_view name);
 /// All that can be seen, as JSON: [["Details", "Location", 1700, 193], …].
 std::string ItemNames();
+/// Those that the left or the right edge of their part of the window cuts, as JSON: [["Details", "Save"], …].
+std::string CutNames();
 
 } // namespace next
