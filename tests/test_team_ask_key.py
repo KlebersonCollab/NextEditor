@@ -379,6 +379,53 @@ class HerHostFalls(AskTest):
         self.keeps_nothing()
 
 
+class Board(SaidTest):
+    """What the page and a session see of what others lend."""
+
+    def order(self, kind="image"):
+        return {each["service"]: each for each in self.two.page.call("services.list")["order"][kind]}
+
+    def of_his(self, kind="image"):
+        return self.two.page.call("services.list")["services"][self.id_of()]["lent"][kind]
+
+    def lends(self, **more):
+        """He says it, and her board has it."""
+        self.he_says({"say": "lends", "things": [SERVICE | more]})
+        wait_until(lambda: all(self.of_his()[name] == value for name, value in more.items() if name in ("day", "week")), 20, lambda: f"her board did not hear it: {self.of_his()}")
+
+    def for_session(self):
+        return [each for each in self.session().call("services")["image"] if "@" in each["service"]]
+
+    def test_what_is_left_and_why_it_is_not_ready(self):
+        self.assertEqual(self.of_his(), {"day": [2, 20], "week": [2, 60], "unit": "pictures", "isOn": True, "person": "Rui", "why": ""})
+        self.assertEqual(self.for_session(), [{"service": self.id_of(), "name": "GPT of Rui", "state": "ready"}])
+        self.lends(day=[20, 20], week=[20, 60])
+        why = "This can take 1, and 0 of 20 pictures of GPT of Rui are left today"
+        self.assertEqual(self.of_his()["why"], why)
+        self.assertEqual(self.for_session(), [{"service": self.id_of(), "name": "GPT of Rui", "state": "not ready", "why": why}])
+        self.lends(isReady=False, why="No credit", day=[3, 20])
+        self.assertIn("No credit", self.of_his()["why"])
+        self.two.page.call("services.set", service=self.id_of(), isOn=False)
+        self.assertEqual((self.order()[self.id_of()]["state"], self.for_session()[0]["state"]), ("off", "off"))
+
+    def test_his_pc_is_off(self):
+        self.two.says("is-off", id=HIS, why="closed")
+        wait_until(lambda: not self.of_his()["isOn"], 20, lambda: f"he is still on: {self.of_his()}")
+        self.assertEqual(self.of_his()["why"], "STUDIO-01, which lends GPT to you, is off")
+        self.assertEqual((self.order()[self.id_of()]["state"], self.for_session()), ("not set up", []))
+
+    def test_one_that_is_lent_no_more(self):
+        """Its entry stays in the host, because a job can be at it, but nobody sees it."""
+        self.he_says({"say": "lends", "things": []})
+        wait_until(lambda: self.id_of() not in self.two.page.call("services.list")["services"], 20, "it is still on the board")
+        self.assertEqual((list(self.order("chat").keys() & {self.id_of("openrouter")}), self.id_of() in self.order(), self.for_session()), ([], False, []))
+
+    def test_no_key_and_no_model_of_it(self):
+        for why, call in (("no use", {"method": "services.key", "sealed": "00"}), ("chooses the model", {"method": "services.set", "models": {"image": "gpt-image-9"}})):
+            with self.assertRaisesRegex(Exception, why):
+                self.two.page.call(call.pop("method"), service=self.id_of(), **call)
+
+
 class TwoLend(SaidTest):
     """Rui and Ivo lend the same service."""
 

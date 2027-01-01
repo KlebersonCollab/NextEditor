@@ -23,6 +23,10 @@ public:
     /// Its PC is on and lends it.
     bool Lends(const Service& service) const;
     std::string WhyNot(const Service& service, const Job& job) const;
+    /// The same of the least that can be asked for.
+    std::string WhyNot(const Service& service, Kind kind) const;
+    /// What is left of it by kind, and how it is, for the page.
+    Json StateOf(const Service& service) const;
     /// Asks once for all that is missing of a job, or finds what a host before this one asked. Empty means that nothing was made there.
     Outcome Begin(const Service& service, const Job& job);
     Outcome LookAt(const Service& service, const Job& job) const;

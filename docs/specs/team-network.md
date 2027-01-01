@@ -302,7 +302,7 @@ The host part is built (`catalogue.*`, `rules.*`, `Meeting::Share` and `TakeProj
 
 ## AI services of others
 
-**Built:** the PC that lends (`src/nexthost/lend/lender.cpp`, and `src/nexthost/services/key_runs.cpp`, which asks the service): a right for each person and service, what counts, the history and the falls. And of who asks, what others lend, how much of it is used, and the own history (`lend/their_services.cpp`). **Not built yet:** asking for it from the tools and from AI Services, and the pages. Limits, history and requests name their kind, such as `openai:image`.
+**Built:** the PC that lends (`src/nexthost/lend/lender.cpp`, and `src/nexthost/services/key_runs.cpp`, which asks the service): a right for each person and service, what counts, the history and the falls. And of who asks, what others lend, how much of it is used, and the own history (`lend/their_services.cpp`). The tools ask for it too (`services/team_keys.cpp`, `lend/borrow_keys.cpp`), and the page AI Services shows it. **Not built yet:** the page of the one who lends, with the limits and the history of each person. Limits, history and requests name their kind, such as `openai:image`.
 
 Bia asks for a picture. Her host sends the request to the PC of Rui, and that PC asks the service with his key and gives back the file. The key never leaves his PC: no message has a place for it, and a reason of the service that repeats it is changed.
 
@@ -321,10 +321,10 @@ Bia asks for a picture. Her host sends the request to the PC of Rui, and that PC
 
 ### For who asks
 
-This is the plan. Built of it is what `team.lending` and `team.lend-uses` say.
+Built. Only the last point has no test of its own yet.
 
-- The page AI Services has `Meshy of Rui` in the order, below the own services. The tools and their parameters stay as they are. The note of an answer names it: `Made by Meshy of Rui`.
-- The host does not ask Bia before it, because it is not her money. She sees what is left, `12 of 20 today, 40 of 60 this week`, and once: `Rui's PC sees what you ask for. It writes down that you asked, and not what.`
+- The page AI Services has `Meshy of Rui` in the order, below the own services until Bia moves it. It has no key, no model and no limit there, because those are of Rui. The tool `services` lists it to a session that asks, with why it is not ready. It wakes no conversation and adds nothing to one but the note of an answer. The tools and their parameters stay as they are. The note of an answer names it: `Made by Meshy of Rui`.
+- The host does not ask Bia before it, because it is not her money. She sees what she used, `12 of 20 today, 40 of 60 this week`, that his PC is off or why it is not ready, and once below the list: `Rui's PC sees what you ask for. It writes down that you asked, and not what.`
 - Rui is off, or the limit is reached: the next service of the order, as with a credit that ended. A request that may have been made is not asked for again.
 - A program of Bia with the [address on her PC](ai-services.md#programs-of-the-developer) can use it too. The listener of `local_http.cpp` stays on `127.0.0.1` on both PCs: nothing of it opens to the network.
 

@@ -109,6 +109,20 @@ std::string TeamKeys::WhyNot(const Service& service, const Job& job) const {
     return m_team.Borrower()->WhyNotAskKey(service.lender, KindAt(service, job.work->kind), MostFor(job), job.work->from.size(), largest);
 }
 
+std::string TeamKeys::WhyNot(const Service& service, Kind kind) const {
+    return m_team.Borrower() ? m_team.Borrower()->WhyNotAskKey(service.lender, KindAt(service, kind), 1, 0, 0) : "The network of the team is off";
+}
+
+Json TeamKeys::StateOf(const Service& service) const {
+    Json state = Json::object();
+    const Json all = m_team.Borrower() ? m_team.Borrower()->Services() : Json::array();
+    for (const Kind kind : service.kinds) {
+        const auto found = std::ranges::find_if(all, [&](const Json& each) { return each["id"] == service.lender && each["kind"] == KindAt(service, kind); });
+        if (found != all.end()) state[WordsOf(kind).id] = {{"day", (*found)["day"]}, {"week", (*found)["week"]}, {"unit", (*found)["unit"]}, {"isOn", (*found)["isOn"]}, {"person", (*found)["name"]}, {"why", WhyNot(service, kind)}};
+    }
+    return state;
+}
+
 Outcome TeamKeys::Begin(const Service& service, const Job& job) {
     const auto no = [](std::string why) { return Outcome{.answer = Answer::Empty, .reason = std::move(why)}; };
     if (!m_team.Borrower()) return no("The network of the team is off");

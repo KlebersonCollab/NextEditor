@@ -149,7 +149,9 @@ Json Services::Standings(bool isForSession) const {
             const Service& service = *Find(m_services, id);
             const Standing standing = m_choices.Of(service, words.kind, IsSetUp(service), now);
             if (isForSession && standing == Standing::NotSetUp) continue;
-            Json each = {{"service", id}, {"name", service.name}, {"state", NameOf(standing)}};
+            const std::string why = standing == Standing::Ready && !service.lender.empty() ? m_teamKeys.WhyNot(service, words.kind) : "";
+            Json each = {{"service", id}, {"name", service.name}, {"state", why.empty() ? NameOf(standing) : "not ready"}};
+            if (!why.empty()) each["why"] = why;
             if (const std::optional<Mark> mark = m_choices.MarkOf(id, now); mark && standing != Standing::Ready) each["since"] = mark->since, each["until"] = mark->until;
             if (service.AsksFirst()) each["asksFirst"] = true;
             list.push_back(std::move(each));
@@ -211,7 +213,7 @@ std::vector<HostOperation> Services::Tools() {
         {"job", "How something is that a service makes, such as a picture. Waits up to a minute for its end. Without an id: all that was asked for in this project in the last hour, also before the editor ended.",
          R"({"id": {"type": "string"}, "seconds": {"type": "number", "description": "How long to wait, 60 by default and at most"}})", {}, RemoteEffect::Reads, kPaying,
          [this](HostBase&, HostCall& call) { return WaitForJob(call); }},
-        {"services", "The AI services of the person for each kind of work, in their order, and how each one is: ready, no credit, no key, off or not here yet. Never a key.", "{}", {}, RemoteEffect::Reads, kSessions,
+        {"services", "The AI services of the person for each kind of work, in their order, and how each one is: ready, not ready and why, no credit, no key, off or not here yet. One that a colleague lends has their name. Never a key.", "{}", {}, RemoteEffect::Reads, kSessions,
          [this](HostBase&, HostCall&) -> std::optional<Json> { return Standings(true); }},
     };
 }
@@ -222,9 +224,11 @@ Json Services::Board() const {
     Json kinds = Json::array(), jobs = Json::array(), more = Json::object();
     for (const KindWords& words : Kinds()) kinds.push_back({{"id", words.id}, {"title", words.title}, {"unit", words.kind == Kind::Chat ? "tokens" : words.kind == Kind::Judge ? "decisions" : words.many}});
     for (const Service& service : m_services) {
+        if (service.kinds.empty()) continue; // it is lent no more, and only a job can be at it
         Json& each = more[service.id] = {{"isOn", m_choices.IsOn(service.id)}, {"isBuilt", service.begin || service.isOwn}, {"isOwn", service.isOwn}, {"isOfTeam", service.isOfTeam}, {"hasKey", IsSetUp(service)}, {"isKeyOptional", service.isKeyOptional}, {"models", Json::object()}};
         if (const auto left = m_left.find(service.id); left != m_left.end() && left->second.credit && m_keys.Has(service.id)) each["credit"] = left->second.credit->words;
         if (!service.isOwn) each["limits"] = m_used["limits"].value(service.id, Json::object()), each["tellsDollars"] = service.tellsDollars;
+        if (!service.lender.empty()) each["lent"] = m_teamKeys.StateOf(service);
         for (const Kind kind : service.ready) each["models"][WordsOf(kind).id] = m_choices.ModelOf(service, kind);
     }
     for (const auto& job : m_jobs->All()) {
