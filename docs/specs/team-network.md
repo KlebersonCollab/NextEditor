@@ -301,6 +301,8 @@ The host part is built (`catalogue.*`, `rules.*`, `Meeting::Share` and `TakeProj
 
 ## AI services of others
 
+**Not built, and not lent now.** The terms of the services with a key do not clearly allow that a team uses one key: some say no, and others say nothing of it. So the editor has no code that lends one. What is below stays as the plan for a service whose terms allow it. The [3D script of a PC](#hardware-of-others) is the only thing that is lent, and limits, history and requests name their kind, so that another one can come.
+
 Bia asks for a picture. Her host sends the request to the PC of Rui, and that PC asks the service with his key and gives back the file. The key never leaves his PC: no message has a place for it.
 
 - **What can be lent:** services with a key or a credit in `src/nexthost/services`: OpenAI, OpenRouter, Kimi with a key, Meshy, Tripo, ElevenLabs, Jev. `Service` gets `mayBeLent`, off until somebody read in the terms of that service that a team may use one key, with the link in the catalogue.
@@ -348,11 +350,18 @@ It ends after 2 minutes without a request. **Stop lending** is on the page and i
 
 ## Hardware of others
 
-The same way, as one more service of a PC: `3D on STUDIO-02`.
+A member makes a 3D model with the [3D script](remote-machines.md#the-own-3d-script) that the person of another PC named there: `Our 3D on STUDIO-02`. **Built:** the limits, what counts and the history (`src/nexthost/lend/uses.*`). **Not built yet:** the way of a request between two PCs, the operations and the page.
 
-- The person of that PC offers a program that listens on `127.0.0.1` there, with a workflow that they chose. It has to run already: the editor does not start it. A member gives words, pictures and numbers. **Nobody sends a program, a command or a workflow,** because that would be running code on the PC of somebody else.
-- One request at a time, the others wait and see their place. The limit is in minutes of the card for a day and a week.
-- Windows cannot give a program a part of a graphics card. So it is all or nothing: **Only while I am away** (on) begins after 10 minutes without mouse and keyboard. When the person comes back the request that runs is finished, or ended with **Stop now**.
+- **Nobody sends a program, an argument, a path or a workflow,** because that would be running code on the PC of somebody else. Only words, or 1 to 4 pictures whose kind and size the PC that lends checks.
+- **Nothing is lent to begin with.** Only the person at the PC that lends gives it, with a press, and for each person a limit in minutes of the card for a day and a week. A day has at least the minutes that one run can take.
+- All PCs of a person count together, on the PC that lends. A request counts with the most that it can take from when it is taken, and with its true minutes when it ends. After a crash the larger number stays. A run over midnight counts on both days until it ends, and then on the day on which it began. What never came on the card takes no minutes.
+- A day begins at midnight of that PC, and a week on Monday. At most 4 requests of a person are there at once.
+- One run at a time: the own work first, and the others wait and see their place. Windows cannot give a program a part of a graphics card, so it is all or nothing.
+- **Only while I am away** (on) begins after 10 minutes without mouse and keyboard. When the person comes back the run that goes on is finished, or ended with a press.
+
+**On the disk of the PC that lends,** in `team/<network>/`: `lend.json` has the rights and the requests that are open, with their words until they end. `uses/2027-03.lines` has one line for each request that ended: time, id, person, PC, kind, minutes and how it ended. **Never** words, pictures, results, or a name of a project or file. 12 months are kept. Who lends sees all lines, and each member their own.
+
+**A picture and a model are not assets.** Any member who knows the id of an offered file can fetch it from `nextlink`, which is right for assets. What goes between two PCs for a request must not be, so lending waits for an offer that names who may fetch it.
 
 ## What the person sees
 
@@ -415,7 +424,7 @@ Each is the work of one agent. A step begins when those that it names are done. 
 | 7 | **Files of the project** (5, 6) | `src/nexthost/team/{places,replace,look}.*`, `tests/test_team_assets.py` | Each line of the tables "Putting it in its place" and "Only the current version", each refused path, a full disk, a kill at each step. **No file is replaced without a press, and no change made here is lost** |
 | 8 | **git and the view Assets** (4, 7) | `src/team_page/assets.*`, `src/nexthost/team/rules.*`, the explorer | A project with 1 GB leaves git, and a second PC clones it, sees what is not here and gets one file, one folder and all with a press. A change on one PC is marked on the other and no file moves. A change on both sides is answered with each of the 3 buttons. The pull that takes the assets out of git loses no file |
 | 9 | **Shared projects and the catalogue** (8) | `src/nexthost/team/catalogue.*`, `src/team_page/projects.*` | A clone is known by its first commit. A folder without git is shared. Who has no right does not see the project |
-| 10 | **Lending** (3) | `src/nexthost/lend/`, `mayBeLent` in `services/`, the terms of each service with links, `tests/test_team_lend.py` | Limits of a day and a week hold with 2 PCs of a person at once and after a kill. No prompt and no key is in any file. With 50 requests waiting, a window keeps its frames |
+| 10 | **Lending** (3), now of the 3D script only. Its limits and history are done | `src/nexthost/lend/`, `tests/test_lend_limits.py`, `tests/test_team_lend.py` | Limits of a day and a week hold with 2 PCs of a person at once and after a kill. No prompt and no key is in any file. With 50 requests waiting, a window keeps its frames |
 | 11 | **Borrowing** (4, 10) | `services/member.cpp`, `src/services_page/`, `src/team_page/{limits,uses}.*` | `generate_image` of Bia gives the file by the key of Rui, falls to the next service at the limit, and nothing is made twice when the connection breaks |
 | 12 | **Hardware** (11) | `src/nexthost/lend/local_maker.*`, `src/team_page/hardware.*` | A stand-in program makes a model for another PC, waits while the person is there, and one that hangs is let go |
 
