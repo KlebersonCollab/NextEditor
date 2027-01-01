@@ -100,15 +100,15 @@ class StatesTest(TeamAssetsViewTest):
 
     def test_first_look(self):
         self.share(look={"isBusy": True, "files": 1240, "refused": 0, "why": "", "problem": ""})
-        self.assertEqual(self.lines(until='"isRead":true'), ["Looking at the files: 1240"])
+        self.assertEqual(self.lines(until='"isRead":true'), ["This project is shared", "Looking at the files: 1240"])
 
     def test_nothing_to_do(self):
         self.share([asset("art/same.png", "same"), asset("art/other.png", "same")])
-        self.assertEqual(self.lines(until='"isRead":true'), ["Nothing to do", "2 assets are the same as the team"])
+        self.assertEqual(self.lines(until='"isRead":true'), ["2 assets are shared", "Nothing to do", "2 assets are the same as the team"])
 
     def test_no_asset(self):
         self.share()
-        self.assertEqual(self.lines(until='"isRead":true'), ["No asset yet", "None is named in .gitignore"])
+        self.assertEqual(self.lines(until='"isRead":true'), ["This project is shared", "No asset yet", "None is named in .gitignore"])
 
 
 class GroupsTest(TeamAssetsViewTest):
@@ -147,7 +147,7 @@ class GroupsTest(TeamAssetsViewTest):
         self.share([asset(f"art/part {i // 400}/piece {i:05}.png") for i in range(1700)])
         printed = self.view("state", 'click "art"', "wait 5", 'click "part 2"', "wait 5", until='"isRead":true')
         before, after = [each["assets"]["lines"] for each in printed if "assets" in each]
-        self.assertEqual(before[0].split(":")[0], "Newer in the team")
+        self.assertEqual(before[1].split(":")[0], "Newer in the team")  # after how much is shared
         self.assertFalse([line for line in before if line.startswith("piece")])
         self.assertTrue([line for line in after if line.startswith("piece 00800.png: ")])
         self.assertLess(len(after), 40)  # only what can be seen is drawn
@@ -304,7 +304,7 @@ class DeedsTest(TeamAssetsViewTest):
     def test_the_reason_is_above_the_list_when_its_line_is_gone(self):
         self.share([self.DEEDS[0], asset("cover.png")])
         self.answers(**{"team_mine-counts": {"assets": [asset("cover.png")], "result": {"changed": [{"path": "art/door.fbx", "why": "it changed meanwhile"}]}}})
-        self.assertEqual(self.lines('click "Mine counts"', *ANSWERED, "wait 20", until='"isRead":true')[0], "Nothing was done to door.fbx: it changed meanwhile.")
+        self.assertEqual(self.lines('click "Mine counts"', *ANSWERED, "wait 20", until='"isRead":true')[1], "Nothing was done to door.fbx: it changed meanwhile.")  # after how much is shared
 
     def test_narrow_what_has_no_place_is_in_the_menu(self):
         self.narrow()
@@ -382,6 +382,73 @@ class ExplorerTest(TeamAssetsViewTest):
         self.assert_no_names([editor.window(), editor.status(), editor.log()])
         editor.command("thief.call")
         wait_until(lambda: any("called" in line for line in editor.log()["messages"]), 40)
+        self.assertEqual(self.orders(), [])
+
+
+class ProjectTest(TeamAssetsViewTest):
+    """The line with how much is shared, and its menu."""
+    MORE, COPY, STOP = "More for this project", "Copy the number of the project", "Stop sharing..."
+    MENU = (f'click "{MORE}"', "wait 5", OPEN, "wait 5")
+    PASTE = ("open paste.txt", "wait 10", "key ctrl+v", "wait 5", "key ctrl+s", "wait 20")
+
+    def pasted(self):
+        return (self.folder / "paste.txt").read_text(encoding="utf-8")
+
+    def opens(self):
+        self.share(ASSETS)
+        printed = self.view(*self.MENU, "names", until='"isRead":true')
+        names = [name for each in printed if "names" in each for _, name, *_ in each["names"]]
+        self.assertEqual([name for name in names if name in (self.MORE, self.COPY, self.STOP)], [self.MORE, self.COPY, self.STOP])
+        self.assertIn(f"{len(ASSETS)} assets are shared", last(printed, "assets")["lines"])
+        self.assertEqual(self.orders(), [])
+        return last(printed, "assets")
+
+    def test_the_menu_of_the_project_opens(self):
+        self.assertEqual(self.opens()["cut"], ["helmet with a very long name that does not fit in the view.fbx"])
+
+    def test_narrow_the_menu_of_the_project_opens(self):
+        self.narrow()
+        self.opens()
+
+    def test_the_number_of_the_project_is_copied(self):
+        self.share(ASSETS)
+        self.write_in_folder()
+        self.view(*self.MENU, f'click "{self.COPY}"', "wait 5", *self.PASTE, until='"isRead":true')
+        self.assertEqual((self.pasted(), self.orders()), (PROJECT, []))
+
+    def write_in_folder(self):
+        (self.folder / "paste.txt").write_text("", encoding="utf-8")
+
+    def test_stop_sharing_asks_first(self):
+        self.share(ASSETS)
+        ask = (*self.MENU, f'click "{self.STOP}"', "wait 5", OPEN, "wait 5")
+        # One window: a second "run side.assets" would close the view that the first one left open
+        printed = self.view(*ask, "state", 'click "No"', "wait 20", "state", *ask, 'click "Stop sharing"', *ANSWERED, until='"isRead":true')
+        asked, refused = [each["assets"]["question"] for each in printed if "assets" in each][:2]
+        for part in ("from this PC?", "for this PC only", "files stay", "others keep sharing"):
+            self.assertIn(part, asked)
+        self.assertIsNone(refused)
+        self.assertEqual(self.orders(), [("unshare", {"id": PROJECT})])  # one, so No sent nothing
+
+    def test_steps_with_the_things_of_the_person_press_nothing(self):
+        self.share(ASSETS)
+        self.write_in_folder()
+        self.give(member())
+        printed = self.play_remembering("run side.assets", f"see {self.MORE}", OPEN, "wait 5", *self.MENU, f'click "{self.COPY}"', "wait 10", f'click "{self.STOP}"', "wait 10", "names", "state", "key Escape", "wait 5", *self.PASTE,
+                                        extra=self.options()[:-2])
+        self.assertIn(self.STOP, [name for each in printed if "names" in each for _, name, *_ in each["names"]])  # the clicks were on the entries
+        self.assertEqual((last(printed, "assets")["question"], self.pasted(), self.orders()), (None, "", []))
+
+    def test_an_agent_and_a_mod_press_nothing(self):
+        self.share(ASSETS)
+        self.thief(f'click "{self.MORE}"')
+        self.give(member())
+        editor = self.start(*self.options(), *(part for step in ("wait 20", "run side.assets", f"see {self.MORE}", OPEN, "wait 1000000") for part in ("--step", step)))
+        forbidden = "The assets of the team are for the person"
+        wait_until(lambda: forbidden in self.reason(editor.window_input, steps=[f'click "{self.MORE}"']), 40)
+        wait_until(lambda: "thief.call" in [each["id"] for each in editor.commands()], 40)
+        editor.command("thief.call")
+        wait_until(lambda: any("window_input failed" in line and forbidden in line for line in editor.log()["messages"]), 40, lambda: str(editor.log()["messages"][-4:]))
         self.assertEqual(self.orders(), [])
 
 

@@ -268,7 +268,32 @@ void DrawNotShared(App& app) {
     ImGui::EndDisabled();
 }
 
+/// How much is shared, with the menu of the project.
+void DrawProject(App& app, const Json& project) {
+    constexpr const char* kMenu = "##project-menu";
+    const size_t count = app.assets.List() ? app.assets.List()->all : 0; // not project["assets"], which has the deleted ones too
+    const std::string whole = count ? CountText(static_cast<int64_t>(count), "asset is shared", "assets are shared") : "This project is shared";
+    const float room = ImGui::GetContentRegionAvail().x - Px(metric::kAction + metric::kGap);
+    const std::string told = ImGui::CalcTextSize(whole.c_str()).x <= room ? whole : count ? std::format("{} shared", count) : "Shared";
+    app.assets.shown.push_back(whole);
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    ImGui::Dummy({room, Px(metric::kRow)});
+    Tooltip(whole.c_str());
+    ImGui::GetWindowDrawList()->AddText({from.x, from.y + (Px(metric::kRow) - ImGui::GetFontSize()) * 0.5f}, color::kText, told.c_str());
+    ImGui::SameLine(0, Px(metric::kGap));
+    if (IconButton("project", icon::kEllipsis, "More for this project")) ImGui::OpenPopup(kMenu), app.assets.projectMenuAt = ImGui::GetTime();
+    if (!BeginMenuPopup(kMenu)) return;
+    // The second click of a double one is for what opened it
+    const bool isOn = ImGui::GetTime() - app.assets.projectMenuAt > ImGui::GetIO().MouseDoubleClickTime && MayPress(app);
+    if (MenuEntry("Copy the number of the project", icon::kCopy, nullptr, false, isOn)) ImGui::SetClipboardText(project.value("id", "").c_str());
+    Tooltip("A folder without git is shared with others under this number");
+    ImGui::Separator();
+    if (MenuEntry("Stop sharing...", icon::kX, nullptr, false, isOn)) app.assets.AskUnshare(app);
+    ImGui::EndPopup();
+}
+
 void DrawShared(App& app, const Json& project) {
+    DrawProject(app, project);
     const Json look = project.value("look", Json());
     const bool isLooking = look.is_object() && look.value("isBusy", false);
     if (const std::string problem = project.value("problem", ""); !problem.empty()) Line(app, problem, color::kGold);

@@ -59,6 +59,10 @@ public:
     void Do(App& app, const char* operation, const AssetLine& line, const std::string& take = "");
     /// Asks once more, and deletes it for all after that.
     void AskDelete(App& app, const AssetLine& line);
+    /// Asks once more, and this PC shares the project no more after that.
+    void AskUnshare(App& app);
+    /// When the menu of the project opened, for its entries not to take the second click of a double one.
+    double projectMenuAt = 0;
     /// Assets to which the last press did nothing, and why.
     const std::map<std::string, std::string>& Untouched() const { return m_untouched; }
     /// What is under the mouse may be pressed.

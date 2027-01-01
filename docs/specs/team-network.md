@@ -288,7 +288,7 @@ These differ from PC to PC. Refusing the record for them would leave two states 
 
 The **catalogue** is the one of the project Assets3D (the owner, 2026-12-31): its folder of finished models is shared as any project, and a member downloads one model or a folder of it without the rest. How it is laid out is read in step 9.
 
-- **Share the assets of this project** asks who gets them: all, or persons. Each one **gets** or **gets and changes**. **Stop sharing** ends the downloads, and the copies of the others stay. The question shows the number of files and their size.
+- **Share the assets of this project** asks who gets them: all, or persons. Each one **gets** or **gets and changes**. **Stop sharing** is for the PC where it is pressed: it sends nothing of the project any more, its files stay, and the others keep sharing.
 - **The project itself comes by git**, with the login of each person. When a member opens a clone of a shared project, the editor knows it by its first commit and shows its assets under **Not here**. The page lists the shared projects with their address in git and **Clone...**, only for `https://` or ssh.
 - **A folder without git**, such as finished models, is shared whole, and a member picks a folder of their own for it. Then all that is in it is an asset.
 - A clone is a folder that is not trusted, as any other one: its mods, tasks and servers do not start before the person says so.
@@ -368,8 +368,9 @@ There now is the part of the people: entering with a code, making a network, who
 - A button that just came or moved can be pressed only after 0.7 seconds: a click that was meant for something else is no answer.
 - A program cannot take a picture of the page or press on it, and the names are not in what it reads of the window. A mod runs inside of the window, so it can read them, and its press counts for nothing.
 - It costs no tokens: nothing of it goes to a conversation.
-- **Look...** opens **Assets**, a view as Source Control has, with a number on its icon. Groups: **Behind** (somebody has a newer one), **Not here**, **Changed here**, **Changed on both sides**, **Deleted by others**. Each line has the file, who, when, the size and from how many PCs it can come; a picture shows mine and theirs side by side. Lines are in folders. **Download** is on a line, a folder, a group and all.
-- A word with every mark, never only a colour. The explorer has the same marks on files and folders, and **Download** in their menu.
+- **Look...** opens **Assets**, a view at the left as Source Control is, with a number on its icon of what waits for the person. At its top is how much is shared, with a menu: **Copy the number of the project**, and **Stop sharing...**, which asks first and is for this PC only: the files stay, and the others keep sharing. Groups: **Newer in the team**, **Not on this PC**, **Changed by both**, **Deleted in the team**, **Renamed in the team**, **Changed only here**. Lines are in folders, and each has the file, who, when, the size and from how many PCs it can come. **Download** is on a line, a folder, a group and all. A line on which the person has to decide has buttons for it, and **Delete for all...** is in the menu of a line. Pictures of mine and theirs side by side are not built.
+- The explorer marks the same files and folders with an icon and a colour, whose words are in the hint, and has **Download** in their menu. Deleting in the explorer is only here, on this PC: nothing is deleted for the team.
+- The view costs no tokens: nothing of it goes to a conversation, wakes one or keeps one waiting.
 - The status bar has **Team** only when it matters: somebody knocks, a download runs, assets are behind, both sides changed one.
 - Taking out asks: `Take Caio out? His PCs reach nobody from now on. What he downloaded stays with him.` Enter and Escape are no.
 - **Only the person presses.** The operations `team.*` are of a window, not of a session, the bar or a mod, with the number of the press that the import of keys has. `window_input` is refused on the page, and its buttons are off while an agent has the mouse. `set_settings` refuses `team.*`.

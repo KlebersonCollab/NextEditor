@@ -116,6 +116,13 @@ void AssetsDesk::AskDelete(App& app, const AssetLine& line) {
                   icon::kTrash2, "Delete for all", "team.delete", {{"id", Project()["id"]}, {"files", Json::array({AsShown(line, "")})}}, AfterPress()});
 }
 
+void AssetsDesk::AskUnshare(App& app) {
+    if (!Project().is_object()) return;
+    m_untouched.clear();
+    app.team.Ask({"Stop sharing " + app.ProjectName() + " from this PC?", "This is for this PC only. Its files stay where they are, and the others keep sharing.", icon::kUsers, "Stop sharing", "team.unshare",
+                  {{"id", Project()["id"]}}, AfterPress()});
+}
+
 void AssetsDesk::AskProjects(App& app) {
     m_known->isAsking = true;
     app.link.Ask("team.projects", Json::object(), [known = std::weak_ptr(m_known), folder = PathText(app.folder), &host = app.host](const Json& answer, const std::string& problem) {
@@ -214,7 +221,7 @@ Json AssetsDesk::State(const App& app) const {
     Json groups = Json::array();
     if (m_list)
         for (const auto& group : m_list->groups) groups.push_back(group.size());
-    return {{"isWaiting", app.team.IsWaiting()}, {"isKnown", IsKnown()}, {"isShared", Project().is_object()}, {"hasOrigin", m_origin != nullptr}, {"isRead", m_list != nullptr}, {"waiting", Waiting()}, {"groups", groups}, {"lines", shown}, {"cut", cut}, {"hint", hint}, {"marks", marks}};
+    return {{"isWaiting", app.team.IsWaiting()}, {"isKnown", IsKnown()}, {"isShared", Project().is_object()}, {"hasOrigin", m_origin != nullptr}, {"isRead", m_list != nullptr}, {"waiting", Waiting()}, {"groups", groups}, {"lines", shown}, {"cut", cut}, {"hint", hint}, {"marks", marks}, {"question", app.team.State()["question"]}};
 }
 
 } // namespace next
