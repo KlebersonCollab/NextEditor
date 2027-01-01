@@ -26,10 +26,13 @@ public:
     void Update(HostBase& host);
     /// While it is in none. `isLocked` when there is one whose key does not open now: what was asked for waits then.
     void HasNoNetwork(bool isLocked);
-    /// The network is turned off, or this PC leaves it. Those that are on hear at once that nobody waits any more.
+    /// The network is turned off, or this PC leaves it. Those that are on hear at once that nobody waits any more. What was made stays
+    /// until it is in the project.
     void Rest();
+    /// While it is turned off, also since before the host began.
+    void IsTurnedOff(HostBase& host);
     /// The connection program fell, so it has to hear all again.
-    void HasFallen() { m_isFresh = true; }
+    void HasFallen();
 
     void SetOn(const std::string& pc);
     void SetOff(const std::string& pc);
@@ -111,7 +114,10 @@ private:
         std::string why;
     };
 
-    void Read(HostBase& host, const std::filesystem::path& place);
+    /// What is on the disk of the network that this PC is in, when that was not read yet.
+    void ReadOnce();
+    void Read(const std::filesystem::path& place);
+    bool IsInNetwork() const { return !m_place.empty() && !m_isAtRest; }
     void Forget();
     /// Writes all of it. While it cannot be written nothing new is said.
     bool Write();
@@ -120,7 +126,10 @@ private:
     std::string WhyNotOn(const std::string& pc, const Json& thing, size_t pictures) const;
 
     void Step(Request& request);
+    bool IsAllHere(const Request& request) const;
     void Fetch(Request& request);
+    /// All of its files are here, and the other PC may forget it.
+    void TakeMade(Request& request);
     void Fail(Request& request, std::string why, bool isOver = false);
     /// What can have gone on for too long, or belongs to a PC that is not in the team any more.
     void GiveUpOld();
@@ -158,8 +167,8 @@ private:
     std::vector<Over> m_overs;
     std::map<std::string, Lent> m_lends;
     bool m_isLocked = false;
-    /// The connection program knows nothing of the files yet.
-    bool m_isFresh = true;
+    /// The network is off, and only what was made is here.
+    bool m_isAtRest = false;
     bool m_isUnwritten = false;
     double m_writesAt = 0;
     std::string m_problem, m_diesAt;

@@ -52,7 +52,8 @@ void Team::Update(HostBase& host) {
     else if (m_isOn && m_state == State::None && !m_isBroken) m_lender.HasNoNetwork();
     else if (!m_isOn && !m_lender.IsAtRest()) m_lender.RestAt(host, m_store.Settled());
     if (m_state == State::Member) m_borrower.Update(host);
-    else m_borrower.HasNoNetwork(m_isBroken);
+    else if (m_isOn) m_borrower.HasNoNetwork(m_isBroken);
+    else m_borrower.IsTurnedOff(host);
     m_store.TryAgain();
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;
 }
@@ -108,6 +109,7 @@ void Team::Rest(std::string problem) {
 
 void Team::Leave(Note note, std::string problem) {
     Rest("It was stopped");
+    m_borrower.HasNoNetwork(false); // its folder goes
     m_store.Forget();
     m_store.SetNote(std::move(note));
     m_problem = std::move(problem);

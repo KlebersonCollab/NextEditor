@@ -10,8 +10,11 @@ import signal
 import unittest
 
 from editor import wait_until
+from fake_services import glb, png
 from team import Door, Pc, Relay, TeamTest, missing, programs, unsealed
 from test_ceiling import is_running
+from test_team_borrow import BorrowTest
+from test_team_lend import LIMIT, digest
 from test_team_projects_host import PROJECT, ProjectTest, assets, content, project, seen
 
 ON = ("direct", "relay")
@@ -111,6 +114,17 @@ class NetTest(TeamTest):
         self.assertEqual(note["why"], "taken-out")
         wait_until(lambda: not list(pc.folder().rglob("key.dat")), 5, "its key is still there")
         self.assertIsNone(pc.network())
+
+    def fetches(self, pc, number, line, *givers):
+        """Its program, which is through_nextlink.py, asks these for the file. Gives the word that it ended with, and what came."""
+        part = self.place / f"{number}.part"
+        pc.tell(do="fetch", file=line["id"], size=line["size"], part=part.as_posix(), to=[], **{"from": [giver.me() for giver in givers]})
+
+        def end():
+            said = [json.loads(each) for each in (pc.room / "said.jsonl").read_text(encoding="utf-8").splitlines()]
+            return next((each.get("why", each["is"]) for each in said if each.get("part") == part.as_posix() and each["is"] in ("whole", "failed")), None)
+        wait_until(end, 45, "nothing came and nothing failed")
+        return end(), part.read_bytes() if end() == "whole" else None
 
 
 class Enters(NetTest):
@@ -373,17 +387,6 @@ class Rights(NetTest, ProjectTest):
             pc.link = Path(__file__).with_name("through_nextlink.py")
         return pc.start("--team-rest", "0.5", *extra, **options)
 
-    def asks(self, bia, number, line, *givers):
-        """Her program asks these for the file. Gives the word that it ended with, and what came."""
-        part = self.place / f"{number}.part"
-        bia.tell(do="fetch", file=line["id"], size=line["size"], part=part.as_posix(), to=[], **{"from": [pc.me() for pc in givers]})
-
-        def end():
-            said = [json.loads(each) for each in (bia.room / "said.jsonl").read_text(encoding="utf-8").splitlines()]
-            return next((each.get("why", each["is"]) for each in said if each.get("part") == part.as_posix() and each["is"] in ("whole", "failed")), None)
-        wait_until(end, 45, "nothing came and nothing failed")
-        return end(), part.read_bytes() if end() == "whole" else None
-
     def test_the_right_is_taken_away(self):
         rui, bia, eva = self.team("Rui", "Bia", "Eva")
         for pc in (rui, bia, eva):
@@ -396,7 +399,7 @@ class Rights(NetTest, ProjectTest):
             self.until(pc, dict.fromkeys(his, "not-here"))
             wait_until(lambda pc=pc: [each["pcs"] for each in assets(pc).values()] == [1, 1], 20, f"{pc.name} does not know that he has them")
         known = {name: each["versions"][0] for name, each in assets(bia).items()}
-        self.assertEqual(self.asks(bia, 1, known["cow.png"], rui), ("whole", his["cow.png"]))
+        self.assertEqual(self.fetches(bia, 1, known["cow.png"], rui), ("whole", his["cow.png"]))
 
         rights = {self.person(rui, "Eva"): "gets"}
         self.press(rui, "team.share", id=PROJECT, folder="", name="Game", all="none", people=rights)
@@ -406,11 +409,49 @@ class Rights(NetTest, ProjectTest):
         self.assertEqual((self.place / "eva/game/hen.png").read_bytes(), his["hen.png"])
         wait_until(lambda: assets(rui)["hen.png"]["pcs"] == 1, 20, "she does not say that she has it")  # so she offers it too
         for number, name in ((2, "hen.png"), (3, "cow.png")):
-            self.assertEqual(self.asks(bia, number, known[name], rui, eva), ("nobody-has-it", None))
+            self.assertEqual(self.fetches(bia, number, known[name], rui, eva), ("nobody-has-it", None))
 
         self.press(rui, "team.share", id=PROJECT, folder="", name="Game", all="none", people=rights | {self.person(rui, "Bia"): "gets"})
         wait_until(lambda: bia.page.call("team.projects")["offered"], 20, "she does not hear of it again")
-        self.assertEqual(self.asks(bia, 4, known["hen.png"], rui), ("whole", his["hen.png"]))
+        self.assertEqual(self.fetches(bia, 4, known["hen.png"], rui), ("whole", his["hen.png"]))
+
+
+class Lent(NetTest, BorrowTest):
+    """Rui makes a model for Bia. Eva is at her program herself, and knows the ids of the picture and of the model."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs = self.place / "rui/store/host/services/own"
+
+    def pc(self, name="one", *extra, **options):
+        pc = NetPc(self, name)
+        if name == "rui":
+            self.name_script(pc)
+        elif name == "bia":
+            self.trusts(pc)
+        else:
+            pc.link = Path(__file__).with_name("through_nextlink.py")
+        return pc.start("--team-input", str(self.input), *extra, **options)
+
+    def test_only_she_gets_it(self):
+        self.one, self.two, eva = self.team("Rui", "Bia", "Eva")
+        self.press(self.one, "team.lend", person=self.person(self.one, "Bia"), **LIMIT)
+        self.lent()
+        self.plan(waits=True)
+        self.asks()
+        self.works("On the card of ")  # so her picture came to him
+        picture, model = ({"id": digest(data), "size": len(data)} for data in (png(7), glb()))
+        self.assertEqual(self.fetches(eva, 1, picture, self.one, self.two), ("nobody-has-it", None))
+
+        self.two.end()  # so the model stays with him until Eva asked for it
+        self.go()
+        wait_until(lambda: [each["state"] for each in self.mine(self.one)["now"]] == ["done"], 30, "he did not make it")
+        self.assertEqual(self.fetches(eva, 2, model, self.one), ("nobody-has-it", None))
+        self.two.start("--team-input", str(self.input))
+        self.done()
+        for number, line in ((3, picture), (4, model)):
+            self.assertEqual(self.fetches(eva, number, line, self.one, self.two), ("nobody-has-it", None))
+        self.keeps_nothing()
 
 
 class Looked(NetTest, ProjectTest):

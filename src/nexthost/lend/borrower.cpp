@@ -69,12 +69,7 @@ void TeamBorrower::Update(HostBase& host) {
     if (!m_store.IsSettled()) return HasNoNetwork(false);
     const TeamPrograms programs = host.Team();
     m_diesAt = programs.diesAt, m_room = programs.room, m_isLocked = false;
-    if (m_place != m_store.Place()) Read(host, m_store.Place());
-    if (std::exchange(m_isFresh, false)) {
-        m_fetches.clear(), m_stopping.clear();
-        for (Request& request : m_open) request.Restart();
-        for (auto& [pc, lent] : m_lends) lent.isSaid = false;
-    }
+    ReadOnce();
     GiveUpOld();
     const bool isWritten = !m_isUnwritten || (SteadySeconds() >= m_writesAt && Write());
     // Until the list is here nobody is known.
@@ -86,13 +81,23 @@ void TeamBorrower::Update(HostBase& host) {
     if (!m_problem.empty()) host.Log(LogLevel::Warning, "team", std::exchange(m_problem, {}));
 }
 
-void TeamBorrower::Read(HostBase& host, const fs::path& place) {
+void TeamBorrower::HasFallen() {
+    m_fetches.clear(), m_stopping.clear();
+    for (Request& request : m_open) request.Restart();
+    for (auto& [pc, lent] : m_lends) lent.isSaid = false;
+}
+
+void TeamBorrower::ReadOnce() {
+    if (m_store.IsSettled() && (m_isAtRest || m_place != m_store.Place())) Read(m_store.Place());
+}
+
+void TeamBorrower::Read(const fs::path& place) {
     Forget();
     m_place = place;
     std::error_code problem;
-    if (!fs::exists(place / kFile, problem)) return;
+    if (!fs::exists(m_place / kFile, problem)) return;
     try {
-        const Json kept = Json::parse(ReadFile(place / kFile));
+        const Json kept = Json::parse(ReadFile(m_place / kFile));
         for (const Json& each : kept.at("open"))
             m_open.push_back({.name = each.at("name"), .id = each.at("id"), .pc = each.at("pc"), .pcName = each.at("pcName"), .words = each.at("words"), .pictures = each.at("pictures"), .asked = each.at("asked"), .isHeard = each.at("isHeard"), .stage = static_cast<Request::Stage>(each.at("stage").get<int>()), .files = each.at("files"), .why = each.at("why")});
         for (const Json& each : kept.at("overs")) m_overs.push_back({.id = each.at("id"), .pc = each.at("pc"), .time = each.at("time")});
@@ -100,13 +105,13 @@ void TeamBorrower::Read(HostBase& host, const fs::path& place) {
             if (IsThing(thing)) m_lends[pc] = {.thing = thing};
     } catch (const std::exception& wrong) {
         m_open.clear(), m_overs.clear(), m_lends.clear();
-        host.Log(LogLevel::Warning, "team", std::format("What was asked of the team is lost, because {} cannot be read: {}", kFile, wrong.what()));
+        m_problem = std::format("What was asked of the team is lost, because {} cannot be read: {}", kFile, wrong.what());
     }
 }
 
 void TeamBorrower::Forget() {
     m_place.clear(), m_open.clear(), m_overs.clear(), m_lends.clear(), m_fetches.clear(), m_stopping.clear(), m_lines.clear();
-    m_isFresh = m_toSweep = true, m_isUnwritten = false;
+    m_toSweep = true, m_isUnwritten = m_isAtRest = false;
 }
 
 bool TeamBorrower::Write() {
@@ -129,14 +134,27 @@ void TeamBorrower::HasNoNetwork(bool isLocked) {
 void TeamBorrower::Rest() {
     if (m_place.empty()) return;
     for (Request& request : m_open) {
+        // All of it can be here since the last round.
+        if (request.stage == Request::Stage::Fetches && IsAllHere(request)) TakeMade(request);
         Withdraw(request);
         if (!request.HasEnded() && request.stage != Request::Stage::Hashes) AddOver(request);
     }
     for (Over& over : m_overs) over.saysAt = 0, SayOver(over);
-    for (const Request& request : m_open) DeleteOnDisk(FolderOf(request)); // what is still in use goes at the next start
-    m_open.clear();
+    // What was made is paid for, and needs nobody any more on its way into the project.
+    std::erase_if(m_open, [](const Request& request) { return request.stage != Request::Stage::Made; });
     Write();
-    Forget();
+    m_fetches.clear(), m_stopping.clear(), m_lines.clear();
+    for (auto& [pc, lent] : m_lends) lent.isSaid = false;
+    m_isAtRest = m_toSweep = true, m_sweepsAt = 0;
+}
+
+void TeamBorrower::IsTurnedOff(HostBase& host) {
+    if (!m_isAtRest) {
+        if (const fs::path place = m_store.Settled(); !place.empty()) Read(place), Rest();
+        m_isAtRest = true;
+    }
+    if (!m_place.empty()) Sweep();
+    if (!m_problem.empty()) host.Log(LogLevel::Warning, "team", std::exchange(m_problem, {}));
 }
 
 void TeamBorrower::GiveUpOld() {
@@ -196,18 +214,26 @@ void TeamBorrower::Step(Request& request) {
     if (request.stage == Stage::Fetches) Fetch(request);
 }
 
+bool TeamBorrower::IsAllHere(const Request& request) const {
+    return std::ranges::all_of(std::views::iota(size_t(0), request.files.size()), [&](size_t i) {
+        std::error_code problem;
+        return fs::exists(FileOf(request, i), problem);
+    });
+}
+
 void TeamBorrower::Fetch(Request& request) {
-    bool isAll = true;
+    if (IsAllHere(request)) return TakeMade(request);
     std::error_code problem;
     for (size_t i = 0; i < request.files.size(); ++i) {
         if (fs::exists(FileOf(request, i), problem)) continue;
-        isAll = false;
         const std::string part = PathText(FolderOf(request) / std::format("{}.part", i));
         if (m_fetches.contains(part) || !IsOn(request.pc) || SteadySeconds() < request.fetchesAt) continue;
         m_link.Say({{"do", "fetch"}, {"file", request.files[i].at("file")}, {"size", request.files[i].at("size")}, {"part", part}, {"from", Json::array({request.pc})}, {"to", Json::array()}});
         m_fetches[part] = request.id;
     }
-    if (!isAll) return;
+}
+
+void TeamBorrower::TakeMade(Request& request) {
     Dies("borrow-fetched");
     Withdraw(request);
     request.stage = Request::Stage::Made;
@@ -318,7 +344,9 @@ void TeamBorrower::SetOff(const std::string& pc) {
 }
 
 void TeamBorrower::TakeWord(const std::string& pc, const Json& word) {
-    if (m_place.empty()) return;
+    // It can come with the list that lets this PC in, before the first round. What is lent is said once.
+    ReadOnce();
+    if (!IsInNetwork()) return;
     const Json say = word.at("say");
     if (say == "lends") TakeLent(pc, word);
     else if (say == "lend-uses") TakeUses(pc, word);
@@ -422,6 +450,7 @@ std::string TeamBorrower::WhyNotOn(const std::string& pc, const Json& thing, siz
 
 TeamBorrower::Choice TeamBorrower::Choose(size_t pictures, size_t largestPicture) const {
     Choice best, off = {.pc = {}, .why = kNobodyLends};
+    if (!IsInNetwork()) return off;
     std::optional<std::tuple<bool, uint64_t>> soonest;
     std::string whyNot, takesNot;
     for (const auto& [pc, lent] : m_lends) {
@@ -443,7 +472,7 @@ TeamBorrower::Choice TeamBorrower::Choose(size_t pictures, size_t largestPicture
 }
 
 std::string TeamBorrower::Ask(const std::string& name, const std::vector<Picture>& pictures, const std::string& words) {
-    if (m_place.empty()) return kOff;
+    if (!IsInNetwork()) return kOff;
     if (std::ranges::contains(m_open, name, &Request::name)) return {};
     if (pictures.empty() && (words.empty() || words.size() > kLongestWords)) return std::format("The team takes words of at most {} bytes", kLongestWords);
     size_t largest = 0;
@@ -471,7 +500,7 @@ Asked TeamBorrower::LookAt(const std::string& name) const {
     using State = Asked::State;
     if (m_place.empty()) return m_isLocked ? Asked{.state = State::Works, .progress = "The key of the network of the team cannot be opened now"} : Asked{.state = State::Failed, .why = kOff};
     const auto request = std::ranges::find(m_open, name, &Request::name);
-    if (request == m_open.end()) return {};
+    if (request == m_open.end()) return m_isAtRest ? Asked{.state = State::Failed, .why = kOff} : Asked();
     Asked asked = {.pc = request->pcName, .folder = FolderOf(*request)};
     if (request->stage == Request::Stage::Failed) return asked.state = State::Failed, asked.why = request->why, asked;
     if (request->stage != Request::Stage::Made) return asked.state = State::Works, asked.progress = ProgressOf(*request), asked;
@@ -534,7 +563,7 @@ std::string TeamBorrower::Cancel(const std::string& id) {
 }
 
 void TeamBorrower::AskUses(const std::string& pc) {
-    if (m_place.empty()) throw std::runtime_error(kNotReady);
+    if (!IsInNetwork()) throw std::runtime_error(kNotReady);
     if (!m_members.PersonOf(pc)) throw std::runtime_error("This PC is not in the team");
     if (!IsOn(pc)) throw std::runtime_error(std::format("{} is off", NameOf(pc)));
     Lines& lines = m_lines[pc];
