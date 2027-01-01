@@ -47,12 +47,21 @@ It gives the same text with `next::CrashOnPurpose  (crash_report.cpp:153)`. The 
 ## How to make it here
 
 ```powershell
+cd link; cargo fetch --locked --target x86_64-pc-windows-msvc; cd ..
 zig build release -Dtarget=x86_64-windows-gnu
 dotnet build tools/installer/NextEditor.wixproj -c Release
 ./tools/installer/pack.ps1 -Name NextEditor-0.1.0-windows-x64 -Version 0.1.0 -To zig-out/dist
 ```
 
-The first line writes `zig-out/release` and `zig-out/release-symbols`, emptied before. Without the target, Zig builds for the processor of this computer, and the program can fail on others, so the step refuses. The second needs the .NET SDK, gets [WiX](../decisions/0008-wix-installer.md) from NuGet and writes `zig-out/installer`. The third puts the files of the release together, in a new folder.
+The first line gets the crates of `nextlink.exe` ([team-network](team-network.md)), once for each `Cargo.lock`. It needs [Rust](https://rustup.rs), and only a release does: `zig build` alone does not. The second downloads no crate, and says so when one is missing. It writes `zig-out/release` and `zig-out/release-symbols`, emptied before. Without the target, Zig builds for the processor of this computer, and the program can fail on others, so the step refuses. The third needs the .NET SDK, gets [WiX](../decisions/0008-wix-installer.md) from NuGet and writes `zig-out/installer`. The fourth puts the files of the release together, in a new folder.
+
+### What has to be in it
+
+- **Every program that the source starts** is beside `nexteditor.exe`. A new one goes into the step `release` of `build.zig` by itself when it is built with `b.installArtifact`.
+- **No program needs a DLL that a fresh Windows lacks.** `nextlink.exe` has the C runtime of Microsoft in it, and is for the processor of any PC, whatever `RUSTFLAGS` says.
+- **The licenses** are in `licenses/`. Those of the crates in `nextlink.exe` are `nextlink.txt`, which `scripts/link_licenses.py` makes from `Cargo.lock` in each release, and `nextlink-rust.html`, the one of the library of Rust. A crate without a text stops the release, except one that can be taken under Apache-2.0: it gets that text.
+
+`python tests/test_release_files.py` looks at all this. Without a release it looks only at `build.zig` and the script; with `NEXTEDITOR_PROGRAM=zig-out/release/app/current/nexteditor.exe` it looks at the files too, as the workflow does.
 
 ## The workflow
 

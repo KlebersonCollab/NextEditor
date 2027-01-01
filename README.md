@@ -355,6 +355,7 @@ The repository is set up so AI agents can work on it end to end:
 | [stb](https://github.com/nothings/stb) | Images and fonts | MIT / public domain |
 | [CPython](https://www.python.org/) 3.13 | Mods | PSF |
 | [Lucide](https://lucide.dev/) | Icons | ISC |
+| [iroh](https://www.iroh.computer/) and the crates under it, in `nextlink.exe` | Network of a team | MIT / Apache-2.0 and others, see `licenses/nextlink.txt` of a release |
 
 Much of the base (agent client, terminal, window, theme) started in the editor of UzEngine, by the same author, also under Apache 2.0.
 

@@ -8,8 +8,9 @@ import os
 from pathlib import Path
 import signal
 import unittest
+from unittest import mock
 
-from editor import wait_until
+from editor import PROGRAM, wait_until
 from fake_services import glb, png
 from team import Door, Pc, Relay, TeamTest, missing, programs, unsealed
 from test_ceiling import is_running
@@ -558,6 +559,30 @@ class Looked(NetTest, ProjectTest):
     def test_a_newer_one_comes(self):
         before = os.urandom(20_000_000)
         self.comes(before, before[:10_000_000] + b"new" + before[10_000_003:])
+
+
+@unittest.skipUnless(PROGRAM.with_name("nextlink.exe").exists(), "no nextlink.exe beside the editor: NEXTEDITOR_PROGRAM has to name one of a release")
+class InstalledTest(NetTest):
+    """The network as the installer brings it: the editor copies its host and nextlink.exe, and they run from there."""
+
+    def test_the_host_has_its_program(self):
+        window, _ = self.window()
+        host = wait_until(lambda: next(self.store.glob("host/*/nexthost.exe"), None), 30, "the window did not copy the host")
+        link = host.with_name("nextlink.exe")  # where a host looks for it when it is not in a check
+        self.assertEqual(link.read_bytes(), PROGRAM.with_name("nextlink.exe").read_bytes())
+        window.kill()
+        window.wait()
+        with mock.patch("team.HOST", host):
+            pc = NetPc(self, "rui")
+            pc.link = link.with_name("missing.exe")
+            pc.start()
+            self.refused("This build has no program for the network", self.make, pc, password=self.door.password, server=self.door.address)
+            pc.end()
+            pc.link = link
+            pc.start()
+            self.make(pc, password=self.door.password, server=self.door.address)
+            board = self.board(pc, lambda board: board["state"] == "member" and board["link"] == "on")
+        self.assertEqual(board["problem"], "")
 
 
 if __name__ == "__main__":

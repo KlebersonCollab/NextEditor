@@ -66,8 +66,16 @@ jobs:
         with:
           version: 0.15.2
           use-cache: false
+      # nextlink.exe is in Rust. link/rust-toolchain.toml names the version, and rustup gets it at the first call, as in ci.yml. The step
+      # `release` downloads no crate, so they come here, each with the SHA-256 that Cargo.lock has.
+      - run: cargo fetch --locked --target x86_64-pc-windows-msvc
+        working-directory: link
       # Only here -Dofficial=true: with it the editor looks for newer releases on GitHub.
       - run: zig build release -Dtarget=x86_64-windows-gnu -Dofficial=true --summary failures
+      - name: Look that every program and license is in it
+        env:
+          NEXTEDITOR_PROGRAM: ${{ github.workspace }}/zig-out/release/app/current/nexteditor.exe
+        run: python tests/test_release_files.py
 
       # Off until there is a certificate: without the secret SIGN_LOGIN both steps change nothing. Only they get it.
       - name: Sign the programs, when there is a certificate

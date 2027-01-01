@@ -5,7 +5,7 @@ const std = @import("std");
 ///   zig build                      build into zig-out/bin, with the files that come with the editor beside it
 ///   zig build run -- <folder>      build and open it
 ///   zig build --prefix app         build another copy, so that the one that is open does not hold its files
-///   zig build release -Dtarget=x86_64-windows-gnu    what the person installs, in zig-out/release (docs/specs/release.md)
+///   zig build release -Dtarget=x86_64-windows-gnu    what the person installs, in zig-out/release, with Rust (docs/specs/release.md)
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode") orelse .ReleaseFast;
@@ -96,7 +96,7 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&placed.step);
     }
 
-    // The folder that the installer and the zip have: the same files, where nextupdate.exe looks for them, with the licenses.
+    // The folder that the installer and the zip have: the same files, where nextupdate.exe looks for them, with the licenses. nextlink.exe is added below.
     const release = b.step("release", "Write zig-out/release, for the installer and the zip");
     if (optimize == .Debug) release.dependOn(&b.addFail("a release is not a Debug build").step);
     if (target.query.isNativeCpu()) release.dependOn(&b.addFail("made for the processor of this computer only: add -Dtarget=x86_64-windows-gnu").step);
@@ -139,14 +139,41 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run.addArgs(args);
     b.step("run", "Build and open the editor").dependOn(&run.step);
 
-    // The network of a team is in Rust. Nobody else needs Rust, so no other step asks for it.
-    const link = b.addSystemCommand(&.{ "cargo", "build", "--release", "--locked", "--package", "nextlink" });
-    link.setCwd(b.path("link")); // cargo reads link/.cargo only from there
-    link.setEnvironmentVariable("CARGO_TARGET_DIR", b.pathFromRoot("zig-out/link"));
-    link.has_side_effects = true;
+    // The network of a team is in Rust. Only this step and the release ask for it, so who builds the editor needs no Rust.
+    const link = cargo(b, &.{});
     const link_program = b.addInstallBinFile(b.path("zig-out/link/release/nextlink.exe"), "nextlink.exe");
     link_program.step.dependOn(&link.step);
     b.step("link", "Build nextlink.exe, with cargo").dependOn(&link_program.step);
+
+    // In a release it is for the processor of any PC, whatever the person set for their own Rust. Nothing is downloaded here: the
+    // licenses come first, and say so when a crate is missing.
+    const licenses = std.Build.Step.Run.create(b, "write the licenses of nextlink.exe");
+    licenses.addFileArg(b.dependency("python", .{}).path("python.exe"));
+    licenses.addArg("-B");
+    licenses.addFileArg(b.path("scripts/link_licenses.py"));
+    const license_texts = licenses.addOutputDirectoryArg("licenses");
+    licenses.has_side_effects = true;
+    const rust_target = "x86_64-pc-windows-msvc";
+    const release_link = cargo(b, &.{ "--offline", "--target", rust_target });
+    release_link.setEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", "-C\x1ftarget-feature=+crt-static"); // as link/.cargo
+    release_link.step.dependOn(&licenses.step);
+    const link_placed = b.addInstallFileWithDir(b.path("zig-out/link/" ++ rust_target ++ "/release/nextlink.exe"), release_app, "nextlink.exe");
+    link_placed.step.dependOn(&release_link.step);
+    const licenses_placed = b.addInstallDirectory(.{ .source_dir = license_texts, .install_dir = release_app, .install_subdir = "licenses" });
+    for ([_]*std.Build.Step{ &link_placed.step, &licenses_placed.step }) |placed| {
+        placed.dependOn(&emptied.step);
+        release.dependOn(placed);
+    }
+}
+
+/// Builds nextlink.exe in zig-out/link.
+fn cargo(b: *std.Build, more: []const []const u8) *std.Build.Step.Run {
+    const build_link = b.addSystemCommand(&.{ "cargo", "build", "--release", "--locked", "--package", "nextlink" });
+    build_link.addArgs(more);
+    build_link.setCwd(b.path("link")); // cargo reads link/.cargo only from there
+    build_link.setEnvironmentVariable("CARGO_TARGET_DIR", b.pathFromRoot("zig-out/link"));
+    build_link.has_side_effects = true;
+    return build_link;
 }
 
 /// The version of the programs, the installer and the zips.

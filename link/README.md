@@ -1,11 +1,11 @@
 # The network of a team
 
-The list of members (`chain`), the program with the connections (`nextlink`), the door of the server (`nextdoor`) and what is said to it (`door-talk`), in Rust. Why: [0009](../docs/decisions/0009-iroh-for-the-team.md). What for: [team-network.md](../docs/specs/team-network.md). The installer does not have it yet.
+The list of members (`chain`), the program with the connections (`nextlink`), the door of the server (`nextdoor`) and what is said to it (`door-talk`), in Rust. Why: [0009](../docs/decisions/0009-iroh-for-the-team.md). What for: [team-network.md](../docs/specs/team-network.md). The installer has `nextlink`: [release.md](../docs/specs/release.md).
 
 ## Build
 
 - `cargo build --release --locked -p nextlink`, started **in `link/`**: `.cargo/config.toml` there links the C runtime in, so the program needs no `vcruntime140.dll`. Target `x86_64-pc-windows-msvc`, Rust 1.91 or later (built here with 1.97.1). `CARGO_TARGET_DIR` into `zig-out/`. About 3 minutes with `-j 4`, 10 MB.
-- `zig build link` runs this and puts `nextlink.exe` into `zig-out/bin`. No other step needs Rust. The CI has a job of its own for it.
+- `zig build link` runs this and puts `nextlink.exe` into `zig-out/bin`. Of the other steps only `zig build release` needs Rust. The CI has a job of its own for it.
 - `tests/test_nextlink.py` gets both programs by `NEXTLINK` and `IROH_RELAY`, takes 160 s and only listens on `127.0.0.1`. `iroh-relay` 1.7.0 is not in this workspace: `cargo install iroh-relay --version 1.7.0 --locked --features server --root <folder in zig-out>` (the features were not tried again here).
 
 - `tests/test_pieces.py` gets the same two programs and takes 50 s. Its files are in `zig-out/team-net/pieces/` while it runs.
@@ -18,7 +18,7 @@ The list of members (`chain`), the program with the connections (`nextlink`), th
 
 ## THIRD-PARTY
 
-`cargo tree -e normal` has 246 crates, with those of the build. No GPL, LGPL, AGPL or MPL. The texts of these go with the installer: MIT, Apache-2.0, BSD-2-Clause and BSD-3-Clause (most crates, each with its own copyright line), ISC (`ring`, `rustls-webpki`, `untrusted`), Zlib (`foldhash`, `slotmap`), Unicode-3.0 (ICU4X, 18 crates, and `unicode-ident`), CDLA-Permissive-2.0 (`webpki-roots`). Make the file from `Cargo.lock` with a tool such as `cargo-about`, not by hand.
+`cargo tree -e normal` has 246 crates, with those of the build. No GPL, LGPL, AGPL or MPL. The texts of these go with the installer: MIT, Apache-2.0, BSD-2-Clause and BSD-3-Clause (most crates, each with its own copyright line), ISC (`ring`, `rustls-webpki`, `untrusted`), Zlib (`foldhash`, `slotmap`), Unicode-3.0 (ICU4X, 18 crates, and `unicode-ident`), CDLA-Permissive-2.0 (`webpki-roots`). `zig build release` makes the file from `Cargo.lock`, with `scripts/link_licenses.py`.
 
 ## Lines of nextlink
 
