@@ -44,7 +44,9 @@ def remove(folder):
             target.unlink() if target.is_file() else shutil.rmtree(target, onexc=allow)
         except FileNotFoundError:
             pass
-        except PermissionError:
+        except OSError as failure:  # 145: a program wrote one more file between the last delete and that of the folder
+            if not isinstance(failure, PermissionError) and failure.winerror != 145:
+                raise
             return False
         return True
 
