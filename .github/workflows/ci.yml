@@ -98,6 +98,7 @@ jobs:
       - run: cargo build --release --locked --package nextdoor
       - run: cargo build --release --locked --package door-talk --features client --example door-say
       - run: python tests/test_nextlink.py
+      - run: python tests/test_pieces.py
       - run: python tests/test_nextdoor.py
 
   # The same build for each part, and the one that is kept. Every class of the tests is in one part.

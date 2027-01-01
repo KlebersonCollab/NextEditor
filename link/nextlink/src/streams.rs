@@ -4,14 +4,17 @@
 //! `answer` and a file of its own.
 
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use serde_json::{Map, Value, json};
-use tokio::io::BufReader;
+use tokio::io::{AsyncBufRead, BufReader};
 use tokio::time::timeout;
 
 use crate::lines::{self, Line};
+use crate::net::Net;
+use crate::pieces;
 use crate::why::NOT_KNOWN;
 
 /// The most bytes of a line between two PCs.
@@ -23,13 +26,15 @@ pub const FIRST_LINE: Duration = Duration::from_secs(10);
 pub type Reader = BufReader<RecvStream>;
 
 /// One stream that another member opened. The connection is on while this runs, or it ended.
-pub async fn answer(send: SendStream, recv: RecvStream) {
+pub async fn answer(net: Arc<Net>, conn: Connection, send: SendStream, recv: RecvStream) {
     let mut reader = BufReader::new(recv);
     let Ok(Ok(Some(first))) = timeout(FIRST_LINE, read(&mut reader)).await else {
         return;
     };
     match first.get("stream").and_then(Value::as_str) {
         Some("here") => is_here(send).await,
+        // An error only ends this stream, and the other PC sees that.
+        Some("pieces") => drop(pieces::give(net, conn, &first, send, reader).await),
         _ => refuse(send, reader),
     }
 }
@@ -65,7 +70,10 @@ pub async fn write(send: &mut SendStream, line: &Value) -> io::Result<()> {
 
 /// The next line, or nothing when the stream ended. A line that is too long or that is no object is
 /// an error.
-pub async fn read(reader: &mut Reader) -> io::Result<Option<Map<String, Value>>> {
+pub async fn read<R>(reader: &mut R) -> io::Result<Option<Map<String, Value>>>
+where
+    R: AsyncBufRead + Unpin,
+{
     match lines::next(reader, LINE_LIMIT).await? {
         Line::Text(line) => Ok(Some(serde_json::from_slice(&line)?)),
         Line::TooLong => Err(io::ErrorKind::InvalidData.into()),

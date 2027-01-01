@@ -21,6 +21,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::orders::{Check, Open};
 use crate::out::Out;
+use crate::pieces::Pieces;
 use crate::streams::{self, FIRST_LINE, LINE_LIMIT, Reader};
 use crate::why::{self, Close};
 
@@ -110,17 +111,20 @@ pub struct Net {
     team: Shared,
     relay_is_back: Notify,
     out: Out,
+    pieces: Arc<Pieces>,
+    /// All PCs count as outside of the house.
+    all_outside: bool,
 }
 
 fn pause_after(failures: usize) -> Duration {
     PAUSES[failures.min(PAUSES.len() - 1)]
 }
 
-fn hex(id: &EndpointId) -> Key {
+pub fn hex(id: &EndpointId) -> Key {
     Hex(*id.as_bytes())
 }
 
-fn id_of(key: &Key) -> Option<EndpointId> {
+pub fn id_of(key: &Key) -> Option<EndpointId> {
     EndpointId::from_bytes(&key.0).ok()
 }
 
@@ -182,7 +186,9 @@ impl Net {
             run: u64::from_be_bytes(run),
             team,
             relay_is_back: Notify::new(),
-            out,
+            out: out.clone(),
+            all_outside: check.outside,
+            pieces: Pieces::new(out, check),
         });
         net.out.say(json!({
             "is": "is-open", "id": hex(&net.endpoint.id()), "port": port,
@@ -258,6 +264,34 @@ impl Net {
         on.lines
             .send(Queued(line, Some(room)))
             .map_err(|_| "is-off")
+    }
+
+    pub fn pieces(&self) -> &Arc<Pieces> {
+        &self.pieces
+    }
+
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+
+    /// The one that is used, when this PC is on.
+    pub fn connection(&self, id: &EndpointId) -> Option<Connection> {
+        let team = lock(&self.team);
+        let on = team.peers.get(id)?.on.as_ref()?;
+        Some(on.conn.clone())
+    }
+
+    /// Whether what goes to this PC leaves the house.
+    pub fn is_outside(&self, conn: &Connection) -> bool {
+        if self.all_outside {
+            return true;
+        }
+        let Some(address) = way_of(&conn.paths()).1 else {
+            return true;
+        };
+        let ours = self.endpoint.addr();
+        let ours: Vec<IpAddr> = ours.ip_addrs().map(|one| one.ip()).collect();
+        !is_near(address.ip(), &ours)
     }
 
     fn say_off(&self, id: &EndpointId, why: &str) {
@@ -487,7 +521,7 @@ impl Net {
         let why = loop {
             match conn.accept_bi().await {
                 Ok((send, recv)) => {
-                    tokio::spawn(streams::answer(send, recv));
+                    tokio::spawn(streams::answer(self.clone(), conn.clone(), send, recv));
                 }
                 Err(why) => break why,
             }
@@ -610,6 +644,28 @@ fn way_of(paths: &PathList<'_>) -> (&'static str, Option<SocketAddr>) {
         .map_or(("relay", None), |path| way_name(path.remote_addr()))
 }
 
+pub fn is_by_relay(conn: &Connection) -> bool {
+    way_of(&conn.paths()).1.is_none()
+}
+
+/// An address of the same house. With IPv6 each PC has one for the whole internet, and those of a
+/// house begin with the same 64 bits.
+fn is_near(address: IpAddr, ours: &[IpAddr]) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => {
+            let is_same = |one: &IpAddr| match one {
+                IpAddr::V6(one) => one.octets()[..8] == ip.octets()[..8],
+                IpAddr::V4(_) => false,
+            };
+            ip.is_loopback()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ours.iter().any(is_same)
+        }
+    }
+}
+
 fn way_name(address: &TransportAddr) -> (&'static str, Option<SocketAddr>) {
     match address {
         TransportAddr::Ip(address) => ("direct", Some(*address)),
@@ -659,6 +715,26 @@ async fn bind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_in_the_house() {
+        let ours = ["2001:db8:1:2::5".parse().unwrap()];
+        let near = |address: &str| is_near(address.parse().unwrap(), &ours);
+        for address in [
+            "127.0.0.1",
+            "192.168.1.9",
+            "10.0.0.1",
+            "::ffff:192.168.1.9",
+            "fd00::1",
+            "fe80::1",
+            "2001:db8:1:2:ffff::9",
+        ] {
+            assert!(near(address), "{address}");
+        }
+        for address in ["8.8.8.8", "100.64.0.1", "2001:db8:1:3::5", "::ffff:8.8.8.8"] {
+            assert!(!near(address), "{address}");
+        }
+    }
 
     #[test]
     fn the_pauses_grow_to_five_minutes() {

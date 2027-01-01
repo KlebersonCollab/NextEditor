@@ -1,8 +1,10 @@
 //! nextlink: the connections between the computers of a team, for the host of NextEditor.
 //!
-//! Lines of JSON in: `open`, `members`, `sign`, `send`. Lines of JSON out: `is-open`, `relay`,
-//! `members`, `signed`, `is-on`, `way`, `came`, `is-off`, `failed`, `bad-command`. The fields of the
-//! first ones are in `orders.rs`. It ends when its input ends.
+//! Lines of JSON in: `open`, `members`, `sign`, `send`, and for files `hash`, `offer`, `withdraw`,
+//! `fetch`, `stop`, `limit`. Lines of JSON out: `is-open`, `relay`, `members`, `signed`, `is-on`,
+//! `way`, `came`, `is-off`, `failed`, `bad-command`, and for files `hashed`, `piece-count`, `whole`,
+//! `gone`, `gave`, `wrong-piece`. The fields of the first ones are in `orders.rs`. It ends when its
+//! input ends.
 //!
 //! The key of this PC comes only with `open`, and no error says what was in a line.
 
@@ -10,6 +12,7 @@ mod lines;
 mod net;
 mod orders;
 mod out;
+mod pieces;
 mod streams;
 mod why;
 
@@ -118,6 +121,12 @@ impl Link {
                 }
                 return;
             }
+            Order::Hash(path) => return self.net.pieces().hash(path),
+            Order::Offer(file, path) => return self.net.pieces().offer(file, path),
+            Order::Withdraw(file, path) => return self.net.pieces().withdraw(file, &path),
+            Order::Fetch(fetch) => return self.net.pieces().fetch(&self.net, fetch),
+            Order::Stop(file) => return self.net.pieces().stop(&file),
+            Order::Limit(upload) => return self.net.pieces().limit(upload),
         };
         out.say(done.unwrap_or_else(|why| json!({"is": "failed", "what": what, "why": why})));
     }

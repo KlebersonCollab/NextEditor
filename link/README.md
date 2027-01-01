@@ -8,6 +8,8 @@ The list of members (`chain`), the program with the connections (`nextlink`), th
 - `zig build link` runs this and puts `nextlink.exe` into `zig-out/bin`. No other step needs Rust. The CI has a job of its own for it.
 - `tests/test_nextlink.py` gets both programs by `NEXTLINK` and `IROH_RELAY`, takes 160 s and only listens on `127.0.0.1`. `iroh-relay` 1.7.0 is not in this workspace: `cargo install iroh-relay --version 1.7.0 --locked --features server --root <folder in zig-out>` (the features were not tried again here).
 
+- `tests/test_pieces.py` gets the same two programs and takes 50 s. Its files are in `zig-out/team-net/pieces/` while it runs.
+
 ## The door
 
 - `nextdoor` runs on the server: the list of each network, the knocks, and who may use the relay. How to set it up: [team-server.md](../docs/team-server.md). The Linux program is not built yet.
@@ -28,8 +30,25 @@ In, each with `"do"`:
 | `members` | `changes`: the whole chain, or what comes after the changes that are known |
 | `sign` | `change` and its fields. It comes back as `signed` and **counts only after it came with `members`**, so the door can take it first |
 | `send` | `to`, `line` (an object, at most 1 MB) |
+| `hash` | `path`. Comes back as `hashed` with the id of the file |
+| `offer`, `withdraw` | `file` (the id), `path`: others may get it from there, or not any more. Say `offer` before the others are told that the file is here: who asks sooner gets `gone` |
+| `fetch` | `file`, `size`, `part` (where it is put together), `from` (ids of PCs), `old` (an older version, only read). Said again, it adds PCs |
+| `stop` | `file`. It has ended when `failed` with `stopped` came. The `.part` stays, and only after that line it can be fetched again or deleted |
+| `limit` | `upload`: bytes for each second to PCs outside of the house, all together. 0 is no limit, 5 MB until it is said |
 
 Out, each with `"is"`: `is-open` (`id`, `port`), `relay` (`on`, `why`), `members` (persons, roles, PCs, `me`), `signed`, `is-on` and `way` (`way`, `address` to remember), `came`, `is-off` (`why`), `failed` (`what`, `why`, and `again` in seconds for a call), `bad-command`. After each `is-on` the stream is a new one, so the host says `hello` again. The words of `why` are in `chain/src/refusal.rs` and `nextlink/src/why.rs`.
+
+Out, for files. `file` is the id of a file and `id` the one of a PC, and every path that comes in is absolute:
+
+| `is` | Fields |
+|---|---|
+| `hashed` | `path`, `file`, `size` |
+| `piece-count` | `file`, `have`, `of`, at most twice a second. **After the first one `old` is not read any more** |
+| `whole` | `file`, `size`, `had` (pieces that did not have to come), `from` (`{"<id>": pieces}`). The file is in `part`, on the disk and checked. The host moves it and says `offer` with the new place; until then it is given from `part` |
+| `gone` | `file` with `path`: the offer is not this version any more and was taken out. With `id`: that PC does not have it |
+| `gave` | `id`, `file`, `pieces`, when that PC has all that it wanted |
+| `wrong-piece` | `id`, `file`, `piece` (null for a wrong list or answer), `count`. After 3 that PC is asked for nothing until the next start |
+| `failed` | `what` is `fetch` with `file`, or `hash` with `path`. `why`: `nobody-has-it`, `nobody-gives` (30 s without a PC that could, or 10 minutes without a piece), `stopped`, `too-large` (1 TB), `not-this-size`, `changed`, and for the disk `not-found`, `no-access`, `in-use`, `disk-full`, `no-file`, `disk` |
 
 A new kind of stream is one line in `answer` of `nextlink/src/streams.rs` and a file of its own.
 
@@ -45,4 +64,8 @@ A new kind of stream is one line in `answer` of `nextlink/src/streams.rs` and a 
 8. **A small question goes every 3 s** on a stream of its own, so a dead PC is `is-off` after 5 to 8 s, and not after 5.
 9. **All are called at once when the relay is back**, and not only after the pause of up to 5 minutes.
 10. **A stranger through the relay reads `refused`, a direct one `not-a-member`.** Who is taken out reads `taken-out` when connected.
-11. `nextlink --check` has only what these tests need: another protocol, and no direct way. The clock and the slow connection of the design are not built.
+11. `nextlink --check` has only what these tests need: another protocol, no direct way, all PCs outside of the house, wrong pieces, and a PC that gives some pieces and is silent then. The clock of the design is not built.
+12. **The last pieces are asked elsewhere after twice the usual time, at least 0.5 s**, and not at once: otherwise each file of one piece comes twice.
+13. **Of 64 random pieces the one that the fewest others have goes first**, so the PC with the whole file sends each about once.
+14. **Who gives checks each piece before.** A file that was changed is `gone` then, and not a wrong piece of an honest PC.
+15. **16 files at once**, the others wait: iroh allows 100 streams in a connection.
