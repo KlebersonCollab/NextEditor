@@ -246,6 +246,16 @@ After the press, and right before the rename, on the same handle, the host looks
 - **Deleted by one and changed by another at once:** the change wins. **Renamed:** a deleted path and a new one with the same id within a minute. The minute is that of the PC where it was done, and the new record names the old path in `from`, so no clocks are compared. The line says from and to, and the press renames the file and downloads nothing.
 - **Not there is not deleted:** a file that git or a program took away is **Not here**. Only what the person deletes in the editor, or says so on the page, is told as deleted.
 
+### How a button is carried out
+
+- **Where:** the host opens the shared projects when it starts, so all of this goes on without a window. `team.get` brings what is not here or behind, and `team.stop-get` stops it and also a button that waits.
+- **Buttons:** `team.take`, `team.take-both` and `team.mine-counts` when both changed it, `team.delete-too` and `team.keep` when somebody deleted it, `team.rename-too` when somebody renamed it, and `team.delete`. Each sends what the line showed: the file here and the versions.
+- **Only what was shown:** it is compared at the press, before each step, and last when nothing else can change the project. When it differs, nothing is done and the answer or the line of problems says `it changed meanwhile`.
+- **Nothing is lost:** what a button takes away goes to the Recycle Bin, also when another PC made it, and stays at its place when the bin does not take it. Another file with the new name, or with the name beside, is never touched.
+- **Who may not change the project** can only take, delete here too and rename here too.
+- **A kill:** buttons are not remembered, as nobody knows after a start what the person saw. Nothing is half done then, and the same press does the rest.
+- **Large and small letters:** a file whose name differs only by them is renamed. When the name of its folder does, it is refused, because the other files of the folder would be renamed too.
+
 ### "Only the current version"
 
 | Case | What the person gets |

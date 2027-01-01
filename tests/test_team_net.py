@@ -396,6 +396,30 @@ class Looked(NetTest, ProjectTest):
         self.assertEqual([project(pc)["refused"] for pc in (rui, bia)], [0, 0])
         wait_until(lambda: [assets(bia)[path]["pcs"] for path in ("a.png", "größe.png")] == [1, 1], 10, "she does not know that he has them")
         self.assertEqual(assets(rui)["a.png"]["pcs"], 0)
+        self.buttons(rui, bia, *games)
+
+    def buttons(self, rui, bia, his, hers):
+        """She renames the one file too, and takes his version of the other one, which both changed."""
+        def does(deed, path, **more):
+            line = assets(bia)[path]
+            file = {"path": path, "here": line["here"], "versions": [each["id"] for each in line["versions"]], "from": line["from"], **more}
+            self.assertEqual(self.press(bia, f"team.{deed}", id=PROJECT, files=[file]), {"changed": []})
+            wait_until(lambda: not project(bia)["get"]["left"], 30, lambda: f"it never ended: {project(bia)}")
+            self.assertEqual((project(bia)["get"]["done"], project(bia)["get"]["problem"]), (1, ""))
+
+        large, theirs = (his / "größe.png").read_bytes(), assets(rui)["a.png"]["here"]
+        does("rename-too", "größe.png")
+        self.assertEqual((sorted(file.name for file in hers.glob("*.png")), (hers / "größe.png").read_bytes() == large), (["a.png", "größe.png"], True))
+        self.until(bia, {"a.png": "behind"})
+        (hers / "a.png").write_text("a3", encoding="utf-8")
+        for pc in (rui, bia):
+            self.until(pc, {"a.png": "both"})
+        does("take", "a.png", take=theirs)
+        self.assertEqual((hers / "a.png").read_text(encoding="utf-8"), "a2")
+        self.assertEqual([(file.name, file.read_text(encoding="utf-8")) for file in (self.place / "bin").glob("*")], [("a (mine).png", "a3")])
+        self.rests(rui, bia)
+        for pc in (rui, bia):
+            self.until(pc, {})
 
     def comes(self, before, after):
         """Rui has `after` as big.png, and Bia presses for it and has `before` there, if anything."""

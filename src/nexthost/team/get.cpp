@@ -48,6 +48,20 @@ std::string CleanBin(const fs::path& note, const ToBin& toBin) {
     return problem;
 }
 
+/// The file that `from` holds gets the new name. Nothing goes to the bin, as nothing is there or it is not done.
+std::string RenameNow(const Place& from, const fs::path& folder, const Deed& deed) {
+    if (!from.IsStillThere()) return "Somebody put another file there meanwhile";
+    if (FoldedPath(deed.from) != FoldedPath(deed.path)) {
+        Place to(folder, deed.path);
+        if (to.Hold() == Place::Is::kFree) return to.Put(from.File(), {});
+        return to.Problem().empty() ? "another file has that name" : to.Problem();
+    }
+    // Only large and small letters differ, so both names are this file
+    const auto folderOf = [](const std::string& path) { return path.substr(0, path.rfind('/') + 1); };
+    if (folderOf(deed.from) != folderOf(deed.path)) return "the name of its folder differs by large and small letters, and other files are in it";
+    return MoveFileExW(from.File().c_str(), (folder / PathFrom(deed.path)).c_str(), 0) ? "" : std::format("It cannot be renamed: Windows answered with code {}", GetLastError());
+}
+
 bool IsNamed(const std::vector<std::string>& words, const std::string& path) {
     return std::ranges::any_of(words, [&](const std::string& word) { return word.empty() || word == path || (word.ends_with('/') && path.starts_with(word)); });
 }
@@ -441,13 +455,17 @@ void Get::Put(const std::string& path, const std::function<bool(const std::strin
     const State& state = m_given.project.state;
     const std::optional<Record> version = Wanted(path, false);
     const std::string at = item.deed ? item.deed->At() : path;
-    m_isThere = item.held == item.version.id;
+    const bool renames = item.deed && item.deed->kind == Deed::Kind::kRenameToo;
+    m_isThere = !renames && item.held == item.version.id;
     // The look at the folder is some seconds behind: what it does not know yet is a change of here, and stays
-    if (!isQuiet(path) || !isQuiet(at) || !version || version->id != item.version.id || (!m_isThere && state.HereAt(at) != item.held)) return Again(item, kBetweenLooks, "it was changed here just now");
+    if (!isQuiet(path) || !isQuiet(at) || !version || version->id != item.version.id || (renames && item.held != item.version.id) || (!m_isThere && state.HereAt(at) != item.held)) return Again(item, kBetweenLooks, "it was changed here just now");
+    if (!m_isThere && !item.held.empty() && item.deed && item.deed->kind == Deed::Kind::kTakeBoth) return Fail(path, "another file has the name " + at);
     m_putting = path, item.now = Now::kPuts;
     if (m_isThere) return;
-    m_put = std::async(std::launch::async, [this, place = item.place.get(), part = PartOf(item.version.id), isMine = state.IsMadeHere(path)] {
-        std::string problem = PutNow(*place, part, isMine);
+    // What a person takes away with a button goes to the bin always, also when another PC made it
+    const bool isMine = item.deed ? !item.held.empty() : state.IsMadeHere(path);
+    m_put = std::async(std::launch::async, [this, place = item.place.get(), part = item.Fetches() ? PartOf(item.version.id) : fs::path(), isMine, renamed = renames ? item.deed : std::nullopt, folder = m_given.project.folder] {
+        std::string problem = renamed ? RenameNow(*place, folder, *renamed) : PutNow(*place, part, isMine);
         m_given.wake();
         return problem;
     });
@@ -457,12 +475,13 @@ std::string Get::PutNow(Place& place, const fs::path& part, bool isMine) const {
     if (!isMine) return place.Put(part, {});
     const fs::path note = m_given.place / "bin.json";
     if (std::string problem = WriteWhole(note, Json{{"file", PathText(place.File())}, {"number", NumberOf(place.File())}}.dump()); !problem.empty()) return problem;
-    std::string problem = place.Put(part, [&](const fs::path& second) {
+    const ToBin toBin = [&](const fs::path& second) {
         AtStep("second name");
         std::string why = Bin()(second);
         AtStep("bin");
         return why;
-    });
+    };
+    std::string problem = part.empty() ? place.Remove(toBin) : place.Put(part, toBin);
     std::error_code ignored;
     fs::remove(note, ignored); // who takes the file out of the bin again keeps it
     return problem;

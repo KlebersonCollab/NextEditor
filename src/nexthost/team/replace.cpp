@@ -61,12 +61,12 @@ std::wstring Plain(const std::wstring& path) {
 }
 
 /// Takes one name of a file away, also of one that is read-only.
-void DeleteName(const std::wstring& path) {
+bool DeleteName(const std::wstring& path) {
     const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) return;
+    if (attributes == INVALID_FILE_ATTRIBUTES) return true;
     const bool isReadOnly = attributes & FILE_ATTRIBUTE_READONLY;
     if (isReadOnly) SetFileAttributesW(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
-    DeleteFileW(path.c_str());
+    return DeleteFileW(path.c_str());
 }
 
 } // namespace
@@ -237,6 +237,32 @@ std::string Place::Put(const std::filesystem::path& file, const ToBin& toBin) {
     }
     if (m_problem = Rename(file, finished.get()); !m_problem.empty()) return m_problem;
     AtStep("renamed");
+    Let();
+    return "";
+}
+
+std::string Place::Delete() {
+    // By the handle: the name is free at once, also while others read the file
+    FILE_DISPOSITION_INFO_EX gone{};
+    gone.Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+    if (SetFileInformationByHandle(m_handles->file.get(), FileDispositionInfoEx, &gone, sizeof(gone))) return "";
+    DWORD code = GetLastError();
+    if (code == ERROR_INVALID_PARAMETER || code == ERROR_NOT_SUPPORTED || code == ERROR_INVALID_FUNCTION) { // such as a USB stick
+        if (DeleteName(m_handles->Of(m_names.back()))) return "";
+        code = GetLastError();
+    }
+    return WithCode("The file there cannot be deleted", code);
+}
+
+std::string Place::Remove(const ToBin& toBin) {
+    if (m_is != Is::kFile) return m_problem = "The place is not held";
+    if (!HoldFolders(false)) return m_problem;
+    if (!IsStillThere()) return m_problem = kChanged;
+    if (m_problem = GiveToBin(toBin); !m_problem.empty()) return m_problem;
+    AtStep("bin");
+    if (!IsStillThere()) return m_problem = kChanged; // saved while the bin worked
+    if (m_problem = Delete(); !m_problem.empty()) return m_problem;
+    AtStep("deleted");
     Let();
     return "";
 }

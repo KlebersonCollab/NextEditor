@@ -605,6 +605,12 @@ std::string Meeting::Do(const std::string& id, std::vector<Deed> deeds, Json& ch
     changed = Json::array();
     for (Deed& deed : deeds) {
         const std::string path = deed.path;
+        if (deed.kind == Deed::Kind::kTakeBoth && m_projects.Find(id)->state.Has(path)) {
+            const State::Line line = m_projects.Find(id)->state.LineOf(path, m_projects.Find(id)->Rules([](const std::string&) { return true; }));
+            const auto version = std::ranges::find(line.versions, deed.take, &Record::id);
+            const Members::Person* const by = version == line.versions.end() ? nullptr : m_members.WithNumber(version->by.pc).first;
+            deed.beside = PathBeside(path, by ? by->name : "another", deed.take);
+        }
         if (const std::string why = queue.get->Do(std::move(deed)); !why.empty()) changed.push_back({{"path", path}, {"why", why}});
     }
     return "";

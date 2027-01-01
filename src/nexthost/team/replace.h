@@ -41,6 +41,10 @@ public:
     /// Puts this whole file there with one rename, and lets go. What is there goes to the bin first when one is given, or is gone.
     /// Only after Hold, and when somebody put another file there since, it does nothing and says so.
     std::string Put(const std::filesystem::path& file, const ToBin& toBin);
+    /// What is there goes to the bin, and nothing comes. As Put, only for a file that is held and still there.
+    std::string Remove(const ToBin& toBin);
+    /// The file that is held still has this name: many programs save by a rename over it.
+    bool IsStillThere() const;
 
     const std::filesystem::path& File() const { return m_file; }
     const std::string& Problem() const { return m_problem; }
@@ -51,9 +55,8 @@ private:
     struct Handles;
     /// Each folder on the way is a true one and stays where it is, as its handle is kept. Those that are missing are made when asked for.
     bool HoldFolders(bool makes);
-    /// The file that is held still has this name: many programs save by a rename over it.
-    bool IsStillThere() const;
     std::string GiveToBin(const ToBin& toBin) const;
+    std::string Delete();
     std::string Rename(const std::filesystem::path& file, void* finished);
     bool Refuse(Is is, std::string problem);
 

@@ -2,6 +2,7 @@
 /// one command with its parts divided by tabs, and each gets one line as answer:
 ///   hold                 free, file, "open: programs" or "refused: problem"
 ///   put <file> [<bin>]   ok, or the problem. The bin is a folder, or "recycle", "refuses", "forgets".
+///   remove <bin>         as put, and nothing comes
 ///   let
 ///   die <step>           the next put ends the program there, as the Task Manager does
 ///   stop <step>          the next put says "at <step>" there and waits for a line
@@ -17,14 +18,14 @@ std::string g_dies, g_stops;
 
 std::filesystem::path PathOf(const std::string& text) { return std::u8string(text.begin(), text.end()); }
 
-std::string Put(next::team::Place& place, const std::string& file, const std::string& bin) {
-    if (bin.empty()) return place.Put(PathOf(file), {});
-    if (bin == "recycle") return place.Put(PathOf(file), next::team::ToRecycleBin);
-    return place.Put(PathOf(file), [&](const std::filesystem::path& name) -> std::string {
+next::team::ToBin BinOf(const std::string& bin) {
+    if (bin.empty()) return {};
+    if (bin == "recycle") return next::team::ToRecycleBin;
+    return [bin](const std::filesystem::path& name) -> std::string {
         if (bin == "refuses") return "the bin is full";
         if (bin == "forgets") return "";
         return MoveFileExW(name.c_str(), (PathOf(bin) / name.filename()).c_str(), 0) ? "" : "the test could not move it";
-    });
+    };
 }
 
 std::string Hold(next::team::Place& place) {
@@ -73,8 +74,10 @@ int main() {
         else if (what == "die") g_dies = line;
         else if (what == "stop") g_stops = line;
         else if (what == "put") {
-            const std::string file = Take(line), problem = Put(place, file, line);
+            const std::string file = Take(line), problem = place.Put(PathOf(file), BinOf(line));
             if (!problem.empty()) said = problem;
+        } else if (what == "remove") {
+            if (const std::string problem = place.Remove(BinOf(line)); !problem.empty()) said = problem;
         } else return 2;
         std::cout << said << std::endl;
     }

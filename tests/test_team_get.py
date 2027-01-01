@@ -202,6 +202,7 @@ class Many(Comes):
         self.write(rui, c="c1")
         self.until(bia, {"c.png": "not-here"})
         self.again(bia, rui, "--team-room", "1000")
+        self.until(bia, {"c.png": "not-here"})  # the other one may have to tell it again
         self.get(bia, "c.png")
         self.ends(bia, done=0)
         self.assertIn("5.0 GB more", self.about(bia)["problem"])

@@ -511,9 +511,71 @@ class Replace(unittest.TestCase):
         self.finished()
         self.test_two_at_once_in_a_free_place()
 
+    def test_removed(self):
+        for mode in (stat.S_IWRITE, stat.S_IREAD):
+            file = self.old()
+            os.chmod(file, mode)
+            place = self.at()
+            self.assertEqual(place.ask("remove", self.bin), "The place is not held")
+            self.assertEqual(place.ask("hold"), "file")
+            for bin, problem in (("refuses", "the bin is full"), ("forgets", "The bin did not take the file")):
+                self.assertEqual(place.ask("remove", bin), problem)
+                self.assertNothingDone({"art/a.png": OLD})
+            os.chmod(file, mode)  # the name for the bin that was taken away again made it writable
+            with Opened(file, READ, SHARES_ALL):  # the name is free at once all the same
+                self.assertEqual(place.ask("remove", self.bin), "ok")
+                self.assertEqual(list(file.parent.iterdir()), [])
+            self.assertEqual(self.files(self.bin), {"a (mine).png": OLD})
+            self.assertEqual(place.ask("hold"), "free")
+            self.assertEqual(place.ask("remove", self.bin), "The place is not held")
+            os.chmod(self.bin / "a (mine).png", stat.S_IWRITE)
+            (self.bin / "a (mine).png").unlink()
+
+    def test_saved_before_it_is_removed(self):
+        file = self.old()
+        place = self.at()
+        place.ask("hold")
+        self.save(file)
+        self.assertEqual(place.ask("remove", self.bin), CHANGED)
+        self.assertNothingDone({"art/a.png": SAVED})
+        file.write_bytes(OLD)
+        place.ask("hold")
+        place.ask("stop", "second name")
+        self.assertEqual(place.ask("remove", self.bin), "at second name")
+        self.save(file)
+        self.assertEqual(place.ask("go"), CHANGED)
+        self.assertEqual(self.files(), {"art/a.png": SAVED})
+        self.assertEqual(self.files(self.bin), {"a (mine).png": OLD})
+
+    def test_removed_from_an_older_disk(self):
+        if self.probe == "whole.exe":
+            self.probe = build("older delete", OLDER_DELETE, ONE_NAME)
+        os.chmod(self.old(), stat.S_IREAD)
+        place = self.at()
+        place.ask("hold")
+        self.assertEqual(place.ask("remove", self.bin), "ok")
+        self.assertEqual((self.files(), self.files(self.bin)), ({}, {"a (mine).png": OLD}))
+
+    def test_killed_while_it_is_removed(self):
+        for step in ("second name", "bin", "deleted"):
+            with self.subTest(step):
+                remove(self.bin)
+                self.bin.mkdir()
+                self.old()
+                place = self.at()
+                place.ask("hold")
+                place.ask("die", step)
+                self.assertEqual(place.ask("remove", self.bin), "", "it was not killed")
+                self.assertEqual(place.program.wait(20), 9)
+                self.assertEqual("art/a.png" in self.files(), step != "deleted")
+                self.assertEqual({*self.files().values(), *self.files(self.bin).values()}, {OLD})
+                for file in (self.project / "art").iterdir():
+                    file.unlink()
+
 
 NO_BIN = ("FOF_ALLOWUNDO | ", "")
 OLDER_RENAME = ("finished, FileRenameInfoEx,", "finished, static_cast<FILE_INFO_BY_HANDLE_CLASS>(99),")
+OLDER_DELETE = ("get(), FileDispositionInfoEx,", "get(), static_cast<FILE_INFO_BY_HANDLE_CLASS>(99),")
 ONE_NAME = ("if (CreateHardLinkW(", "if (SetLastError(ERROR_INVALID_FUNCTION); false && CreateHardLinkW(")
 LINK_ON_THE_WAY ='if (IsLink(about)) return Refuse(Is::kRefused, std::format("The folder'
 # Each guard of the library in another way, and the test that sees it
@@ -547,6 +609,13 @@ GUARDS = {
     "a copy for the bin": ("test_bin", ONE_NAME, ("CopyFileW(file.c_str(), second.c_str(), TRUE)", "false")),
     "the older rename lets go": ("test_disk_with_the_older_rename_only", OLDER_RENAME, ("m_handles->file.reset();", "")),
     "the older rename of a read-only one": ("test_disk_with_the_older_rename_only", OLDER_RENAME, ("if (replaces) SetFileAttributesW(place.c_str(), FILE_ATTRIBUTE_NORMAL);", "")),
+    "only what is held is removed": ("test_removed", ('if (m_is != Is::kFile) return m_problem = "The place is not held";', 'if (m_is != Is::kFile) return "";')),
+    "the same file is removed": ("test_saved_before_it_is_removed", ("if (!IsStillThere()) return m_problem = kChanged;\n    if (m_problem = Give", "if (m_problem = Give")),
+    "the same file is removed after the bin": ("test_saved_before_it_is_removed", ("if (!IsStillThere()) return m_problem = kChanged; // saved", "// saved")),
+    "what the bin did not take stays": ("test_removed", ("if (m_problem = GiveToBin(toBin); !m_problem.empty()) return m_problem;\n    AtStep", "GiveToBin(toBin);\n    AtStep")),
+    "removed while another reads": ("test_removed", ("FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | ", "")),
+    "a read-only one is removed": ("test_removed", (" | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE", "")),
+    "the older delete": ("test_removed_from_an_older_disk", OLDER_DELETE, ("if (DeleteName(m_handles->Of(m_names.back()))) return", "if (false) return")),
     "the older rename in a free place": ("test_disk_with_the_older_rename_only", OLDER_RENAME, ("replaces ? MOVEFILE_REPLACE_EXISTING : 0", "MOVEFILE_REPLACE_EXISTING")),
 }
 
