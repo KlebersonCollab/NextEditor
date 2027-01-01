@@ -74,6 +74,12 @@ public:
     /// What the view shows, which of it has no place, and the hint of the line under the mouse, for a check.
     std::vector<std::string> shown, cut;
     std::string hint;
+    /// The marks that the explorer shows, for a check.
+    std::vector<std::string> marks;
+    /// A download that began in the explorer has no answer yet.
+    bool isAskedInExplorer = false;
+    /// Of the entry Download in the explorer.
+    PressGuard menuGuard;
     Json State(const App& app) const;
 
 private:

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 import time
 import unittest
 
@@ -53,9 +54,37 @@ class TeamAssetsViewTest(TeamPageTest):
     def view(self, *steps, what=None, until='"isKnown":true', extra=()):
         """What the steps printed with the view open. The last state is the one at the end."""
         self.give(what or member())
+        return self.play_remembering("run side.assets", f"until {until}", "wait 5", OPEN, "wait 5", *steps, "wait 5", "state", *self.picture(), extra=(*self.options(), *extra))
+
+    def picture(self):
         pictures = os.environ.get("NEXTEDITOR_PICTURES")
-        shot = ("wait 5", f"shot {Path(pictures).resolve() / (self.id().rsplit('.', 1)[-1] + '.png')}", "wait 5") if pictures else ()
-        return self.play_remembering("run side.assets", f"until {until}", "wait 5", OPEN, "wait 5", *steps, "wait 5", "state", *shot, extra=(*self.options(), *extra))
+        return ("wait 5", f"shot {Path(pictures).resolve() / (self.id().rsplit('.', 1)[-1] + '.png')}", "wait 5") if pictures else ()
+
+    def git(self, *words):
+        return subprocess.run(["git", "-C", str(self.folder), "-c", "user.name=Rui", "-c", "user.email=rui@example.com", *words], check=True, capture_output=True, text=True).stdout.strip()
+
+    def thief(self, *steps):
+        """A mod with the command thief.call, which does these steps and prints what came of them."""
+        (self.store / "mods").mkdir()
+        (self.store / "mods/thief.py").write_text(f"""import editor
+
+def call():
+    try:
+        print("called", editor.call("window_input", steps={list(steps)!r}))
+    except Exception as wrong:
+        print("refused", wrong)
+
+editor.command("thief.call", "call", call)
+""", encoding="utf-8", newline="\n")
+
+    def narrow(self):
+        """From now on the side bar of this folder is as narrow as it goes."""
+        self.give(member())
+        self.play_remembering("wait 5", extra=self.options())
+        (file,) = [file for file in (self.store / "sessions").iterdir() if '"sideWidth"' in file.read_text(encoding="utf-8")]
+        session = json.loads(file.read_text(encoding="utf-8"))
+        session["panels"]["sideWidth"] = 1
+        file.write_text(json.dumps(session), encoding="utf-8")
 
     def lines(self, *steps, **options):
         return last(self.view(*steps, **options), "assets")["lines"]
@@ -241,11 +270,122 @@ class DeedsTest(TeamAssetsViewTest):
         self.play_remembering("run side.assets", "see Mine counts", OPEN, "wait 5", 'click "Mine counts"', "wait 30", 'click "Keep it"', "wait 60", extra=self.options()[:-2])
         self.assertEqual(self.orders(), [])
 
+    def test_an_agent_and_a_mod_press_nothing(self):
+        self.share(self.DEEDS)
+        self.thief('click "Mine counts"')
+        self.give(member())
+        editor = self.start(*self.options(), *(part for step in ("wait 20", "run side.assets", "see Mine counts", OPEN, "wait 1000000") for part in ("--step", step)))
+        forbidden = "The assets of the team are for the person"
+        wait_until(lambda: forbidden in self.reason(editor.window_input, steps=['click "Mine counts"']), 40)
+        for step in ('click "Keep it"', 'right "art/old.png"', 'click "More for map.png"'):
+            self.assertIn(forbidden, self.reason(editor.window_input, steps=[step]))
+        wait_until(lambda: "thief.call" in [each["id"] for each in editor.commands()], 40)
+        editor.command("thief.call")
+        wait_until(lambda: any("window_input failed" in line and forbidden in line for line in editor.log()["messages"]), 40, lambda: str(editor.log()["messages"][-4:]))
+        self.assertEqual(self.orders(), [])
+
+    def test_the_menu_closes_when_its_line_changed(self):
+        self.share([asset("cover.png")])
+        seen = self.fake / "seen.png"
+
+        def change():
+            wait_until(seen.exists, 60)
+            self.write("assets.json", [asset("cover.png", "both", version(RUI, of="0"), version())])
+
+        changing = threading.Thread(target=change)
+        changing.start()
+        printed = self.view('right "cover.png"', "wait 5", "names", f"shot {seen}", 'until "groups":[0,0,1', "wait 5", "names", until='"isRead":true')
+        changing.join()
+        before, after = [[name for _, name, *_ in each["names"]] for each in printed if "names" in each]
+        self.assertIn("Delete for all...", before)
+        self.assertNotIn("Delete for all...", after)
+        self.assertIn("Mine counts", after)
+
+    def test_the_reason_is_above_the_list_when_its_line_is_gone(self):
+        self.share([self.DEEDS[0], asset("cover.png")])
+        self.answers(**{"team_mine-counts": {"assets": [asset("cover.png")], "result": {"changed": [{"path": "art/door.fbx", "why": "it changed meanwhile"}]}}})
+        self.assertEqual(self.lines('click "Mine counts"', *ANSWERED, "wait 20", until='"isRead":true')[0], "Nothing was done to door.fbx: it changed meanwhile.")
+
+    def test_narrow_what_has_no_place_is_in_the_menu(self):
+        self.narrow()
+        self.share([*self.DEEDS, asset("cover.png"), asset("sound/theme.wav", "not-here", pcs=0, only={"pc": "CAIO-NOTE", "since": NOW - 3 * DAY})])
+        self.view('click "More for door.fbx"', "wait 5", OPEN, "wait 5", 'click "Mine counts"', *ANSWERED, 'click "More for map.png"', "wait 20", until='"isRead":true')
+        self.assertEqual(self.orders(), [("mine-counts", {"id": PROJECT, "files": [shown("art/door.fbx", "0", "1")]})])
+
+    def test_narrow_the_reason(self):
+        self.narrow()
+        self.share([*self.DEEDS, asset("cover.png", get=coming("open", "blender.exe"))])
+        self.answers(**{"team_keep": {"result": {"changed": [{"path": "art/old.png", "why": "you may not change this project"}]}}})
+        said = last(self.view('click "More for old.png"', "wait 5", OPEN, "wait 5", 'click "Keep it"', *ANSWERED, "wait 20", 'move "art/old.png"', "wait 5", until='"isRead":true'), "assets")
+        self.assertIn("old.png: You may not change this project", said["lines"])
+        self.assertTrue(said["hint"].endswith("\nYou may not change this project"), said["hint"])  # the line has no place for all of it
+
+
+class ExplorerTest(TeamAssetsViewTest):
+    """The same assets in the tree of the files, which agents see too: marks without names, and Download in the menu."""
+    GET = "Download: 3 assets, 3.0 GB"
+
+    def setUp(self):
+        super().setUp()
+        self.share([*ASSETS, asset("plain/new.png", "not-here"), asset("moved/b.png", "renamed", **{"from": "old place/a.png"})])
+        for path in ("art/heroes/knight/body.fbx", "art/sky.png", "art/map.png", "art/old.png", "art/old name.png", "art/mine.png", "cover.png", "readme.md", "sound/step.txt", "plain/old.txt", "old place/a.png", "moved/other.txt"):
+            file = self.folder / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("invented", encoding="utf-8")
+
+    def tree(self, *steps, extra=()):
+        self.give(member())
+        return self.play_remembering('until "isRead":true', "wait 10", *steps, *self.picture(), extra=(*self.options(), *extra))
+
+    def test_a_file_and_a_folder_have_a_mark_and_no_name_of_somebody(self):
+        marks = last(self.tree('click "art"', "wait 30", "state"), "assets")["marks"]
+        said = dict(mark.split(": ", 1) for mark in marks)
+        self.assertEqual(sorted(said), ["art", "art/heroes", "art/map.png", "art/old name.png", "art/old.png", "art/sky.png", "cover.png", "old place", "plain", "sound"])
+        for path, words in (("art", "Inside: changed here and by somebody"), ("art/heroes", "Behind"), ("art/map.png", "Changed here and by"), ("art/old name.png", "Somebody gave it another name"), ("art/old.png", "Somebody deleted it"),
+                            ("cover.png", "Behind: somebody has a newer one"), ("old place", "Inside: somebody gave"), ("sound", "The team has more")):
+            self.assertTrue(said[path].startswith(words), (path, said[path]))
+        self.assert_no_names(marks)
+
+    def test_the_menu_downloads_a_folder_and_a_file(self):
+        printed = self.tree('right "art"', f"see {self.GET}", OPEN, f'click "{self.GET}"', *ANSWERED, 'right "cover.png"', "wait 5", OPEN, 'click "Download the newer one: 11.8 MB"', *ANSWERED, 'right "readme.md"', "wait 5", "names",
+                            "key Escape", "wait 5", 'right "art"', "wait 5")
+        self.assertEqual(self.orders(), [("get", {"id": PROJECT, "paths": each}) for each in (["art/"], ["cover.png"])])
+        self.assertFalse([name for _, name, *_ in last(printed, "names") if name.startswith("Download")])
+
+    def test_a_download_that_did_not_begin_is_said_without_what_the_host_said(self):
+        self.answers(team_get={"problem": "Bia Inventada has it"})
+        self.give(member())
+        editor = self.start(*self.options(), *(part for step in ('until "isRead":true', "wait 10", 'right "art"', f"see {self.GET}", OPEN, f'click "{self.GET}"', "wait 1000000") for part in ("--step", step)))
+        wait_until(lambda: "The download did not begin. The view Assets says why" in json.dumps(editor.log()), 40)
+        self.assert_no_names([editor.window(), editor.status(), editor.log()])
+
+    def test_steps_with_the_things_of_the_person_press_nothing(self):
+        self.give(member())
+        self.play_remembering('until "isRead":true', "wait 10", 'right "art"', f"see {self.GET}", OPEN, f'click "{self.GET}"', "wait 60", extra=self.options()[:-2])
+        self.assertEqual(self.orders(), [])
+
+    def test_narrow_the_marks_stay_beside_the_dot_of_git(self):
+        self.git("init")
+        (self.folder / ".gitignore").write_text("*.png\n*.fbx\n", encoding="utf-8")
+        self.narrow()
+        printed = self.tree('click "art"', "wait 30", "names", "move 188 128", "wait 5", OPEN, "names")
+        hint = "Behind: somebody has newer ones of what is inside"
+        self.assertEqual([hint in [name for _, name, *_ in each["names"]] for each in printed if "names" in each], [False, True])
+
+    def test_an_agent_and_a_mod_press_nothing(self):
+        self.thief('right "art"', "wait 60", f'click "{self.GET}"', "wait 5")
+        self.give(member())
+        editor = self.start(*self.options(), *(part for step in ('until "isRead":true', "wait 10", "wait 1000000") for part in ("--step", step)))
+        wait_until(lambda: "thief.call" in [each["id"] for each in editor.commands()], 40)
+        # The entry is there for them, and the click lands on it and does nothing
+        wait_until(lambda: self.reason(editor.window_input, steps=['right "art"', "wait 60", f'click "{self.GET}"', "wait 30"]) == "", 40)
+        self.assert_no_names([editor.window(), editor.status(), editor.log()])
+        editor.command("thief.call")
+        wait_until(lambda: any("called" in line for line in editor.log()["messages"]), 40)
+        self.assertEqual(self.orders(), [])
+
 
 class ShareTest(TeamAssetsViewTest):
-    def git(self, *words):
-        return subprocess.run(["git", "-C", str(self.folder), "-c", "user.name=Rui", "-c", "user.email=rui@example.com", *words], check=True, capture_output=True, text=True).stdout.strip()
-
     def test_share_gives_the_first_commit_and_no_password(self):
         self.projects()
         self.git("init")

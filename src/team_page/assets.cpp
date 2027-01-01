@@ -100,23 +100,28 @@ void DrawFold(App& app, const AssetRow& row) {
     const std::string name = isGroup ? kTitles[static_cast<size_t>(row.group)] : row.name, sum = std::to_string(row.sum.count) + (row.sum.size ? ", " + SizeText(row.sum.size) : "");
     app.assets.shown.push_back(name + ": " + sum);
     NameItem(name);
-    Tooltip(isGroup ? name.c_str() : row.path.c_str());
+    Tooltip(((isGroup ? name : row.path) + ": " + sum).c_str());
     const RowPlace place = BeginRow(comes && row.sum.toGet, comes && row.sum.getting);
     const ImVec2 from = place.from;
     const bool hasButtons = place.isOver && (place.hasGet || place.hasStop);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f, sumAt = place.to.x - Px(metric::kGap) - ImGui::CalcTextSize(sum.c_str()).x;
-    const float end = (hasButtons ? place.End() : sumAt) - Px(metric::kMargin);
+    const float y = from.y + (height - ImGui::GetFontSize()) * 0.5f;
     float x = from.x + Px(metric::kIndent) * static_cast<float>(row.depth + !isGroup);
     draw->AddText({x, y}, color::kMuted, row.isOpen ? icon::kChevronDown : icon::kChevronRight);
     x += Px(metric::kSectionText);
     if (!isGroup) draw->AddText({x, y}, color::kMuted, row.isOpen ? icon::kFolderOpen : icon::kFolder), x += Px(metric::kTwistie);
     PushText(isGroup ? GetFonts().bold : nullptr, metric::kText);
     const ImVec2 size = ImGui::CalcTextSize(name.c_str());
+    ImGui::PopFont();
+    const auto startOf = [&](const std::string& text) { return place.to.x - Px(metric::kGap) - ImGui::CalcTextSize(text.c_str()).x; };
+    // In a narrow view the name matters more than the size, which is in the hint too
+    const std::string told = x + size.x > startOf(sum) - Px(metric::kMargin) ? std::to_string(row.sum.count) : sum;
+    const float end = (hasButtons ? place.End() : startOf(told)) - Px(metric::kMargin);
     if (x + size.x > end) app.assets.cut.push_back(name);
+    PushText(isGroup ? GetFonts().bold : nullptr, metric::kText);
     ImGui::RenderTextEllipsis(draw, {x, y}, {end, y + size.y}, end, name.c_str(), nullptr, &size);
     ImGui::PopFont();
-    if (!hasButtons) draw->AddText({sumAt, y}, color::kFaint, sum.c_str());
+    if (!hasButtons) draw->AddText({startOf(told), y}, color::kFaint, told.c_str());
     const bool isOn = app.assets.guard.MayPress(place.from, place.to, NumberOf(AssetFoldKey(row.group, row.path), row.sum)) && MayPress(app);
     const int pressed = DrawButtons(place, isGroup ? "these" : name, std::format(": {}, {}", row.sum.toGet, SizeText(row.sum.sizeToGet)), isOn);
     if (pressed > 0) app.assets.Get(app, app.assets.List()->Cover(row.group, row.path));
@@ -137,7 +142,7 @@ void DrawLine(App& app, const AssetRow& row, const AssetLine& line) {
     const float deedsTop = from.y + Px(kLineHeight + (why.empty() ? 0 : kUntouchedHeight));
     if (ImGui::IsItemHovered()) {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) OpenDeedMenu(app, line);
-        if (!place.IsOverButtons() && ImGui::GetIO().MousePos.y < deedsTop) app.assets.hint = HintOf(line), Tooltip(app.assets.hint.c_str());
+        if (!place.IsOverButtons() && ImGui::GetIO().MousePos.y < deedsTop) app.assets.hint = HintOf(line) + (why.empty() ? "" : "\n" + why), Tooltip(app.assets.hint.c_str());
     }
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const FileIcon image = IconOf(line.path);
@@ -219,9 +224,12 @@ void DrawGetAll(App& app, const AssetList& list, const Json& get) {
         // While it comes each file changes the numbers, and Stop is the same for all of them
         const size_t what = isGetting ? NumberOf("stop", {}) : NumberOf("all", sum);
         ImGui::BeginDisabled(!app.assets.guard.MayPress(from, {from.x + width, from.y + Px(metric::kField)}, what) || !MayPress(app));
-        if (isGetting ? TextButton(icon::kSquare, "Stop", false, width) : TextButton(icon::kDownload, std::format("Download all: {}, {}", sum.toGet, SizeText(sum.sizeToGet)).c_str(), true, width))
+        const std::string much = std::format(": {}, {}", sum.toGet, SizeText(sum.sizeToGet)), whole = "Download all" + much;
+        const bool isWide = TextButtonWidth(icon::kDownload, whole.c_str()) <= width;
+        if (isGetting ? TextButton(icon::kSquare, "Stop", false, width) : TextButton(icon::kDownload, isWide ? whole.c_str() : ("All" + much).c_str(), true, width))
             isGetting ? app.assets.StopGet(app, {""}) : app.assets.Get(app, {""});
         ImGui::EndDisabled();
+        if (!isGetting && !isWide) Tooltip(whole.c_str());
     }
     if (isGetting) {
         Line(app, left ? std::format("{} of {}, {} left", SizeText(number("have")), SizeText(number("of")), CountText(left, "asset", "assets")) : "Looking for what has to come...", color::kAccent);

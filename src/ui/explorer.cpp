@@ -4,6 +4,7 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "settings/workspace_file.h"
+#include "team_page/asset_marks.h"
 #include "ui/file_icons.h"
 #include "ui/file_work.h"
 #include "ui/icons.h"
@@ -245,6 +246,7 @@ void DrawRowMenu(App& app, ExplorerState& state, const Entry& entry) {
     ImGui::Separator();
     if (MenuEntry("Rename...", nullptr, "F2")) state.naming = Naming{Naming::Kind::Rename, FolderOf(entry.path), entry.path, entry.name, true};
     if (MenuEntry("Delete", nullptr, "Delete")) state.deleting = entry.path;
+    DrawAssetEntry(app, entry.path, entry.isFolder); // at the end: it comes and goes by itself, and nothing may move by that
     ImGui::EndPopup();
 }
 
@@ -280,7 +282,19 @@ void DrawRow(App& app, ExplorerState& state, const Row& row) {
     const FileIcon image = entry.isFolder ? FileIcon{isOpen ? icon::kFolderOpen : icon::kFolder, color::kMuted} : IconOf(entry.name);
     draw->AddText({x, y}, image.tint, image.image);
     const char mark = app.git.MarkOf(app.Resolve(entry.path));
-    draw->AddText({x + Px(metric::kTwistie), y}, GetFileWork().IsCut(app.Resolve(entry.path)) ? color::kFaint : TintOf(mark), entry.name.c_str());
+    const ImU32 tint = GetFileWork().IsCut(app.Resolve(entry.path)) ? color::kFaint : TintOf(mark);
+    if (const AssetMark* team = AssetMarkOf(app, entry.path, entry.isFolder)) {
+        // Left of the place of the dot, in one column for files and folders. A long name ends before it
+        const ImVec2 at{right - Px(metric::kMargin + metric::kGap) - Px(3) - ImGui::CalcTextSize(team->icon).x, y}, size = ImGui::CalcTextSize(entry.name.c_str());
+        const float end = at.x - Px(metric::kGap);
+        ImGui::PushStyleColor(ImGuiCol_Text, tint);
+        ImGui::RenderTextEllipsis(draw, {x + Px(metric::kTwistie), y}, {end, y + size.y}, end, entry.name.c_str(), nullptr, &size);
+        ImGui::PopStyleColor();
+        draw->AddText(at, *team->tint, team->icon);
+        if (IsOver({at.x, from.y}, {right, from.y + height})) Tooltip(team->hint);
+    } else {
+        draw->AddText({x + Px(metric::kTwistie), y}, tint, entry.name.c_str());
+    }
     // A folder with changes inside has a dot at the end of its row, as in VS Code.
     if (entry.isFolder && mark && mark != '!') draw->AddCircleFilled({right - Px(metric::kMargin), from.y + height * 0.5f}, Px(3), TintOf(mark));
     if (isPressed) {
@@ -358,6 +372,7 @@ void DrawExplorer(App& app) {
     DrawCopying();
     FollowDocument(app, state);
     ShowArrived(app, state);
+    BeginAssetMarks(app);
     if (!ImGui::GetDragDropPayload()) state.dropFolder.reset();
     ImGui::BeginChild("##tree");
     if (state.keepsKeys > 0) --state.keepsKeys, ImGui::SetWindowFocus();

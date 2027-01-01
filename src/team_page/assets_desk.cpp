@@ -214,7 +214,7 @@ Json AssetsDesk::State(const App& app) const {
     Json groups = Json::array();
     if (m_list)
         for (const auto& group : m_list->groups) groups.push_back(group.size());
-    return {{"isWaiting", app.team.IsWaiting()}, {"isKnown", IsKnown()}, {"isShared", Project().is_object()}, {"hasOrigin", m_origin != nullptr}, {"isRead", m_list != nullptr}, {"waiting", Waiting()}, {"groups", groups}, {"lines", shown}, {"cut", cut}, {"hint", hint}};
+    return {{"isWaiting", app.team.IsWaiting()}, {"isKnown", IsKnown()}, {"isShared", Project().is_object()}, {"hasOrigin", m_origin != nullptr}, {"isRead", m_list != nullptr}, {"waiting", Waiting()}, {"groups", groups}, {"lines", shown}, {"cut", cut}, {"hint", hint}, {"marks", marks}};
 }
 
 } // namespace next
