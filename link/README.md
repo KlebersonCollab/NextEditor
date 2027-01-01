@@ -33,9 +33,9 @@ In, each with `"do"`:
 | `check-records` | `batch`, `records`: of each one `key` (of the PC, as the list has it), `bytes`, `sign`. Comes back as `checked-records` with `batch` and `good`, a true or false for each |
 | `send` | `to`, `line` (an object, at most 1 MB) |
 | `hash` | `path`. Comes back as `hashed` with the id of the file |
-| `offer`, `withdraw` | `file` (the id), `path`: others may get it from there, or not any more. Say `offer` before the others are told that the file is here: who asks sooner gets `gone` |
-| `fetch` | `file`, `size`, `part` (where it is put together), `from` (ids of PCs), `old` (an older version, only read). Said again, it adds PCs |
-| `stop` | `file`. It has ended when `failed` with `stopped` came. The `.part` stays, and only after that line it can be fetched again or deleted |
+| `offer`, `withdraw` | `file` (the id), `path`: others may get it from there, or not any more. `offer` can have `to` (ids of PCs): only these may, and `[]` is nobody. Without it all members may. Said again it replaces the one before, also for the `part` of a download. Of several places each counts. A PC that may not gets `gone`, as for a file that is not here, and what is on its way to it is cut. Say `offer` before the others are told that the file is here: who asks sooner gets `gone` |
+| `fetch` | `file`, `size`, `part` (where it is put together), `from` (ids of PCs), `old` (an older version, only read), `to` (who may have what came, while it comes and from `part`, as for `offer`). Said again with the same `part` it adds PCs and replaces `to`. With another `part` it is a download of its own |
+| `stop` | `file`, `part` (without it each download of the file). It has ended when `failed` with `stopped` came. The `.part` stays, and only after that line it can be fetched again or deleted |
 | `limit` | `upload`: bytes for each second to PCs outside of the house, all together. 0 is no limit, 5 MB until it is said |
 
 Out, each with `"is"`: `is-open` (`id`, `port`), `relay` (`on`, `why`), `members` (persons, roles, PCs, `me`), `signed`, `is-on` and `way` (`way`, `address` to remember), `came`, `is-off` (`why`), `failed` (`what`, `why`, and `again` in seconds for a call), `bad-command`. After each `is-on` the stream is a new one, so the host says `hello` again. The words of `why` are in `chain/src/refusal.rs` and `nextlink/src/why.rs`.
@@ -69,12 +69,12 @@ Out, for files. `file` is the id of a file and `id` the one of a PC, and every p
 | `is` | Fields |
 |---|---|
 | `hashed` | `path`, `file`, `size` |
-| `piece-count` | `file`, `have`, `of`, at most twice a second. **After the first one `old` is not read any more** |
-| `whole` | `file`, `size`, `had` (pieces that did not have to come), `from` (`{"<id>": pieces}`). The file is in `part`, on the disk and checked. The host moves it and says `offer` with the new place; until then it is given from `part` |
+| `piece-count` | `file`, `part`, `have`, `of`, at most twice a second. **After the first one `old` is not read any more** |
+| `whole` | `file`, `part`, `size`, `had` (pieces that did not have to come), `from` (`{"<id>": pieces}`). The file is in `part`, on the disk and checked. The host moves it and says `offer` with the new place; until then it is given from `part` |
 | `gone` | `file` with `path`: the offer is not this version any more and was taken out. With `id`: that PC does not have it |
 | `gave` | `id`, `file`, `pieces`, when that PC has all that it wanted |
 | `wrong-piece` | `id`, `file`, `piece` (null for a wrong list or answer), `count`. After 3 that PC is asked for nothing until the next start |
-| `failed` | `what` is `fetch` with `file`, or `hash` with `path`. `why`: `nobody-has-it`, `nobody-gives` (30 s without a PC that could, or 10 minutes without a piece), `stopped`, `too-large` (1 TB), `not-this-size`, `changed`, and for the disk `not-found`, `no-access`, `in-use`, `disk-full`, `no-file`, `disk` |
+| `failed` | `what` is `fetch` with `file` and `part`, or `hash` with `path`. `why`: `nobody-has-it`, `nobody-gives` (30 s without a PC that could, or 10 minutes without a piece), `stopped`, `too-large` (1 TB), `not-this-size`, `changed`, and for the disk `not-found`, `no-access`, `in-use`, `disk-full`, `no-file`, `disk` |
 
 A new kind of stream is one line in `answer` of `nextlink/src/streams.rs` and a file of its own.
 

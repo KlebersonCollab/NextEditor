@@ -126,7 +126,7 @@ impl Giving {
                     }
                     _ = is_changed => {
                         if let (Some(part), Some(told)) = (&part, &mut told) {
-                            if !tell_new(&mut send, part, told).await? {
+                            if !self.tell_new(&mut send, part, told).await? {
                                 break;
                             }
                             if told.is_whole() {
@@ -169,7 +169,7 @@ impl Giving {
             streams::write(send, &slow).await?;
             return Ok(true);
         };
-        let mut bytes = match self.pieces.read(&self.id, &self.list, piece).await {
+        let mut bytes = match self.pieces.read(&self.id, &self.list, piece, &who).await {
             Read::Here(bytes) => bytes,
             Read::NotNow => {
                 streams::write(send, &slow).await?;
@@ -187,46 +187,64 @@ impl Giving {
             std::future::pending::<()>().await;
         }
         let limit = WAY_OUT + turn.as_ref().map_or(Duration::ZERO, |turn| turn.takes);
-        timeout(limit, write_piece(send, piece, &bytes, turn, place))
+        let is_out = timeout(limit, self.write_piece(send, piece, &bytes, turn, place))
             .await
             .map_err(|_| io::ErrorKind::TimedOut)??;
-        *gave = gave.saturating_add(1);
+        *gave = gave.saturating_add(is_out.into());
+        Ok(is_out)
+    }
+
+    /// `_place` is held until the bytes are out. False when the PC may not have them any more: then
+    /// what is on its way is cut too.
+    async fn write_piece(
+        &self,
+        send: &mut SendStream,
+        piece: u32,
+        bytes: &[u8],
+        turn: Option<Turn>,
+        _place: [OwnedSemaphorePermit; 2],
+    ) -> io::Result<bool> {
+        let who = self.conn.remote_id();
+        streams::write(send, &json!({"say": "piece", "piece": piece})).await?;
+        let mut done = 0;
+        for part in bytes.chunks(PART) {
+            if let Some(turn) = &turn {
+                let share = done as f64 / bytes.len() as f64;
+                sleep_until(Instant::from_std(turn.begin + turn.takes.mul_f64(share))).await;
+            }
+            if self.pieces.is_refused(&self.id, &who) {
+                let _ = send.reset(0u8.into());
+                return Ok(false);
+            }
+            send.write_all(part).await?;
+            done += part.len();
+        }
         Ok(true)
     }
-}
 
-/// `_place` is held until the bytes are out.
-async fn write_piece(
-    send: &mut SendStream,
-    piece: u32,
-    bytes: &[u8],
-    turn: Option<Turn>,
-    _place: [OwnedSemaphorePermit; 2],
-) -> io::Result<()> {
-    streams::write(send, &json!({"say": "piece", "piece": piece})).await?;
-    let mut done = 0;
-    for part in bytes.chunks(PART) {
-        if let Some(turn) = &turn {
-            let share = done as f64 / bytes.len() as f64;
-            sleep_until(Instant::from_std(turn.begin + turn.takes.mul_f64(share))).await;
+    /// Tells which pieces came here meanwhile. False when they will not come any more, or not for
+    /// this PC.
+    async fn tell_new(
+        &self,
+        send: &mut SendStream,
+        part: &Fetch,
+        told: &mut Bits,
+    ) -> io::Result<bool> {
+        let who = self.conn.remote_id();
+        let may_have = part.may_have(&who);
+        if part.is_given_up() || !may_have {
+            // Who may have it from another place here asks again when the stream only ends.
+            if may_have || !self.pieces.may_have(&self.id, &who) {
+                streams::write(send, &json!({"say": "gone"})).await?;
+            }
+            return Ok(false);
         }
-        send.write_all(part).await?;
-        done += part.len();
+        for piece in part.more_than(told) {
+            told.set(piece);
+            streams::write(send, &json!({"say": "has", "piece": piece})).await?;
+        }
+        Ok(true)
     }
-    Ok(())
-}
-
-/// Tells which pieces came here meanwhile. False when they will not come any more.
-async fn tell_new(send: &mut SendStream, part: &Fetch, told: &mut Bits) -> io::Result<bool> {
-    if part.is_given_up() {
-        streams::write(send, &json!({"say": "gone"})).await?;
-        return Ok(false);
-    }
-    for piece in part.more_than(told) {
-        told.set(piece);
-        streams::write(send, &json!({"say": "has", "piece": piece})).await?;
-    }
-    Ok(true)
 }
 
 /// The numbers that the other PC asks for. It ends when that one has all that it wants.

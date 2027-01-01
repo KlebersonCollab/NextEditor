@@ -8,6 +8,7 @@ import time
 import unittest
 
 from editor import wait_until
+from team import HIS
 from test_team_projects_host import (
     PROJECT,
     ProjectTest,
@@ -297,7 +298,12 @@ class Many(LookTest):
             wait_until(lambda: has_all("other"), 120, "it never had seen all again")
 
         times = {}
-        for work in (first, renamed):
+        def another():
+            """Somebody more may have them, so each is offered again. The host says 20 thousand offers and answers meanwhile."""
+            rui.tell(change={"change": "add", "key": HIS, "person": "1f01f01f01f0", "name": "Ivo", "pc": "IVO", "by": rui.id})
+            wait_until(lambda: (rui.room / "got.jsonl").read_bytes().count(f'"to": ["{HIS}"]'.encode()) == self.COUNT, 120, "they never were offered to him")
+
+        for work in (first, renamed, another):
             took, longest = self.watched(rui, work)
             times[work.__name__] = {"took": round(took, 1), **{operation: round(1000 * each) for operation, each in longest.items()}}
         print(json.dumps(times))

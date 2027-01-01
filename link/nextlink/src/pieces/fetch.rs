@@ -21,7 +21,7 @@ use tokio::time::{MissedTickBehavior, interval, timeout};
 use super::disk::{self, Part};
 use super::list::{Bits, List, PIECE, bytes_of, length_of};
 use super::plan::{End, Plan};
-use super::{Pieces, lock};
+use super::{Pieces, To, lock};
 use crate::net::{Net, hex, is_by_relay};
 use crate::streams;
 
@@ -63,6 +63,7 @@ pub struct Fetch {
     count: u32,
     pub part: PathBuf,
     old: Option<PathBuf>,
+    to: Mutex<To>,
     givers: mpsc::UnboundedSender<EndpointId>,
     stop: Notify,
     first: Semaphore,
@@ -79,6 +80,7 @@ impl Fetch {
         count: u32,
         part: PathBuf,
         old: Option<PathBuf>,
+        to: To,
     ) -> (Arc<Fetch>, mpsc::UnboundedReceiver<EndpointId>) {
         let (givers, added) = mpsc::unbounded_channel();
         let fetch = Fetch {
@@ -87,6 +89,7 @@ impl Fetch {
             count,
             part,
             old,
+            to: Mutex::new(to),
             givers,
             stop: Notify::new(),
             first: Semaphore::new(LISTS),
@@ -110,6 +113,20 @@ impl Fetch {
         self.stop.notify_one();
     }
 
+    pub(super) fn to(&self) -> To {
+        lock(&self.to).clone()
+    }
+
+    /// The PCs that get pieces of it now look if they still may.
+    pub(super) fn set_to(&self, to: To) {
+        *lock(&self.to) = to;
+        self.changed.send_replace(());
+    }
+
+    pub fn may_have(&self, who: &EndpointId) -> bool {
+        lock(&self.to).has(who)
+    }
+
     pub fn stage(&self) -> Stage {
         lock(&self.now).stage
     }
@@ -126,7 +143,7 @@ impl Fetch {
 
     // For the PCs that get pieces of it meanwhile.
 
-    /// Changes with each piece that comes, and when it is given up.
+    /// Changes with each piece that comes, when it is given up, and with who may have it.
     pub fn changed(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
@@ -227,14 +244,13 @@ pub async fn run(
     });
     if let Err(why) = result {
         fetch.change(|now| now.stage = Stage::GivenUp);
-        lock(&pieces.fetches).remove(&fetch.id);
-        return pieces.say_failed(&fetch.id, why);
+        pieces.end_fetch(&fetch, false);
+        return pieces.say_failed(&fetch.id, &fetch.part, why);
     }
     if let Some(list) = fetch.list.get() {
         lock(&pieces.lists).put(fetch.id, list.clone());
     }
-    pieces.put_offer(fetch.id, fetch.part.clone(), true);
-    lock(&pieces.fetches).remove(&fetch.id);
+    pieces.end_fetch(&fetch, true);
     let from: Map<String, Value> = work
         .plan
         .shares()
@@ -242,7 +258,8 @@ pub async fn run(
         .map(|(id, got)| (hex(&id).to_string(), got.into()))
         .collect();
     pieces.say(json!({
-        "is": "whole", "file": fetch.id, "size": fetch.size, "had": work.had, "from": from,
+        "is": "whole", "file": fetch.id, "part": fetch.part, "size": fetch.size, "had": work.had,
+        "from": from,
     }));
 }
 
@@ -313,7 +330,8 @@ impl Work {
         if self.is_ready && (after.is_zero() || (have != said && now - at >= after)) {
             self.said = (have, now);
             self.pieces.say(json!({
-                "is": "piece-count", "file": self.fetch.id, "have": have, "of": self.fetch.count,
+                "is": "piece-count", "file": self.fetch.id, "part": self.fetch.part,
+                "have": have, "of": self.fetch.count,
             }));
         }
     }
@@ -647,7 +665,7 @@ mod tests {
             said.extend(&data[begin..begin + length_of(size, piece)]);
         }
         said.extend(b"{\"say\":\"slow\",\"piece\":0}\n");
-        let (fetch, _) = Fetch::new(list.id(), size, count, PathBuf::new(), None);
+        let (fetch, _) = Fetch::new(list.id(), size, count, PathBuf::new(), None, To(None));
         (fetch, said)
     }
 

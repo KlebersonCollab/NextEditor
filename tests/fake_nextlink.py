@@ -112,18 +112,18 @@ def offer(order):
 
 
 def offered(room, file):
-    """Where that computer has this file."""
+    """Where that computer has this file for this one. The last order of each path counts, and one without `to` is for all."""
     places = {}
     if (room / "offers.jsonl").exists():
         for line in (room / "offers.jsonl").read_text(encoding="utf-8").splitlines():
             if (order := json.loads(line))["file"] == file:
-                places[order["path"]] = order["do"] == "offer"
+                places[order["path"]] = order["do"] == "offer" and me in order.get("to", [me])
     return [path for path, is_offered in places.items() if is_offered]
 
 
 def fetch(order):
     """From the older file when it is the same, or whole from the first one that has it."""
-    file, wires = order["file"], json.loads((ROOM / "wires.json").read_text(encoding="utf-8"))
+    file, part, wires = order["file"], order["part"], json.loads((ROOM / "wires.json").read_text(encoding="utf-8"))
     places = [(None, order["old"])] if "old" in order else []
     for pc in order["from"]:
         places += [(pc, path) for path in offered(Path(wires[pc]), file)]
@@ -134,13 +134,14 @@ def fetch(order):
             continue
         if hashlib.sha256(data).hexdigest() == file:
             if len(data) != order["size"]:
-                return say("failed", what="fetch", file=file, why="not-this-size")
-            Path(order["part"]).write_bytes(data)
-            say("piece-count", file=file, have=1, of=1)
-            return say("whole", file=file, size=len(data), had=int(pc is None), **{"from": {pc: 1} if pc else {}})
+                return say("failed", what="fetch", file=file, part=part, why="not-this-size")
+            Path(part).write_bytes(data)
+            say("piece-count", file=file, part=part, have=1, of=1)
+            offer({"do": "offer", "file": file, "path": part, **{key: order[key] for key in ("to",) if key in order}})
+            return say("whole", file=file, part=part, size=len(data), had=int(pc is None), **{"from": {pc: 1} if pc else {}})
         if pc:
             say("gone", file=file, id=pc)
-    return say("failed", what="fetch", file=file, why="nobody-has-it")
+    return say("failed", what="fetch", file=file, part=part, why="nobody-has-it")
 
 
 def usual(order):
@@ -152,7 +153,7 @@ def usual(order):
     elif do == "fetch":
         fetch(order)
     elif do == "stop":
-        say("failed", what="fetch", file=order["file"], why="stopped")
+        say("failed", what="fetch", file=order["file"], part=order["part"], why="stopped")
     elif do == "sign-records":
         say("signed-records", batch=order["batch"], signs=[sign(me, each) for each in order["records"]])
     elif do == "check-records":

@@ -6,6 +6,7 @@ import time
 import unittest
 
 from editor import wait_until
+from team import HIS
 from test_team_get import GetTest
 from test_team_look import REST
 from test_team_projects_host import BIA, PROJECT, assets, content, project
@@ -150,6 +151,60 @@ class Catalogue(GetTest):
         self.bia.process.wait()
         self.bia.start("--team-rest", str(REST))
         self.hears(self.bia, "Creatures")
+
+    def given(self, path, *pcs):
+        """His program may give this file to these PCs and nobody else."""
+        def now():
+            return next((order["to"] for order in reversed(self.rui.got("offer")) if order["path"] == path.as_posix()), None)
+        wait_until(lambda: now() == sorted(pcs), 15, lambda: f"{path.name} is given to {now()}")
+
+    def asks(self, name, number):
+        """Her program asks his for this content, whatever her host thinks of that. Gives what came."""
+        part = self.place / f"{number}.part"
+        self.bia.tell(do="fetch", file=content(name), size=len(name), part=str(part), **{"from": [self.rui.id]})
+        time.sleep(1)
+        return part.read_text(encoding="utf-8") if part.exists() else None
+
+    def test_who_lost_the_right_fetches_nothing(self):
+        cow = self.game(self.rui) / "Beasts/Final/cow.png"
+        self.write(self.rui, Beasts__Final__cow="c1")
+        self.shares(self.rui)
+        self.given(cow, self.bia.id)
+        self.assertEqual(self.asks("c1", 1), "c1")
+        self.shares(self.rui, all="none")
+        self.given(cow)
+        self.assertIsNone(self.asks("c1", 2))  # she knows the id still
+        self.shares(self.rui, all="none", people={BIA: "gets"})
+        self.given(cow, self.bia.id)
+        self.assertEqual(self.asks("c1", 3), "c1")
+        self.rui.tell(change={"change": "remove", "key": self.bia.id, "by": self.rui.id})
+        self.given(cow)
+        self.assertIsNone(self.asks("c1", 4))
+
+    def test_the_same_in_two_projects(self):
+        """One project is for Bia and the other one for Ivo. Who may have a file by one of them gets it."""
+        ivo = "1f01f01f01f0"
+        self.rui.tell(change={"change": "add", "key": HIS, "person": ivo, "name": "Ivo", "pc": "IVO", "by": self.rui.id})
+        self.board(self.rui, lambda board: len(board["people"]) == 3)
+        beasts = self.game(self.rui) / "Beasts"
+        self.write(self.rui, Beasts__Final__cow="c1", Beasts__Final__hen="h1")
+        (self.place / "other").mkdir()
+        (self.place / "other/twin.png").write_text("h1", encoding="utf-8")
+        self.shares(self.rui, all="none", people={BIA: "gets"})
+        self.shares(self.rui, id="cd" * 20, name="Beasts", folder=str(beasts), parts=["*", "!hen.png"], all="none", people={ivo: "gets"})
+        self.shares(self.rui, id="ef" * 20, name="Other", folder=self.other(), parts=["*"], all="none", people={ivo: "gets"})
+        self.given(beasts / "Final/cow.png", self.bia.id, HIS)  # the same file is in both
+        self.given(beasts / "Final/hen.png", self.bia.id)  # and this one is only beside the other project
+        self.given(self.place / "other/twin.png", HIS)
+        self.assertEqual((self.asks("c1", 1), self.asks("h1", 2)), ("c1", "h1"))
+        self.shares(self.rui, all="none")
+        self.given(beasts / "Final/cow.png", HIS)
+        self.given(beasts / "Final/hen.png")
+        self.assertEqual((self.asks("c1", 3), self.asks("h1", 4)), (None, None))
+        self.shares(self.rui, all="none", people={BIA: "gets"})
+        self.given(beasts / "Final/cow.png", self.bia.id, HIS)
+        self.press(self.rui, "team.unshare", id="cd" * 20)
+        self.given(beasts / "Final/cow.png", self.bia.id)
 
     def test_what_is_not_signed_by_who_may(self):
         self.shares(self.bia)

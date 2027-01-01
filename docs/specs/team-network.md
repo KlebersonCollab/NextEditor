@@ -198,6 +198,8 @@ Two PCs that meet compare 256 digests, one for each group of paths. One side beg
 
 **Who has what:** before a record is told, and for all that is here when the connection program starts, the host says `offer` to it. After the records each PC says with `have` which current versions are whole there, and again for each path that changes. `all` only counts between equal states; a PC with another one answers `asks-have` once, and gets each one by its mark. A PC that shares the project later than the other, or can hear the other only since the list changed, answers the same, because what was told before that is lost. A line of `team.assets` has `pcs`, how many connected PCs have its first version, and when none does `only`, the PC and since when it is off. When no PC ever said that it has it, `only` is the one that made it. It costs 12 letters for each asset at a meeting, and no tokens.
 
+**Who may have which file:** each `offer` and each `fetch` of the host names the other PCs whose person has a right to the project (`to`), and an empty list is nobody. Without `to` every member could fetch a file whose id they know. When the rights, the list of people or the catalogue change, all files of the project are offered again with the new PCs, a part of them in each pass so that the host goes on answering, and what is on its way here is said anew too. Until a file had its turn, who had the right can still get it. The same file in two projects is for the PCs of both, also when the folder of one is in the folder of the other. What stays of a download that was stopped is for nobody.
+
 Who may share a project and change its rights is under [projects](#projects-and-the-catalogue). **Not there yet:** the state is written whole each time, 36 MB with 100 thousand assets, so several changes have to be written together.
 
 - A PC whose state alone was put back can make the version of another PC look old there. That PC made its version itself, so the press puts it in the Recycle Bin and nothing is lost.
@@ -361,7 +363,7 @@ A member makes a 3D model with the [3D script](remote-machines.md#the-own-3d-scr
 
 **On the disk of the PC that lends,** in `team/<network>/`: `lend.json` has the rights and the requests that are open, with their words until they end. `uses/2027-03.lines` has one line for each request that ended: time, id, person, PC, kind, minutes and how it ended. **Never** words, pictures, results, or a name of a project or file. 12 months are kept. Who lends sees all lines, and each member their own.
 
-**A picture and a model are not assets.** Any member who knows the id of an offered file can fetch it from `nextlink`, which is right for assets. What goes between two PCs for a request must not be, so lending waits for an offer that names who may fetch it.
+**A picture and a model are not assets.** An asset can be fetched by everybody who has a right to its project. What goes between two PCs for a request must not be. So their offers and downloads name only the other PC of the request (`to`, see `link/README.md`).
 
 ## What the person sees
 
@@ -402,6 +404,7 @@ Settings: `team.enabled`, off until it is proven, needs `host.enabled`. `team.st
 | A code that leaked | It opens nothing. **Not held:** it can fill the 20 open knocks until **New code** |
 | The password of the server is stolen | It enters no other network. **Not held:** it can fill the 20 networks, and make the relay start again by taking keys out of its own |
 | The door is killed in the 60 s before its signal to the relay | **Not held:** a PC taken out in that time stays on the relay until the relay starts again. The other PCs refuse it |
+| A member without a right to a project, or whose right was taken away, asks for a file whose id they know | The PC that has it gives it only to the PCs that the offer names, and answers as if it was not there. **Not held:** what they got before stays with them |
 | A member who means harm | Can offer bad assets: the signature says who, and nothing is replaced or deleted on a PC before its person presses. Can use up what was lent, up to the limit |
 | An asset that attacks the program that opens it, such as scripts in a `.blend` | **Not held.** Only kinds that run by themselves are refused |
 | A program on the PC of a member | **Not held.** It has the rights of the person, so it can be that PC. The same as with the keys of the services |

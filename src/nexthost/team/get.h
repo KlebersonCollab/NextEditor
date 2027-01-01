@@ -32,7 +32,9 @@ public:
         bool isCheck = false;
         /// The PCs that are connected and have it.
         std::function<std::vector<std::string>(const Record& version)> from;
-        /// Another project gets the same content now: the program knows a download only by its id.
+        /// The PCs that may have files of the project, connected or not. Nobody else gets what came so far.
+        std::function<std::vector<std::string>()> to;
+        /// Another project gets the same content now. This one waits, or the same pieces would come twice at once.
         std::function<bool(const std::string& id)> isTaken;
         /// Any thread calls it.
         std::function<void()> wake;
@@ -59,6 +61,8 @@ public:
     bool TakeLine(const Json& line);
     bool TakeHash(const std::string& path, const std::string& id);
     void HasFallen();
+    /// `to` is another one from now on, also for what is on its way.
+    void RightsChanged() const;
     bool Fetches(const std::string& id) const { return m_fetched.contains(id); }
 
     /// It is at the front of the queue. Nothing of the project may change until IsPutting is false again. `isQuiet` says if nothing else of a path
@@ -118,6 +122,8 @@ private:
     /// It is wanted no more, or done.
     void Drop(const std::string& path);
     void StopFetch(const std::string& path, Item& item);
+    /// Who may have the .part of this, while it comes and when it is whole.
+    void GiveTo(const std::string& id, const std::vector<std::string>& pcs) const;
     void Fail(const std::string& path, const std::string& why);
     /// Its line changed: who pressed a button of it hears that, and what only had to come is here or changed by another way.
     void GiveUp(const std::string& path, const Item& item);

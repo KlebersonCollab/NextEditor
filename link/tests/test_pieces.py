@@ -46,18 +46,18 @@ class Pc(Link):
         self.say("hash", path=str(path))
         return self.wait("hashed", path=str(path))
 
-    def has(self, name, data):
+    def has(self, name, data, **fields):
         """Writes a file and offers it."""
         path = self.path(name)
         path.write_bytes(data)
         file = self.hash(path)
         self.test.assertEqual(file["size"], len(data))
-        self.offer(file, path)
+        self.offer(file, path, **fields)
         return file
 
-    def offer(self, file, path):
+    def offer(self, file, path, **fields):
         """Returns when the line was read: another PC may ask sooner than that. The orders are followed one after the other."""
-        self.say("offer", file=file["file"], path=str(path))
+        self.say("offer", file=file["file"], path=str(path), **fields)
         self.raw(b"{}")
         self.wait("bad-command", why="not-known")
 
@@ -212,6 +212,90 @@ class Pieces(Case):
         told = bia.quiet(3)
         self.assertFalse([line for line in told if line["is"] in ("piece-count", "whole")], told)
 
+    # Who may have it.
+
+    def refused(self, pc, file, *givers):
+        """It gets nothing, and hears what it hears of a file that nobody has."""
+        told = []
+        for asked in (file, {"file": "ab" * 32, "size": file["size"]}):
+            pc.fetch(asked, *givers)
+            self.assertEqual({pc.wait("gone", 2, file=asked["file"])["id"] for _ in givers}, {one.id for one in givers})
+            failed = pc.wait("failed", file=asked["file"])
+            told.append({key: value for key, value in failed.items() if key not in ("file", "part", "at")})
+            self.assertFalse(pc.part(asked).exists())
+        self.assertEqual(told[0], told[1])
+        self.assertEqual(told[0]["why"], "nobody-has-it")
+
+    def test_only_for_some(self):
+        self.slow("ana")
+        ana, bia, caio = self.team("ana", "bia", "caio")
+        ana.say("limit", upload=10 * MB)
+        data = self.data(30 * MB + 1)
+        file = ana.has("a.bin", data, to=[bia.id])
+        self.refused(caio, file, ana)
+        bia.fetch(file, ana, to=[ana.id])
+        bia.until_it_has(file, 5)
+        self.refused(caio, file, ana, bia)
+        said = bia.whole(file, data)
+        self.assertEqual(said["from"], {ana.id: count(data)})
+        self.refused(caio, file, ana, bia)
+        # One more place, for others: each of them counts.
+        place = ana.path("b.bin")
+        place.write_bytes(data)
+        ana.offer(file, place, to=[])
+        self.refused(caio, file, ana)
+        # The file of the download is for another one now.
+        bia.offer(file, bia.part(file), to=[caio.id])
+        caio.fetch(file, bia)
+        caio.whole(file, data)
+        self.assertFalse([line for line in ana.quiet() if line["is"] == "gave" and line["id"] == caio.id])
+
+    def test_not_for_it_any_more_in_the_middle(self):
+        self.slow("ana")
+        ana, bia, caio, davi = self.team("ana", "bia", "caio", "davi")
+        ana.say("limit", upload=16 * MB)
+        data = self.data(80 * MB)
+        file = ana.has("a.bin", data, to=[bia.id, caio.id])
+        bia.fetch(file, ana)
+        caio.fetch(file, ana)
+        davi.fetch(file, caio)
+        for one in (bia, davi):
+            one.until_it_has(file, 5)
+        ana.offer(file, ana.path("a.bin"), to=[caio.id])
+        caio.offer(file, caio.part(file), to=[])
+        for one, giver in ((bia, ana), (davi, caio)):
+            self.assertEqual(one.wait("gone", 2, file=file["file"])["id"], giver.id)
+            self.assertEqual(one.wait("failed", file=file["file"])["why"], "nobody-has-it")
+            one.quiet()
+            self.assertLess(giver.wait("gave", id=one.id)["pieces"], 60)
+        caio.whole(file, data)
+        for one in (bia, davi):
+            self.assertFalse([line for line in one.quiet() if line["is"] in ("piece-count", "whole")])
+
+    def test_for_a_project_and_for_lending_at_once(self):
+        self.slow("ana")
+        ana, bia, caio = self.team("ana", "bia", "caio")
+        ana.say("limit", upload=20 * MB)
+        data = self.data(30 * MB)
+        file = ana.has("a.bin", data)
+        lent, third = bia.path("lent.part"), bia.path("third.part")
+        bia.fetch(file, ana)
+        for part in (lent, third):
+            bia.fetch(file, ana, part=str(part), to=[])
+        bia.wait("piece-count", part=str(third))
+        bia.say("stop", file=file["file"], part=str(third))
+        self.assertEqual(bia.wait("failed", file=file["file"], part=str(third))["why"], "stopped")
+        for part in (lent, bia.part(file)):
+            bia.wait("whole", file=file["file"], part=str(part))
+            self.assertEqual(part.read_bytes(), data)
+        caio.fetch(file, bia)
+        caio.whole(file, data)
+        caio.part(file).unlink()
+        caio.say("withdraw", file=file["file"], path=str(caio.part(file)))
+        # Only the lent one is left.
+        bia.say("withdraw", file=file["file"], path=str(bia.part(file)))
+        self.refused(caio, file, bia)
+
     # The other cases.
 
     def test_a_silent_giver_does_not_hold_up_the_end(self):
@@ -274,7 +358,8 @@ class Pieces(Case):
         bia.fetch({"file": "ab" * 32, "size": 0}, ana)
         self.assertEqual(bia.wait("failed")["why"], "not-this-size")
         self.assertLess(max(most_memory(bia)), 100)
-        for line in (b'{"do": "hash", "path": "a.bin"}', b'{"do": "offer", "file": "ab", "path": "C:/a"}', b'{"do": "limit", "upload": -1}', b'{"do": "stop"}', b'{"do": "fetch", "file": 1}'):
+        for line in (b'{"do": "hash", "path": "a.bin"}', b'{"do": "offer", "file": "ab", "path": "C:/a"}', b'{"do": "limit", "upload": -1}', b'{"do": "stop"}', b'{"do": "fetch", "file": 1}',
+                     b'{"do": "offer", "file": "%s", "path": "C:/a", "to": null}' % (b"ab" * 32), b'{"do": "offer", "file": "%s", "path": "C:/a", "to": ["a"]}' % (b"ab" * 32)):
             bia.raw(line)
             self.assertTrue(bia.wait("bad-command")["why"].startswith("bad-"))
 

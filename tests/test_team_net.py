@@ -3,7 +3,9 @@ own. Skipped without those programs; TEAM_NET=1 makes that an error. See docs/sp
 
     NEXTLINK=<nextlink.exe> NEXTDOOR=<nextdoor.exe> IROH_RELAY=<iroh-relay.exe> python scripts/test.py team_net
 """
+import json
 import os
+from pathlib import Path
 import signal
 import unittest
 
@@ -360,6 +362,55 @@ class Shared(NetTest, ProjectTest):
 
     def makers(self, pc):
         return {version["by"] for each in assets(pc).values() for version in each["versions"]}
+
+
+class Rights(NetTest, ProjectTest):
+    """Who knows the id of a file and may not have it. Bia is at her program herself, so it asks for what her host would not."""
+
+    def pc(self, name="one", *extra, **options):
+        pc = NetPc(self, name)
+        if name == "bia":
+            pc.link = Path(__file__).with_name("through_nextlink.py")
+        return pc.start("--team-rest", "0.5", *extra, **options)
+
+    def asks(self, bia, number, line, *givers):
+        """Her program asks these for the file. Gives the word that it ended with, and what came."""
+        part = self.place / f"{number}.part"
+        bia.tell(do="fetch", file=line["id"], size=line["size"], part=part.as_posix(), to=[], **{"from": [pc.me() for pc in givers]})
+
+        def end():
+            said = [json.loads(each) for each in (bia.room / "said.jsonl").read_text(encoding="utf-8").splitlines()]
+            return next((each.get("why", each["is"]) for each in said if each.get("part") == part.as_posix() and each["is"] in ("whole", "failed")), None)
+        wait_until(end, 45, "nothing came and nothing failed")
+        return end(), part.read_bytes() if end() == "whole" else None
+
+    def test_the_right_is_taken_away(self):
+        rui, bia, eva = self.team("Rui", "Bia", "Eva")
+        for pc in (rui, bia, eva):
+            self.share(pc)
+            (self.place / pc.name / "game/.gitignore").write_text("# NextEditor assets: shared by the network of the team\n*.png\n# NextEditor assets end\n", encoding="utf-8")
+        his = {name: os.urandom(3_000_000) for name in ("cow.png", "hen.png")}
+        for name, data in his.items():
+            (self.place / "rui/game" / name).write_bytes(data)
+        for pc in (bia, eva):
+            self.until(pc, dict.fromkeys(his, "not-here"))
+            wait_until(lambda pc=pc: [each["pcs"] for each in assets(pc).values()] == [1, 1], 20, f"{pc.name} does not know that he has them")
+        known = {name: each["versions"][0] for name, each in assets(bia).items()}
+        self.assertEqual(self.asks(bia, 1, known["cow.png"], rui), ("whole", his["cow.png"]))
+
+        rights = {self.person(rui, "Eva"): "gets"}
+        self.press(rui, "team.share", id=PROJECT, folder="", name="Game", all="none", people=rights)
+        wait_until(lambda: bia.page.call("team.projects")["projects"] == [], 20, "she has the project still")
+        self.press(eva, "team.get", id=PROJECT, paths=["hen.png"])
+        wait_until(lambda: project(eva)["get"]["done"] == 1, 30, lambda: f"it never came to Eva: {project(eva)}")
+        self.assertEqual((self.place / "eva/game/hen.png").read_bytes(), his["hen.png"])
+        wait_until(lambda: assets(rui)["hen.png"]["pcs"] == 1, 20, "she does not say that she has it")  # so she offers it too
+        for number, name in ((2, "hen.png"), (3, "cow.png")):
+            self.assertEqual(self.asks(bia, number, known[name], rui, eva), ("nobody-has-it", None))
+
+        self.press(rui, "team.share", id=PROJECT, folder="", name="Game", all="none", people=rights | {self.person(rui, "Bia"): "gets"})
+        wait_until(lambda: bia.page.call("team.projects")["offered"], 20, "she does not hear of it again")
+        self.assertEqual(self.asks(bia, 4, known["hen.png"], rui), ("whole", his["hen.png"]))
 
 
 class Looked(NetTest, ProjectTest):

@@ -85,7 +85,7 @@ Get::Get(Given given) : m_given(std::move(given)), m_parts(m_given.project.folde
 
 void Get::Close() {
     for (const auto& [id, path] : m_fetched)
-        if (!m_stopping.contains(id)) m_given.link.Say({{"do", "stop"}, {"file", id}});
+        if (!m_stopping.contains(id)) GiveTo(id, {}), m_given.link.Say({{"do", "stop"}, {"file", id}, {"part", PathText(PartOf(id))}});
     if (m_put.valid()) m_put.wait();
     if (m_cleaning.valid()) m_cleaning.wait();
     m_items.clear(); // waits for those that are on their way to hold a file
@@ -244,10 +244,19 @@ void Get::Drop(const std::string& path) {
 }
 
 void Get::StopFetch(const std::string& path, Item& item) {
-    m_given.link.Say({{"do", "stop"}, {"file", item.version.id}});
+    GiveTo(item.version.id, {}); // it may be whole by now, and its .part stays for the newer one
+    m_given.link.Say({{"do", "stop"}, {"file", item.version.id}, {"part", PathText(PartOf(item.version.id))}});
     m_stopping.insert(item.version.id);
     m_fetched[item.version.id] = path;
     item.now = Now::kStops;
+}
+
+void Get::GiveTo(const std::string& id, const std::vector<std::string>& pcs) const { m_given.link.Say({{"do", "offer"}, {"file", id}, {"path", PathText(PartOf(id))}, {"to", pcs}}); }
+
+void Get::RightsChanged() const {
+    const std::vector<std::string> pcs = m_given.to();
+    for (const auto& [id, path] : m_fetched)
+        if (!m_stopping.contains(id)) GiveTo(id, pcs);
 }
 
 void Get::Fail(const std::string& path, const std::string& why) {
@@ -321,7 +330,7 @@ bool Get::Fetch(const std::string& path, Item& item) {
     fs::create_directories(m_parts, ignored);
     if (!fs::exists(m_parts / ".gitignore", ignored))
         if (const std::string problem = WriteWhole(m_parts / ".gitignore", "*\n"); !problem.empty()) return Fail(path, problem), false;
-    Json order = {{"do", "fetch"}, {"file", version->id}, {"size", version->size}, {"part", PathText(PartOf(version->id))}, {"from", from}};
+    Json order = {{"do", "fetch"}, {"file", version->id}, {"size", version->size}, {"part", PathText(PartOf(version->id))}, {"from", from}, {"to", m_given.to()}};
     if (const auto same = m_placed.find(version->id); same != m_placed.end()) order["old"] = PathText(FileOf(same->second));
     else if (!item.old.empty() && fs::exists(item.old, ignored)) order["old"] = PathText(item.old);
     else if (!m_given.project.state.HereAt(path).empty()) order["old"] = PathText(FileOf(path));
@@ -340,6 +349,7 @@ bool Get::Go(const std::string& path, Item& item) {
     if (version->id != item.version.id) {   // a newer one came meanwhile
         if (item.now == Now::kFetches) return StopFetch(path, item), false;
         if (item.hold.valid()) item.hold.get();
+        if (item.Fetches()) GiveTo(item.version.id, {});
         item.place.reset(), item.isOpen = false;
         item.old = PartOf(item.version.id), item.now = Now::kWaits;
         m_fetched.erase(item.version.id), m_active.erase(path), m_waiting.push_front(path), m_triesAt = 0;
@@ -349,7 +359,7 @@ bool Get::Go(const std::string& path, Item& item) {
         const std::vector<std::string> from = m_given.from(*version);
         const std::set<std::string> on(from.begin(), from.end());
         item.why = on.empty() ? "nobody who has it is connected" : "";
-        if (!std::ranges::includes(item.asked, on)) m_given.link.Say({{"do", "fetch"}, {"file", version->id}, {"size", version->size}, {"part", PathText(PartOf(version->id))}, {"from", from}});
+        if (!std::ranges::includes(item.asked, on)) m_given.link.Say({{"do", "fetch"}, {"file", version->id}, {"size", version->size}, {"part", PathText(PartOf(version->id))}, {"from", from}, {"to", m_given.to()}});
         item.asked = on; // who comes back is asked again
     }
     if (item.now == Now::kWhole && SteadySeconds() >= item.againAt) {
@@ -400,7 +410,7 @@ bool Get::TakeHash(const std::string& path, const std::string& id) {
 bool Get::TakeLine(const Json& line) {
     const std::string id = line.value("file", ""), what = line.at("is");
     const auto fetched = m_fetched.find(id);
-    if (fetched == m_fetched.end()) return false;
+    if (fetched == m_fetched.end() || PathFrom(line.value("part", "")) != PartOf(id)) return false;
     const std::string path = fetched->second;
     const auto item = m_items.find(path);
     if (m_stopping.contains(id)) {

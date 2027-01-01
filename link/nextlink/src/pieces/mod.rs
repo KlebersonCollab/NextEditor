@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use chain::Hash;
+use chain::{Hash, Key};
 use iroh::EndpointId;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -50,9 +50,24 @@ fn lock<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
     one.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
-#[derive(Clone, PartialEq)]
+/// Who may have a file: these PCs, or all members.
+#[derive(Clone)]
+struct To(Option<Arc<[EndpointId]>>);
+
+impl To {
+    fn new(keys: Option<Vec<Key>>) -> To {
+        To(keys.map(|keys| keys.iter().filter_map(id_of).collect()))
+    }
+
+    fn has(&self, who: &EndpointId) -> bool {
+        self.0.as_ref().is_none_or(|pcs| pcs.contains(who))
+    }
+}
+
+#[derive(Clone)]
 struct Offer {
     path: PathBuf,
+    to: To,
     /// It is the `.part` of a download that became whole. The host moves it, and then offers it at
     /// its new place.
     is_part: bool,
@@ -68,7 +83,9 @@ pub struct Pieces {
     lists: Mutex<Lists>,
     /// Offers that are hashed now, because their list is not remembered.
     learning: Mutex<HashSet<Hash>>,
-    fetches: Mutex<HashMap<Hash, Arc<Fetch>>>,
+    /// Each has its own `part`, so the same file can come twice, for others each time. Who needs the
+    /// offers too locks these first, because a download becomes an offer when it is whole.
+    fetches: Mutex<HashMap<Hash, Vec<Arc<Fetch>>>>,
     files: Semaphore,
     hashing: Semaphore,
 }
@@ -121,15 +138,34 @@ impl Pieces {
         });
     }
 
-    pub fn offer(&self, id: Hash, path: PathBuf) {
-        self.put_offer(id, path, false);
+    /// For the `part` of a download it only says who may have it, from now on.
+    pub fn offer(&self, id: Hash, path: PathBuf, to: Option<Vec<Key>>) {
+        let to = To::new(to);
+        let fetches = lock(&self.fetches);
+        let fetch = fetch_into(&fetches, &id, &path);
+        if let Some(fetch) = fetch {
+            fetch.set_to(to.clone());
+        }
+        let is_known = self.set_to(&id, &path, &to);
+        if fetch.is_none() && !is_known {
+            self.put_offer(id, path, to, false);
+        }
     }
 
-    fn put_offer(&self, id: Hash, path: PathBuf, is_part: bool) {
+    /// False when this path is not offered.
+    fn set_to(&self, id: &Hash, path: &Path, to: &To) -> bool {
+        let mut offers = lock(&self.offers);
+        let offers = offers.get_mut(id).map(Vec::as_mut_slice);
+        let mut offers = offers.unwrap_or_default().iter_mut();
+        let known = offers.find(|offer| offer.path == path);
+        known.map(|offer| offer.to = to.clone()).is_some()
+    }
+
+    fn put_offer(&self, id: Hash, path: PathBuf, to: To, is_part: bool) {
         let mut offers = lock(&self.offers);
         let offers = offers.entry(id).or_default();
         offers.retain(|offer| offer.path != path);
-        offers.push(Offer { path, is_part });
+        offers.push(Offer { path, to, is_part });
     }
 
     pub fn withdraw(&self, id: Hash, path: &Path) {
@@ -154,33 +190,54 @@ impl Pieces {
         self.upload.limit(upload);
     }
 
-    /// Said again for the same file, it only adds PCs.
+    /// Said again for the same file and `part`, it adds PCs, and says anew who may have it.
     pub fn fetch(self: &Arc<Pieces>, net: &Arc<Net>, order: orders::Fetch) {
         let file = order.file;
         let Some(count) = count_of(order.size) else {
-            return self.say_failed(&file, "too-large");
+            return self.say_failed(&file, &order.part, "too-large");
         };
         let from = order.from.iter().filter_map(id_of);
+        let to = To::new(order.to);
         let mut fetches = lock(&self.fetches);
-        if let Some(known) = fetches.get(&file) {
+        // It can be there from the last time.
+        self.set_to(&file, &order.part, &to);
+        if let Some(known) = fetch_into(&fetches, &file, &order.part) {
+            known.set_to(to);
             from.for_each(|id| known.may_give(id));
             return;
         }
-        let (fetch, givers) = Fetch::new(file, order.size, count, order.part, order.old);
+        let (fetch, givers) = Fetch::new(file, order.size, count, order.part, order.old, to);
         from.for_each(|id| fetch.may_give(id));
-        fetches.insert(file, fetch.clone());
+        fetches.entry(file).or_default().push(fetch.clone());
         tokio::spawn(fetch::run(self.clone(), net.clone(), fetch, givers));
     }
 
-    pub fn stop(&self, file: &Hash) {
-        if let Some(fetch) = lock(&self.fetches).get(file) {
-            fetch.stop();
+    pub fn stop(&self, file: &Hash, part: Option<&Path>) {
+        for fetch in lock(&self.fetches).get(file).into_iter().flatten() {
+            if part.is_none_or(|part| part == fetch.part) {
+                fetch.stop();
+            }
         }
     }
 
-    fn say_failed(&self, file: &Hash, why: &str) {
-        self.out
-            .say(json!({"is": "failed", "what": "fetch", "file": file, "why": why}));
+    /// A whole one is given from its `part` until the host moves it.
+    fn end_fetch(&self, fetch: &Arc<Fetch>, is_whole: bool) {
+        let mut fetches = lock(&self.fetches);
+        if is_whole {
+            self.put_offer(fetch.id, fetch.part.clone(), fetch.to(), true);
+        }
+        if let Some(same) = fetches.get_mut(&fetch.id) {
+            same.retain(|other| !Arc::ptr_eq(other, fetch));
+            if same.is_empty() {
+                fetches.remove(&fetch.id);
+            }
+        }
+    }
+
+    fn say_failed(&self, file: &Hash, part: &Path, why: &str) {
+        self.out.say(json!({
+            "is": "failed", "what": "fetch", "file": file, "part": part, "why": why,
+        }));
     }
 
     // What is here.
@@ -234,6 +291,33 @@ impl Pieces {
         lock(&self.offers).get(id).cloned().unwrap_or_default()
     }
 
+    fn is_offered(&self, id: &Hash, who: &EndpointId) -> bool {
+        let offers = lock(&self.offers);
+        let mut offers = offers.get(id).into_iter().flatten();
+        offers.any(|offer| offer.to.has(who))
+    }
+
+    fn fetches_for(&self, id: &Hash, who: &EndpointId) -> Vec<Arc<Fetch>> {
+        let fetches = lock(&self.fetches);
+        let of_file = fetches.get(id).into_iter().flatten();
+        of_file
+            .filter(|fetch| fetch.may_have(who))
+            .cloned()
+            .collect()
+    }
+
+    fn may_have(&self, id: &Hash, who: &EndpointId) -> bool {
+        let fetches = lock(&self.fetches);
+        let mut of_file = fetches.get(id).into_iter().flatten();
+        of_file.any(|fetch| fetch.may_have(who)) || self.is_offered(id, who)
+    }
+
+    /// It is here for others and not for this PC. While the host moves a file nobody is refused.
+    fn is_refused(&self, id: &Hash, who: &EndpointId) -> bool {
+        let is_here = lock(&self.fetches).contains_key(id) || lock(&self.offers).contains_key(id);
+        is_here && !self.may_have(id, who)
+    }
+
     /// This version is not at this place any more.
     fn is_gone(&self, id: &Hash, offer: &Offer) {
         if self.take_offer(id, &offer.path) && !offer.is_part {
@@ -243,12 +327,13 @@ impl Pieces {
     }
 
     /// `who` wants this file, so it will have pieces of it: it becomes a giver of the download that
-    /// runs here. So two that begin at the same time find each other.
+    /// runs here. So two that begin at the same time find each other. Who may not have it gets the
+    /// answer of a file that is not here.
     async fn find(self: &Arc<Pieces>, id: &Hash, who: EndpointId) -> Found {
         let until = Instant::now() + IN_A_MOMENT;
         let (mut is_learning, mut is_giver) = (false, false);
         loop {
-            if lock(&self.offers).contains_key(id) {
+            if self.is_offered(id, &who) {
                 if let Some(list) = lock(&self.lists).get(id) {
                     return Found::Whole(list);
                 }
@@ -257,24 +342,22 @@ impl Pieces {
                     self.learn(*id);
                 }
             } else {
-                let Some(fetch) = lock(&self.fetches).get(id).cloned() else {
+                let mut fetches = self.fetches_for(id, &who);
+                fetches.retain(|fetch| fetch.stage() == Stage::Runs);
+                if fetches.is_empty() {
                     // It became whole between the two looks.
-                    if lock(&self.offers).contains_key(id) {
+                    if self.is_offered(id, &who) {
                         continue;
                     }
                     return Found::Nothing;
-                };
-                match fetch.stage() {
-                    Stage::Waits | Stage::GivenUp => return Found::Nothing,
-                    Stage::Runs => {
-                        if !is_giver {
-                            is_giver = true;
-                            fetch.may_give(who);
-                        }
-                        if let Some(list) = fetch.list() {
-                            return Found::Part(list, fetch);
-                        }
-                    }
+                }
+                if !is_giver {
+                    is_giver = true;
+                    fetches.iter().for_each(|fetch| fetch.may_give(who));
+                }
+                let ready = |fetch: Arc<Fetch>| Some((fetch.list()?, fetch));
+                if let Some((list, fetch)) = fetches.into_iter().find_map(ready) {
+                    return Found::Part(list, fetch);
                 }
             }
             if Instant::now() >= until {
@@ -284,13 +367,14 @@ impl Pieces {
         }
     }
 
-    async fn read(&self, id: &Hash, list: &List, piece: u32) -> Read {
+    async fn read(&self, id: &Hash, list: &List, piece: u32, who: &EndpointId) -> Read {
         let mut until = None;
         loop {
             // Before the offers, because a download becomes an offer when it is whole.
-            let fetch = lock(&self.fetches).get(id).cloned();
+            let fetches = self.fetches_for(id, who);
             let (mut is_busy, mut is_moving) = (false, false);
-            for offer in self.offers_of(id) {
+            let offers = self.offers_of(id).into_iter();
+            for offer in offers.filter(|offer| offer.to.has(who)) {
                 match block_in_place(|| disk::piece(&offer.path, list, piece)) {
                     Ok(Some(bytes)) => return Read::Here(bytes),
                     Err(why) if !matches!(disk::word(&why), "not-found" | "no-file") => {
@@ -302,7 +386,7 @@ impl Pieces {
                     }
                 }
             }
-            if let Some(fetch) = fetch.filter(|fetch| fetch.has(piece)) {
+            for fetch in fetches.iter().filter(|fetch| fetch.has(piece)) {
                 match block_in_place(|| disk::piece(&fetch.part, list, piece)) {
                     Ok(Some(bytes)) => return Read::Here(bytes),
                     // It became whole and was moved in this moment, or the disk fails.
@@ -326,4 +410,12 @@ impl Pieces {
     fn say(&self, line: Value) {
         self.out.say(line);
     }
+}
+
+fn fetch_into<'a>(
+    fetches: &'a HashMap<Hash, Vec<Arc<Fetch>>>,
+    id: &Hash,
+    part: &Path,
+) -> Option<&'a Arc<Fetch>> {
+    fetches.get(id)?.iter().find(|fetch| fetch.part == part)
 }

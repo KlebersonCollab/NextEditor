@@ -7,6 +7,7 @@ import time
 import unittest
 
 from editor import wait_until
+from team import HIS
 from test_team_look import REST, RULES, LookTest
 from test_team_projects_host import PROJECT, assets, content, project
 
@@ -40,7 +41,7 @@ class WhoHas(GetTest):
         has = [i for i, order in enumerate(orders) if "have" in order.get("line", {})][-1]
         self.assertLess(offer, told)
         self.assertLess(told, has)
-        self.assertEqual(orders[offer], {"do": "offer", "file": content("a2"), "path": (self.game(rui) / "a.png").as_posix()})
+        self.assertEqual(orders[offer], {"do": "offer", "file": content("a2"), "path": (self.game(rui) / "a.png").as_posix(), "to": [bia.id]})
 
     def test_who_has_it(self):
         rui, bia = self.both()
@@ -270,8 +271,32 @@ class Many(Comes):
         self.has_way(pc, other, "off")
 
 
+    def test_who_may_have_what_came_so_far(self):
+        rui, bia = self.both()
+        self.write(rui, c="c1")
+        self.until(bia, {"c.png": "not-here"})
+        self.has(bia, "c.png", 1)
+        self.silent(bia)
+        self.get(bia, "c.png")
+        order = self.orders(bia, "fetch", 1)[0]
+        self.assertEqual(order["to"], [rui.id])
+
+        def to():
+            return [each["to"] for each in bia.got("offer") if each["path"] == order["part"]]
+
+        bia.tell(change={"change": "add", "key": HIS, "person": "1f01f01f01f0", "name": "Ivo", "pc": "IVO", "by": rui.id})
+        wait_until(lambda: to() == [sorted([rui.id, HIS])], 10, lambda: f"it is given to {to()}")
+        # The same file comes for something else too, and that one fails
+        bia.says("failed", what="fetch", file=order["file"], part=str(self.place / "other.part"), why="disk-full")
+        time.sleep(0.5)
+        self.assertEqual((self.about(bia)["left"], self.about(bia)["failed"]), (1, 0))
+        self.press(bia, "team.stop-get", id=PROJECT, paths=[""])
+        self.assertEqual(self.orders(bia, "stop", 1), [{"do": "stop", "file": order["file"], "part": order["part"]}])
+        self.assertEqual(to()[1:], [[]])  # nobody gets what stays of it
+
+
 class Wrong(Many):
-    test_all_of_them_four_at_once = test_stopped = test_no_room = None
+    test_all_of_them_four_at_once = test_stopped = test_no_room = test_who_may_have_what_came_so_far = None
 
     def asked(self, **files):
         """Rui has a2, and Bia pressed for it, and her program has not brought it yet."""

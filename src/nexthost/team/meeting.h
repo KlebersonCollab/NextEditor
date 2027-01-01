@@ -126,6 +126,8 @@ private:
         /// Paths whose file the program may give to others, before anybody hears that it is here. At the start, and when it fell, all.
         bool offersAll = true;
         std::deque<std::string> toOffer;
+        /// The PCs that the last offers named. When others may have the project now, all is offered again.
+        std::vector<std::string> offeredTo;
         /// Paths of which the others hear if their current version is here.
         std::vector<std::string> toHave;
     };
@@ -179,7 +181,13 @@ private:
     void SaveAndTell(HostBase& host, const std::string& id, Queue& queue);
     /// Says to the program which files it may not give any more. True when there is more.
     bool Withdraw(double until);
-    /// Says to it which files it may give. True when there is more.
+    /// The other PCs that may have files of this project, sorted.
+    std::vector<std::string> PcsOf(const std::string& id) const;
+    /// Every cause is seen here: the rights, the list of the people and the catalogue.
+    void LookWhoMayHave(const std::string& id, Queue& queue);
+    /// The id of the file with this path that others may have from here, or empty.
+    static std::string GivenAt(const Projects::Project& project, const PathRules& rules, const std::string& path);
+    /// Says to it which files it may give, and to whom. True when there is more.
     bool Offer(const std::string& id, Queue& queue, double until);
     /// Says to the others which current versions are here. Only after the records of these, and after Offer: who asks sooner gets nothing.
     void TellHave(const std::string& id, Queue& queue);

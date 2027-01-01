@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use chain::{Action, Hash, Hex, Key};
 use iroh::RelayUrl;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
 use crate::records;
@@ -124,6 +124,20 @@ struct ToHash {
 struct Offer {
     file: Hash,
     path: PathBuf,
+    #[serde(default, deserialize_with = "not_null")]
+    to: Option<Vec<Key>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Withdraw {
+    file: Hash,
+    path: PathBuf,
+}
+
+/// An empty field is no right for everybody.
+fn not_null<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Key>>, D::Error> {
+    Vec::deserialize(from).map(Some)
 }
 
 /// The size comes from the host, who has it from a signed record.
@@ -137,12 +151,16 @@ pub struct Fetch {
     pub from: Vec<Key>,
     /// An older version, of which the equal pieces are taken. It is only read.
     pub old: Option<PathBuf>,
+    /// The PCs that may have what is here of it, while it comes and from `part`. None is all members.
+    #[serde(default, deserialize_with = "not_null")]
+    pub to: Option<Vec<Key>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stop {
     file: Hash,
+    part: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -219,11 +237,12 @@ pub enum Order {
     },
     /// Says the id of a file.
     Hash(PathBuf),
-    /// Others may get this file. It is at this path.
-    Offer(Hash, PathBuf),
+    /// These PCs may get this file, or all members. It is at this path.
+    Offer(Hash, PathBuf, Option<Vec<Key>>),
     Withdraw(Hash, PathBuf),
     Fetch(Fetch),
-    Stop(Hash),
+    /// The download into this `part`, or each one of the file.
+    Stop(Hash, Option<PathBuf>),
     /// Bytes for each second that go out of the house, 0 for no limit.
     Limit(u64),
 }
@@ -281,16 +300,17 @@ pub fn read(line: &[u8], is_check: bool) -> Result<Order, &'static str> {
             let order = path.is_absolute().then_some(Order::Hash(path));
             order.ok_or("bad-hash")
         }
-        "offer" | "withdraw" => {
-            let Offer { file, path } = serde_json::from_value(fields).map_err(|_| "bad-offer")?;
-            if !path.is_absolute() {
-                return Err("bad-offer");
-            }
-            Ok(if what == "offer" {
-                Order::Offer(file, path)
-            } else {
-                Order::Withdraw(file, path)
-            })
+        "offer" => {
+            let Offer { file, path, to } =
+                serde_json::from_value(fields).map_err(|_| "bad-offer")?;
+            let order = path.is_absolute().then_some(Order::Offer(file, path, to));
+            order.ok_or("bad-offer")
+        }
+        "withdraw" => {
+            let Withdraw { file, path } =
+                serde_json::from_value(fields).map_err(|_| "bad-offer")?;
+            let order = path.is_absolute().then_some(Order::Withdraw(file, path));
+            order.ok_or("bad-offer")
         }
         "fetch" => {
             let fetch: Fetch = serde_json::from_value(fields).map_err(|_| "bad-fetch")?;
@@ -299,8 +319,8 @@ pub fn read(line: &[u8], is_check: bool) -> Result<Order, &'static str> {
             is_right.then_some(Order::Fetch(fetch)).ok_or("bad-fetch")
         }
         "stop" => {
-            let Stop { file } = serde_json::from_value(fields).map_err(|_| "bad-stop")?;
-            Ok(Order::Stop(file))
+            let Stop { file, part } = serde_json::from_value(fields).map_err(|_| "bad-stop")?;
+            Ok(Order::Stop(file, part))
         }
         "limit" => {
             let Limit { upload } = serde_json::from_value(fields).map_err(|_| "bad-limit")?;

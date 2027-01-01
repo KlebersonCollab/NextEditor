@@ -111,6 +111,7 @@ void Meeting::Update(HostBase& host, const std::string& me) {
     WorkCatalogue();
     bool hasMore = Withdraw(until);
     for (auto& [id, queue] : m_queues) {
+        LookWhoMayHave(id, queue); // before anybody hears that something is here
         hasMore |= TakeGet(host, id, queue, until);
         hasMore |= TakeLook(host, id, queue);
         SaveAndTell(host, id, queue);
@@ -283,6 +284,7 @@ bool Meeting::TakeGet(HostBase& host, const std::string& id, Queue& queue, doubl
                                                          std::erase_if(pcs, [&](const std::string& pc) { return !Hearing(id, pc); });
                                                          return pcs;
                                                      },
+                                                     .to = [this, id] { return PcsOf(id); },
                                                      .isTaken = [this, id](const std::string& file) { return std::ranges::any_of(m_queues, [&](const auto& other) { return other.first != id && other.second.get && other.second.get->Fetches(file); }); },
                                                      .wake = [&host] { host.Wake(); }});
     if (!queue.get) return false;
@@ -439,6 +441,31 @@ bool Meeting::Withdraw(double until) {
     return false;
 }
 
+std::vector<std::string> Meeting::PcsOf(const std::string& id) const {
+    std::vector<std::string> pcs;
+    for (const Members::Person& person : m_members.People()) {
+        if (m_projects.RightOf(id, person.id) == Right::kNone) continue;
+        for (const Members::Pc& pc : person.pcs)
+            if (pc.id != m_me) pcs.push_back(pc.id);
+    }
+    std::ranges::sort(pcs);
+    return pcs;
+}
+
+void Meeting::LookWhoMayHave(const std::string& id, Queue& queue) {
+    std::vector<std::string> pcs = PcsOf(id);
+    if (pcs == queue.offeredTo) return;
+    queue.offeredTo = std::move(pcs), queue.offersAll = true;
+    if (queue.get) queue.get->RightsChanged();
+}
+
+std::string Meeting::GivenAt(const Projects::Project& project, const PathRules& rules, const std::string& path) {
+    const std::string here = project.state.HereAt(path);
+    if (here.empty() || project.folder.empty()) return "";
+    const State::Line line = project.state.LineOf(path, rules);
+    return line.refused.empty() && std::ranges::contains(line.versions, here, &Record::id) ? here : "";
+}
+
 bool Meeting::Offer(const std::string& id, Queue& queue, double until) {
     if (!m_toWithdraw.empty()) return false; // it goes first, as this project may have the same content
     const Projects::Project& project = *m_projects.Find(id);
@@ -446,14 +473,34 @@ bool Meeting::Offer(const std::string& id, Queue& queue, double until) {
         std::vector<std::string> here = project.state.Here();
         queue.toOffer.assign(std::make_move_iterator(here.begin()), std::make_move_iterator(here.end()));
     }
-    const PathRules rules = project.Rules([](const std::string&) { return true; });
+    if (queue.toOffer.empty()) return false;
+    const auto isAsset = [](const std::string&) { return true; };
+    const PathRules rules = project.Rules(isAsset);
+    const std::vector<std::string> pcs = PcsOf(id);
+    const Json to = pcs;
+    // Another project whose folder is in this one, or the other way round. The program keeps one offer for a path, so it names the PCs of both.
+    struct Nested {
+        const Projects::Project& project;
+        PathRules rules;
+        std::string folder;
+        std::vector<std::string> pcs;
+    };
+    std::vector<Nested> nested;
+    const std::string folder = PathText(project.folder / "");
+    for (const auto& [other, each] : m_projects.All()) {
+        std::string others = each->folder.empty() ? "" : PathText(each->folder / "");
+        if (other != id && !others.empty() && (others.starts_with(folder) || folder.starts_with(others))) nested.push_back({*each, each->Rules(isAsset), std::move(others), PcsOf(other)});
+    }
     for (; !queue.toOffer.empty(); queue.toOffer.pop_front()) {
         if (SteadySeconds() > until) return true;
-        const std::string& path = queue.toOffer.front();
-        const std::string here = project.state.HereAt(path);
-        if (here.empty() || project.folder.empty()) continue;
-        const State::Line line = project.state.LineOf(path, rules);
-        if (line.refused.empty() && std::ranges::contains(line.versions, here, &Record::id)) m_link.Say({{"do", "offer"}, {"file", here}, {"path", PathText(project.folder / PathFrom(path))}});
+        const std::string here = GivenAt(project, rules, queue.toOffer.front());
+        if (here.empty()) continue;
+        const std::string path = PathText(project.folder / PathFrom(queue.toOffer.front()));
+        std::set<std::string> more;
+        for (const Nested& other : nested)
+            if (path.starts_with(other.folder) && GivenAt(other.project, other.rules, path.substr(other.folder.size())) == here) more.insert(other.pcs.begin(), other.pcs.end());
+        if (!more.empty()) more.insert(pcs.begin(), pcs.end());
+        m_link.Say({{"do", "offer"}, {"file", here}, {"path", path}, {"to", more.empty() ? to : Json(more)}});
     }
     return false;
 }

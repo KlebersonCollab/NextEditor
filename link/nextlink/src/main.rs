@@ -105,10 +105,10 @@ impl Link {
                 }
             }
             Order::Hash(path) => self.net.pieces().hash(path),
-            Order::Offer(file, path) => self.net.pieces().offer(file, path),
+            Order::Offer(file, path, to) => self.net.pieces().offer(file, path, to),
             Order::Withdraw(file, path) => self.net.pieces().withdraw(file, &path),
             Order::Fetch(fetch) => self.net.pieces().fetch(&self.net, fetch),
-            Order::Stop(file) => self.net.pieces().stop(&file),
+            Order::Stop(file, part) => self.net.pieces().stop(&file, part.as_deref()),
             Order::Limit(upload) => self.net.pieces().limit(upload),
         }
     }
