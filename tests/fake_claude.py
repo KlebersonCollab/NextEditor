@@ -24,7 +24,7 @@ What the person writes is the script of the turn, with | between the steps:
     ask <tool> <json>     only asks for the permission, for the tools that Claude Code has itself
     tool <tool> <json>    uses a tool that nobody is asked about, with the field "answer" as its answer, after "seconds", or with "error" as
                           its failure, and with the picture of the file "picture"
-    agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It uses the tool for
+    agent <json>          starts an agent behind the answer: {"name": ..., "seconds": 2, "tool": "Read", "input": {}}. It says "says" first, uses the tool for
                           that long, and when it ends Claude goes on by itself with "<name> ended". With "front" the answer waits for it,
                           and it ends at once, or after its "seconds" when it has them. The editor can move it behind the answer then,
                           and what the person wrote meanwhile is read together with its result. With "fails" it ends without having done its work. "context" is how many tokens it has read.
@@ -343,7 +343,7 @@ class Agent(threading.Thread):
         order, inner = self.order, f"toolu_{time.time_ns()}"
         first = {"id": f"msg_{self.task}_1", "input_tokens": 2, "cache_creation_input_tokens": 20954, "cache_read_input_tokens": order.get("context", 34956) - 20956, "output_tokens": 1230}  # one message in two parts
         tool, arguments = order.get("tool", "Bash"), order.get("input", {"command": "npm test", "description": "Runs the tests"})
-        self.message("assistant", [{"type": "text", "text": "I look first."}], **{**first, "output_tokens": 40})  # who sees all of the output has read both parts
+        self.message("assistant", [{"type": "text", "text": order.get("says", "I look first.")}], **{**first, "output_tokens": 40})  # who sees all of the output has read both parts
         self.message("assistant", [{"type": "tool_use", "id": inner, "name": tool, "input": arguments}], **first)
         while order.get("asks") == "cut" and not self.claude.was_cut and not self.is_stopped.is_set():
             time.sleep(0.01)

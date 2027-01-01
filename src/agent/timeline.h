@@ -217,6 +217,12 @@ struct ChatEntry {
         int view = -1;
         /// The name over it.
         std::string speaker;
+        /// In the feed of the work: the first lines of a long text, the reads that are one line with this one as they were measured,
+        /// and what the person opened there: those reads, or all the steps of the turn of this message.
+        std::vector<MarkBlock> start;
+        size_t group = 0;
+        bool showsReads = false;
+        bool showsSteps = false;
     };
     Drawn drawn;
 };

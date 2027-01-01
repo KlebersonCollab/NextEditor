@@ -39,6 +39,9 @@ constexpr size_t kShownOutput = 6;
 constexpr size_t kShownCommand = 3;
 constexpr size_t kShownPerson = 8;
 constexpr size_t kShownSteps = 3;
+/// Of a text in the feed of the work, before the person opens it.
+constexpr size_t kShownText = 5;
+constexpr size_t kShownLetters = 420;
 constexpr float kThumbnail = 420;
 /// Height of the pictures of a step in the work.
 constexpr float kWorkPicture = 56;
@@ -75,6 +78,39 @@ bool IsOwnPython(const ToolUse& tool) { return IsOwnTool(tool.name) && tool.name
 /// If an agent did something besides getting its order.
 bool HasSteps(const ToolUse& tool) { return std::ranges::any_of(tool.steps, [](const ChatEntry& step) { return step.kind != Kind::Person; }); }
 bool OnlyLooks(const ToolUse& tool) { return tool.name == "Read" || tool.name == "Grep" || tool.name == "Glob"; }
+
+/// What the feed of the work shows: texts, pictures, edits and reads, what failed or waits for the person, and the agents. The rest is in the conversation.
+bool IsFed(const ChatEntry& entry) {
+    constexpr std::string_view kFiles[] = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit"};
+    if (entry.kind != Kind::Tool) return entry.kind != Kind::Thinking;
+    const ToolUse& tool = entry.tool;
+    return tool.state == State::Failed || tool.state == State::Asking || !tool.pictures.empty() || IsOfAgent(tool) || std::ranges::find(kFiles, tool.name) != std::end(kFiles);
+}
+/// A read that went well, or goes on: several of them one after another are one line.
+bool IsPlainRead(const ChatEntry& entry) { return entry.kind == Kind::Tool && entry.tool.name == "Read" && entry.tool.pictures.empty() && entry.tool.state != State::Failed && entry.tool.state != State::Asking; }
+
+/// Changes when the line of several reads has to be measured again.
+size_t GroupOf(const EntryRow& row) {
+    if (row.reads.empty()) return 0;
+    size_t sum = row.reads.size();
+    for (const ChatEntry* read : row.reads) sum = sum * 31 + static_cast<size_t>(read->revision);
+    return sum * 2 + (row.entry->drawn.showsReads ? 1 : 0);
+}
+
+/// The first lines of a text, for the feed of the work, and how many lines are left out.
+std::pair<std::string, size_t> StartOf(const std::string& text) {
+    size_t end = 0, lines = 0;
+    for (size_t at = 0; at < text.size() && lines < kShownText && at < kShownLetters; at = end + 1) {
+        end = std::min(text.find('\n', at), text.size());
+        if (text.find_first_not_of(" \t\r", at) < end) ++lines;
+    }
+    if (end > kShownLetters + kShownLetters / 4) { // one long paragraph: at the end of a word
+        end = text.find_last_of(" \n", kShownLetters);
+        if (end == std::string::npos || end == 0) for (end = kShownLetters; (static_cast<uint8_t>(text[end]) & 0xC0) == 0x80;) --end;
+    }
+    if (text.find_first_not_of(" \t\r\n", end) == std::string::npos) return {text, 0};
+    return {text.substr(0, end) + (text[end] == '\n' ? "" : "\u2026"), 1 + static_cast<size_t>(std::ranges::count(text.substr(text.find_first_not_of(" \t\r\n", end)), '\n'))};
+}
 
 ImU32 DotTint(const ChatEntry& entry) {
     if (entry.kind == Kind::Problem) return color::kRed;
@@ -264,7 +300,7 @@ void EntryView::Prepare(ChatEntry& entry) const {
     ChatEntry::Drawn& drawn = entry.drawn;
     if (drawn.revision == entry.revision) return;
     drawn.revision = entry.revision;
-    drawn.blocks.clear();
+    drawn.blocks.clear(), drawn.start.clear();
     if (entry.kind == Kind::Text) drawn.pictures = PicturesNamed(m_app, entry.text);
     if (entry.kind != Kind::Tool) return;
     drawn.input = InputOf(entry.tool);
@@ -324,11 +360,11 @@ void EntryView::DrawPictures(const std::vector<std::string>& pictures, float wid
     }
 }
 
-void EntryView::DrawThumbnails(const std::vector<std::string>& pictures, float width) {
+void EntryView::DrawThumbnails(const std::vector<const LiveTexture*>& pictures, float width) {
     const float height = ImFloor(Px(kWorkPicture)), left = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY() + Px(metric::kGap);
     float x = 0;
     for (size_t i = 0; i < pictures.size(); ++i) {
-        const LiveTexture* picture = m_pictures.Get(m_app.host, pictures[i]);
+        const LiveTexture* picture = pictures[i];
         if (!picture) continue;
         const float wide = std::min(ImFloor(height * static_cast<float>(picture->Width()) / static_cast<float>(picture->Height())), width);
         if (x > 0 && x + wide > width) break; // the rest is in the opened step
@@ -515,7 +551,9 @@ void EntryView::DrawTool(ChatEntry& entry, float width) {
     DrawToolTitle(entry, width, hasBody, isOpen);
     if (isInWork && !isOpen && !tool.pictures.empty()) {
         ImGui::SetCursorPosX(left);
-        DrawThumbnails(tool.pictures, width);
+        std::vector<const LiveTexture*> pictures;
+        for (const std::string& picture : tool.pictures) pictures.push_back(m_pictures.Get(m_app.host, picture));
+        DrawThumbnails(pictures, width);
     }
     if (isInWork && IsOfAgent(tool) && !isOpen) return; // what it does now, and the button that stops it, are in the list of the agents
     if (!tool.progress.empty() && (tool.state == State::Working || !tool.task.empty())) {
@@ -531,6 +569,54 @@ void EntryView::DrawTool(ChatEntry& entry, float width) {
     ImGui::BeginGroup();
     DrawToolBody(entry, width);
     ImGui::EndGroup();
+}
+
+void EntryView::DrawReads(const EntryRow& row, float width) {
+    bool& isOpen = row.entry->drawn.showsReads;
+    std::vector<std::string> files;
+    for (ChatEntry* read : row.reads) {
+        Prepare(*read);
+        if (std::ranges::find(files, read->drawn.look.what) == files.end()) files.push_back(read->drawn.look.what);
+    }
+    const float left = ImGui::GetCursorPosX(), arrow = Px(metric::kTwistie);
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    const std::string what = files.size() == 1 ? files.front() : std::format("{} files", files.size()), times = files.size() == 1 ? std::format("  {} times", row.reads.size()) : "";
+    m_page.Draw({{.text = "Read", .face = GetFonts().bold}, {.text = "  "}, {.text = what}, {.text = times, .tint = color::kFaint, .size = metric::kSmallText}}, width - arrow);
+    const float below = ImGui::GetCursorPosY(), height = std::max(ImGui::GetItemRectSize().y, ReadingLine());
+    ImGui::SetCursorScreenPos(from);
+    if (ImGui::InvisibleButton("##reads", {width, height})) isOpen = !isOpen;
+    NameItem("Read " + what);
+    const bool isOver = ImGui::IsItemHovered();
+    if (isOver) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    Tooltip(isOpen ? "Hide the files" : "Show the files");
+    ImGui::GetWindowDrawList()->AddText({from.x + width - arrow + Px(3), from.y + Px(1)}, isOver ? color::kText : color::kFaint, isOpen ? icon::kChevronDown : icon::kChevronRight);
+    ImGui::SetCursorPos({left, below});
+    if (!isOpen) return;
+    for (const ChatEntry* read : row.reads) {
+        const ToolLook& look = read->drawn.look;
+        ImGui::SetCursorPosX(left);
+        Link(m_page.Draw({{.text = look.what, .tint = color::kMuted, .size = metric::kSmallText, .link = look.link}, {.text = look.note.empty() ? "" : "  " + look.note, .tint = color::kFaint, .size = metric::kSmallText}}, width));
+    }
+}
+
+void EntryView::DrawStart(ChatEntry& entry, float width) {
+    const auto [start, hidden] = StartOf(entry.text);
+    const float left = ImGui::GetCursorPosX();
+    const bool isAll = entry.fold == ChatEntry::Fold::Open;
+    if (isAll || !hidden) {
+        Link(DrawMarkdown(m_page, BlocksOf(entry, entry.text), width));
+    } else {
+        if (entry.drawn.start.empty()) entry.drawn.start = ReadMarkdown(start);
+        Link(DrawMarkdown(m_page, entry.drawn.start, width));
+    }
+    ImGui::SetCursorPosX(left);
+    if (hidden) DrawMore(entry, isAll ? 0 : hidden);
+    std::vector<const LiveTexture*> pictures;
+    for (const std::string& file : entry.drawn.pictures)
+        if (const LiveTexture* picture = m_pictures.GetFile(m_app.host, PathFrom(file))) pictures.push_back(picture);
+    if (pictures.empty()) return;
+    ImGui::SetCursorPosX(left);
+    DrawThumbnails(pictures, width);
 }
 
 void EntryView::DrawThinking(ChatEntry& entry, float width) {
@@ -696,10 +782,18 @@ void EntryView::DrawPerson(ChatEntry& entry, float width, size_t index) {
     Tooltip("What the agent did for this message, in the work");
 }
 
-void EntryView::DrawTurn(const ChatEntry& entry, float width, size_t index) {
-    const float height = Px(kTurn);
-    const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + width, from.y + height};
-    if (ImGui::InvisibleButton("##turn", {width, height})) m_action = {EntryAction::Kind::ShowMessage, "", index};
+void EntryView::DrawTurn(ChatEntry& entry, float width, size_t index) {
+    const float height = Px(kTurn), fold = entry.drawn.showsSteps ? Px(metric::kTwistie) : 0;
+    const ImVec2 from = ImGui::GetCursorScreenPos(), to{from.x + width - fold, from.y + height};
+    if (fold > 0) { // opened from the chat, by the line that says how many steps it has
+        ImGui::SetCursorScreenPos({to.x, from.y});
+        if (ImGui::InvisibleButton("##steps", {fold, height})) entry.drawn.showsSteps = false;
+        NameItem("Hide the other steps");
+        Tooltip("Show only the texts, pictures, edits and reads of this turn");
+        ImGui::GetWindowDrawList()->AddText({to.x + Px(3), from.y + ImFloor((height - ImGui::GetFontSize()) / 2)}, ImGui::IsItemHovered() ? color::kText : color::kFaint, icon::kChevronDown);
+        ImGui::SetCursorScreenPos(from);
+    }
+    if (ImGui::InvisibleButton("##turn", {width - fold, height})) m_action = {EntryAction::Kind::ShowMessage, "", index};
     const std::string_view text = std::string_view(entry.text).substr(0, entry.text.find('\n'));
     NameItem("Turn " + std::string(text));
     Tooltip("Your message. Click to see it in the chat");
@@ -719,7 +813,7 @@ void EntryView::DrawTurn(const ChatEntry& entry, float width, size_t index) {
 // ─── All of them ────────────────────────────────────────────────────────────
 
 void EntryView::DrawDot(const EntryRow& row, bool isFirst, bool isLast, float top, float bottom) {
-    const ChatEntry& entry = *row.entry;
+    const ChatEntry& entry = row.reads.empty() ? *row.entry : *row.reads.back();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float x = ImGui::GetCursorScreenPos().x + Px(kDotCenter), y = top + Px(kStepPadding) + ReadingLine() / 2;
     const float from = isFirst ? y : top, to = isLast ? y : bottom;
@@ -778,13 +872,17 @@ void EntryView::DrawOne(std::vector<ChatEntry>& entries, const EntryRow& row, fl
     switch (entry.kind) {
     case Kind::Person: DrawPerson(entry, width, index); break;
     case Kind::Text:
+        if (show == EntryShow::Work) {
+            DrawStart(entry, inner);
+            break;
+        }
         Link(DrawMarkdown(m_page, BlocksOf(entry, entry.text), inner));
         DrawSaidPictures(entry, inner);
         break;
     case Kind::Local: Link(DrawMarkdown(m_page, BlocksOf(entry, entry.text), inner)); break;
     case Kind::Thinking: DrawThinking(entry, inner); break;
     case Kind::Relayed: DrawRelayed(entry, inner); break;
-    case Kind::Tool: DrawTool(entry, inner); break;
+    case Kind::Tool: row.reads.empty() ? DrawTool(entry, inner) : DrawReads(row, inner); break;
     case Kind::Notice: m_page.Draw({{.text = entry.text, .tint = color::kMuted, .size = metric::kSmallText}}, inner, ReadingLine()); break;
     case Kind::Problem: m_page.Draw({{.text = entry.text, .tint = color::kRed}}, inner); break;
     }
@@ -817,6 +915,29 @@ float EntryView::HeightOf(const ChatEntry& entry, EntryShow show) {
 }
 
 std::vector<EntryRow> EntryView::RowsOf(std::vector<ChatEntry>& entries, EntryShow show, const std::optional<std::string>& owner) {
+    return show == EntryShow::Work ? FeedOf(entries, owner).rows : AllRowsOf(entries, show, owner);
+}
+
+WorkFeed EntryView::FeedOf(std::vector<ChatEntry>& entries, const std::optional<std::string>& owner) {
+    WorkFeed feed;
+    bool isOpen = false; // the turn of the conversation, which the person asked to see whole
+    for (EntryRow& row : AllRowsOf(entries, EntryShow::Work, owner)) {
+        if (row.entry->kind == Kind::Person) isOpen = row.entry->drawn.showsSteps;
+        const bool isWhole = isOpen && !row.agent;
+        EntryRow* const last = feed.rows.empty() ? nullptr : &feed.rows.back();
+        if (!isWhole && !IsFed(*row.entry)) {
+            feed.hidden.push_back(std::move(row));
+        } else if (!isWhole && last && last->agent == row.agent && IsPlainRead(*row.entry) && IsPlainRead(*last->entry)) {
+            if (last->reads.empty()) last->reads.push_back(last->entry);
+            last->reads.push_back(row.entry);
+        } else {
+            feed.rows.push_back(std::move(row));
+        }
+    }
+    return feed;
+}
+
+std::vector<EntryRow> EntryView::AllRowsOf(std::vector<ChatEntry>& entries, EntryShow show, const std::optional<std::string>& owner) {
     std::vector<EntryRow> rows, steps;
     const bool hasOwn = show != EntryShow::Work || !owner || owner->empty();
     for (size_t i = 0; i < entries.size(); ++i) {
@@ -853,14 +974,16 @@ size_t EntryView::WorkOf(const std::vector<ChatEntry>& entries, size_t index) {
     return work;
 }
 
-bool EntryView::IsMeasured(const ChatEntry& entry, float width, bool isEnd, const std::string& speaker) const {
+bool EntryView::IsMeasured(const EntryRow& row, float width, bool isEnd, const std::string& speaker) const {
+    const ChatEntry& entry = *row.entry;
     const ChatEntry::Drawn& drawn = entry.drawn;
-    return drawn.measured == entry.revision && drawn.width == width && drawn.fold == entry.fold && drawn.view == static_cast<int>(show) && drawn.isEnd == isEnd && drawn.speaker == speaker;
+    return drawn.measured == entry.revision && drawn.width == width && drawn.fold == entry.fold && drawn.view == static_cast<int>(show) && drawn.isEnd == isEnd && drawn.speaker == speaker && drawn.group == GroupOf(row);
 }
 
-void EntryView::KeepHeight(ChatEntry& entry, float width, float height, bool isEnd, const std::string& speaker) const {
-    ChatEntry::Drawn& drawn = entry.drawn;
-    drawn.height = height, drawn.width = width, drawn.measured = entry.revision, drawn.fold = entry.fold, drawn.view = static_cast<int>(show), drawn.isEnd = isEnd, drawn.speaker = speaker;
+void EntryView::KeepHeight(const EntryRow& row, float width, float height, bool isEnd, const std::string& speaker) const {
+    const ChatEntry& entry = *row.entry;
+    ChatEntry::Drawn& drawn = row.entry->drawn;
+    drawn.group = GroupOf(row), drawn.height = height,drawn.width = width, drawn.measured = entry.revision, drawn.fold = entry.fold, drawn.view = static_cast<int>(show), drawn.isEnd = isEnd, drawn.speaker = speaker;
 }
 
 float EntryView::KnownHeight(const ChatEntry& entry) const { return IsTurn(entry, show) ? Px(kTurn) : entry.drawn.height > 0 ? entry.drawn.height : Px(kBeforeMeasured); }
@@ -881,7 +1004,7 @@ EntryView::Heights EntryView::Measure(std::vector<ChatEntry>& entries, float wid
         ChatEntry& entry = *rows[r].entry;
         const bool isEnd = IsEnd(rows, r, isWorking);
         const std::string speaker = SpeakerOf(rows, r);
-        if (IsTurn(entry, show) || IsMeasured(entry, width, isEnd, speaker)) continue;
+        if (IsTurn(entry, show) || IsMeasured(rows[r], width, isEnd, speaker)) continue;
         if (!isOpen) { // a window where nothing is seen and nothing hears the mouse
             isOpen = true;
             ImGui::BeginChild("##measure", {width, 1}, 0, ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
@@ -890,12 +1013,12 @@ EntryView::Heights EntryView::Measure(std::vector<ChatEntry>& entries, float wid
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0));
         }
         --budget;
-        heights.isFolded |= entry.drawn.view == static_cast<int>(show) && entry.drawn.fold != entry.fold;
+        heights.isFolded |= entry.drawn.view == static_cast<int>(show) && (entry.drawn.fold != entry.fold || (entry.drawn.group ^ GroupOf(rows[r])) == 1);
         ImGui::SetCursorPos({0, 0});
         ImGui::PushID(static_cast<int>(r));
         DrawOne(entries, rows[r], width, isEnd, speaker);
         ImGui::PopID();
-        KeepHeight(entry, width, ImGui::GetCursorPosY(), isEnd, speaker);
+        KeepHeight(rows[r], width, ImGui::GetCursorPosY(), isEnd, speaker);
     }
     if (isOpen) {
         ImGui::PopStyleVar();
@@ -925,7 +1048,7 @@ EntryAction EntryView::Draw(std::vector<ChatEntry>& entries, float width, bool i
     std::vector<bool> measures(rows.size(), false);
     size_t budget = show == EntryShow::Work ? 0 : kMeasuredPerFrame;
     for (size_t r = rows.size(); r-- > 0 && budget > 0;)
-        if (const ChatEntry& entry = *rows[r].entry; !IsTurn(entry, show) && !IsMeasured(entry, width, IsEnd(rows, r, isWorking), SpeakerOf(rows, r))) measures[r] = true, --budget;
+        if (const ChatEntry& entry = *rows[r].entry; !IsTurn(entry, show) && !IsMeasured(rows[r], width, IsEnd(rows, r, isWorking), SpeakerOf(rows, r))) measures[r] = true, --budget;
 
     float y = 0, moved = 0;
     for (size_t r = 0; r < rows.size(); ++r) {
@@ -947,6 +1070,7 @@ EntryAction EntryView::Draw(std::vector<ChatEntry>& entries, float width, bool i
         if (isSeen || measures[r] || m_page.IsCopying()) {
             const size_t after = r + 1;
             const ChatEntry::Fold fold = entry.fold;
+            const bool hadReads = entry.drawn.showsReads;
             m_page.StartPart(static_cast<uint32_t>(r));
             ImGui::SetCursorPos({origin.x, origin.y + y});
             ImGui::PushOverrideID(ImHashData(&r, sizeof r, ids));
@@ -961,7 +1085,7 @@ EntryAction EntryView::Draw(std::vector<ChatEntry>& entries, float width, bool i
             DrawOne(entries, rows[r], width, isEnd, speaker);
             const float height = ImGui::GetCursorPosY() - origin.y - y;
             if (top + known < clip.Min.y) moved += height - known; // what grows above must not push what is being read
-            if (fold == entry.fold) KeepHeight(entry, width, height, isEnd, speaker); // one that was just opened is measured in the next frame
+            if (fold == entry.fold && hadReads == entry.drawn.showsReads) KeepHeight(rows[r],width, height, isEnd, speaker); // one that was just opened is measured in the next frame
             if (IsStep(entry)) {
                 const bool isLast = after == rows.size() ? !isWorking : !IsStep(*rows[after].entry);
                 ImGui::SetCursorScreenPos({screen.x, top});

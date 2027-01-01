@@ -533,7 +533,9 @@ void AssistantView::Do(App& app, Assistant& assistant, const EntryAction& action
     case Do::RewindFiles: tab.RewindFiles(app, action.index, false); break;
     case Do::RewindBoth: tab.RewindFiles(app, action.index, true), assistant.wantsFocus = true; break;
     case Do::StopTask: tab.StopTask(action.text); break;
-    case Do::ShowWork: m_places[&tab].workGoal = action.index, m_hidesWork = false, m_readsWork = !m_hasColumn; break;
+    case Do::ShowWork: // with all its steps, also those that the feed hides
+        if (std::vector<ChatEntry>& entries = tab.Lines().Entries(); action.index < entries.size()) entries[action.index].drawn.showsSteps = true;
+        m_places[&tab].workGoal = action.index, m_hidesWork = false, m_readsWork = !m_hasColumn; break;
     case Do::ShowMessage: m_places[&tab].goal = action.index, m_readsWork = false; break;
     }
 }

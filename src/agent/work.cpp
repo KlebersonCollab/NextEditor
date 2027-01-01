@@ -42,12 +42,13 @@ std::string Lower(std::string text) {
 }
 
 bool IsOpen(const TodoStep& step) { return step.state != TodoStep::State::Done; }
-bool IsOfTool(const TodoStep& step) { return step.id.starts_with(kOfTool); }
 
 /// What stands still becomes no reason to rest, and each message for nothing doubles the wait.
 double PatienceOf(const Work::Running& running, double still, int inARow) { return still * (1 << std::min(inARow, kMostInARow)) * (running.isInCommand ? kOfCommand : 1); }
 
 } // namespace
+
+bool IsOfTool(const TodoStep& step) { return step.id.starts_with(kOfTool); }
 
 bool BeginsWork(const std::string& tool) {
     constexpr std::array kOnlyLook = {"read", "grep", "glob", "search", "fetch", "list", "view", "think", "find", "askuserquestion", "status", "screenshot", "output"};

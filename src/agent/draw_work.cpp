@@ -38,6 +38,26 @@ std::string TokenTip(const TokenUse& use) {
 }
 std::string TokenText(const TokenUse& use) { return "\u2191" + ShortCount(use.input) + " \u2193" + ShortCount(use.output); }
 
+/// The steps in the order in which the person reads them: now, next, done.
+struct StepOrder {
+    std::vector<const TodoStep*> now, next, done;
+};
+
+/// The tool `work` does not tell which step is done now, so that is its first open one while something goes on.
+StepOrder OrderOf(const std::vector<TodoStep>& steps, bool isBusy) {
+    StepOrder order;
+    for (const TodoStep& step : steps) (step.state == TodoStep::State::Done ? order.done : step.state == TodoStep::State::Working ? order.now : order.next).push_back(&step);
+    if (!order.now.empty() || !isBusy) return order;
+    if (const auto first = std::ranges::find_if(order.next, [](const TodoStep* step) { return IsOfTool(*step); }); first != order.next.end()) order.now.push_back(*first), order.next.erase(first);
+    return order;
+}
+
+void DrawSpinner(ImDrawList* draw, ImVec2 center, float radius) {
+    const float turn = static_cast<float>(std::fmod(ImGui::GetTime() * 5, 2 * IM_PI));
+    draw->PathArcTo(center, radius, turn, turn + 1.8f);
+    draw->PathStroke(brand::kCyan, 0, Px(1.5f));
+}
+
 } // namespace
 
 void AssistantView::ShowWork(bool shows, bool isWide) {
@@ -65,6 +85,87 @@ void AssistantView::DrawTodos(const Conversation& tab, Place& place, float width
         const bool isDone = step.state == TodoStep::State::Done, isNow = step.state == TodoStep::State::Working;
         Wrapped(Labeled(isDone ? icon::kCircleCheck : isNow ? icon::kCircleDot : icon::kCircle, step.text), isDone ? color::kFaint : isNow ? color::kText : color::kMuted, metric::kSmallText);
     }
+}
+
+float AssistantView::DrawNextSteps(const Conversation& tab, Place& place, float width, float most, bool isBusy) {
+    const std::vector<TodoStep>& steps = tab.Lines().Todos();
+    const float top = ImGui::GetCursorPosY();
+    PushText(nullptr, metric::kSmallText);
+    if (steps.empty()) {
+        Tinted("No steps in the list", color::kFaint);
+        ImGui::PopFont();
+        ImGui::Dummy({0, Px(2)});
+        return ImGui::GetCursorPosY() - top;
+    }
+    const StepOrder order = OrderOf(steps, isBusy);
+    struct Row {
+        const TodoStep* step;
+        bool isNow, isDone;
+    };
+    std::vector<Row> rows;
+    for (const TodoStep* step : order.now) rows.push_back({step, true, false});
+    for (const TodoStep* step : order.next) rows.push_back({step, false, false});
+    if (!order.done.empty()) rows.push_back({nullptr, false, true}); // the line that opens those below it
+    if (place.showsDone)
+        for (const TodoStep* step : order.done) rows.push_back({step, false, true});
+    const float icon = Px(22), gap = Px(6), head = ImGui::GetTextLineHeight() + gap, chrome = Px(2 * metric::kMargin) + 2, inner = width - Px(20);
+    const auto heightOf = [&](const Row& row, float wide) {
+        PushText(row.isNow ? GetFonts().bold : GetFonts().body, metric::kSmallText);
+        const float height = row.step ? ImGui::CalcTextSize(row.step->text.c_str(), nullptr, false, wide - icon).y : ImGui::GetTextLineHeight();
+        ImGui::PopFont();
+        return std::max(height, ImGui::GetTextLineHeight()) + gap;
+    };
+    const auto heightOfAll = [&](float wide) {
+        float all = 0;
+        for (const Row& row : rows) all += heightOf(row, wide);
+        return all;
+    };
+    const float room = std::max(ImGui::GetTextLineHeight() + gap, most - chrome - head), whole = heightOfAll(inner);
+    const float wide = whole > room ? inner - ImGui::GetStyle().ScrollbarSize : inner;
+    {
+        const Card card("##next-steps", width);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        Tinted(std::format("{} of {} done", order.done.size(), steps.size()).c_str(), color::kMuted);
+        NameItem("Steps");
+        ImGui::Dummy({0, gap});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::BeginChild("##list", {inner, std::min(room, whole)}, 0, ImGuiWindowFlags_NoBackground);
+        ImGui::PopStyleVar();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        for (const Row& row : rows) {
+            const float height = heightOf(row, wide), line = ImGui::GetTextLineHeight();
+            const ImVec2 from = ImGui::GetCursorScreenPos(), middle{from.x + Px(8), from.y + line / 2};
+            ImGui::PushID(row.step ? static_cast<const void*>(row.step) : this);
+            if (!row.step) {
+                if (ImGui::InvisibleButton("##done", {wide, height})) place.showsDone = !place.showsDone;
+                NameItem("Steps that are done");
+                const ImU32 tint = ImGui::IsItemHovered() ? color::kText : color::kFaint;
+                draw->AddText({from.x, from.y}, tint, place.showsDone ? icon::kChevronDown : icon::kChevronRight);
+                draw->AddText({from.x + icon, from.y}, tint, std::format("{} done", order.done.size()).c_str());
+            } else {
+                ImGui::Dummy({wide, height});
+                NameItem((row.isNow ? "Now: " : row.isDone ? "Done: " : "Next: ") + row.step->text);
+                if (row.isNow) DrawSpinner(draw, middle, Px(6));
+                else draw->AddText({from.x, from.y}, color::kFaint, row.isDone ? icon::kCircleCheck : icon::kCircle);
+                draw->AddText(row.isNow ? GetFonts().bold : GetFonts().body, ImGui::GetFontSize(), {from.x + icon, from.y}, row.isNow ? color::kText : row.isDone ? color::kFaint : color::kMuted, row.step->text.c_str(), nullptr, wide - icon);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+    }
+    ImGui::PopFont();
+    return std::min(room, whole) + head + chrome;
+}
+
+float AssistantView::DrawSplit(const char* id, const char* name, float width, float height) {
+    const ImVec2 line = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton(id, {width, height});
+    NameItem(name);
+    const bool isMoving = ImGui::IsItemActive(), isLit = isMoving || ImGui::IsItemHovered();
+    if (isLit) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    ImGui::GetWindowDrawList()->AddLine({line.x, line.y + height / 2}, {line.x + width, line.y + height / 2}, isLit ? color::kBlue : color::kEdge);
+    return isMoving ? ImGui::GetIO().MouseDelta.y : 0;
 }
 
 void AssistantView::DrawAgentRow(App& app, Conversation& tab, const RunningAgent& agent, float width, Place* place, const EndedAgent* ended, Conversation* own) {
@@ -205,12 +306,17 @@ void AssistantView::DrawWorkFilter(Conversation& tab, Place& place, float width)
     if (place.workOwner && !place.workOwner->empty() && std::ranges::find(names, *place.workOwner) == names.end()) place.workOwner.reset(); // it was taken back
     // For the checks: what the work shows, with whose step each row is, and the faces.
     constexpr const char* kKinds[] = {"person", "text", "thinking", "tool", "local", "notice", "problem", "relayed"};
-    std::string rows, faces = "\"main\":" + Quoted(MainFace().Code());
-    for (const EntryRow& row : EntryView::RowsOf(entries, EntryShow::Work, place.workOwner)) {
-        const ChatEntry& entry = *row.entry;
-        const std::string what = entry.kind == Kind::Tool ? "tool " + entry.tool.name : std::string(kKinds[static_cast<int>(entry.kind)]) + " " + entry.text.substr(0, entry.text.find('\n'));
-        rows += (rows.empty() ? "" : ",") + Quoted((row.agent ? AgentNameOf(row.agent->tool) : "main") + ": " + what);
-    }
+    std::string faces = "\"main\":" + Quoted(MainFace().Code());
+    const auto listOf = [&](const std::vector<EntryRow>& each) {
+        std::string rows;
+        for (const EntryRow& row : each) {
+            const ChatEntry& entry = *row.entry;
+            const std::string what = !row.reads.empty() ? std::format("reads {}", row.reads.size()) : entry.kind == Kind::Tool ? "tool " + entry.tool.name : std::string(kKinds[static_cast<int>(entry.kind)]) + " " + entry.text.substr(0, entry.text.find('\n'));
+            rows += (rows.empty() ? "" : ",") + Quoted((row.agent ? AgentNameOf(row.agent->tool) : "main") + ": " + what);
+        }
+        return rows;
+    };
+    const WorkFeed feed = EntryView::FeedOf(entries, place.workOwner);
     for (const std::string& name : names) faces += "," + Quoted(name) + ":" + Quoted(FaceOf(name).Code());
     // An agent has its chip while it works. The one whose steps are read keeps it, so that they do not change under the eyes of the person.
     const std::vector<RunningAgent>& agents = tab.Lines().Agents();
@@ -222,7 +328,7 @@ void AssistantView::DrawWorkFilter(Conversation& tab, Place& place, float width)
     const bool hasRow = !chips.empty() || place.workOwner; // with only the steps of the conversation chosen, the way back to all stays
     std::string shown = hasRow ? R"("All","Main")" : "";
     for (const std::string& name : chips) shown += "," + Quoted(name);
-    m_workState = ",\"agentWorkOwner\":" + (place.workOwner ? Quoted(place.workOwner->empty() ? "main" : *place.workOwner) : std::string("null")) + ",\"agentWorkRows\":[" + rows + "],\"agentFaces\":{" + faces + "},\"agentChips\":[" + shown + "]";
+    m_workState = ",\"agentWorkOwner\":" + (place.workOwner ? Quoted(place.workOwner->empty() ? "main" : *place.workOwner) : std::string("null")) + ",\"agentWorkRows\":[" + listOf(feed.rows) + "],\"agentWorkHidden\":[" + listOf(feed.hidden) + "],\"agentFaces\":{" + faces + "},\"agentChips\":[" + shown + "]";
     if (!hasRow) return;
     // One chip for each: its face and its name.
     const float left = ImGui::GetCursorPosX();
@@ -276,9 +382,9 @@ void AssistantView::DrawWork(App& app, Assistant& assistant, Place& place, float
         height = std::max(Px(60), height - (ImGui::GetCursorPosY() - start));
     }
     std::vector<ChatEntry>& entries = tab.Lines().Entries();
-    const bool isEmpty = std::ranges::none_of(entries, [](const ChatEntry& entry) { return entry.kind == Kind::Tool || entry.kind == Kind::Thinking; });
+    const bool isEmpty = EntryView::RowsOf(entries, EntryShow::Work, place.workOwner).empty();
     // The bar keeps its room also while there is nothing to scroll, so that the steps never change their width by themselves.
-    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize, width = std::min(room - 2 * Px(metric::kMargin), Px(kMostWide)), left = ImFloor((room - width) / 2), above = Px(metric::kGap), below = Px(20);
+    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize, width = std::min(room - 2 * Px(metric::kMargin), Px(kMostWide)), left = ImFloor((room - width) / 2), above = Px(metric::kGap), below = Px(34); // with the line of what is hidden, so that nothing moves when it comes and goes
     EntryView view(app, place.workPage, m_pictures);
     view.show = EntryShow::Work;
     view.owner = place.workOwner;
@@ -304,12 +410,10 @@ void AssistantView::DrawWork(App& app, Assistant& assistant, Place& place, float
     if (!wentUp && !isDragging && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - Px(4)) place.workIsAtEnd = true;
     place.workPage.Begin();
     ImGui::SetCursorPos({left, above});
-    if (isEmpty) {
-        Wrapped(tab.IsWorking() ? "The agent is starting." : "What the agent does for your messages shows here: the tools it uses and what it thinks.", color::kFaint, metric::kSmallText);
-        ImGui::SetCursorPosX(left);
-    }
     const float top = ImGui::GetCursorPosY();
     const EntryAction action = view.Draw(entries, width, tab.IsWorking());
+    ImGui::SetCursorPosX(left);
+    if (isEmpty && !tab.IsWorking() && tab.Lines().Agents().empty()) Wrapped("What the agents write, read and edit shows here.", color::kFaint, metric::kSmallText);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + below);
     ImGui::Dummy({0, 0});
     const WorkFrame now{ImGui::GetFrameCount(), static_cast<int>(ImGui::GetItemRectMax().y - ImGui::GetCurrentWindow()->InnerRect.Max.y), view.firstSeen, static_cast<int>(view.firstTop)};
@@ -360,33 +464,49 @@ void AssistantView::DrawWorkColumn(App& app, Assistant& assistant, Place& place)
     ImGui::SameLine(side + width - Px(metric::kAction));
     if (IconButton("hide-work", icon::kX, "Hide the work")) m_hidesWork = true, m_readsWork = false;
     ImGui::PushID(&tab);
-    // The agents above and the steps of this conversation below, with a line between them that moves.
-    const float split = Px(6), rest = ImGui::GetContentRegionAvail().y - split;
+    // What runs, the list of steps and the feed, one under the other, with lines between them that move. What runs and the list
+    // have a quarter each until the person moves a line.
+    constexpr float kQuarter = 0.25f, kLeastShare = 0.05f, kMostShare = 0.85f;
+    const std::vector<OwnRow> own = OwnAgents::RowsOf(app, tab, kEndedFor);
+    const size_t running = tab.Lines().Agents().size() + tab.Lines().Background().Shown().size() + EndedNow(tab).size() + own.size();
+    const bool isBusy = tab.IsWorking() || !tab.Lines().Agents().empty() || tab.Lines().Background().Working() || std::ranges::count(own, false, &OwnRow::isOver), hasSteps = !tab.Lines().Todos().empty();
+    const float split = Px(6), rest = std::max(1.0f, ImGui::GetContentRegionAvail().y - 2 * split), leastFeed = Px(120), leastList = hasSteps ? Px(90) : Px(26);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0));
+    float card = 0;
     ImGui::SetCursorPosX(side);
-    if (tab.Lines().Agents().empty() && tab.Lines().Background().Shown().empty() && EndedNow(tab).empty() && OwnAgents::RowsOf(app, tab, kEndedFor).empty()) {
+    if (!running) {
         PushText(nullptr, metric::kSmallText);
         Tinted("No agent is working", color::kFaint);
         ImGui::PopFont();
+        ImGui::Dummy({0, split});
+        card = Px(26);
     } else {
-        const float card = ImFloor(rest * m_agentsShare), inner = card - ImGui::GetTextLineHeight() - Px(metric::kGap + 2 * metric::kMargin + 2);
+        const float above = ImGui::GetTextLineHeight() + Px(metric::kGap + 2 * metric::kMargin + 2), least = above + Px(kAgentRow);
+        float wanted = rest * (m_agentsShare > 0 ? m_agentsShare : kQuarter);
+        if (!hasSteps && m_agentsShare <= 0) wanted = std::clamp(above + static_cast<float>(running) * Px(kAgentRow), wanted, rest * 2 * kQuarter); // the place of the list is free
+        card = ImFloor(std::clamp(wanted, least, std::max(least, rest - leastFeed - leastList)) + 0.5f);
         ImGui::BeginChild("##agents-part", {width, card}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        DrawAgents(app, tab, width, inner, &place);
+        DrawAgents(app, tab, width, card - above, &place);
         ImGui::EndChild();
-        const ImVec2 line = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##split", {width, split});
-        NameItem("Line between the agents and the steps");
-        const bool isMoving = ImGui::IsItemActive();
-        if (isMoving && rest > 0) m_agentsShare = std::clamp(m_agentsShare + ImGui::GetIO().MouseDelta.y / rest, 0.15f, 0.85f);
-        if (isMoving || ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-        ImGui::GetWindowDrawList()->AddLine({line.x, line.y + split / 2}, {line.x + width, line.y + split / 2}, isMoving || ImGui::IsItemHovered() ? color::kBlue : color::kEdge);
+        ImGui::SetCursorPosX(side);
+        if (const float moved = DrawSplit("##split", "Line between the agents and the steps", width, split); moved != 0) m_agentsShare = std::clamp((card + moved) / rest, kLeastShare, kMostShare);
     }
     ImGui::SetCursorPosX(side);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(6), Px(6)));
+    const float most = std::clamp(rest * (m_stepsShare > 0 ? m_stepsShare : running ? kQuarter : 2 * kQuarter), leastList, std::max(leastList, rest - card - leastFeed));
     ImGui::BeginGroup();
-    DrawTodos(tab, place, width);
+    const float list = DrawNextSteps(tab, place, width, most, isBusy);
     ImGui::EndGroup();
+    ImGui::SetCursorPosX(side);
+    if (!hasSteps) ImGui::Dummy({0, split});
+    else if (const float moved = DrawSplit("##split-steps", "Line between the steps and the feed", width, split); moved != 0) m_stepsShare = std::clamp((list + moved) / rest, kLeastShare, kMostShare);
+    const float feed = ImGui::GetContentRegionAvail().y;
     ImGui::PopStyleVar();
-    DrawWork(app, assistant, place, ImGui::GetContentRegionAvail().y);
+    DrawWork(app, assistant, place, feed);
+    const StepOrder order = OrderOf(tab.Lines().Todos(), isBusy);
+    std::string steps;
+    for (const auto& [name, each] : {std::pair("now", &order.now), std::pair("next", &order.next), std::pair("done", &order.done)})
+        for (const TodoStep* step : *each) steps += (steps.empty() ? "" : ",") + Quoted(std::string(name) + ": " + step->text);
+    m_workState += std::format(",\"workSteps\":[{}],\"workParts\":[{:.0f},{:.0f},{:.0f}]", steps, running ? card : 0, list, feed);
     ImGui::PopID();
     ImGui::EndChild();
 }

@@ -59,6 +59,8 @@ private:
         /// The one that the keys went to last.
         size_t prompt = 0;
         bool showsTodos = false;
+        /// In the list of steps of the work, those that are done are open.
+        bool showsDone = false;
         /// What is quoted goes to a question beside the conversation, and not to the next message.
         bool asksAside = false;
         /// The same for the work beside the chat.
@@ -104,7 +106,12 @@ private:
     /// Red: only the person moves it now.
     void DrawStuckCard(Conversation& tab);
     void DrawAgainCard(App& app, Conversation& tab);
+    /// Under the chat, when the work has no column: one line that opens the list.
     void DrawTodos(const Conversation& tab, Place& place, float width);
+    /// In the column, always open: what is done now, what comes next, and what is done in one line. Scrolls when it is higher than `most`. Gives its height.
+    float DrawNextSteps(const Conversation& tab, Place& place, float width, float most, bool isBusy);
+    /// The line between two parts of the column. Gives how far the person moved it in this frame.
+    static float DrawSplit(const char* id, const char* name, float width, float height);
     /// The agents and the commands that work now: what each one does, for how long, and a button to stop it.
     /// `rows` is the height of the list, 0 for a few rows.
     /// With a place, a click on an agent shows only its steps in the work, and a button opens its conversation.
@@ -142,8 +149,9 @@ private:
     bool m_readsWork = false;
     /// The work had a column of its own when it was drawn last.
     bool m_hasColumn = false;
-    /// Share of the column that the agents have over the steps, which the person moves with the line between them.
-    float m_agentsShare = 0.5f;
+    /// Shares of the column that the agents and the list of steps have over the feed, 0 until the person moves the line under them.
+    float m_agentsShare = 0;
+    float m_stepsShare = 0;
     /// The name of a model of OpenRouter that the person types.
     std::string m_otherModel;
     /// And of one of the router.

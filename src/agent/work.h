@@ -8,6 +8,9 @@
 
 namespace next {
 
+/// If the model gave it with the tool `work`, which does not tell which step it does now.
+bool IsOfTool(const TodoStep& step);
+
 /// The work of a conversation, as the editor keeps it, so that it does not hang on the model that does it: what began it, what is
 /// open, and how often it was told to go on. It says when a conversation that ended its turn may rest. docs/specs/work.md
 class Work {

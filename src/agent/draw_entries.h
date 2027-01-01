@@ -41,6 +41,15 @@ struct EntryRow {
     size_t index = 0;
     /// The use of the Agent tool whose step it is, null for a step of the conversation itself.
     const ChatEntry* agent = nullptr;
+    /// Files read one after another, which the work shows as one line: all of them, with `entry` first. Empty for one alone.
+    std::vector<ChatEntry*> reads = {};
+};
+
+/// The feed of the work has texts, pictures, edits, reads of files, agents, and what failed or waits for the person. The
+/// other steps are hidden, apart from those of a turn that the person opened.
+struct WorkFeed {
+    std::vector<EntryRow> rows;
+    std::vector<EntryRow> hidden;
 };
 
 /// What the person did with an entry.
@@ -83,6 +92,7 @@ public:
     EntryAction Draw(std::vector<ChatEntry>& entries, float width, bool isWorking);
     /// What a view shows, in its order.
     static std::vector<EntryRow> RowsOf(std::vector<ChatEntry>& entries, EntryShow show, const std::optional<std::string>& owner = {});
+    static WorkFeed FeedOf(std::vector<ChatEntry>& entries, const std::optional<std::string>& owner);
     /// Where an entry begins, from the start of the first one.
     static float TopOf(std::vector<ChatEntry>& entries, size_t index, EntryShow show = EntryShow::All, const std::optional<std::string>& owner = {});
     static float HeightOf(const ChatEntry& entry, EntryShow show = EntryShow::All);
@@ -91,12 +101,14 @@ public:
 
 private:
     static bool IsHidden(const ChatEntry& entry, EntryShow show);
+    /// Those of the work are not yet chosen for the feed.
+    static std::vector<EntryRow> AllRowsOf(std::vector<ChatEntry>& entries, EntryShow show, const std::optional<std::string>& owner);
     /// A message of the person in the work, drawn as one line over its turn.
     static bool IsTurn(const ChatEntry& entry, EntryShow show) { return show == EntryShow::Work && entry.kind == ChatEntry::Kind::Person; }
-    void DrawTurn(const ChatEntry& entry, float width, size_t index);
+    void DrawTurn(ChatEntry& entry, float width, size_t index);
     /// `isEnd` is that of a message, or of the whole answer to one.
-    bool IsMeasured(const ChatEntry& entry, float width, bool isEnd, const std::string& speaker) const;
-    void KeepHeight(ChatEntry& entry, float width, float height, bool isEnd, const std::string& speaker) const;
+    bool IsMeasured(const EntryRow& row, float width, bool isEnd, const std::string& speaker) const;
+    void KeepHeight(const EntryRow& row, float width, float height, bool isEnd, const std::string& speaker) const;
     float KnownHeight(const ChatEntry& entry) const;
     /// If the entry in this row is the last of what was said to one message.
     static bool IsEnd(const std::vector<EntryRow>& rows, size_t row, bool isWorking);
@@ -105,6 +117,10 @@ private:
     void DrawOne(std::vector<ChatEntry>& entries, const EntryRow& row, float width, bool isEnd, const std::string& speaker);
     void DrawPerson(ChatEntry& entry, float width, size_t index);
     void DrawThinking(ChatEntry& entry, float width);
+    /// "Read 4 files", which opens the list of them.
+    void DrawReads(const EntryRow& row, float width);
+    /// The first lines of a text and its pictures small, for the work.
+    void DrawStart(ChatEntry& entry, float width);
     /// One line with who sent it, which opens the whole message.
     void DrawRelayed(ChatEntry& entry, float width);
     void DrawTool(ChatEntry& entry, float width);
@@ -113,7 +129,7 @@ private:
     void DrawPicture(const LiveTexture& picture, ImVec2 size, const std::string& name);
     void DrawPictures(const std::vector<std::string>& pictures, float width);
     /// Those of a step of the work, all of one height, whatever the size of the pictures.
-    void DrawThumbnails(const std::vector<std::string>& pictures, float width);
+    void DrawThumbnails(const std::vector<const LiveTexture*>& pictures, float width);
     /// Under an answer: the pictures that it names, and in the chat those that the tools before it gave.
     void DrawSaidPictures(const ChatEntry& entry, float width);
     void DrawInOut(ChatEntry& entry, float width, bool isAll);

@@ -43,6 +43,13 @@ A model ends its turn with work left, and nothing wakes it. The editor keeps the
 
 **The time of old lines.** When a conversation of another maker opens again, its program repeats what was said. Grok tells a time with each line (`_meta.agentTimestampMs`), and that one is shown; that it is the old one after a restart was not seen in a true run. Kimi tells none, so none is shown.
 
+**The column beside the chat** (`src/agent/draw_work.cpp`) has three parts, with two lines that the person moves. It costs no tokens.
+
+- **What runs**, agents and commands: a quarter of the height. Without steps in the list it takes up to half when it has that many rows.
+- **The steps**: up to a quarter, always open, and it scrolls when there are more. First what is done now, with the turning line and in bold, then the next ones in order, then "3 done", which a click opens. Now is what the todos of the model say is in progress. The tool `work` does not say it, so there it is the first open one while the conversation works or something of it runs. Without steps one quiet line says so.
+- **The feed**: texts of the agents (their first lines), pictures (small), edits with their counts of lines, reads (several in a row are "Read 4 files", which opens), agents, and a step that failed or waits for the person. Commands, searches, other tools and thoughts are hidden. What an agent does now is in the box of what runs. The texts of the conversation itself are in the chat.
+- **What is hidden** is in the conversation of the agent, and for the conversation itself behind "N steps of work" in the chat, which opens all the steps of that turn in the feed.
+
 **The row of an agent** says "no sign for 7 min" after 2 minutes, in gold after 10. Not while one of its tools runs, while it waits for something of its own, or for one of Kimi, which tells only the call and the result.
 
 **Cost**: one turn of that model for each message, about 120 new tokens and the conversation read again, mostly from the cache. The most for one that stands still: 3 turns; with advice 3, one question to the larger model with at most 2000 bytes each of the request and the answer (it counts in `agent.supervisor-most`), one turn for the advice and 3 more, so 7 turns. One that uses a tool each time and closes nothing: 10, and with advice 14. The red costs nothing. Off: `agent.keep-going`.

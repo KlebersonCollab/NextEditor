@@ -722,14 +722,15 @@ class AgentStepsInWorkTest(AgentTest):
         for name in ("castle", "farm"):
             with self.subTest(name=name):
                 self.assertLess(rows.index("main: tool Agent"), rows.index(f"{name}: text I look first."))
-                self.assertLess(rows.index(f"{name}: text I look first."), rows.index(f"{name}: tool Bash"))
+                self.assertIn(f"{name}: tool Bash", live["agentWorkHidden"])
+                self.assertNotIn(f"{name}: tool Bash", rows)
         self.assertNotIn("castle: person Look at all of it.", rows)  # what it was told is in its own conversation
         self.assertIn("farm: text All is well.", ended["agentWorkRows"])
         self.assertEqual(ended["agentWorkRows"][: len(rows)], rows)  # what was there stays in its place
-        self.assertEqual((castle["agentWorkOwner"], castle["agentWorkRows"]), ("castle", ["castle: text I look first.", "castle: tool Bash"]))
+        self.assertEqual((castle["agentWorkOwner"], castle["agentWorkRows"]), ("castle", ["castle: text I look first."]))
         self.assertEqual(own["agentWorkOwner"], "main")
         self.assertTrue(own["agentWorkRows"] and all(row.startswith("main: ") for row in own["agentWorkRows"]))
-        self.assertEqual((farm["agentWorkOwner"], farm["agentWorkRows"]), ("farm", ["farm: text I look first.", "farm: tool Bash", "farm: text All is well."]))
+        self.assertEqual((farm["agentWorkOwner"], farm["agentWorkRows"]), ("farm", ["farm: text I look first.", "farm: text All is well."]))
         self.assertEqual(everyone["agentWorkOwner"], None)
         self.assertEqual(everyone["agentWorkRows"], ended["agentWorkRows"])
 
@@ -804,7 +805,7 @@ class AgentStepsInWorkTest(AgentTest):
                 for state in (listed, twice):
                     self.assertEqual(state["agentRunningFaces"], faces)
                     self.assertEqual({name: shown for name, shown in state["agentFaces"].items() if name != "main"}, faces)
-                self.assertEqual((only["agentWorkOwner"], set(only["agentWorkRows"])), ("farm", {"farm: text I look first.", "farm: tool Bash"}))
+                self.assertEqual((only["agentWorkOwner"], set(only["agentWorkRows"])), ("farm", {"farm: text I look first."}))
 
 
 class WritingTest(AgentTest):
@@ -1703,7 +1704,9 @@ def picture(width, height):
 
 
 def long_step(name, **more):
-    return "tool Bash " + json.dumps({"command": "make", "description": name, "answer": "\n".join(f"line {number}" for number in range(40)), **more})
+    """One that the feed of the work shows: a command that failed, or that gave a picture."""
+    said = "answer" if "picture" in more else "error"
+    return "tool Bash " + json.dumps({"command": "make", "description": name, said: "\n".join(f"line {number}" for number in range(40)), **more})
 
 
 class TokensTest(AgentStepsInWorkTest):
@@ -1800,7 +1803,7 @@ class ChatAndWorkTest(AgentTest):
         # Without a document the panel has the middle of the window.
         talked, wide, hidden = self.play("run agent.focus", "wait 5", *say("do t"), ENDS, "wait 10", "state", "names", 'click "Hide the work"', "wait 5", "state", extra=self.options())[-3:]
         self.assertEqual((talked["agentWork"], hidden["agentWork"]), ("column", "hidden"))
-        self.assertIn("Fold Grep", self.names(wide))
+        self.assertNotIn("Fold Grep", self.names(wide))  # until the person opens the turn
         self.assertIn("Work of this message", self.names(wide))
         self.assertIn("ref.png", self.names(wide))
 
