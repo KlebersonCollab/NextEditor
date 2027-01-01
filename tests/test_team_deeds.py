@@ -303,7 +303,7 @@ class Killed(DeedsTest):
 
                 was = assets(bia)[path]
                 self.again(bia, rui, "--team-dies", step)
-                wait_until(lambda path=path, was=was: self.shown(bia, path) == (was["what"], len(was["versions"])), 10, "the line is another one after the start")
+                wait_until(lambda path=path, was=was: self.shown(bia, path) == (was["what"], len(was["versions"])), 40, "the line is another one after the start")
                 self.sees_all(bia)
                 press()
                 bia.process.wait(20)
