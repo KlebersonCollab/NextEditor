@@ -1,6 +1,6 @@
 # Run it somewhere else: containers and other computers
 
-Nothing of this is built. It is a part of the [host](nexthost.md), and other computers are reached by the [network of the team](team-network.md). What is marked with (?) was not tried or confirmed.
+Built so far, and not in the window yet: `src/machines/` reads `devcontainer.json` with the label of the image, finds what reaches out, and makes the arguments of `docker` (`tests/test_container.py`). Nothing starts a container. All of it is a part of the [host](nexthost.md), and other computers are reached by the [network of the team](team-network.md). What is marked with (?) was not tried or confirmed.
 
 ## Goal
 
@@ -144,10 +144,13 @@ The output, always. Files, only those that the project names in **Bring back**, 
 The person names it once, on the page of the PC with the card, also when that is this one:
 
 ```json
-{"name": "Our 3D", "kind": "model-3d", "program": "D:/Tools/python/python.exe",
- "arguments": ["D:/Tools/make3d/run.py", "--words", "{words-file}", "--picture", "{picture}", "--seed", "{number}", "--out", "{out}"],
- "takes": ["words", "picture"], "numbers": {"number": [0, 999999]}, "gives": [".glb", ".fbx", ".png"], "minutes": 20}
+{"name": "Direct3D-V3", "kind": "model-3d", "folder": "D:/Assets3D",
+ "program": "D:/Assets3D/Tools/local3d/venv/Scripts/python.exe",
+ "arguments": ["Pipeline/generation/local3d/local3d.py", "{front}", "--left", "{left}", "--back", "{back}", "--right", "{right}", "--models", "direct", "--again", "{number}", "--out", "{out}"],
+ "takes": ["front", "left", "back", "right"], "needs": ["front"], "numbers": {"number": [0, 99]}, "gives": [".glb"], "card-gb": 24, "minutes": 60}
 ```
+
+This is the one of the owner, in Assets3D (read on 2026-12-31): image to 3D with Direct3D-V3 1.1, through ComfyUI without a window. It takes one to four pictures of one object and **no words**, and gives one `.glb` with the form only. A name without a picture drops its option too. By its README a creature takes about 22 minutes and a prop 2 to 7, it used 16 to 21 GB of a card of 24 GB, a smaller card was not tried, and a PC needs about 51 GB of disk for it. It has a guard of its own for the card. Who has only words makes a picture first, and a person approves it.
 
 - It is a service in the order of [AI services](ai-services.md): `Our 3D`, or `Our 3D on STUDIO-02`. `generate_3d` of an agent and the button of the person use it as they use Meshy. It costs no money, so nothing asks before it.
 - **Only the person at that PC** writes this entry, never a message, an agent or another member. It is outside of every project.
@@ -294,6 +297,5 @@ Each is the work of one agent. `tests/fake_docker.cpp` is a program with the nam
 
 ## Questions for the owner
 
-1. **What does the 3D script get and give?** Its command line, the program that starts it, and the files that it writes. Step 4 is written for that.
-2. **Which card is in each of the other PCs?** Containers can use only NVIDIA. The script does not care.
-3. **Is somebody at those PCs, or do they stand alone?** Alone, a power cut leaves them at the sign-in, and signing in without a password is your decision.
+1. **How much memory has the card of each of the other PCs?** All are NVIDIA. The script was only tried with 24 GB.
+2. **Is somebody at those PCs, or do they stand alone?** Alone, a power cut leaves them at the sign-in, and signing in without a password is your decision.
