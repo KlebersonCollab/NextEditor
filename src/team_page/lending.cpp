@@ -206,7 +206,7 @@ void TeamLending::DrawNow(App& app, const Json& now) {
         if (state != "runs" && state != "waits" && state != "brings") continue; // it ended, and only its PC did not take it yet
         isEmpty = false;
         const size_t before = each.value("before", size_t{0});
-        const std::string text = state == "runs" ? std::format("On the card since {}", WhenText(each.value("began", int64_t{0}))) : state == "brings" ? "Its pictures are on their way here" : before ? std::format("Waits, {} before it", before) : "Waits, and is the next one";
+        const std::string text = state == "runs" ? std::format("On the card since {}", WhenText(each.value("began", int64_t{0}))) : state == "brings" ? "Its pictures are on their way here" : before ? std::format("Waits since {}, {} before it", WhenText(each.value("asked", int64_t{0})), before) : std::format("Waits since {}, and is the next one", WhenText(each.value("asked", int64_t{0})));
         ImGui::PushID(each["id"].get<std::string>().c_str());
         if (Row(std::format("{}, on {}", name, each.value("pc", "")), text, state == "runs" ? color::kBlue : color::kMuted, icon::kSquare, "Stop..."))
             app.team.Ask({"Stop the model of " + name + "?", state == "runs" ? "They get no model. The minutes that it was on the card count." : "They get no model.", icon::kSquare, "Stop it", "team.lend-stop", {{"id", each["id"]}}, AfterPress()});
@@ -300,7 +300,9 @@ void TeamLending::DrawLines(const Past& past) {
     const size_t count = past.showsAll ? past.lines.size() : std::min(kFirstLines, past.lines.size());
     for (size_t i = 0; i < count; ++i) {
         const Json& line = past.lines[i];
-        const std::string when = WhenText(line.value("time", int64_t{0})), who = std::format("{}, on {}", line.value("name", ""), line.value("pc", "")), minutes = MinutesText(line.value("minutes", 0.0)), end = EndText(line.value("end", ""), isMine);
+        const std::string when = WhenText(line.value("time", int64_t{0})), who = std::format("{}, on {}", line.value("name", ""), line.value("pc", "")), end = EndText(line.value("end", ""), isMine);
+        // A model that was made was on the card, also when it was too short there to count.
+        const std::string minutes = end == "made" && line.value("minutes", 0.0) <= 0 ? "under a minute" : MinutesText(line.value("minutes", 0.0));
         ImGui::TableNextRow(), ImGui::TableNextColumn();
         if (!isWide) {
             Line(who, color::kText), Line(std::format("{}: {}, {}", when, minutes, end), color::kMuted);

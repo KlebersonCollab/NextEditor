@@ -488,7 +488,7 @@ Json Lender::Board() const {
         const Minutes limit = m_uses.LimitOf(person.id, kScript), used = m_uses.Used(person.id, kScript, Now());
         people.push_back({{"person", person.id}, {"name", person.name}, {"day", limit.day}, {"week", limit.week}, {"usedDay", used.day}, {"usedWeek", used.week}});
     }
-    for (const Uses::Open& open : m_uses.All()) now.push_back({{"id", open.id}, {"person", open.person}, {"name", open.name}, {"pc", open.pc}, {"state", Stage(open)}, {"before", Stage(open) == "waits" && m_maker ? Before(open.id) : 0}, {"minutes", MinutesOf(open)}, {"began", open.began}});
+    for (const Uses::Open& open : m_uses.All()) now.push_back({{"id", open.id}, {"person", open.person}, {"name", open.name}, {"pc", open.pc}, {"state", Stage(open)}, {"before", Stage(open) == "waits" && m_maker ? Before(open.id) : 0}, {"minutes", MinutesOf(open)}, {"asked", open.asked}, {"began", open.began}});
     return {{"hasScript", able.has_value()}, {"most", able ? able->most : 0}, {"onlyAway", m_uses.IsOnlyAway()}, {"isAway", m_isAway}, {"people", std::move(people)}, {"now", std::move(now)}};
 }
 

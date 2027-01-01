@@ -37,8 +37,8 @@ def may(name, day=0, week=0, usedDay=0, usedWeek=0):
     return {"person": NUMBER.get(name, "bia"), "name": name, "day": day, "week": week, "usedDay": usedDay, "usedWeek": usedWeek}
 
 
-def on_card(number, state="waits", name=BIA, pc="STUDIO-02", before=0, began=0):
-    return {"id": number, "person": NUMBER.get(name, "bia"), "name": name, "pc": pc, "state": state, "before": before, "minutes": 2, "began": began}
+def on_card(number, state="waits", name=BIA, pc="STUDIO-02", before=0, began=0, asked=NOW - 600):
+    return {"id": number, "person": NUMBER.get(name, "bia"), "name": name, "pc": pc, "state": state, "before": before, "minutes": 2, "asked": asked, "began": began}
 
 
 def mine(*people, now=(), **more):
@@ -88,10 +88,10 @@ class ListTest(LendPageTest):
         self.assertEqual(lines[-1], "Nothing now.")
 
     def test_what_is_on_the_card_and_what_waits(self):
-        now = [on_card("r1", "runs", began=NOW - 120), on_card("r2", before=1), on_card("r3", "brings", CAIO, "CAIO-PC"), on_card("r4", "made"), on_card("r5", "failed")]
+        now = [on_card("r1", "runs", began=NOW - 120), on_card("r2", before=1), on_card("r6", name=CAIO, pc="CAIO-PC", asked=NOW - 60), on_card("r3", "brings", CAIO, "CAIO-PC"), on_card("r4", "made"), on_card("r5", "failed")]
         lines = self.page(own=mine(now=now))
         self.assertEqual(lines[lines.index("On this card for others") + 1:],
-                         [f"{BIA}, on STUDIO-02", f"On the card since {when(NOW - 120)}", f"{BIA}, on STUDIO-02", "Waits, 1 before it", f"{CAIO}, on CAIO-PC", "Its pictures are on their way here"])
+                         [f"{BIA}, on STUDIO-02", f"On the card since {when(NOW - 120)}", f"{BIA}, on STUDIO-02", f"Waits since {when(NOW - 600)}, 1 before it", f"{CAIO}, on CAIO-PC", f"Waits since {when(NOW - 60)}, and is the next one", f"{CAIO}, on CAIO-PC", "Its pictures are on their way here"])
 
     def test_what_others_lend(self):
         others = [other(), other("PC-2", before=2), other("PC-3", forAway=True), other("PC-4", isOn=False), other("PC-5", day=[56, 60]), other("PC-6", week=[170, 180])]
@@ -178,7 +178,7 @@ class HistoryTest(LendPageTest):
     OPENED = ('click "History..."', "wait 5", 'until "past":"known"', "wait 5", OPEN, "wait 5")
 
     def test_history_of_this_pc(self):
-        lines = [line(end=end, time=NOW - 90000 - 60 * i) for i, end in enumerate(ENDS)] + [line(CAIO, "CAIO-PC", minutes, "given-up") for minutes in (0, 0.4, 1)]
+        lines = [line(end=end, time=NOW - 90000 - 60 * i) for i, end in enumerate(ENDS)] + [line(CAIO, "CAIO-PC", minutes, "given-up") for minutes in (0, 0.4, 1)] + [line(CAIO, "CAIO-PC", 0)]  # made, so it was on the card
         sums = [{"person": "bia", "name": BIA, "day": 0, "week": 12.3, "month": 33.6}]
         said = self.page(*self.OPENED, own=mine(), uses={"": {"lines": lines, "sums": sums}}, see="History of this PC")
         start = said.index(BIA)
@@ -186,7 +186,7 @@ class HistoryTest(LendPageTest):
         rows = said[start + 4:]
         self.assertEqual(rows[:4], [when(NOW - 90000), f"{BIA}, on STUDIO-02", "4 minutes", "made"])
         self.assertEqual(rows[3:4 * len(ENDS):4], list(ENDS.values()))
-        self.assertEqual(rows[4 * len(ENDS) + 2::4], ["not on the card", "under a minute", "1 minute"])
+        self.assertEqual(rows[4 * len(ENDS) + 2::4], ["not on the card", "under a minute", "1 minute", "under a minute"])
 
     def test_of_another_pc_only_the_own_use(self):
         uses = {other()["id"]: {"lines": [line(RUI, "STUDIO-01", end="stopped")], "sums": []}}

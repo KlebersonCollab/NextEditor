@@ -5,20 +5,25 @@ With NEXTEDITOR_PICTURES=folder each step of the story leaves a picture of both 
 
     NEXTLINK=<nextlink.exe> NEXTDOOR=<nextdoor.exe> IROH_RELAY=<iroh-relay.exe> python scripts/test.py team_mouse
 """
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import threading
 import time
 import unittest
 
-from editor import HIDDEN, LOST, PROGRAM, wait_until
-from host import HostTest, is_open
+from editor import HIDDEN, LOST, PROGRAM, nexteditor, wait_until
+from fake_services import glb
+from host import HostLine, HostTest, is_open
 from team import Door, Relay, programs
+from test_own_script import STAND_IN
 from test_team_assets_view import ANSWERED
+from test_team_lend import HERE, WORDS
 from test_team_net import setUpModule  # noqa: F401 (skips this module too)
 from test_team_page import ANSWERED as PAGE_ANSWERED
 from test_team_page import OPEN
@@ -41,6 +46,7 @@ class Person:
         self.store.mkdir(parents=True)
         (self.store / "settings.json").write_text(json.dumps({"host.enabled": True, "team.enabled": True}), encoding="utf-8")
         self.window, self.count = None, 0
+        self.host_words = ""  # what a story adds to the command of the host
         test.addCleanup(self.end_host)
 
     def open(self, folder=None):
@@ -49,7 +55,7 @@ class Person:
         self.count += 1
         self.steps, self.printed = self.room / f"steps-{self.count}.txt", []
         self.steps.write_bytes(b"")
-        host = f"--hidden --owner {os.getpid()} --idle 60 --nextlink {programs()['NEXTLINK']} --team-relay {self.test.relay.url} --team-rest 0.5 --team-bin {self.bin}"
+        host = f"--hidden --owner {os.getpid()} --idle 60 --nextlink {programs()['NEXTLINK']} --team-relay {self.test.relay.url} --team-rest 0.5 --team-bin {self.bin}{self.host_words}"
         line = [str(PROGRAM), str(folder) if folder else "--empty", *HIDDEN, "--size", "1280x900", "--settings", str(self.store), "--accounts", str(self.room / "person"),
                 "--host", host, "--step", f"follow {self.steps}"]
         self.window = subprocess.Popen(line, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
@@ -184,6 +190,132 @@ class MouseTest(HostTest):
         self.assertEqual([file.name for file in hers.iterdir() if file.is_file()], ["castle.fbx"])
         self.assertEqual((hers / "castle.fbx").read_bytes(), (his / "castle.fbx").read_bytes())
         self.picture("8d-one-model", bia)
+
+    def test_a_3d_model_on_the_card_of_a_colleague(self):
+        """Rui lends his card to Bia on the page, she asks for a model with words, he stops it, she asks again and gets it."""
+        rui, bia = Person(self, "rui"), Person(self, "bia")
+        tools, store = self.place / "tools", rui.store / "host/services"
+        tools.mkdir()
+        (tools / "make.py").write_text(STAND_IN, encoding="utf-8")
+        (tools / "model.glb").write_bytes(glb())
+        store.mkdir(parents=True)
+        entry = {"name": "Stand-in", "program": Path(sys.executable).as_posix(), "folder": tools.as_posix(), "arguments": ["make.py", "--words", "{words-file}", "--out", "{out}"], "gives": [".glb"], "minutes": 5}
+        (store / "own-script.json").write_text(json.dumps(entry), encoding="utf-8")
+        self.addCleanup(self.stop_runs, store / "own")
+        (tools / "input.txt").write_text(str(HERE), encoding="utf-8")  # Rui sits at his PC all the time
+        rui.host_words = f" --team-input {tools / 'input.txt'}"
+        self.lets_her_in(rui, bia, self.makes_the_network(rui))
+
+        self.opens_her_project(bia)
+        his_pc = self.lends_to_her(rui, bia)
+        # Her session asks. He is at his PC, so it waits, and both see since when.
+        session, watching = self.session(bia), self.session(bia)  # the one that asks waits for its answer
+        (tools / "plan.json").write_text(json.dumps({"waits": True}), encoding="utf-8")
+        first = self.asks(session, "door.glb")
+        self.sees(bia, f"Waits until the person at {his_pc} is away")
+        waits = self.sees(rui, "Waits since ")
+        self.assertRegex(waits, r"^Waits since \d\d:\d\d, and is the next one$")
+        self.assertFalse((tools / "runs.txt").exists())
+        self.picture("story-3-waits", rui, bia)
+        rui.do(*SETTLED, 'click "Only while I am away"', *PAGE_ANSWERED)
+        self.sees(rui, "On the card since ")
+        self.sees(bia, f"On the card of {his_pc} for ")
+        self.picture("story-4-runs", rui, bia)
+        # He stops it, and her job says who did.
+        rui.do(*SETTLED, 'click "Stop..."', *SETTLED)
+        self.picture("story-5-asks-before-the-stop", rui)
+        rui.do('click "Stop it"', *PAGE_ANSWERED)
+        job = self.ended(watching)
+        self.assertEqual((job["state"], job["note"]), ("failed", f'Our 3D of the team did not make it, and no other service was asked: {his_pc} said: "The person of that PC ended it"'), job)
+        with self.assertRaisesRegex(nexteditor.EditorError, "The person of that PC ended it"):
+            first.result(60)  # her conversation is told the same
+        self.assertEqual(list(bia.game.rglob("*.glb")), [])
+        self.sees(rui, "Nothing now.")
+        bia.until("team", lambda team: "You asked for" not in team["lines"])
+        self.sees_free(bia)
+        self.picture("story-6-stopped", rui, bia)
+
+        (tools / "plan.json").write_text("{}", encoding="utf-8")
+        made = self.asks(session, "door.glb").result(60)
+        self.assertEqual((made["state"], made["files"]), ("done", ["door.glb"]), made)
+        self.assertEqual((bia.game / "door.glb").read_bytes(), glb())
+        self.assertEqual((tools / "words.seen").read_text(encoding="utf-8"), WORDS)
+        self.history_has_both(rui, his_pc)
+
+    def stop_runs(self, runs):
+        """Nothing that a test left goes on after it."""
+        for run in runs.glob("*/"):
+            (run / "stop").write_text("")
+        wait_until(lambda: not list(runs.glob("*/alive")), 20, "a keeper did not end")
+
+    def sees(self, person, start):
+        """Waits for a line of the page Team that begins so, and gives it."""
+        lines = person.until("team", lambda team: any(line.startswith(start) for line in team["lines"]))["lines"]
+        return next(line for line in lines if line.startswith(start))
+
+    def to_the_card(self, person):
+        """The page at its end, where the graphics card and the people are."""
+        person.do('move "Share another folder..."', "wheel -99", "wait 20", *SETTLED)
+
+    def sees_free(self, bia):
+        """The row of his PC in her page, when nothing is on the card nor before her."""
+        bia.until("team", lambda team: any(line.endswith(" this week. Free") for line in team["lines"]))
+
+    def lends_to_her(self, rui, bia):
+        """60 minutes a day and 180 a week, as the page proposes them. Gives the name of the PC of Rui."""
+        self.to_the_card(rui)
+        self.sees(rui, "Gets nothing")
+        rui.do('click "Change..."', *SETTLED)
+        self.picture("story-1-form", rui)
+        rui.do('click "Save"', *PAGE_ANSWERED)
+        self.sees(rui, "0 of 60 minutes today, 0 of 180 this week")
+        self.to_the_card(bia)
+        row = self.sees(bia, "60 minutes left today, 180 this week. ")
+        self.assertEqual(row, "60 minutes left today, 180 this week. Waits until the person there is away")
+        lines = bia.do("wait 5")["team"]["lines"]
+        (lender,) = [line for line in lines[lines.index("Lent to you"):] if line.endswith(f", of {RUI}")]
+        self.picture("story-2-lent", rui, bia)
+        return lender.removesuffix(f", of {RUI}")
+
+    def opens_her_project(self, bia):
+        """A conversation may only work in a folder that its person trusts."""
+        bia.game.mkdir()
+        (bia.game / "readme.md").write_text("# An invented game\n", encoding="utf-8")
+        bia.open(bia.game)
+        bia.do("wait 20", "key ctrl+shift+p", "wait 5", "type Trust This Folder", "wait 5", "key enter", "wait 5", *SETTLED, 'click "Trust this folder"', "wait 20", *TEAM, 'until "state":"member"', *SETTLED)
+
+    def session(self, person):
+        """A conversation in the project of that person."""
+        line = HostLine(person.store)
+        self.addCleanup(line.disconnect)
+        line.folder = person.game
+        return line
+
+    def asks(self, session, to):
+        """In the background. Gives what the session is told."""
+        pool = ThreadPoolExecutor(1)
+        self.addCleanup(pool.shutdown, wait=False)
+        return pool.submit(session.call, "generate_3d", to=to, prompt=WORDS, service="team-script")
+
+    def ended(self, session):
+        def newest():
+            job = max(session.call("job")["jobs"], key=lambda each: int(each["job"][1:]))
+            return job["state"] in ("done", "failed") and job
+        return wait_until(newest, 60, "her job did not end")
+
+    def history_has_both(self, rui, his_pc):
+        self.sees(rui, "Nothing now.")
+        rui.do(*SETTLED, 'click "History..."', 'until "past":"known"', *SETTLED)
+        lines = rui.do("wait 5")["team"]["lines"]
+        self.assertEqual(len([line for line in lines if line.startswith(f"{BIA}, on ")]), 2, lines)
+        self.assertEqual([line for line in lines if line in ("made", "stopped on this PC")], ["made", "stopped on this PC"], lines)
+        self.assertEqual(lines[lines.index("made") - 1], "under a minute", lines)  # it was on the card, if only for a moment
+        self.assertNotIn(WORDS, json.dumps(lines))
+        self.assertNotIn("door", json.dumps(lines))
+        kept = {file: file.read_bytes() for file in rui.store.rglob("*") if file.is_file()}
+        self.assertTrue([file for file, data in kept.items() if BIA.encode() in data and b'"stopped"' in data])  # the history is there
+        self.assertEqual([file for file, data in kept.items() if WORDS.encode() in data], [])
+        self.picture("story-7-history", rui)
 
     def share(self, rui, bia):
         """A project that both have by git, whose assets only Rui has."""

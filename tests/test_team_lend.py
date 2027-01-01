@@ -382,8 +382,11 @@ class Turns(LendTest):
         pc = self.lender()
         self.rests(HERE)
         self.plan(waits=True)
+        began = int(time.time())
         one, two = self.ask(pc, 1), self.ask(pc, 2)
         self.state(pc, one, "waits", before=0, forAway=True)
+        for each in self.mine(pc)["now"]:  # the page says since when it waits
+            self.assertTrue(began <= each["asked"] <= time.time(), each)
         self.assertEqual(self.made(), [])
         self.rests(AWAY)
         self.state(pc, one, "runs")
