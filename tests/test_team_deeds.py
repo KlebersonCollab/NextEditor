@@ -7,7 +7,7 @@ import unittest
 from editor import wait_until
 import nexteditor
 import test_team_get
-from test_team_projects_host import PROJECT, assets, content, project
+from test_team_projects_host import PROJECT, assets, content, project, seen
 
 
 class DeedsTest(test_team_get.Many):
@@ -155,6 +155,32 @@ class Deletes(DeedsTest):
         self.assertEqual(self.about(bia)["problem"], "a.png: it changed meanwhile")
         self.assertEqual((self.text(bia, "a.png"), self.binned()), ("a3", {}))
         self.until(rui, {"a.png": "behind"})
+
+    def test_a_start_before_it_is_heard(self):
+        """Both made the same. He deletes one and renames one while she is off, and her new host looks at the folder before it meets him."""
+        rui, bia = self.both()
+        self.part(rui, bia)
+        for pc in (rui, bia):
+            self.write(pc, c="c1", d="d1", e=f"{pc.name}-e")
+            wait_until(lambda pc=pc: assets(pc).keys() >= {"c.png", "d.png", "e.png"}, 15, lambda pc=pc: f"{pc.name} has {assets(pc)}")
+        self.connect(rui, bia)
+        for pc in (rui, bia):
+            self.until(pc, {"e.png": "both"})  # so the records of the others, which are in the same message, are there too
+        self.part(rui, bia)
+        self.rests(bia)
+        bia.end()
+        (self.game(rui) / "c.png").unlink()
+        self.until(rui, {"c.png": "not-here", "e.png": "both"})
+        self.assertEqual(self.does(rui, "delete", self.files(rui, "c.png")), [])
+        (self.game(rui) / "d.png").rename(self.game(rui) / "new.png")
+        wait_until(lambda: "new.png" in assets(rui) and not assets(rui).keys() & {"c.png", "d.png"}, 15, lambda: f"he has {assets(rui)}")
+        self.starts(bia)
+        wait_until(lambda: project(bia)["look"]["files"] == 5 and not project(bia)["look"]["isBusy"] and not project(bia)["isBusy"], 15, lambda: f"she never had seen all: {project(bia)}")
+        self.assertEqual(seen(bia), {"e.png": "both"})
+        self.connect(rui, bia)
+        self.until(bia, {"c.png": "deleted", "new.png": "renamed", "e.png": "both"})
+        self.until(rui, {"e.png": "both"})
+        self.assertEqual(set(assets(rui)), {"a.png", "b.png", "e.png", "new.png"})
 
 
 class Takes(DeedsTest):
