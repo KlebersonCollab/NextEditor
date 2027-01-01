@@ -26,7 +26,7 @@ import time
 ROOM = Path(os.environ["FAKE_NEXTLINK"])
 LIST = ROOM / "list.json"
 NETWORK, LETTERS, WRONG = "ab" * 32, "K7QM-4TZP-9XWD-2HNC", "wrong password"
-answers, lock = {}, threading.RLock()
+answers, kept, lock = {}, {}, threading.RLock()
 me = ""
 
 
@@ -40,9 +40,17 @@ def say(what, /, **fields):
     put({"is": what, **fields})
 
 
+def add(name, order):
+    """One more line of a file that stays open: 20 thousand offers would open it as often, which took longer than all that is tested."""
+    with lock:
+        if name not in kept:
+            kept[name] = open(ROOM / name, "a", encoding="utf-8")
+        kept[name].write(json.dumps(order, ensure_ascii=False) + "\n")
+        kept[name].flush()
+
+
 def note(order):
-    with open(ROOM / "got.jsonl", "a", encoding="utf-8") as file:
-        file.write(json.dumps(order, ensure_ascii=False) + "\n")
+    add("got.jsonl", order)
 
 
 def known():
@@ -100,8 +108,7 @@ def read(path):
 
 def offer(order):
     """offers.jsonl has what this one may give, for the fakes of the other computers."""
-    with open(ROOM / "offers.jsonl", "a", encoding="utf-8") as file:
-        file.write(json.dumps(order) + "\n")
+    add("offers.jsonl", order)
 
 
 def offered(room, file):
@@ -183,11 +190,12 @@ def usual(order):
         say("knocked", knock="0c" * 16, number="418205", network=NETWORK, relay="https://relay.example.com", by="ef" * 32, name="Rui")
 
 
-def obey():
-    """Reads what the test wants, from the start of this program on."""
-    def files():
-        return [ROOM / "orders.jsonl", *ROOM.glob("wire-*.jsonl")]
+def files():
+    return [ROOM / "orders.jsonl", *ROOM.glob("wire-*.jsonl")]
 
+
+def obey(done):
+    """Reads what the test wants, after these bytes of each file."""
     def read(file, done):
         """The whole lines after these bytes, and where they end."""
         if not file.exists():
@@ -198,7 +206,6 @@ def obey():
         whole = new.rfind(b"\n") + 1
         return new[:whole].split(b"\n")[:-1], done + whole
 
-    done = {file: file.stat().st_size for file in files() if file.exists()}
     while True:
         orders = []
         for file in files():
@@ -219,12 +226,14 @@ def obey():
         time.sleep(0.02)
 
 
+# Before anybody can know that it runs: what the test wants after that would be taken for what was wanted from the one before
+done = {file: file.stat().st_size for file in files() if file.exists()}
 note({"started": os.getpid(), "line": sys.argv})
 if (ROOM / "falls").exists():  # each start breaks at once
     sys.exit(1)
 if (ROOM / "answers.json").exists():  # from the start on
     answers.update(json.loads((ROOM / "answers.json").read_text(encoding="utf-8")))
-threading.Thread(target=obey, daemon=True).start()
+threading.Thread(target=obey, args=(done,), daemon=True).start()
 for text in sys.stdin:
     asked = json.loads(text)
     note(asked)

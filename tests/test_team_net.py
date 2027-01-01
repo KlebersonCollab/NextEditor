@@ -366,7 +366,7 @@ class Looked(NetTest, ProjectTest):
     """True files, hashed by the true nextlink."""
 
     def pc(self, name="one", *extra, **options):
-        return super().pc(name, "--team-rest", "0.5", *extra, **options)
+        return super().pc(name, "--team-rest", "0.5", "--team-bin", str(self.place / "bin"), *extra, **options)
 
     def test_true_files(self):
         rui, bia = self.team("Rui", "Bia")
@@ -404,17 +404,19 @@ class Looked(NetTest, ProjectTest):
         for pc, game in zip((rui, bia), games, strict=True):
             self.share(pc)
             (game / ".gitignore").write_text("# NextEditor assets: shared by the network of the team\n*.png\n# NextEditor assets end\n", encoding="utf-8")
-            if before:
-                (game / "big.png").write_bytes(before)
-        if before:
+        if before:  # hers is first, so she made what is replaced, and it goes to her bin
+            (games[1] / "big.png").write_bytes(before)
+            self.until(rui, {"big.png": "not-here"})
+            (games[0] / "big.png").write_bytes(before)
             self.rests(rui, bia)
             wait_until(lambda: all(assets(pc).get("big.png", {}).get("what") == "same" for pc in (rui, bia)), 30, "they never had the same")
         (games[0] / "big.png").write_bytes(after)
         self.until(bia, {"big.png": "behind" if before else "not-here"})
         wait_until(lambda: assets(bia)["big.png"]["pcs"] == 1, 20, "she does not know that he has it")
         self.press(bia, "team.get", id=PROJECT, paths=["big.png"])
-        wait_until(lambda: project(bia)["get"]["done"] == 1, 60, f"it never came: {project(bia)['get']}")
+        wait_until(lambda: project(bia)["get"]["done"] == 1, 60, lambda: f"it never came: {project(bia)}, {assets(bia)}")
         self.assertEqual((games[1] / "big.png").read_bytes(), after)
+        self.assertEqual([file.read_bytes() == before for file in (self.place / "bin").glob("*")], [True] if before else [])
         self.assertEqual(list((games[1] / ".next-team").glob("*.part")), [])
         self.until(bia, {})
         self.until(rui, {})

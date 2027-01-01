@@ -139,9 +139,10 @@ def connect(process, test, seconds=30):
 
 
 def wait_until(done, seconds=30, problem="it never came"):
+    """`problem` may be a function, for how things are at the end and not at the start."""
     give_up = time.monotonic() + seconds
     while not (result := done()):
         if time.monotonic() > give_up:
-            raise AssertionError(problem)
+            raise AssertionError(problem() if callable(problem) else problem)
         time.sleep(0.05)
     return result
