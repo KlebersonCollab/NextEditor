@@ -1,4 +1,5 @@
 #include "nexthost/lend/lender.h"
+#include "nexthost/lend/checks.h"
 #include "nexthost/services/file_kinds.h"
 #include "nexthost/windows.h"
 #include "platform/files.h"
@@ -17,23 +18,12 @@ constexpr double kAway = 10 * 60, kFetchAgain = 10, kSweepAgain = 2, kBetweenAsk
 constexpr int64_t kKept = 24 * 60 * 60;
 /// Requests of one person that ended and whose result nobody took.
 constexpr size_t kMostEnded = 20;
-constexpr size_t kIdSize = 32, kMostPictures = 4, kLongestWords = 800, kNewest = 200;
-constexpr uint64_t kLargestPicture = 16 << 20;
 constexpr const char* kNoPicture = "One of the pictures is not in PNG, JPEG or WebP, or not what was said of it";
 
-bool IsHex(const Json& text, size_t size) {
-    return text.is_string() && text.get_ref<const std::string&>().size() == size && std::ranges::all_of(text.get_ref<const std::string&>(), [](char letter) { return (letter >= '0' && letter <= '9') || (letter >= 'a' && letter <= 'f'); });
-}
-
-/// These members and no other one.
-bool HasOnly(const Json& json, std::initializer_list<std::string_view> names) {
-    return json.is_object() && json.size() == names.size() && std::ranges::all_of(names, [&](std::string_view name) { return json.contains(name); });
-}
-
 bool IsPicture(const Json& picture) {
-    if (!HasOnly(picture, {"file", "size", "type"}) || !IsHex(picture["file"], 64) || !picture["size"].is_number_unsigned()) return false;
+    if (!HasOnly(picture, {"file", "size", "type"}) || !IsHex(picture["file"], kFileIdSize) || !picture["size"].is_number_unsigned()) return false;
     const uint64_t size = picture["size"];
-    return size > 0 && size <= kLargestPicture && (picture["type"] == "image/png" || picture["type"] == "image/jpeg" || picture["type"] == "image/webp");
+    return size > 0 && size <= kLargestPicture && picture["type"].is_string() && IsPictureType(picture["type"].get_ref<const std::string&>());
 }
 
 /// How many pictures the request has, 0 for words. Nothing when it is not as it should be.
@@ -48,7 +38,7 @@ std::optional<size_t> PicturesIn(const Json& word) {
     return pictures.is_array() && !pictures.empty() && pictures.size() <= kMostPictures && std::ranges::all_of(pictures, IsPicture) ? std::optional(pictures.size()) : std::nullopt;
 }
 
-fs::path PictureFile(const fs::path& folder, const Json& pictures, size_t number) { return folder / std::format("{}.{}", number, pictures[number].at("type").get<std::string>().substr(6)); }
+fs::path PictureFile(const fs::path& folder, const Json& pictures, size_t number) { return folder / PictureName(number, pictures[number].at("type").get_ref<const std::string&>()); }
 
 std::string Stage(const Uses::Open& open) { return open.more.at("state"); }
 std::string PcOf(const Uses::Open& open) { return open.more.at("from"); }

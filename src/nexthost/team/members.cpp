@@ -6,7 +6,7 @@
 namespace next::team {
 namespace {
 
-constexpr size_t kLettersOfName = 60, kLongestWord = 40;
+constexpr size_t kLongestWord = 40;
 
 constexpr std::pair<std::string_view, const char*> kSentences[] = {
     {"wrong-password", "The password of the server is not right"},
@@ -42,9 +42,9 @@ int PlaceOf(const Members::Person& person, bool isMe) { return isMe ? 0 : person
 
 } // namespace
 
-std::string ShownName(std::string_view name) {
+std::string ShownName(std::string_view name, size_t most) {
     std::string shown;
-    for (size_t at = 0, letters = 0; at < name.size() && letters < kLettersOfName;) {
+    for (size_t at = 0, letters = 0; at < name.size() && letters < most;) {
         const auto [letter, size] = LetterAt(name, at);
         if (!OnlySteers(letter)) shown += name.substr(at, size), ++letters;
         at += size;

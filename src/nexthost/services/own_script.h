@@ -35,6 +35,9 @@ Json ToJson(const Entry& entry);
 /// Throws when its program or its folder is not there.
 void CheckThere(const Entry& entry);
 
+/// If a script can give files with this end, such as ".glb".
+bool CanGive(std::string_view end);
+
 /// Why the script cannot make this, in one sentence for who asked. Empty when it can.
 std::string WhyNot(const Entry& entry, size_t pictures);
 

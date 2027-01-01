@@ -1,10 +1,13 @@
 #include "nexthost/team/team.h"
+#include "nexthost/windows.h"
 
-/// What the page asks of the graphics card that this PC lends.
+/// What the page asks of the graphics card that this PC lends, and of those that others lend to it.
 namespace next::team {
 namespace {
 
 constexpr HostRoles kForWindows = static_cast<HostRoles>(HostRole::Window);
+/// In seconds: what another PC said of its history counts as new for so long, and it has so long to say it.
+constexpr double kUsesNew = 2, kUsesWait = 10;
 
 Json Done(HostBase& host, const std::string& problem) {
     if (!problem.empty()) throw std::runtime_error(problem);
@@ -26,8 +29,21 @@ std::vector<HostOperation> Team::LendOperations() {
             [this](HostBase& host, const HostCall& call) { return Done(host, m_lender.SetOnlyAway(call.Get<bool>("on", true))); }),
         Pressed("team.lend-stop", "Ends what the graphics card makes for somebody else, or takes it out of the queue.", R"({"press": {"type": "string"}, "id": {"type": "string"}})", {"press", "id"}, check,
             [this](HostBase& host, const HostCall& call) { return Done(host, m_lender.Stop(call.Get<std::string>("id", ""))); }),
-        {"team.lending", "`mine` is what this PC lends: to whom, how much of it they used, and what is there now.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return Json{{"mine", m_lender.Board()}}; }, true},
-        {"team.lend-uses", "The newest 200 `lines` of what this PC lent, and the `sums` in minutes of each person for this day, week and month.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return m_lender.History(); }, true},
+        Pressed("team.lend-cancel", "Gives up what this PC asked others of the team for. `id` is that of `asked` in team.lending.", R"({"press": {"type": "string"}, "id": {"type": "string"}})", {"press", "id"}, check,
+            [this](HostBase& host, const HostCall& call) { return Done(host, m_borrower.Cancel(call.Get<std::string>("id", ""))); }),
+        {"team.lending", "`mine` is what this PC lends: to whom, how much of it they used, and what is there now. `others` is what others lend to this person, with the minutes used and the limit of a `day` and a `week`. `asked` is what this PC waits for.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return Json{{"mine", m_lender.Board()}, {"others", m_borrower.Others()}, {"asked", m_borrower.AskedNow()}}; }, true},
+        {"team.lend-uses", "The newest 200 `lines` of what this PC lent, and the `sums` in minutes of each person for this day, week and month. With `pc`, an id of `others`: what this person used of that PC, without sums.", R"({"pc": {"type": "string"}})", {}, RemoteEffect::Reads, kForWindows,
+            [this](HostBase&, HostCall& call) -> std::optional<Json> {
+                if (!call.Has("pc")) return m_lender.History();
+                const std::string pc = call.Get<std::string>("pc", "");
+                const bool isFirst = !call.notes.contains("since");
+                if (isFirst) call.notes["since"] = SteadySeconds() - kUsesNew;
+                if (std::optional<Json> lines = m_borrower.UsesSince(pc, call.notes["since"])) return Json{{"lines", std::move(*lines)}, {"sums", Json::array()}};
+                if (isFirst) m_borrower.AskUses(pc);
+                if (call.seconds > kUsesWait) throw std::runtime_error("That PC did not answer");
+                return std::nullopt;
+            },
+            true},
     };
 }
 

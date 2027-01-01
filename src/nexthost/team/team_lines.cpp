@@ -83,11 +83,11 @@ void Team::TakeLine(HostBase& host, const Json& line) {
     } else if (kind == "signed-records" || kind == "checked-records") {
         m_meeting.TakeBatch(line);
     } else if (kind == "hashed") {
-        if (!m_lender.TakeHash(line.at("path"), line.at("file"))) m_meeting.TakeHash(line.at("path"), line.at("file"));
+        if (!m_lender.TakeHash(line.at("path"), line.at("file")) && !m_borrower.TakeHash(line.at("path"), line.at("file"))) m_meeting.TakeHash(line.at("path"), line.at("file"));
     } else if (kind == "failed" && line.value("what", "") == "hash") {
-        if (!m_lender.TakeHash(line.at("path"), "")) m_meeting.TakeHash(line.at("path"), ""); // another program holds it, or it is gone again: nothing for the log
+        if (!m_lender.TakeHash(line.at("path"), "") && !m_borrower.TakeHash(line.at("path"), "")) m_meeting.TakeHash(line.at("path"), ""); // another program holds it, or it is gone again: nothing for the log
     } else if (kind == "whole" || kind == "piece-count" || (kind == "failed" && line.value("what", "") == "fetch")) {
-        if (!m_lender.TakeFetched(line)) m_meeting.TakeFetched(line);
+        if (!m_lender.TakeFetched(line) && !m_borrower.TakeFetched(line)) m_meeting.TakeFetched(line);
     } else if (kind == "failed" || kind == "bad-command") {
         TakeFailure(host, line);
     }
@@ -157,7 +157,7 @@ bool Team::TakeWay(const std::string& kind, const std::string& pc, const Json& l
     if (!way) return false;
     m_isUnkept = true;
     if (kind == "is-off") {
-        m_meeting.SetOff(pc), m_lender.SetOff(pc);
+        m_meeting.SetOff(pc), m_lender.SetOff(pc), m_borrower.SetOff(pc);
         // Both called at once, and the other one of the two connections stays.
         if (line.value("why", "") == "called-twice") return *way = {.way = "calling"}, false;
         *way = {.way = "off"};
@@ -172,7 +172,7 @@ bool Team::TakeWay(const std::string& kind, const std::string& pc, const Json& l
     m_store.kept.seen[pc] = Now();
     SayTo(pc, {{"say", "hello"}, {"build", m_build}, {"number", m_store.Changes().size()}});
     SayCode(pc);
-    m_meeting.SetOn(pc), m_lender.SetOn(pc);
+    m_meeting.SetOn(pc), m_lender.SetOn(pc), m_borrower.SetOn(pc);
     return isFirst;
 }
 
@@ -196,8 +196,10 @@ void Team::TakeWord(HostBase& host, const std::string& pc, const Json& word) {
         SayCode(pc);
     } else if (say == "state" || say == "taken" || say == "project" || say == "asks-projects") {
         m_meeting.TakeWord(pc, word);
-    } else if (say == "lend-make" || say == "lend-over" || say == "lend-uses") {
+    } else if (say == "lend-make" || say == "lend-over" || (say == "lend-uses" && !word.contains("lines"))) {
         m_lender.TakeWord(pc, word);
+    } else if (say == "lends" || say == "lend-state" || say == "lend-uses") {
+        m_borrower.TakeWord(pc, word);
     }
 }
 

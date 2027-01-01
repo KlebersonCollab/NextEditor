@@ -56,6 +56,8 @@ bool Entry::Has(std::string_view place) const {
     return std::ranges::any_of(arguments, [&](const std::string& argument) { return std::ranges::contains(PlacesOf(argument), place); });
 }
 
+bool CanGive(std::string_view end) { return std::ranges::contains(kGives, end); }
+
 Entry EntryFrom(const Json& json) {
     if (!json.is_object()) throw std::runtime_error("The script has to be an object with a name, a program, a folder, arguments and what it gives");
     Entry entry{.name = Line(json, "name", kLongestName), .program = PathFrom(Line(json, "program", kLongestArgument)).lexically_normal(), .folder = PathFrom(Line(json, "folder", kLongestArgument)).lexically_normal()};
@@ -77,7 +79,7 @@ Entry EntryFrom(const Json& json) {
 
     if (!gives.is_array() || gives.empty()) throw std::runtime_error("Say what the script gives, such as .glb");
     for (const Json& each : gives) {
-        if (!each.is_string() || !std::ranges::contains(kGives, each.get<std::string>())) throw std::runtime_error("The script can give .glb, .obj, .ply, .stl, .fbx and .usdz");
+        if (!each.is_string() || !CanGive(each.get_ref<const std::string&>())) throw std::runtime_error("The script can give .glb, .obj, .ply, .stl, .fbx and .usdz");
         if (!std::ranges::contains(entry.gives, each.get<std::string>())) entry.gives.push_back(each);
     }
     if (const auto number = json.find("number"); number != json.end() && !number->is_null()) {

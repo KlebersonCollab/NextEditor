@@ -70,8 +70,9 @@ private:
     std::map<std::string, Way> m_ways;
 };
 
-/// A name from another computer as the screen may have it: 60 letters, none of them one that only steers the text.
-std::string ShownName(std::string_view name);
+inline constexpr size_t kLettersOfName = 60;
+/// A name, or another text from another computer, as the screen may have it: so many letters, none of them one that only steers the text.
+std::string ShownName(std::string_view name, size_t most = kLettersOfName);
 /// What a word of `why` means, as a sentence with what to do.
 std::string Sentence(std::string_view why);
 
