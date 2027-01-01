@@ -5,6 +5,7 @@
 #include "platform/host.h"
 #include "settings/workspace_file.h"
 #include "team_page/asset_marks.h"
+#include "ui/deletion.h"
 #include "ui/file_icons.h"
 #include "ui/file_work.h"
 #include "ui/icons.h"
@@ -66,8 +67,8 @@ struct ExplorerState {
     /// Document that was active when the tree last went to it.
     std::string followed;
     bool revealSelected = false;
-    /// Waits for the person to confirm.
-    std::string deleting;
+    /// The question before something is deleted.
+    Deletion deletion;
     /// Folder that takes what is dragged now, for the words beside the mouse.
     std::optional<std::string> dropFolder;
     /// Frames in which the tree takes the keyboard back from a file that a click opened, so that Ctrl+C is for the file.
@@ -194,7 +195,7 @@ void TakeKeys(App& app, ExplorerState& state) {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_X)) GetFileWork().ToClipboard({file}, true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_C)) ImGui::SetClipboardText(PathText(file).c_str());
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) state.naming = Naming{Naming::Kind::Rename, FolderOf(state.selected), state.selected, state.selected.substr(state.selected.rfind('/') + 1), true};
-    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) state.deleting = state.selected;
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) state.deletion.Ask(app, state.selected);
 }
 
 /// The tree shows what was copied or moved into it.
@@ -245,7 +246,7 @@ void DrawRowMenu(App& app, ExplorerState& state, const Entry& entry) {
     if (MenuEntry("Copy Relative Path")) ImGui::SetClipboardText(entry.path.c_str());
     ImGui::Separator();
     if (MenuEntry("Rename...", nullptr, "F2")) state.naming = Naming{Naming::Kind::Rename, FolderOf(entry.path), entry.path, entry.name, true};
-    if (MenuEntry("Delete", nullptr, "Delete")) state.deleting = entry.path;
+    if (MenuEntry("Delete", nullptr, "Delete")) state.deletion.Ask(app, entry.path);
     DrawAssetEntry(app, entry.path, entry.isFolder); // at the end: it comes and goes by itself, and nothing may move by that
     ImGui::EndPopup();
 }
@@ -316,32 +317,6 @@ void FollowDocument(App& app, ExplorerState& state) {
     state.selected = path;
     state.revealSelected = true;
     for (size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) app.openFolders.insert(path.substr(0, slash));
-}
-
-void DrawDeletion(App& app, ExplorerState& state) {
-    if (state.deleting.empty()) return;
-    constexpr const char* kTitle = "Delete?";
-    if (!ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({Px(480), 0});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(metric::kDialogMargin), Px(metric::kDialogMargin)));
-    bool isOver = false;
-    if (ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::TextWrapped("%s goes to the Recycle Bin.", state.deleting.c_str());
-        ImGui::Spacing();
-        if (TextButton(icon::kTrash2, "Move to Recycle Bin", true)) {
-            const std::string problem = app.host.MoveToBin(app.Resolve(state.deleting));
-            if (!problem.empty()) app.Notify(LogLevel::Error, "Explorer", state.deleting + " was not deleted: " + problem);
-            else MoveDocuments(app, state.deleting, ""), app.ScanNow();
-            isOver = true;
-        }
-        ImGui::SameLine();
-        isOver |= TextButton(icon::kX, "Cancel") || ImGui::Shortcut(ImGuiKey_Escape);
-        if (isOver) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    ImGui::PopStyleVar();
-    if (isOver) state.deleting.clear();
 }
 
 } // namespace
@@ -415,7 +390,7 @@ void DrawExplorer(App& app) {
     if (rows.empty()) ImGui::SetCursorPos(below);
     if (rows.empty() && state.folders[""].isRead) EmptyState(icon::kFolder, "This folder is empty", "New File makes the first one");
     ImGui::EndChild();
-    DrawDeletion(app, state);
+    state.deletion.Draw(app);
 }
 
 } // namespace next

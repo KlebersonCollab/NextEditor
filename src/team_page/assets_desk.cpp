@@ -117,6 +117,14 @@ void AssetsDesk::AskDelete(App& app, const AssetLine& line) {
                   icon::kTrash2, "Delete for all", "team.delete", {{"id", Project()["id"]}, {"files", Json::array({AsShown(line, "")})}}, AfterPress()});
 }
 
+bool AssetsDesk::DeleteForAll(App& app, Json files, std::function<void(const Json&)> then) {
+    if (!Project().is_object()) return false;
+    const auto both = [after = AfterPress(), then = std::move(then)](const Json& answer) { after(answer), then(answer); };
+    if (!app.team.Press(app, "team.delete", {{"id", Project()["id"]}, {"files", std::move(files)}}, both)) return false;
+    m_untouched.clear();
+    return true;
+}
+
 void AssetsDesk::AskUnshare(App& app) {
     if (!Project().is_object()) return;
     m_untouched.clear();
@@ -206,6 +214,8 @@ void AssetsDesk::Follow(App& app) {
 }
 
 void AssetsDesk::Update(App& app) {
+    for (const auto& each : deletions) each->Update(app);
+    std::erase_if(deletions, [](const auto& each) { return each->IsOver(); });
     if (!IsHere(app)) {
         if (m_known->isKnown || m_known->isAsking || m_list || m_reading) Forget();
         return;
@@ -232,7 +242,7 @@ Json AssetsDesk::State(const App& app) const {
     Json groups = Json::array();
     if (m_list)
         for (const auto& group : m_list->groups) groups.push_back(group.size());
-    return {{"isWaiting", app.team.IsWaiting()}, {"isKnown", IsKnown()}, {"isShared", Project().is_object()}, {"hasOrigin", m_origin != nullptr}, {"isRead", m_list != nullptr}, {"waiting", Waiting()}, {"groups", groups}, {"lines", shown}, {"cut", cut}, {"hint", hint}, {"marks", marks}, {"question", app.team.State()["question"]}};
+    return {{"isWaiting", app.team.IsWaiting()}, {"isKnown", IsKnown()}, {"isShared", Project().is_object()}, {"hasOrigin", m_origin != nullptr}, {"isRead", m_list != nullptr}, {"waiting", Waiting()}, {"groups", groups}, {"lines", shown}, {"cut", cut}, {"hint", hint}, {"marks", marks}, {"deletions", deletions.size()}, {"question", app.team.State()["question"]}};
 }
 
 } // namespace next

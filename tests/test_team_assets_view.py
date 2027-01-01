@@ -321,13 +321,10 @@ class DeedsTest(TeamAssetsViewTest):
         self.assertTrue(said["hint"].endswith("\nYou may not change this project"), said["hint"])  # the line has no place for all of it
 
 
-class ExplorerTest(TeamAssetsViewTest):
-    """The same assets in the tree of the files, which agents see too: marks without names, and Download in the menu."""
-    GET = "Download: 3 assets, 3.0 GB"
-
+class ExplorerFiles(TeamAssetsViewTest):
     def setUp(self):
         super().setUp()
-        self.share([*ASSETS, asset("plain/new.png", "not-here"), asset("moved/b.png", "renamed", **{"from": "old place/a.png"})])
+        self.share([*ASSETS, asset("plain/new.png", "not-here"), asset("moved/b.png", "renamed", **{"from": "old place/a.png"})], mayChange=True)
         for path in ("art/heroes/knight/body.fbx", "art/sky.png", "art/map.png", "art/old.png", "art/old name.png", "art/mine.png", "cover.png", "readme.md", "sound/step.txt", "plain/old.txt", "old place/a.png", "moved/other.txt"):
             file = self.folder / path
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +333,11 @@ class ExplorerTest(TeamAssetsViewTest):
     def tree(self, *steps, extra=()):
         self.give(member())
         return self.play_remembering('until "isRead":true', "wait 10", *steps, *self.picture(), extra=(*self.options(), *extra))
+
+
+class ExplorerTest(ExplorerFiles):
+    """The same assets in the tree of the files, which agents see too: marks without names, and Download in the menu."""
+    GET = "Download: 3 assets, 3.0 GB"
 
     def test_a_file_and_a_folder_have_a_mark_and_no_name_of_somebody(self):
         marks = last(self.tree('click "art"', "wait 30", "state"), "assets")["marks"]
@@ -380,6 +382,135 @@ class ExplorerTest(TeamAssetsViewTest):
         # The entry is there for them, and the click lands on it and does nothing
         wait_until(lambda: self.reason(editor.window_input, steps=['right "art"', "wait 60", f'click "{self.GET}"', "wait 30"]) == "", 40)
         self.assert_no_names([editor.window(), editor.status(), editor.log()])
+        editor.command("thief.call")
+        wait_until(lambda: any("called" in line for line in editor.log()["messages"]), 40)
+        self.assertEqual(self.orders(), [])
+
+
+class ExplorerDeleteTest(ExplorerFiles):
+    """Delete in the tree: for the whole team or only here when the team shares it, and the question of before for all else."""
+    FOR_ALL, HERE, BEFORE = "Delete for the team", "Only on this PC", "Move to Recycle Bin"
+    FOLDER = ("art/heroes/knight/body.fbx", "art/heroes/knight/helmet with a very long name that does not fit in the view.fbx", "art/sky.png", "art/same.png")
+    DONE = (*ANSWERED, 'until "deletions":0', "wait 20")
+
+    def setUp(self):
+        super().setUp()
+        (self.folder / "art/heroes/notes.txt").write_text("invented", encoding="utf-8")
+        (self.folder / "art/extra").mkdir()
+        (self.folder / "art/extra/list.txt").write_text("invented", encoding="utf-8")
+
+    def ask(self, path, *steps, **options):
+        return self.tree(f'click "{path}"', "wait 10", "key delete", "wait 20", "names", OPEN, "wait 5", *steps, **options)
+
+    def files(self, paths=FOLDER):
+        return [{"id": PROJECT, "files": [shown(path, "1") for path in paths]}]
+
+    def left(self, folder="art"):
+        return sorted(file.relative_to(self.folder).as_posix() for file in (self.folder / folder).rglob("*"))
+
+    @staticmethod
+    def texts(printed):
+        return [name for _, name, *_ in last(printed, "names")]
+
+    def gone(self, *paths):
+        """The host deletes these for all: they are in no list after the press."""
+        self.answers(team_delete={"result": {"changed": []}, "assets": [each for each in ASSETS if each["path"] not in paths]})
+
+    def test_a_file_for_the_team(self):
+        self.gone("cover.png")
+        printed = self.ask("cover.png", f'click "{self.FOR_ALL}"', *self.DONE)
+        self.assertEqual(self.orders(), [("delete", *self.files(paths=["cover.png"]))])
+        self.assertIn(self.HERE, self.texts(printed))
+        self.assertTrue((self.folder / "cover.png").exists(), "the host brings it to the bin, after it saw that it is still the same")
+
+    def test_a_folder_for_the_team(self):
+        self.gone(*self.FOLDER)
+        for path in self.FOLDER:  # as the host does
+            (self.folder / path).unlink(missing_ok=True)
+        self.ask("art", f'click "{self.FOR_ALL}"', *self.DONE)
+        self.assertEqual(self.orders(), [("delete", *self.files())])
+        self.assertEqual(self.left(), ["art/map.png", "art/old name.png"], "what two changed and what has another name in the team stays")
+
+    def test_what_changed_meanwhile_stays_and_is_said(self):
+        self.answers(team_delete={"result": {"changed": [{"path": "art/sky.png", "why": "it changed meanwhile"}]}, "assets": [each for each in ASSETS if each["path"] not in self.FOLDER[:2]]})
+        self.give(member())
+        steps = ('until "isRead":true', "wait 10", 'click "art"', "wait 10", "key delete", f"see {self.FOR_ALL}", OPEN, "wait 5", f'click "{self.FOR_ALL}"', "wait 1000000")
+        editor = self.start(*self.options(), *(part for step in steps for part in ("--step", step)))
+        wait_until(lambda: "4 of 6 assets in art not deleted for the team" in json.dumps(editor.log()), 60, lambda: str(editor.log()["messages"][-4:]))
+        said = json.dumps(editor.log())
+        for words in ("art/sky.png: it changed meanwhile", "art/map.png: it was changed here and by somebody else", "art/old name.png: somebody gave it another name", "art/same.png: it changed meanwhile, or a program has it open"):
+            self.assertIn(words, said)
+        self.assertIn("art/sky.png", self.left())
+        self.assertNotIn("art/extra", self.left())
+        self.assert_no_names([editor.window(), editor.status(), editor.log()])
+
+    def test_the_press_that_the_team_did_not_take_deletes_nothing(self):
+        self.answers(team_delete={"problem": "Bia Inventada has it"})
+        before = self.left()
+        self.ask("art", f'click "{self.FOR_ALL}"', *self.DONE)
+        self.assertEqual((len(self.orders()), self.left()), (1, before))
+
+    def test_only_here(self):
+        self.ask("art", f'click "{self.HERE}"', *self.DONE)
+        self.assertEqual((self.orders(), (self.folder / "art").exists()), ([], False))
+
+    def test_enter_and_escape_are_not_for_the_team(self):
+        for key in ("escape", "enter"):
+            self.ask("cover.png", f"key {key}", *self.DONE)
+            self.assertEqual(self.orders(), [])
+
+    def test_all_else_has_the_question_of_before(self):
+        def asks(path):
+            names = self.texts(self.ask(path, 'click "Cancel"'))
+            self.assertEqual((self.BEFORE in names, self.FOR_ALL in names, self.HERE in names), (True, False, False), (path, names))
+        for path in ("readme.md", "old place"):
+            asks(path)
+        self.share(ASSETS, mayChange=False)
+        asks("cover.png")
+        self.projects()
+        self.give(member())
+        names = self.texts(self.play_remembering('until "isKnown":true', "wait 10", 'click "cover.png"', "wait 10", "key delete", "wait 20", "names", extra=self.options()))
+        self.assertEqual((self.BEFORE in names, self.FOR_ALL in names), (True, False))
+        self.assertEqual(self.orders(), [])
+
+    def asks_both(self, path, *extra):
+        """The question stays open for the picture."""
+        names = self.texts(self.ask(path, extra=extra))
+        self.assertTrue({self.FOR_ALL, self.HERE, "Cancel"} <= set(names), names)
+
+    def test_question_of_a_file(self):
+        self.asks_both("cover.png")
+
+    def test_question_of_a_folder(self):
+        self.asks_both("art")
+
+    def test_question_narrow_and_large(self):
+        self.asks_both("art", "--size", "520x700", "--scale", "1.5")
+
+    def test_twenty_thousand(self):
+        many = [asset(f"art/many/{i:05}.png", "same") for i in range(20_000)]
+        self.share(many, mayChange=True)
+        self.answers(team_delete={"result": {"changed": []}, "assets": []})
+        self.tree('click "art"', "wait 10", "key delete", f"see {self.FOR_ALL}", "wait 5", OPEN, "wait 5", f'click "{self.FOR_ALL}"', *self.DONE)
+        ((_, fields),) = self.orders()
+        self.assertEqual(len(fields["files"]), 20_000)
+
+    def test_steps_with_the_things_of_the_person_press_nothing(self):
+        self.give(member())
+        before = self.left()
+        self.play_remembering('until "isRead":true', "wait 10", 'click "art"', "wait 10", "key delete", f"see {self.FOR_ALL}", OPEN, "wait 5", f'click "{self.FOR_ALL}"', "wait 60", extra=self.options()[:-2])
+        self.assertEqual((self.orders(), self.left()), ([], before))
+
+    def test_an_agent_and_a_mod_press_nothing(self):
+        steps = ['click "art"', "wait 30", "key delete", "wait 60", f'click "{self.FOR_ALL}"', "wait 30", "key enter", "wait 30", "key escape", "wait 30"]
+        self.thief(*steps)
+        self.give(member())
+        before = self.left()
+        editor = self.start(*self.options(), *(part for step in ('until "isRead":true', "wait 10", "wait 1000000") for part in ("--step", step)))
+        wait_until(lambda: "thief.call" in [each["id"] for each in editor.commands()], 40)
+        self.assertEqual(self.reason(editor.window_input, steps=steps[:6]), "")
+        self.assertEqual((self.orders(), self.left()), ([], before))
+        self.reason(editor.window_input, steps=["key escape", "wait 30"])
         editor.command("thief.call")
         wait_until(lambda: any("called" in line for line in editor.log()["messages"]), 40)
         self.assertEqual(self.orders(), [])

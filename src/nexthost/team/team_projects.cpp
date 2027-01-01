@@ -48,10 +48,10 @@ std::vector<HostOperation> Team::ProjectOperations() {
         deed("team.take-both", "Both changed these assets: the version `take` of each comes beside the one here, with the name of who made it, and the one here is the newest. The rest of `files` and the answer are those of team.mine-counts.", Deed::Kind::kTakeBoth),
         deed("team.rename-too", "Somebody renamed these assets, and the files here get their new names from the one in `from`. The rest of `files` and the answer are those of team.mine-counts.", Deed::Kind::kRenameToo),
         {"team.projects", "The projects that this PC shares with the team, and in `offered` those of others that have no folder here.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return m_meeting.List(); }, true},
-        {"team.assets", "500 assets of a shared project from the number `from` on, by their paths. The first call has no `list`, and the next ones have the number that it gave.", R"({"id": {"type": "string"}, "list": {"type": "integer"}, "from": {"type": "integer"}})", {"id"}, RemoteEffect::Reads, kForWindows,
+        {"team.assets", "500 assets of a shared project from the number `from` on, by their paths. The first call has no `list`, and the next ones have the number that it gave. `in` of the first call is the only asset of the list, or with a / at its end the folder that they are in.", R"({"id": {"type": "string"}, "list": {"type": "integer"}, "from": {"type": "integer"}, "in": {"type": "string"}})", {"id"}, RemoteEffect::Reads, kForWindows,
          [this, checkShared](HostBase&, HostCall& call) -> std::optional<Json> {
              checkShared(call);
-             Json assets = m_meeting.Assets(TextOf(call, "id"), call.Get<long long>("list", 0), static_cast<size_t>(std::max(0ll, call.Get<long long>("from", 0))));
+             Json assets = m_meeting.Assets(TextOf(call, "id"), call.Get<long long>("list", 0), static_cast<size_t>(std::max(0ll, call.Get<long long>("from", 0))), TextOf(call, "in"));
              if (assets.is_null()) throw std::runtime_error("This list is not there any more. Ask for it from its start");
              return assets;
          }, true},

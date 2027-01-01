@@ -81,8 +81,9 @@ public:
     /// The shared projects for the page.
     Json List() const;
     /// 500 assets of a project from the one with this number on, as they are now. Without a `list` their paths are looked up, and the answer has
-    /// the number of that list for the next call. Null when that list is not there any more.
-    Json Assets(const std::string& id, long long list, size_t from);
+    /// the number of that list for the next call. Null when that list is not there any more. A new list has only `in` when that is not empty: an
+    /// asset, or a folder with a / at its end.
+    Json Assets(const std::string& id, long long list, size_t from, const std::string& in = "");
 
 private:
     struct Step {

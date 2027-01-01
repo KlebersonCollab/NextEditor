@@ -3,6 +3,7 @@
 #include "platform/later.h"
 #include "team_page/asset_list.h"
 #include "team_page/press_guard.h"
+#include "team_page/shared_deletion.h"
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -62,6 +63,12 @@ public:
     void StopGet(App& app, std::vector<std::string> paths) { Press(app, "team.stop-get", std::move(paths)); }
     /// Does `operation` with one asset as its line shows it. `take` is the version that the person chose, for those that bring one.
     void Do(App& app, const char* operation, const AssetLine& line, const std::string& take = "");
+    /// Deletes what the question of the explorer was about. Each of `files` is as its line showed it. False when the press does not count.
+    bool DeleteForAll(App& app, Json files, std::function<void(const Json& answer)> then);
+    /// Those that go on after that question.
+    std::vector<std::shared_ptr<SharedDeletion>> deletions;
+    /// What the host says of the project is asked now, and not when it is due.
+    void AskAgain() { m_known->at = kLongAgo; }
     /// Asks once more, and deletes it for all after that.
     void AskDelete(App& app, const AssetLine& line);
     /// Asks once more, and this PC shares the project no more after that.

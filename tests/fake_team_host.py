@@ -55,7 +55,8 @@ class Host:
         """500 assets of the list, which has to be the last one that somebody began."""
         with self.writing:
             if list is None:
-                self.list, self.assets = self.list + 1, self.read("assets.json")
+                place = fields.get("in", "")
+                self.list, self.assets = self.list + 1, [each for each in self.read("assets.json") if each["path"] == place or not place or (place.endswith("/") and each["path"].startswith(place))]
             elif (self.folder / "another-window").exists():  # a test wrote it: another window begins a list now
                 (self.folder / "another-window").unlink()
                 self.list += 1

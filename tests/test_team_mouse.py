@@ -33,6 +33,7 @@ IGNORED = "# NextEditor assets: shared by the network of the team\n*.png\n*.wav\
 # What was just drawn may be pressed after 0.7 s: this moves the clock of the window.
 SETTLED = ("wait 10", OPEN, "wait 10")
 ASSETS = "click 26 234"  # the button at the left, whose only name is its icon
+FILES = "click 26 66"  # the first one there
 TEAM = ('click "Tools"', *SETTLED, 'click "Team"')
 
 
@@ -160,6 +161,7 @@ class MouseTest(HostTest):
         self.gets_the_newer_one(rui, bia)
         self.gets_both(rui, bia)
         self.deletes_too(rui, bia)
+        self.deletes_in_the_explorer(rui, bia)
         self.is_taken_out(rui, bia)
 
     def test_a_folder_without_git(self):
@@ -396,6 +398,19 @@ class MouseTest(HostTest):
         self.assertIn(old, bia.in_bin())
         bia.until("assets", lambda assets: not assets["groups"][3])
         self.picture("6d-deleted-here-too", rui, bia)
+
+    def deletes_in_the_explorer(self, rui, bia):
+        hero, hers = rui.hashes()["art/hero.png"], bia.hashes()["art/hero.png"]
+        rui.do(FILES, "see art", *SETTLED, 'click "art"', "see hero.png", *SETTLED, 'right "hero.png"', *SETTLED, 'click "Delete"', "see Delete for the team", *SETTLED)
+        self.picture("6e-delete-in-the-explorer", rui)
+        rui.do('click "Delete for the team"', *ANSWERED)
+        wait_until(lambda: "art/hero.png" not in rui.hashes(), 30, "it is still at him")
+        self.assertIn(hero, rui.in_bin())
+        bia.groups(deleted=1)
+        self.assertEqual(bia.hashes()["art/hero.png"], hers)
+        self.assertTrue(bia.says("hero.png"))
+        self.picture("6f-deleted-from-the-explorer", rui, bia)
+        rui.do(ASSETS, *SETTLED)
 
     def is_taken_out(self, rui, bia):
         rui.do(*TEAM, "see Take out", *SETTLED, 'click "Take out"', *SETTLED)

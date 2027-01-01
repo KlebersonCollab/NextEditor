@@ -862,11 +862,14 @@ Json Meeting::List() const {
     return {{"projects", std::move(projects)}, {"offered", std::move(offered)}, {"problem", m_problem}};
 }
 
-Json Meeting::Assets(const std::string& id, long long list, size_t from) {
+Json Meeting::Assets(const std::string& id, long long list, size_t from, const std::string& in) {
     const Projects::Project& project = *m_projects.Find(id);
     if (!list) {
         if (m_lists.size() >= kMostLists) m_lists.erase(std::ranges::min_element(m_lists, {}, [](const auto& each) { return each.second.usedAt; }));
-        m_lists[list = ++m_lastList] = {.project = id, .paths = project.state.Paths(), .usedAt = 0};
+        std::vector<const std::string*> paths = project.state.Paths();
+        const std::string place = FoldedPath(in); // who asks has the letters of the disk
+        if (!in.empty()) std::erase_if(paths, [&](const std::string* path) { return in.ends_with('/') ? !FoldedPath(*path).starts_with(place) : FoldedPath(*path) != place; });
+        m_lists[list = ++m_lastList] = {.project = id, .paths = std::move(paths), .usedAt = 0};
     }
     const auto found = m_lists.find(list);
     if (found == m_lists.end() || found->second.project != id) return nullptr;
