@@ -93,6 +93,12 @@ void State::BeginLife() {
     m_lives.push_back(life);
 }
 
+const State::Item* State::FindItem(const std::string& path) const {
+    const Group& group = m_groups[GroupOf(path)];
+    const auto found = group.find(path);
+    return found == group.end() ? nullptr : &*found;
+}
+
 State::Entry* State::Find(const std::string& path) {
     Group& group = m_groups[GroupOf(path)];
     const auto found = group.find(path);
@@ -104,7 +110,9 @@ State::Entry* State::FindOrMake(const std::string& path) {
     if (Entry* const entry = Find(path)) return entry;
     if (m_count >= kMostRecords) return nullptr;
     ++m_count;
-    return &m_groups[GroupOf(path)][path];
+    Item& item = *m_groups[GroupOf(path)].try_emplace(path).first;
+    m_sorted.insert(&item), m_folded.emplace(std::hash<std::string>()(FoldedPath(path)), &item);
+    return &item.second;
 }
 
 uint64_t State::MarkOf(const Record& record) const { return Short(Hash(SignedBytes(m_project, record))[0]); }
@@ -331,22 +339,26 @@ Json State::Digests() const {
     return {{"digests", all}};
 }
 
-std::vector<Json> State::Tell(const std::vector<Record>& records) {
-    std::vector<Json> messages;
-    Json some = Json::array();
-    size_t size = 0;
-    const auto end = [&] {
-        if (!some.empty()) messages.push_back({{"records", std::move(some)}});
-        some = Json::array(), size = 0;
-    };
-    for (const Record& record : records) {
-        const size_t more = 220 + record.path.size() + record.from.size() + record.sign.size() + record.versions.All().size() * 40; // at least what it is as text
-        if (size + more > kMostMessage) end();
-        size += more;
-        some.push_back(RecordJson(record));
+std::optional<State::Give> State::GiveOf(const Record& record) const {
+    const Item* const item = FindItem(record.path);
+    if (!item) return {};
+    const auto hash = Hash(SignedBytes(m_project, record));
+    if (std::ranges::find(item->second.heads, Mark{hash[0], hash[1]}, &Head::mark) == item->second.heads.end()) return {};
+    return Give{&item->first, Short(hash[0])};
+}
+
+Json State::NextMessage(std::deque<Give>& gives) const {
+    Json records = Json::array();
+    for (size_t size = 0; !gives.empty(); gives.pop_front()) {
+        const std::vector<Head>& heads = FindItem(*gives.front().path)->second.heads;
+        const auto head = std::ranges::find(heads, gives.front().mark, [](const Head& each) { return Short(each.mark.first); });
+        if (head == heads.end()) continue;
+        const Record& record = head->record;
+        size += 220 + record.path.size() + record.from.size() + record.sign.size() + record.versions.All().size() * 40; // at least what it is as text
+        if (size > kMostMessage && !records.empty()) break;
+        records.push_back(RecordJson(record));
     }
-    end();
-    return messages;
+    return records.empty() ? Json() : Json{{"records", std::move(records)}};
 }
 
 State::Received State::Receive(const Json& message) {
@@ -366,7 +378,6 @@ State::Received State::Receive(const Json& message) {
         marks.End();
         received.answers = std::move(marks.messages);
     }
-    std::vector<Record> give;
     if (const auto marks = message.find("marks"); marks != message.end()) {
         MarkMessages asks("ask");
         ReadMarks(*marks, [&](size_t group, const std::vector<uint64_t>& theirs) {
@@ -374,7 +385,7 @@ State::Received State::Receive(const Json& message) {
             for (const auto& [path, entry] : m_groups[group])
                 for (const Head& head : entry.heads) {
                     ours.push_back(Short(head.mark.first));
-                    if (!std::ranges::binary_search(theirs, ours.back())) give.push_back(head.record);
+                    if (!std::ranges::binary_search(theirs, ours.back())) received.gives.push_back({&path, ours.back()});
                 }
             std::ranges::sort(ours);
             std::string missing;
@@ -389,9 +400,8 @@ State::Received State::Receive(const Json& message) {
         ReadMarks(*ask, [&](size_t group, const std::vector<uint64_t>& asked) {
             for (const auto& [path, entry] : m_groups[group])
                 for (const Head& head : entry.heads)
-                    if (std::ranges::binary_search(asked, Short(head.mark.first))) give.push_back(head.record);
+                    if (std::ranges::binary_search(asked, Short(head.mark.first))) received.gives.push_back({&path, Short(head.mark.first)});
         });
-    std::ranges::move(Tell(give), std::back_inserter(received.answers));
     if (const auto records = message.find("records"); records != message.end() && records->is_array())
         for (const Json& each : *records) {
             std::string problem;
@@ -456,51 +466,76 @@ bool State::ReadHave(const Json& message, std::unordered_set<uint64_t>& has) con
     return isEqual;
 }
 
-std::vector<State::Line> State::Lines(const PathRules& rules) const {
-    const auto find = [&](const std::string& path) -> const Entry* {
-        const Group& group = m_groups[GroupOf(path)];
-        const auto found = group.find(path);
-        return found == group.end() ? nullptr : &found->second;
-    };
-    const auto isLive = [](const Entry& entry) { return std::ranges::any_of(entry.heads, [](const Head& head) { return !head.record.IsDeleted(); }); };
-    std::vector<Line> lines;
-    std::set<std::string> renamed;
-    for (const Group& group : m_groups)
-        for (const auto& [path, entry] : group) {
-            const Mine& mine = entry.mine;
-            Line line{.path = path, .here = !mine.isHere ? "" : mine.untold.empty() ? mine.id : mine.untold};
-            std::vector<const Head*> heads;
-            const bool isAlive = isLive(entry);
-            for (const Head& head : entry.heads)
-                if (head.record.IsDeleted() != isAlive) heads.push_back(&head); // the change wins over a deletion that did not know of it
-            std::ranges::sort(heads, [](const Head* one, const Head* other) { return std::tuple(-one->record.time, one->mark.first, one->mark.second) < std::tuple(-other->record.time, other->mark.first, other->mark.second); });
-            for (const Head* const head : heads)
-                if (std::ranges::none_of(line.versions, [&](const Record& each) { return each.id == head->record.id; })) line.versions.push_back(head->record);
-            if (!mine.untold.empty()) line.what = What::kOnlyHere;
-            else if (!isAlive && line.here.empty()) continue;
-            else if (!isAlive) line.what = What::kDeleted;
-            else if (line.versions.size() > 1) line.what = What::kBoth;
-            else if (line.here == line.versions[0].id) line.what = What::kSame;
-            else line.what = line.here.empty() ? What::kNotHere : IsKnown(entry) ? What::kBehind : What::kBoth;
-            if (const std::string from = line.what == What::kNotHere ? line.versions[0].from : ""; !from.empty())
-                if (const Entry* const old = find(from); old && old->mine.isHere && old->mine.untold.empty() && old->mine.id == line.versions[0].id && !isLive(*old)) line.what = What::kRenamed, line.from = from, renamed.insert(from);
-            line.refused = RefusedHere(path, rules);
-            lines.push_back(std::move(line));
-        }
-    std::erase_if(lines, [&](const Line& line) { return line.what == What::kDeleted && renamed.contains(line.path); });
-    std::ranges::sort(lines, {}, &Line::path);
+std::optional<State::What> State::WhatOf(const Entry& entry, std::vector<const Record*>& versions) {
+    const Mine& mine = entry.mine;
+    const bool isAlive = std::ranges::any_of(entry.heads, [](const Head& head) { return !head.record.IsDeleted(); });
+    std::vector<const Head*> heads;
+    for (const Head& head : entry.heads)
+        if (head.record.IsDeleted() != isAlive) heads.push_back(&head); // the change wins over a deletion that did not know of it
+    std::ranges::sort(heads, [](const Head* one, const Head* other) { return std::tuple(-one->record.time, one->mark.first, one->mark.second) < std::tuple(-other->record.time, other->mark.first, other->mark.second); });
+    versions.clear();
+    for (const Head* const head : heads)
+        if (std::ranges::none_of(versions, [&](const Record* each) { return each->id == head->record.id; })) versions.push_back(&head->record);
+    if (!mine.untold.empty()) return What::kOnlyHere;
+    if (!isAlive) return mine.isHere ? std::optional(What::kDeleted) : std::nullopt;
+    if (versions.size() > 1) return What::kBoth;
+    if (!mine.isHere) return What::kNotHere;
+    return mine.id == versions[0]->id ? What::kSame : IsKnown(entry) ? What::kBehind : What::kBoth;
+}
 
-    // Windows has one file for two such paths. That which is here has it, otherwise the first one
-    std::map<std::string, Line*> byFolded;
-    for (Line& line : lines) {
-        if (line.what == What::kDeleted) continue;
-        const auto [found, isFirst] = byFolded.try_emplace(FoldedPath(line.path), &line);
-        if (isFirst) continue;
-        Line*& kept = found->second;
-        Line& other = kept->here.empty() && !line.here.empty() ? *std::exchange(kept, &line) : line;
-        other.refused = "it differs from " + kept->path + " only by large and small letters";
+const State::Item* State::RenamedFrom(const Record& version) const {
+    const Item* const old = version.from.empty() ? nullptr : FindItem(version.from);
+    std::vector<const Record*> ignored;
+    return old && old->second.mine.id == version.id && WhatOf(old->second, ignored) == What::kDeleted ? old : nullptr;
+}
+
+std::vector<const std::string*> State::Paths() const {
+    std::vector<const Item*> items;
+    std::vector<const Record*> versions;
+    std::unordered_set<const Item*> renamed;
+    items.reserve(m_count);
+    for (const Item* const item : m_sorted) {
+        const std::optional<What> what = WhatOf(item->second, versions);
+        if (!what) continue;
+        items.push_back(item);
+        if (what == What::kNotHere)
+            if (const Item* const old = RenamedFrom(*versions[0])) renamed.insert(old);
     }
-    return lines;
+    std::vector<const std::string*> paths;
+    paths.reserve(items.size());
+    for (const Item* const item : items)
+        if (!renamed.contains(item)) paths.push_back(&item->first);
+    return paths;
+}
+
+/// Windows has one file for two such paths. That which is here has it, otherwise the first one.
+const std::string* State::TakenBy(const Item& item) const {
+    const std::string folded = FoldedPath(item.first);
+    const auto [begin, end] = m_folded.equal_range(std::hash<std::string>()(folded));
+    const Item* kept = nullptr;
+    std::vector<const Record*> ignored;
+    for (auto each = begin; each != end; ++each) {
+        const Item* const other = each->second;
+        if (other != &item && FoldedPath(other->first) != folded) continue;
+        if (const auto what = WhatOf(other->second, ignored); !what || what == What::kDeleted) continue;
+        const auto place = [](const Item* one) { return std::pair<bool, const std::string&>(!one->second.mine.isHere, one->first); };
+        if (!kept || place(other) < place(kept)) kept = other;
+    }
+    return !kept || kept == &item ? nullptr : &kept->first;
+}
+
+State::Line State::LineOf(const std::string& path, const PathRules& rules) const {
+    const Item& item = *FindItem(path);
+    const Mine& mine = item.second.mine;
+    std::vector<const Record*> versions;
+    Line line{.path = path, .what = WhatOf(item.second, versions).value_or(What::kDeleted), .here = !mine.isHere ? "" : mine.untold.empty() ? mine.id : mine.untold};
+    for (const Record* const each : versions) line.versions.push_back(*each);
+    if (line.what == What::kNotHere)
+        if (const Item* const old = RenamedFrom(line.versions[0])) line.what = What::kRenamed, line.from = old->first;
+    line.refused = RefusedHere(path, rules);
+    if (line.what == What::kDeleted) return line;
+    if (const std::string* const other = TakenBy(item)) line.refused = "it differs from " + *other + " only by large and small letters";
+    return line;
 }
 
 std::string State::Text() const {
@@ -521,6 +556,7 @@ std::string State::Text() const {
 }
 
 bool State::Read(const std::string& text) {
+    m_sorted.clear(), m_folded.clear();
     m_groups = {}, m_digests = {}, m_count = 0;
     bool isWhole = false, isGood = true;
     size_t count = 0;

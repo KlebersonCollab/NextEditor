@@ -51,12 +51,15 @@ int main(int count, char** arguments) {
         } else if (what == "records of") { // [, project, pc, path, content]
             const uint32_t pc = step[2];
             State other(id, pc, {[&](const std::string& bytes) { return signOf(pc, bytes); }, [](const Record&, const std::string&) { return true; }, [&] { return static_cast<uint32_t>(random()); }});
-            const State::Received received = project->state.Receive(State::Tell({*other.Changed(step[3], IdOf(step[4]), 5, time).record})[0]);
+            const State::Received received = project->state.Receive({{"records", {RecordJson(*other.Changed(step[3], IdOf(step[4]), 5, time).record)}}});
             said.push_back(received.refused.empty() ? std::to_string(received.news.size()) : received.refused[0]);
         } else if (what == "sign again") said.push_back(projects.SignAgain(id, step[2]).size());
         else if (what == "lines") {
             Json lines = Json::object();
-            for (const State::Line& line : project->state.Lines(project->Rules([](const std::string&) { return true; }))) lines[line.path] = {static_cast<int>(line.what), line.refused};
+            for (const std::string* const path : project->state.Paths()) {
+                const State::Line line = project->state.LineOf(*path, project->Rules([](const std::string&) { return true; }));
+                lines[*path] = {static_cast<int>(line.what), line.refused};
+            }
             said.push_back(lines);
         } else { // "all"
             Json all = Json::object();

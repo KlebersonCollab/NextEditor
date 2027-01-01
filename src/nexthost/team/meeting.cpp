@@ -7,7 +7,7 @@
 namespace next::team {
 namespace {
 
-constexpr size_t kMostInBatch = 500, kMostWaiting = 3000, kInPage = 500;
+constexpr size_t kMostInBatch = 500, kMostWaiting = 3000, kMostGives = 20'000, kInPage = 500;
 constexpr int kMostOpen = 16, kMostFromOne = 64;
 constexpr double kBetweenTries = 5, kBetweenSaves = 1, kListStays = 60;
 /// How long one pass may hold the thread of the host, which also answers the page.
@@ -30,6 +30,11 @@ const char* NameOf(State::What what) {
     case State::What::kRenamed: return "renamed";
     default: return "only-here";
     }
+}
+
+std::string OrderOf(const std::string& project, const std::string& pc, Json message) {
+    message["say"] = "state", message["project"] = project;
+    return Json{{"do", "send"}, {"to", pc}, {"line", std::move(message)}}.dump();
 }
 
 template<typename Each> void Append(std::vector<Each>& to, std::vector<Each> more) {
@@ -75,17 +80,19 @@ void Meeting::Update(HostBase& host, const std::string& me) {
     const double until = SteadySeconds() + kLongestPass;
     bool hasMore = false;
     for (auto& [id, queue] : m_queues) {
-        SaveAndTell(id, queue);
+        SaveAndTell(host, id, queue);
         hasMore |= Work(id, queue, until);
-        SaveAndTell(id, queue);
+        SaveAndTell(host, id, queue);
     }
     if (hasMore) host.Wake();
     if (m_list.number && SteadySeconds() - m_list.usedAt > kListStays) m_list = {};
 }
 
 void Meeting::Close() {
-    for (const auto& [id, queue] : m_queues)
+    for (auto& [id, queue] : m_queues) {
+        EndSave(queue);
         if (queue.isDirty && queue.unsign.empty() && queue.asked.empty()) m_projects.Save(id);
+    }
     m_projects.Close();
     m_queues.clear(), m_peers.clear(), m_removed.clear(), m_problem.clear(), m_list = {};
     m_isOpen = false, m_triesAgainAt = 0;
@@ -134,7 +141,7 @@ void Meeting::FindRemoved() {
 // ─── The queue of a project ─────────────────────────────────────────────────
 
 bool Meeting::Work(const std::string& id, Queue& queue, double until) {
-    while (!queue.batch) {
+    while (!queue.batch && !queue.save.valid()) {
         for (const uint32_t pc : m_removed) {
             if (!queue.signedAgain.insert(pc).second) continue;
             Append(queue.unsign, m_projects.SignAgain(id, {pc}));
@@ -175,13 +182,9 @@ void Meeting::TakeMessage(const std::string& id, Queue& queue, const Step& step)
         queue.refused += received.refused.size();
         if (!received.refused.empty()) queue.why = received.refused.front();
         Append(queue.unsign, std::move(received.made));
-        TellLater(queue, std::move(received.news), step.from);
-        Word word{.to = step.from, .butNot = {}, .connection = step.connection, .records = {}, .messages = {}};
-        for (Json& answer : received.answers) {
-            if (answer.contains("records")) word.messages.push_back(std::move(answer));
-            else Say(id, step.from, answer);
-        }
-        if (!word.messages.empty()) queue.words.push_back(std::move(word));
+        TellLater(id, queue, received.news, step.from);
+        for (const Json& answer : received.answers) Say(id, step.from, answer);
+        if (!received.gives.empty()) queue.words.push_back({.to = step.from, .butNot = {}, .connection = step.connection, .gives = std::move(received.gives)});
     }
     SayTaken(step.from, step.connection);
 }
@@ -226,7 +229,7 @@ void Meeting::TakeBatch(const Json& line) {
             record.sign = line.at("signs").at(i++);
             if (state.SetSign(record)) signedNow.push_back(std::move(record));
         }
-        return TellLater(queue, std::move(signedNow), "");
+        return TellLater(id, queue, signedNow, "");
     }
     std::vector<std::string> checks = std::exchange(queue.checks, {});
     for (size_t i = 0; i < checks.size(); ++i)
@@ -237,34 +240,41 @@ void Meeting::TakeBatch(const Json& line) {
     m_good.clear();
 }
 
-void Meeting::TellLater(Queue& queue, std::vector<Record> records, const std::string& butNot) {
+void Meeting::TellLater(const std::string& id, Queue& queue, const std::vector<Record>& records, const std::string& butNot) {
     // Who is not connected now hears it at the next meeting
     if (records.empty() || std::ranges::none_of(m_peers, [&](const auto& each) { return each.second.isOn && each.first != butNot; })) return;
-    if (queue.words.empty() || !queue.words.back().to.empty() || queue.words.back().butNot != butNot) queue.words.push_back({.to = {}, .butNot = butNot, .connection = 0, .records = {}, .messages = {}});
-    Append(queue.words.back().records, std::move(records));
+    if (queue.words.empty() || !queue.words.back().to.empty() || queue.words.back().butNot != butNot) queue.words.push_back({.to = {}, .butNot = butNot, .connection = 0, .gives = {}});
+    for (const Record& record : records)
+        if (const auto give = m_projects.Find(id)->state.GiveOf(record)) queue.words.back().gives.push_back(*give);
 }
 
-void Meeting::SaveAndTell(const std::string& id, Queue& queue) {
+void Meeting::EndSave(Queue& queue) {
+    if (!queue.save.valid()) return;
+    queue.problem = queue.save.get();
+    const double now = SteadySeconds();
+    queue.saveTook = now - queue.savedAt, queue.savedAt = now;
+    queue.isDirty = !queue.problem.empty();
+}
+
+void Meeting::SaveAndTell(HostBase& host, const std::string& id, Queue& queue) {
+    if (queue.save.valid() && !queue.isWritten) return;
+    EndSave(queue);
     if (!queue.unsign.empty() || !queue.asked.empty()) return;
-    if (queue.isDirty) {
+    if (queue.isDirty) { // nobody hears what is not on the disk
         const double now = SteadySeconds();
-        if (queue.savedAt && now - queue.savedAt < std::max(kBetweenSaves, 10 * queue.saveTook)) return;
-        queue.problem = m_projects.Save(id);
-        queue.savedAt = SteadySeconds(), queue.saveTook = queue.savedAt - now;
-        if (!queue.problem.empty()) return; // nobody hears what is not on the disk
-        queue.isDirty = false;
+        if (queue.batch || (queue.savedAt && now - queue.savedAt < std::max(kBetweenSaves, 10 * queue.saveTook))) return;
+        queue.savedAt = now, queue.isWritten = false;
+        queue.save = std::async(std::launch::async, [save = m_projects.Saver(id), &isWritten = queue.isWritten, &host] {
+            std::string problem = save();
+            isWritten = true;
+            host.Wake();
+            return problem;
+        });
+        return;
     }
     for (const Word& word : std::exchange(queue.words, {})) {
-        if (!word.to.empty()) {
-            const auto peer = m_peers.find(word.to);
-            if (peer == m_peers.end() || peer->second.connection != word.connection) continue;
-            for (const Json& message : word.messages) Say(id, word.to, message);
-            continue;
-        }
-        const std::vector<Json> messages = State::Tell(word.records);
         for (const auto& [pc, peer] : m_peers)
-            if (pc != word.butNot)
-                for (const Json& message : messages) Say(id, pc, message);
+            if (word.to.empty() ? pc != word.butNot : pc == word.to && peer.connection == word.connection) Give(id, pc, word.gives);
     }
 }
 
@@ -280,28 +290,51 @@ void Meeting::Meet(const std::string& pc) {
 }
 
 void Meeting::SetOn(const std::string& pc) {
-    m_peers[pc] = {.connection = ++m_lastConnection, .isOn = true, .meetsAgain = false, .out = {}, .open = 0, .in = 0};
+    m_peers[pc] = {.connection = ++m_lastConnection, .isOn = true, .meetsAgain = false, .out = {}, .gives = {}, .open = 0, .in = 0};
     if (m_isOpen && m_me < pc) Meet(pc); // one of the two begins
 }
 
 void Meeting::SetOff(const std::string& pc) { m_peers.erase(pc); }
 
-void Meeting::Say(const std::string& id, const std::string& pc, const Json& message) {
+Meeting::Peer* Meeting::Hearing(const std::string& id, const std::string& pc) {
     const auto found = m_peers.find(pc);
-    if (found == m_peers.end() || !found->second.isOn || found->second.meetsAgain || !MayHear(id, pc)) return;
-    Peer& peer = found->second;
-    Json line = message;
-    line["say"] = "state", line["project"] = id;
-    peer.out.push_back(Json{{"do", "send"}, {"to", pc}, {"line", std::move(line)}}.dump());
-    if (peer.out.size() > kMostWaiting) peer.out.clear(), peer.meetsAgain = true; // it has all when it took what is on its way
-    Pump(pc, peer);
+    return found != m_peers.end() && found->second.isOn && MayHear(id, pc) ? &found->second : nullptr;
+}
+
+void Meeting::Say(const std::string& id, const std::string& pc, const Json& message) {
+    Peer* const peer = Hearing(id, pc);
+    if (!peer || peer->meetsAgain) return;
+    peer->out.push_back(OrderOf(id, pc, message));
+    if (peer->out.size() > kMostWaiting) DropAll(*peer);
+    Pump(pc, *peer);
+}
+
+void Meeting::Give(const std::string& id, const std::string& pc, const std::vector<State::Give>& gives) {
+    Peer* const peer = Hearing(id, pc);
+    if (!peer || peer->meetsAgain) return;
+    std::deque<State::Give>& waiting = peer->gives[id];
+    std::ranges::copy(gives, std::back_inserter(waiting));
+    if (waiting.size() > std::max(kMostGives, 2 * m_projects.Find(id)->state.Count())) DropAll(*peer);
+    Pump(pc, *peer);
+}
+
+std::string Meeting::NextOrder(const std::string& pc, Peer& peer) {
+    if (!peer.out.empty()) {
+        std::string order = std::move(peer.out.front());
+        peer.out.pop_front();
+        return order;
+    }
+    while (!peer.gives.empty()) {
+        const auto first = peer.gives.begin();
+        const Json message = MayHear(first->first, pc) ? m_projects.Find(first->first)->state.NextMessage(first->second) : Json();
+        if (!message.is_null()) return OrderOf(first->first, pc, message);
+        peer.gives.erase(first);
+    }
+    return "";
 }
 
 void Meeting::Pump(const std::string& pc, Peer& peer) {
-    for (; peer.open < kMostOpen && !peer.out.empty(); ++peer.open) {
-        m_link.SayText(std::move(peer.out.front()));
-        peer.out.pop_front();
-    }
+    for (std::string order; peer.open < kMostOpen && !(order = NextOrder(pc, peer)).empty(); ++peer.open) m_link.SayText(std::move(order));
     if (peer.open || !peer.meetsAgain) return;
     peer.meetsAgain = false;
     Meet(pc);
@@ -333,6 +366,7 @@ void Meeting::TakeWord(const std::string& pc, const Json& word) {
 std::string Meeting::Share(const Shared& shared, const std::filesystem::path& folder) {
     if (!m_isOpen) return m_problem.empty() ? "The network is not ready yet. Try again in a moment" : m_problem;
     const bool isNew = !Has(shared.id);
+    if (!isNew) EndSave(m_queues.at(shared.id)); // with another folder the state changes
     if (std::string problem = m_projects.Share(shared); !problem.empty()) return problem;
     const std::filesystem::path before = m_projects.Find(shared.id)->folder;
     if (std::string problem = m_projects.SetFolder(shared.id, folder); !problem.empty()) {
@@ -346,9 +380,11 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
 }
 
 std::string Meeting::Unshare(const std::string& id) {
-    if (std::string problem = m_projects.Remove(id); !problem.empty()) return problem;
     const auto queue = m_queues.find(id);
     if (queue == m_queues.end()) return "";
+    EndSave(queue->second);
+    if (std::string problem = m_projects.Remove(id); !problem.empty()) return problem;
+    for (auto& [pc, peer] : m_peers) peer.gives.erase(id);
     for (const Step& step : queue->second.steps) {
         if (step.from.empty()) continue;
         if (const auto peer = m_peers.find(step.from); peer != m_peers.end()) --peer->second.in;
@@ -375,17 +411,18 @@ Json Meeting::List() const {
 }
 
 Json Meeting::Assets(const std::string& id, long long list, size_t from) {
+    const Projects::Project& project = *m_projects.Find(id);
     if (!list) {
-        const Projects::Project& project = *m_projects.Find(id);
-        m_list = {.number = ++m_lastList, .project = id, .lines = project.state.Lines(project.Rules([](const std::string&) { return true; })), .usedAt = 0};
+        m_list = {.number = ++m_lastList, .project = id, .paths = project.state.Paths(), .usedAt = 0};
     } else if (list != m_list.number || m_list.project != id) {
         return nullptr;
     }
     m_list.usedAt = SteadySeconds();
     Json assets = Json::array();
-    const size_t count = m_list.lines.size(), end = std::min(count, from + kInPage);
+    const PathRules rules = project.Rules([](const std::string&) { return true; });
+    const size_t count = m_list.paths.size(), end = std::min(count, from + kInPage);
     for (size_t i = from; i < end; ++i) {
-        const State::Line& line = m_list.lines[i];
+        const State::Line line = project.state.LineOf(*m_list.paths[i], rules);
         Json versions = Json::array();
         for (const Record& record : line.versions) {
             const auto [person, pc] = m_members.WithNumber(record.by.pc);

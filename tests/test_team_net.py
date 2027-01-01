@@ -10,6 +10,7 @@ import unittest
 from editor import wait_until
 from team import Door, Pc, Relay, TeamTest, missing, programs, unsealed
 from test_ceiling import is_running
+from test_team_projects_host import ProjectTest, assets, content, project, seen
 
 ON = ("direct", "relay")
 
@@ -273,6 +274,73 @@ class Falls(NetTest):
         bia.start()
         self.all_on(rui, bia, seconds=30)
         self.assertEqual(bia.me(), me)
+
+
+class Shared(NetTest, ProjectTest):
+    """The records of a project between true hosts, signed and checked by the true nextlink."""
+
+    def sharing(self, *names):
+        """Computers of these people that share a project. The first one has a.png and b.png, and the others got them."""
+        team = first, *others = self.team(*names)
+        for pc in team:
+            self.share(pc)
+        self.files(first, a="a1", b="b1")
+        for pc in others:
+            self.until(pc, {"a.png": "not-here", "b.png": "not-here"})
+            self.files(pc, a="a1", b="b1")
+            self.until(pc, {})
+        self.rests(*team)
+        return team
+
+    def test_behind(self):
+        rui, bia = self.sharing("Rui", "Bia")
+        self.files(rui, a="a2")
+        self.until(bia, {"a.png": "behind"})
+        self.assertEqual([(each["by"], each["id"]) for each in assets(bia)["a.png"]["versions"]], [("Rui", content("a2"))])
+        self.files(bia, a="a2", b="")
+        self.until(rui, {"b.png": "deleted"})
+        self.until(bia, {})
+        self.assertEqual([project(pc)["refused"] for pc in (rui, bia)], [0, 0])
+
+    def test_both_changed(self):
+        rui, bia = self.sharing("Rui", "Bia")
+        rui.end()
+        self.files(bia, a="a-of-bia", c="c1")
+        self.rests(bia)
+        bia.end()
+        rui.start()
+        wait_until(lambda: rui.page.call("team.projects")["projects"], 20, "the project is not there")
+        self.files(rui, a="a-of-rui", b="b2")
+        self.rests(rui)
+        self.assertEqual(seen(rui), {})
+        bia.start()
+        self.all_on(rui, bia)
+        self.until(rui, {"a.png": "both", "c.png": "not-here"})
+        self.until(bia, {"a.png": "both", "b.png": "behind"})
+        for pc in (rui, bia):
+            self.assertEqual({(each["by"], each["id"]) for each in assets(pc)["a.png"]["versions"]}, {("Rui", content("a-of-rui")), ("Bia", content("a-of-bia"))})
+
+    def test_who_was_taken_out(self):
+        rui, bia, ivo = self.sharing("Rui", "Bia", "Ivo")
+        self.files(bia, a="a2", c="c1")
+        for pc in (rui, ivo):
+            self.until(pc, {"a.png": "behind", "c.png": "not-here"})
+        self.remove(rui, "Bia")
+        self.is_out(bia)
+        self.all_on(rui, ivo)
+        for pc in (rui, ivo):
+            wait_until(lambda pc=pc: "Bia" not in self.makers(pc), 15, f"{pc.name} still has what she signed")
+        # Who comes later never knew her, and has all the same
+        eva = self.let_in(rui, "Eva", self.new_code(rui))
+        self.all_on(rui, ivo, eva)
+        self.share(eva)
+        self.until(eva, dict.fromkeys(("a.png", "b.png", "c.png"), "not-here"))
+        self.assertEqual(assets(eva)["a.png"]["versions"][0]["id"], content("a2"))
+        self.rests(rui, ivo, eva)
+        self.assertEqual(project(eva)["refused"], 0, project(eva)["why"])
+
+    def makers(self, pc):
+        return {version["by"] for each in assets(pc).values() for version in each["versions"]}
 
 
 if __name__ == "__main__":

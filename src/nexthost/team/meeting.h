@@ -3,7 +3,9 @@
 #include "nexthost/team/members.h"
 #include "nexthost/team/projects.h"
 #include "nexthost/team/store.h"
+#include <atomic>
 #include <deque>
+#include <future>
 #include <memory>
 #include <set>
 #include <unordered_set>
@@ -46,8 +48,8 @@ public:
     void Changed(const std::string& id, std::vector<Change> changes);
     /// The shared projects for the page.
     Json List() const;
-    /// 500 assets of a project from the one with this number on. Without a `list` they are looked up, and the answer has the number of that
-    /// list for the next call. Null when that list is not there any more.
+    /// 500 assets of a project from the one with this number on, as they are now. Without a `list` their paths are looked up, and the answer has
+    /// the number of that list for the next call. Null when that list is not there any more.
     Json Assets(const std::string& id, long long list, size_t from);
 
 private:
@@ -62,9 +64,7 @@ private:
     struct Word {
         std::string to, butNot;
         int connection = 0;
-        std::vector<Record> records;
-        /// For one PC: whole messages.
-        std::vector<Json> messages;
+        std::vector<State::Give> gives;
     };
     struct Queue {
         std::deque<Step> steps;
@@ -78,6 +78,9 @@ private:
         /// PCs that were taken out and whose versions were looked at already.
         std::set<uint32_t> signedAgain;
         bool isDirty = false;
+        /// The state is written on another thread, and does not change until that is done.
+        std::atomic<bool> isWritten = false;
+        std::future<std::string> save;
         double savedAt = 0, saveTook = 0;
         size_t refused = 0;
         std::string why, problem;
@@ -87,6 +90,8 @@ private:
         bool isOn = false, meetsAgain = false;
         /// Orders for the program that wait, and how many messages the other one has not taken yet.
         std::deque<std::string> out;
+        /// The records that go after them, by the project. They become messages only when one may go.
+        std::map<std::string, std::deque<State::Give>> gives;
         int open = 0;
         /// Messages from there that were not looked at.
         int in = 0;
@@ -95,7 +100,7 @@ private:
     struct Lines {
         long long number = 0;
         std::string project;
-        std::vector<State::Line> lines;
+        std::vector<const std::string*> paths;
         double usedAt = 0;
     };
 
@@ -107,13 +112,22 @@ private:
     void AskSigns(const std::string& id, Queue& queue);
     /// Asks who signed these records, whose message stays at the front of the queue until the answer.
     void AskCheck(const std::string& id, Queue& queue, const Json& records);
-    void SaveAndTell(const std::string& id, Queue& queue);
+    void SaveAndTell(HostBase& host, const std::string& id, Queue& queue);
+    /// Waits for what another thread writes, before somebody changes the state or takes it away.
+    static void EndSave(Queue& queue);
     /// To all but one, when it is on the disk.
-    void TellLater(Queue& queue, std::vector<Record> records, const std::string& butNot);
+    void TellLater(const std::string& id, Queue& queue, const std::vector<Record>& records, const std::string& butNot);
+    void Give(const std::string& id, const std::string& pc, const std::vector<State::Give>& gives);
     /// From the changes of the list: the numbers of the PCs that this one took out.
     void FindRemoved();
     bool MayHear(const std::string& id, const std::string& pc) const;
+    /// Null when this PC is not connected, or may not hear of the project.
+    Peer* Hearing(const std::string& id, const std::string& pc);
     void Say(const std::string& id, const std::string& pc, const Json& message);
+    /// The next order for the program, empty when nothing waits.
+    std::string NextOrder(const std::string& pc, Peer& peer);
+    /// It has all when it took what is on its way, and then the two meet again.
+    static void DropAll(Peer& peer) { peer.out.clear(), peer.gives.clear(), peer.meetsAgain = true; }
     void SayTaken(const std::string& pc, int connection);
     void Pump(const std::string& pc, Peer& peer);
     void Meet(const std::string& pc);

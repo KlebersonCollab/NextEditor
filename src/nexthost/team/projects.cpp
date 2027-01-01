@@ -201,9 +201,10 @@ std::string Projects::AllowKind(const std::string& id, const std::string& kind, 
     return problem;
 }
 
-std::string Projects::Save(const std::string& id) const {
+std::function<std::string()> Projects::Saver(const std::string& id) const {
     const Project* const project = Find(id);
-    return project ? project->state.Save(FileOf(id)) : kNotShared;
+    if (!project) return [] { return std::string(kNotShared); };
+    return [&state = project->state, file = FileOf(id)] { return state.Save(file); };
 }
 
 void Projects::LookAtRights() {

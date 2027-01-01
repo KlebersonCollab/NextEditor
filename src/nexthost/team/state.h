@@ -1,7 +1,10 @@
 #pragma once
 #include "nexthost/team/records.h"
 #include <array>
+#include <deque>
 #include <map>
+#include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace next::team {
@@ -28,9 +31,15 @@ public:
         std::optional<Record> record = {};
         std::string problem = {};
     };
+    /// A current version that somebody has to hear of. The path is the one that the state has, which stays as long as the state.
+    struct Give {
+        const std::string* path = nullptr;
+        uint64_t mark = 0;
+    };
     struct Received {
-        /// For the PC that sent the message. The project is to be added.
+        /// For the PC that sent the message, and what it does not have. The project is to be added.
         std::vector<Json> answers = {};
+        std::vector<Give> gives = {};
         /// What was new here, for every other PC that is connected, and what this PC made because of it, for all.
         std::vector<Record> news = {}, made = {};
         /// Each with its reason, at most 20 of them.
@@ -62,6 +71,11 @@ public:
     };
 
     State(std::string project, uint32_t pc, Means means);
+    /// A copy would point at the paths of the other one.
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+    State(State&&) = default;
+    State& operator=(State&&) = default;
 
     /// Without it a change stays a difference of this copy.
     void SetMayChange(bool mayChange) { m_mayChange = mayChange; }
@@ -94,8 +108,10 @@ public:
 
     /// The first message of a meeting. One side sends it, and each gives what Receive answers to the other until nothing is answered.
     Json Digests() const;
-    /// The records as messages.
-    static std::vector<Json> Tell(const std::vector<Record>& records);
+    /// Nothing when the record is no current version any more.
+    std::optional<Give> GiveOf(const Record& record) const;
+    /// Takes as many as one message has room for. What is no current version any more is left out, as the newer one is told too. Null when none is left.
+    Json NextMessage(std::deque<Give>& gives) const;
     Received Receive(const Json& message);
 
     /// Which current versions are whole here, as messages: after a meeting, or only those of these paths.
@@ -106,7 +122,10 @@ public:
     /// What stands for the record in these messages.
     uint64_t MarkOf(const Record& record) const;
 
-    std::vector<Line> Lines(const PathRules& rules) const;
+    /// The paths that have a line, sorted. They stay as long as the state.
+    std::vector<const std::string*> Paths() const;
+    /// The line of one of them as it is now. A path that has none any more says deleted.
+    Line LineOf(const std::string& path, const PathRules& rules) const;
     size_t Count() const { return m_count; }
 
     std::string Text() const;
@@ -142,8 +161,20 @@ private:
         Mine mine = {};
     };
     using Group = std::map<std::string, Entry>;
+    using Item = Group::value_type;
+    struct ByPath {
+        bool operator()(const Item* one, const Item* other) const { return one->first < other->first; }
+    };
     enum class Merged { kNew, kKnown, kRefused };
 
+    /// What a path is, and its versions to choose from. Nothing when it has no line.
+    static std::optional<What> WhatOf(const Entry& entry, std::vector<const Record*>& versions);
+    /// The old path when the file that is missing here only has another name now.
+    const Item* RenamedFrom(const Record& version) const;
+    /// Its path, when another one has the same file on Windows and that one is taken.
+    const std::string* TakenBy(const Item& item) const;
+
+    const Item* FindItem(const std::string& path) const;
     Entry* Find(const std::string& path);
     Entry* FindOrMake(const std::string& path);
     Merged Merge(const Record& record, bool isOurs, std::string& problem, std::vector<Record>* made);
@@ -165,6 +196,9 @@ private:
     /// The last one is that of now.
     std::vector<uint32_t> m_lives;
     std::array<Group, 256> m_groups;
+    /// All of them by their paths, and by a hash of what Windows takes for the same path, so that the page does not wait for a sort.
+    std::set<const Item*, ByPath> m_sorted;
+    std::unordered_multimap<size_t, const Item*> m_folded;
     /// The sum of the marks of each group, so that one record more changes it without reading the others.
     std::array<uint64_t, 256> m_digests = {};
     size_t m_count = 0;

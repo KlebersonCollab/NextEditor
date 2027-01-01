@@ -37,6 +37,22 @@ State MakeState(uint32_t pc, std::shared_ptr<Random> random) {
                            [random] { return static_cast<uint32_t>((*random)()); }}};
 }
 
+Json MessageOf(const Record& record) { return {{"records", {RecordJson(record)}}}; }
+
+/// All that a PC says to such a message.
+std::vector<Json> AnswersOf(const State& state, const State::Received& received) {
+    std::deque<State::Give> gives(received.gives.begin(), received.gives.end());
+    std::vector<Json> answers = received.answers;
+    for (Json message; !(message = state.NextMessage(gives)).is_null();) answers.push_back(std::move(message));
+    return answers;
+}
+
+std::vector<State::Line> LinesOf(const State& state, const PathRules& rules) {
+    std::vector<State::Line> lines;
+    for (const std::string* const path : state.Paths()) lines.push_back(state.LineOf(*path, rules));
+    return lines;
+}
+
 /// Gives each message to the other one until nothing is left to say. Returns the bytes that moved. Of a hundred messages some are lost.
 template<typename News> size_t Meet(State& one, State& other, Random& random, int lost, News news) {
     std::vector<std::pair<bool, Json>> messages = {{true, one.Digests()}};
@@ -46,7 +62,7 @@ template<typename News> size_t Meet(State& one, State& other, Random& random, in
         if (lost && static_cast<int>(random() % 100) < lost) continue;
         bytes += message.dump().size();
         State::Received received = (isForOther ? other : one).Receive(message);
-        for (Json& answer : received.answers) messages.emplace_back(!isForOther, std::move(answer));
+        for (Json& answer : AnswersOf(isForOther ? other : one, received)) messages.emplace_back(!isForOther, std::move(answer));
         news(isForOther, received);
     }
     return bytes;
@@ -149,7 +165,7 @@ private:
 
     void Send(size_t from, const Record& record) {
         for (size_t i = 0; i < m_pcs.size(); ++i)
-            if (i != from && Any(10) < 7) std::ranges::move(State::Tell({record}), std::back_inserter(m_pcs[i].inbox));
+            if (i != from && Any(10) < 7) m_pcs[i].inbox.push_back(MessageOf(record));
     }
 
     void Learn(size_t at, const State::Received& received) {
@@ -290,7 +306,7 @@ private:
                 if (head.path == m_changes[i].path && PastOf(head)[i] != head.versions.Covers(m_changes[i].versions)) return "a conflict that is none: " + RecordJson(m_changes[i]).dump() + RecordJson(head).dump();
         }
         for (const Pc& pc : m_pcs)
-            for (const State::Line& line : pc.state->Lines(AllAllowed())) {
+            for (const State::Line& line : LinesOf(*pc.state, AllAllowed())) {
                 m_conflicts += line.what == What::kBoth;
                 const auto file = pc.files.find(line.path);
                 if (line.here != (file != pc.files.end() && file->second.isHere ? file->second.id : "")) return "another file is here: " + line.path;
@@ -355,7 +371,7 @@ Json Many(const Json& asked) {
     const bool isWhole = read.Read(text);
     result["disk"] = {{"seconds", Since(start)}, {"bytes", text.size()}, {"equal", isWhole && read.Text() == text}};
     start = std::chrono::steady_clock::now();
-    const size_t lines = one.Lines(AllAllowed()).size();
+    const size_t lines = LinesOf(one, AllAllowed()).size();
     result["lines"] = {{"seconds", Since(start)}, {"count", lines}};
     std::unordered_set<uint64_t> has;
     size_t bytes = 0;
@@ -374,7 +390,7 @@ Json Harm(const Json& asked) {
     std::vector<std::string> good = {state.Digests().dump(), other.Text()};
     for (const Json& each : other.Receive(state.Digests()).answers) {
         good.push_back(each.dump());
-        for (const Json& answer : state.Receive(each).answers) good.push_back(answer.dump());
+        for (const Json& answer : AnswersOf(state, state.Receive(each))) good.push_back(answer.dump());
     }
     for (const Json& each : state.Have()) good.push_back(each.dump());
     const Json kinds[] = {nullptr, true, -1, 1.5, 18446744073709551615ull, "", "x", Json::array(), Json::object(), Json::array({1}), {{"a", 1}}};
@@ -444,7 +460,7 @@ Json Tell(const Json& asked) {
         else if (what == "meet") Meet(state, stateOf(path), *lives, 0, kNobody);
         else if (what == "receive") {
             const State::Received received = state.Receive(step[2]);
-            seen.push_back({{"answers", received.answers}, {"refused", received.refused}, {"news", received.news.size()}, {"made", received.made.size()}});
+            seen.push_back({{"answers", AnswersOf(state, received)},{"refused", received.refused}, {"news", received.news.size()}, {"made", received.made.size()}});
         } else if (what == "lost with") seen.push_back(state.LostWith(IdOf(path)));
         else if (what == "have") {
             bool isEqual = true;
@@ -456,7 +472,7 @@ Json Tell(const Json& asked) {
         } else if (what == "heads") seen.push_back(HeadsOf(state, path).size());
         else {
             Json lines = Json::object();
-            for (const State::Line& line : state.Lines(rules)) {
+            for (const State::Line& line : LinesOf(state, rules)) {
                 Json by = Json::array();
                 for (const Record& each : line.versions) by.push_back(std::string(1, static_cast<char>('A' + each.by.pc - 1)));
                 lines[line.path] = {kWhats[static_cast<int>(line.what)], by};

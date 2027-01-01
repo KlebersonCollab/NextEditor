@@ -68,7 +68,9 @@ public:
     std::string SetFolder(const std::string& id, const std::filesystem::path& folder);
     std::string AllowKind(const std::string& id, const std::string& kind, bool isAllowed);
     /// Writes the state. To be called before anything of it is told.
-    std::string Save(const std::string& id) const;
+    std::string Save(const std::string& id) const { return Saver(id)(); }
+    /// The same for another thread. Until it is done the state may be read, but not changed, and the project stays.
+    std::function<std::string()> Saver(const std::string& id) const;
 
     /// After each change of the list of people.
     void LookAtRights();
