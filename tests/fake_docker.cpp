@@ -47,7 +47,7 @@ std::string NewId(Json& state) {
 
 /// The options of docker that are followed by a value in another argument.
 bool TakesValue(const std::string& option) {
-    for (const char* each : {"--mount", "--env", "-e", "--user", "--cap-add", "--security-opt", "--label", "--entrypoint", "--name", "--workdir", "--detach-keys", "--filter", "--tag", "--file", "--build-arg", "--cache-from", "--target", "--progress", "--format", "--memory"})
+    for (const char* each : {"--mount", "--env", "-e", "--user", "--cap-add", "--security-opt", "--label", "--entrypoint", "--name", "--workdir", "--detach-keys", "--filter", "--tag", "--file", "--build-arg", "--cache-from", "--target", "--progress", "--format", "--memory", "--gpus"})
         if (option == each) return true;
     return false;
 }
@@ -225,6 +225,7 @@ int Do(const Words& all) {
         WriteWhole(g_folder / "fail.json", fail.dump());
     });
     if (fails) throw Failure{"no luck with " + verb + (verb == "start" ? "\nfailed to start containers: " + all.back() : "\n\nRun 'docker " + verb + " --help' for more information")};
+    if (verb == "info") return std::puts(Has("hyper-v") ? "6.6.87.2-linuxkit" : "6.6.87.2-microsoft-standard-WSL2"), 0;
     if (verb == "version") return std::puts(Has("windows") ? "windows" : "linux"), 0;
 
     const bool hasPart = verb == "container" || verb == "image" || verb == "volume";

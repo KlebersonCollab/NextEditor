@@ -1,4 +1,5 @@
 #pragma once
+#include "machines/port_rules.h"
 #include "platform/json_text.h"
 #include <filesystem>
 #include <functional>
@@ -41,6 +42,9 @@ struct ContainerCommand {
     Json command;
 };
 
+/// If a container gets the card of this PC. The larger one of two wins.
+enum class CardUse { None, Optional, Needed };
+
 struct ContainerPlan {
     /// Why it does not start, empty when it can.
     std::string problem;
@@ -63,10 +67,12 @@ struct ContainerPlan {
     std::string userEnvProbe = "loginInteractiveShell";
     bool init = false, privileged = false, overrideCommand = true, stopsWithWindow = true;
     std::vector<std::string> capAdd, securityOpt, runArgs, entrypoints;
+    CardUse card = CardUse::None;
     /// In the order in which they run.
     std::vector<ContainerCommand> commands;
     std::string waitFor = "updateContentCommand";
 
+    PortRules ports;
     std::vector<ContainerReach> reaches;
     std::vector<std::string> features;
     std::vector<std::string> notUsed;

@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <dxgi.h>
 #include <format>
 #include <mutex>
 #include <ranges>
@@ -42,6 +43,8 @@ constexpr auto kLongestProbe = 10s;
 /// The order of their life. The first one runs on this PC.
 constexpr const char* kCommands[] = {"initializeCommand", "onCreateCommand", "updateContentCommand", "postCreateCommand", "postStartCommand", "postAttachCommand"};
 constexpr size_t kLastOfCreation = 3;
+/// Its number as a maker of PCI devices.
+constexpr unsigned kNvidia = 0x10de;
 
 /// Ends the work. An empty problem is a No of the person, or a stop.
 struct Halt {
@@ -111,6 +114,26 @@ std::optional<std::string> OwnVariable(const std::string& name) {
     if (!value) return std::nullopt;
     const std::u8string text = fs::path(value).u8string(); // as it is: a \ of it can be of a password
     return std::string(text.begin(), text.end());
+}
+
+/// Asks Windows only, so the card is not used for it.
+CardOfPc LookAtCard() {
+    CardOfPc card;
+    IDXGIFactory1* factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+        IDXGIAdapter1* adapter = nullptr;
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) == S_OK; ++i) { // also the one of a laptop that has no screen
+            DXGI_ADAPTER_DESC1 about{};
+            card.isThere |= SUCCEEDED(adapter->GetDesc1(&about)) && about.VendorId == kNvidia;
+            adapter->Release();
+        }
+        factory->Release();
+    }
+    std::array<wchar_t, MAX_PATH> system{};
+    std::error_code problem;
+    // A driver of now brings the part for Linux, and Windows shows this folder to WSL 2.
+    card.hasDriver = GetSystemDirectoryW(system.data(), MAX_PATH) && fs::exists(fs::path(system.data()) / "lxss" / "lib" / "libcuda.so.1", problem);
+    return card;
 }
 
 class Maker {
@@ -318,6 +341,23 @@ private:
         return plan;
     }
 
+    /// Which of the three that a container needs for the card is missing. Empty when none is.
+    std::string LackOfCard() const {
+        const CardOfPc card = m_places.card ? *m_places.card : LookAtCard();
+        if (!card.isThere) return "this PC has no NVIDIA card";
+        if (!Ask({"info", "--format", "{{.KernelVersion}}"}).output.contains("WSL2")) return "Docker does not run with WSL 2, which is a setting of Docker Desktop";
+        return card.hasDriver ? "" : "the driver of the NVIDIA card is too old for it, so a new one has to be installed";
+    }
+    /// Before anything is downloaded for what the file says, and again when the label of the image is known.
+    void DecideCard(ContainerPlan& plan) {
+        if (plan.card == CardUse::None) return;
+        if (!m_lackOfCard) m_lackOfCard = LackOfCard();
+        if (m_lackOfCard->empty()) return;
+        if (plan.card == CardUse::Needed) throw Halt{"The container needs the card, and " + *m_lackOfCard + "."};
+        if (!std::exchange(m_isLackSaid, true)) Say("The container starts without the card: " + *m_lackOfCard + ".");
+        plan.card = CardUse::None;
+    }
+
     /// Gives the image as `docker image inspect` says it.
     Json GetImage(const ContainerPlan& plan, const std::vector<Json>& before) {
         const bool isBuilt = plan.image.empty();
@@ -378,6 +418,7 @@ private:
         without.ofFile = AskReaches(plan.reaches, false, rebuilds);
         plan = Read("", without);
         EndWhenStopped();
+        if (makes) DecideCard(plan);
         if (starts) RunHere(plan);
         Json image;
         if (makes && !plan.features.empty()) AskFeatures(plan.features);
@@ -386,12 +427,13 @@ private:
         plan = Read(label, without);
         without.ofImage = AskReaches(plan.reaches, true, rebuilds);
         plan = Read(label, without);
+        if (makes) DecideCard(plan);
         EndWhenStopped();
 
         const std::string state = NumberOf(m_text + '\0' + (plan.dockerfile.empty() ? "" : ReadFile(plan.dockerfile)) + (without.ofFile ? "f" : "") + (without.ofImage ? "i" : ""));
         const std::string id = makes ? Create(plan, image, state, before) : IdOf(before.front());
         if (!makes && starts) Must({"start", id}, "The container did not start");
-        m_ready = {.context = m_context, .run = {.container = id, .user = plan.remoteUser, .folder = plan.workspaceFolder, .variables = {}, .run = {}}, .without = {}, .stopsWithWindow = plan.stopsWithWindow, .notice = {}};
+        m_ready = {.context = m_context, .run = {.container = id, .user = plan.remoteUser, .folder = plan.workspaceFolder, .variables = {}, .run = {}}, .without = {}, .ports = plan.ports, .stopsWithWindow = plan.stopsWithWindow, .notice = {}};
         if (!makes && LabelOf(before.front(), kStateLabel) != state) m_ready.notice = "The container is older than its file. The command \"Container: Rebuild\" makes it anew";
         else if (!makes && KeptHere().value("unfinished", "") == id) m_ready.notice = TurnOfCommands(id)->IsMine() ? "The commands that set up this container did not end. The command \"Container: Rebuild\" begins again" : "Another window still runs the commands that set up this container";
         GetVariables(plan);
@@ -544,7 +586,8 @@ private:
     bool m_attaches;
     std::string m_project, m_file, m_context, m_text;
     ReadyContainer m_ready;
-    bool m_isGiven = false;
+    bool m_isGiven = false, m_isLackSaid = false;
+    std::optional<std::string> m_lackOfCard;
     std::unique_ptr<FileTurn> m_turn, m_commands;
     std::map<std::string, std::string> m_ofCommands;
 };

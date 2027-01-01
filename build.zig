@@ -24,7 +24,7 @@ pub fn build(b: *std.Build) void {
     // Includes name the folder: #include "code/code_view.h"
     module.addIncludePath(b.path("src"));
     module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, bridge, "nexthost/", "nextvoice/" }), .flags = &flags });
-    for ([_][]const u8{ "d3d11", "d2d1", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version" }) |library|
+    for ([_][]const u8{ "d3d11", "d2d1", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version", "ws2_32" }) |library|
         module.linkSystemLibrary(library, .{});
     module.addWin32ResourceFile(resource);
 
@@ -80,6 +80,22 @@ pub fn build(b: *std.Build) void {
     host_exe.subsystem = .Windows;
     b.installArtifact(host_exe);
 
+    // The program inside of containers, for Linux, in one file without libraries. Both are made on Windows in some seconds.
+    const nextbox = b.step("nextbox", "Build the program that goes into containers, for Linux");
+    for ([_]std.Target.Cpu.Arch{ .x86_64, .aarch64 }) |processor| {
+        const box = b.createModule(.{
+            .root_source_file = b.path("src/nextbox/main.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = processor, .os_tag = .linux, .abi = .musl }),
+            .optimize = .ReleaseSafe,
+            .strip = true,
+            .single_threaded = true,
+        });
+        const box_exe = b.addExecutable(.{ .name = b.fmt("nextbox-{s}", .{@tagName(processor)}), .root_module = box });
+        const placed = b.addInstallArtifact(box_exe, .{});
+        nextbox.dependOn(&placed.step);
+        b.getInstallStep().dependOn(&placed.step);
+    }
+
     // The folder that the installer and the zip have: the same files, where nextupdate.exe looks for them, with the licenses.
     const release = b.step("release", "Write zig-out/release, for the installer and the zip");
     if (optimize == .Debug) release.dependOn(&b.addFail("a release is not a Debug build").step);
@@ -92,7 +108,7 @@ pub fn build(b: *std.Build) void {
     const release_app: std.Build.InstallDir = .{ .custom = "release/app/current" };
     for (b.getInstallStep().dependencies.items) |step| {
         const copy = if (step.cast(std.Build.Step.InstallArtifact)) |program|
-            &b.addInstallArtifact(program.artifact, .{ .dest_dir = .{ .override = release_app }, .pdb_dir = .{ .override = release_symbols } }).step
+            &b.addInstallArtifact(program.artifact, .{ .dest_dir = .{ .override = release_app }, .pdb_dir = if (program.artifact.producesPdbFile()) .{ .override = release_symbols } else .disabled }).step
         else if (step.cast(std.Build.Step.InstallDir)) |folder| copy: {
             var options = folder.options;
             options.install_dir = release_app;

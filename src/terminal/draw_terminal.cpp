@@ -1167,7 +1167,8 @@ void DrawTerminal(App& app) {
     // A panel that was open when the editor closed leaves the keys to the document. A script can open one from the second frame on.
     if (isOpened) all.wantsFocus = frame > kFirstFrame;
     if (!Shown() && !HasScriptOutput() && !all.shells.empty()) all.shown = all.shells.front().id;
-    const bool hasList = all.shells.size() + (HasScriptOutput() ? 1 : 0) > 1;
+    // What can be done with a container is in the menu of its line, so that one is there also when it is alone.
+    const bool hasList = all.shells.size() + (HasScriptOutput() ? 1 : 0) > 1 || std::ranges::any_of(all.shells, [](const Shell& each) { return !each.kind.devcontainer.empty(); });
     const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - Px(hasList ? kListWidth : metric::kAction) - ImGui::GetStyle().ItemSpacing.x);
     ImVec2 corner = ImGui::GetCursorPos();
     if (const Shell* shell = Shown()) corner.x = DrawGroup(app, *shell, width) - ImGui::GetStyle().ScrollbarSize;

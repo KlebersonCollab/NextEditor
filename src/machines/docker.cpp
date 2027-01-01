@@ -89,6 +89,7 @@ Arguments CreateArguments(const ContainerPlan& plan, const std::string& image, c
     if (!plan.containerUser.empty()) Add(all, {"--user", plan.containerUser});
     if (plan.init) all.push_back("--init");
     if (plan.privileged) all.push_back("--privileged");
+    if (plan.card != CardUse::None && std::ranges::none_of(plan.runArgs, [](const std::string& each) { return each == "--gpus" || each.starts_with("--gpus="); })) Add(all, {"--gpus", "all"});
     for (const std::string& each : plan.capAdd) Add(all, {"--cap-add", each});
     for (const std::string& each : plan.securityOpt) Add(all, {"--security-opt", each});
     for (const auto& [name, value] : labels) Add(all, {"--label", std::format("{}={}", name, value)}); // after those of the file, because the last one counts

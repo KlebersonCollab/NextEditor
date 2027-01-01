@@ -21,7 +21,8 @@ int Work(const Json& asked) {
     constexpr const char* kKinds[] = {"startDocker", "features", "reaches"};
     const std::filesystem::path project = PathFrom(asked["project"]), file = PathFrom(asked["file"]);
     ContainerWork work;
-    work.Start(static_cast<ContainerDeed>(std::ranges::find(kDeeds, asked["deed"].get<std::string>()) - kDeeds), {FindDocker(), PathFrom(asked["store"]), project, file}, asked["attaches"]);
+    const CardOfPc card{asked["card"][0], asked["card"][1]};
+    work.Start(static_cast<ContainerDeed>(std::ranges::find(kDeeds, asked["deed"].get<std::string>()) - kDeeds), {FindDocker(), PathFrom(asked["store"]), project, file, card}, asked["attaches"]);
     Json answers = asked["answers"];
     std::string said;
     for (bool isOver = false; !isOver; std::this_thread::sleep_for(std::chrono::milliseconds(5))) {

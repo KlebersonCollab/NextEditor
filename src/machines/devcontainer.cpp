@@ -16,7 +16,8 @@ using namespace std::string_literals;
 constexpr const char* kLife[] = {"initializeCommand", "onCreateCommand", "updateContentCommand", "postCreateCommand", "postStartCommand", "postAttachCommand"};
 /// Read, or known and told in a text of its own.
 constexpr std::string_view kKnown[] = {"$schema", "name", "image", "build", "dockerFile", "context", "workspaceFolder", "workspaceMount", "containerEnv", "remoteEnv", "containerUser", "remoteUser", "userEnvProbe",
-                                       "init", "overrideCommand", "mounts", "runArgs", "privileged", "capAdd", "securityOpt", "waitFor", "shutdownAction", "features", "dockerComposeFile", "entrypoint", "id"};
+                                       "init", "overrideCommand", "mounts", "runArgs", "privileged", "capAdd", "securityOpt", "waitFor", "shutdownAction", "features", "dockerComposeFile", "entrypoint", "id",
+                                       "forwardPorts", "appPort", "portsAttributes", "otherPortsAttributes", "hostRequirements"};
 /// Arguments of docker run that change nothing outside of the container. Those of the second list have a value.
 constexpr std::string_view kHarmlessRun[] = {"--init", "--read-only", "-t", "--tty", "-i", "--interactive", "-it"};
 constexpr std::string_view kHarmlessRunWithValue[] = {"--name", "-h", "--hostname", "-l", "--label", "-e", "--env", "-w", "--workdir", "-u", "--user", "-m", "--memory", "--memory-swap", "--memory-reservation", "--cpus", "-c", "--cpu-shares",
@@ -60,6 +61,7 @@ public:
         if (!all.is_object()) throw std::runtime_error("It is not an object");
         for (const auto& [name, _] : all.items())
             if (!std::ranges::contains(kKnown, name) && !std::ranges::contains(kLife, name) && !std::ranges::contains(m_plan.notUsed, name)) m_plan.notUsed.push_back(name);
+        m_plan.ports.Add(all, m_plan.notUsed);
         if (!m_isOfImage) ReadFileOnly(all);
         ReadSimple(all);
         for (const auto& [name, value] : Object(all, "containerEnv").items()) {
@@ -230,6 +232,14 @@ private:
         if (all.contains("shutdownAction")) m_plan.stopsWithWindow = all["shutdownAction"] != "none";
         if (all.contains("overrideCommand") && all["overrideCommand"].is_boolean()) m_plan.overrideCommand = all["overrideCommand"].get<bool>();
         m_plan.init |= all.value("init", false);
+        for (const auto& [name, value] : Object(all, "hostRequirements").items()) {
+            // How much of a card it wants is in an object, and Docker gives the whole one.
+            const bool isNeeded = value == true || value.is_object();
+            if (name == "gpu" && (isNeeded || value == "optional")) m_plan.card = std::max(m_plan.card, isNeeded ? CardUse::Needed : CardUse::Optional);
+            if (name != "gpu" || (!isNeeded && value != "optional" && value != false)) AddNew(m_plan.notUsed, "hostRequirements." + name);
+            else if (value.is_object())
+                for (const auto& [part, _] : value.items()) AddNew(m_plan.notUsed, "hostRequirements.gpu." + part);
+        }
     }
 
     void ReadMount(const Json& mount) {

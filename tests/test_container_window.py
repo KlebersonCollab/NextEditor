@@ -97,7 +97,15 @@ class WindowTest(FolderTest):
         return [each for each in lines if each and each[0] in verbs]
 
     def state_of(self, part):
-        return json.loads((self.fake / "state.json").read_text(encoding="utf-8")).get(part, {})
+        """What ends with the window goes on after it, and Windows refuses the file in the moment when docker puts a new one there."""
+        until = time.monotonic() + 5
+        while True:
+            try:
+                return json.loads((self.fake / "state.json").read_text(encoding="utf-8")).get(part, {})
+            except PermissionError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.02)
 
     def ours(self):
         return [each["State"]["Running"] for each in self.state_of("containers").values()]
@@ -123,6 +131,14 @@ class TerminalTest(WindowTest):
         self.assertEqual((state["shellNames"], state["shellProblem"]), (["Container (Tower)"], ""))
         self.assertIn("made-by-the-file", state["shell"], "the text of the work is above the terminal")
         self.assertEqual([len(self.calls(verb)) for verb in ("create", "start")], [1, 1])
+
+    def test_the_menu_of_a_tab_that_is_alone(self):
+        self.file()
+        size = os.environ.get("MENU_SIZE", "960x700")
+        shot = [f"shot {os.environ['MENU_PICTURE']}-{size}.png", "wait 5"] if os.environ.get("MENU_PICTURE") else []
+        names, state = self.play_remembering(*OPEN, "until docker.exe", *TYPED, 'right "Container (Tower)"', "wait 20", "names", *shot, "key escape", "state", extra=["--accounts", str(self.home), "--size", size], seconds=120)
+        self.assertLessEqual({"Kill Terminal", "Stop Container...", "Rebuild Container...", "Take Away Container..."}, {each[1] for each in names["names"]})
+        self.assertEqual(state["shells"], 1)
 
     def test_a_program_that_ends_says_its_code_and_no_advert(self):
         self.file()

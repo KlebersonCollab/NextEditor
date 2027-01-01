@@ -16,8 +16,8 @@ from editor import FOLDERS, ROOT, FolderTest, remove
 sys.path.insert(0, str(ROOT / "scripts"))
 from tools import find_zig
 
-SOURCES = ["tests/container_probe.cpp", "src/machines/container.cpp", "src/machines/devcontainer.cpp", "src/machines/docker.cpp", "src/platform/files.cpp", "src/platform/process.cpp"]
-FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++23", "-O1", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-Isrc", "-isystem", "thirdparty/nlohmann", "-luser32", "-lshell32", "-lole32", "-ladvapi32"]
+SOURCES = ["tests/container_probe.cpp", "src/machines/container.cpp", "src/machines/devcontainer.cpp", "src/machines/docker.cpp", "src/machines/port_rules.cpp", "src/platform/files.cpp", "src/platform/process.cpp"]
+FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++23", "-O1", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-Isrc", "-isystem", "thirdparty/nlohmann", "-luser32", "-lshell32", "-lole32", "-ladvapi32", "-ldxgi"]
 RUNS, SEES, DOCKER, VARIABLE = "runs here, not in the container", "sees a folder of this PC", "controls Docker, and so this PC", "takes a variable of this PC"
 RIGHTS, RIGHT, PROTECTS, STARTS = "has all the rights of the computer of Docker", "gets a right over Linux", "changes what protects this PC", "changes how Docker starts it"
 BUILDS, GIVES, SHARES, SOME = "changes how Docker builds it", "gives a folder of this PC to the image", "uses a volume that other containers can have too", "sees something of this PC"
@@ -243,10 +243,10 @@ class WorkTest(FolderTest):
     def file(self, **fields):
         self.write(".devcontainer/devcontainer.json", json.dumps({"image": "a", "userEnvProbe": "none", **fields}))
 
-    def begin(self, deed="open", answers=(), attaches=True, stopWhen="", path=None, number=0):
+    def begin(self, deed="open", answers=(), attaches=True, stopWhen="", path=None, number=0, card=(True, True)):
         question = self.place / f"question{number}.json"
         question.write_text(json.dumps({"deed": deed, "project": self.folder.as_posix(), "file": (self.folder / ".devcontainer/devcontainer.json").as_posix(), "store": self.store.as_posix(),
-                                        "attaches": attaches, "answers": list(answers), "stopWhen": stopWhen}), encoding="utf-8")
+                                        "attaches": attaches, "answers": list(answers), "stopWhen": stopWhen, "card": card}), encoding="utf-8")
         # Never the PATH of this PC, which has the true docker.
         windows = os.environ["SystemRoot"]
         environment = {**os.environ, "PATH": f"{path or self.docker / 'resources/bin'};{windows}\\System32;{os.path.dirname(shutil.which('git'))}", "FAKE_DOCKER": str(self.fake), "SECRET": "DOMAIN\\hush", "SECRET_TOO": "DOMAIN\\hush"}
@@ -416,6 +416,73 @@ class QuestionTest(WorkTest):
         self.assertEqual((asked.problem, asked.events[-1]["refused"], self.changes()), ("", False, []))
         self.assertEqual(self.do("open", "yes", stopWhen="begins").problem, "")
         self.assertIn("did not end", self.do().ready["notice"])
+
+
+class CardTest(WorkTest):
+    """The card of this PC is never looked at here: `card` says if it is there and if its driver is of now."""
+    LACKS = {"this PC has no NVIDIA card": {"card": (False, False)}, "Docker does not run with WSL 2": {"wsl": False}, "the driver of the NVIDIA card is too old": {"card": (True, False)}}
+
+    def open(self, gpu=None, label=None, wsl=True, **options):
+        labels = {"devcontainer.metadata": json.dumps([{"hostRequirements": {"gpu": label}}])} if label is not None else None
+        self.put("state.json", {**self.others, "images": {"a": {"Id": "sha256:a", "Config": {"Labels": labels}}}})
+        (self.fake / "hyper-v").unlink(missing_ok=True)
+        if not wsl:
+            self.put("hyper-v", "")
+        self.file(**({} if gpu is None else {"hostRequirements": {"gpu": gpu}}))
+        self.calls()
+        deed = self.do(**options)
+        calls = self.calls("create", "info")
+        created = [" ".join(each) for each in calls if each[0] == "create"]
+        return deed, [each.count("--gpus all") for each in created], sum(each[0] == "info" for each in calls)
+
+    def test_it_is_given_when_the_file_or_the_image_wants_it(self):
+        for wants in ({"gpu": True}, {"gpu": "optional"}, {"gpu": {"cores": 8}}, {"label": True}, {"label": "optional"}, {"gpu": False, "label": True}):
+            with self.subTest(wants):
+                deed, given, _ = self.open(**wants)
+                self.assertEqual((deed.problem, given), ("", [1]))
+                self.assertNotIn("without the card", deed.text)
+
+    def test_a_container_that_wants_none_asks_nothing(self):
+        for wants in ({}, {"gpu": False}, {"gpu": "maybe"}):
+            with self.subTest(wants):
+                deed, given, asked = self.open(**wants, card=(False, False))
+                self.assertEqual((deed.problem, given, asked), ("", [0], 0))
+        self.assertIn('Not used: "hostRequirements.gpu"', deed.text)
+
+    def test_what_is_missing_is_said_and_nothing_is_made(self):
+        for lack, options in self.LACKS.items():
+            for wants in ({"gpu": True}, {"label": True}, {"gpu": "optional", "label": True}, {"gpu": True, "label": "optional"}):
+                with self.subTest(f"{lack} {wants}"):
+                    deed, given, _ = self.open(**wants, **options)
+                    self.assertEqual((given, self.ours()), ([], {}))
+                    self.assertTrue(deed.problem.startswith(f"The container needs the card, and {lack}"), deed.problem)
+
+    def test_nothing_is_fetched_for_a_card_that_is_missing(self):
+        self.file(image="far", hostRequirements={"gpu": True}, initializeCommand="echo here >> order.txt")
+        self.assertIn("no NVIDIA card", self.do("open", "yes", card=(False, False)).problem)
+        self.assertEqual((self.changes(), self.order()), ([], []))
+
+    def test_optional_starts_without_it_and_says_so_once(self):
+        for lack, options in self.LACKS.items():
+            with self.subTest(lack):
+                deed, given, asked = self.open(gpu="optional", label="optional", **options)
+                self.assertEqual((deed.problem, given, deed.text.count(f"The container starts without the card: {lack}")), ("", [0], 1))
+                self.assertLessEqual(asked, 1)
+
+    def test_a_container_that_is_there_is_not_looked_at_again(self):
+        self.open(gpu=True)
+        self.assertEqual(self.do(card=(False, False)).problem, "")
+        self.assertEqual(self.calls("info", "create"), [])
+
+    def test_an_own_line_for_it_is_not_doubled(self):
+        for own in (["--gpus", "device=0"], ["--gpus=device=0"]):
+            with self.subTest(own):
+                self.file(hostRequirements={"gpu": True, "cpus": 4}, runArgs=own)
+                self.calls()
+                deed = self.do("rebuild", "yes")
+                created = self.calls("create")[0]
+                self.assertEqual((deed.problem, sum(each.startswith("--gpus") for each in created)), ("", 1))
+                self.assertIn('Not used: "hostRequirements.cpus"', deed.text)
 
 
 class LifeTest(WorkTest):

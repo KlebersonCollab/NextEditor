@@ -10,12 +10,20 @@
 /// nobody by itself: who has the window shows its question and gives the answer of the person.
 namespace next {
 
+/// What a container needs of this PC to use its card, besides WSL 2, which Docker knows.
+struct CardOfPc {
+    bool isThere = false;
+    bool hasDriver = false;
+};
+
 struct ContainerPlaces {
     std::filesystem::path docker;
     /// Folder of what the editor remembers, for the answers of the person. Empty keeps none.
     std::filesystem::path store;
     std::filesystem::path project;
     std::filesystem::path file;
+    /// For the tests. Without it this PC is looked at.
+    std::optional<CardOfPc> card = {};
 };
 
 enum class ContainerDeed { Open, Rebuild, Stop, TakeAway, TakeAwayWithVolumes };
@@ -36,6 +44,8 @@ struct ReadyContainer {
     ContainerRun run;
     /// Variables that remoteEnv takes away.
     std::vector<std::string> without;
+    /// What the file says of ports, for ContainerPorts.
+    PortRules ports;
     bool stopsWithWindow = true;
     /// Something the person should know, such as that it is older than its file.
     std::string notice;
