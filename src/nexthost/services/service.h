@@ -31,6 +31,8 @@ struct KindWords {
 };
 const std::vector<KindWords>& Kinds();
 const KindWords& WordsOf(Kind kind);
+/// What a limit of this kind counts, several of them, such as "pictures", or "tokens" for an answer.
+const char* UnitOf(Kind kind);
 /// The answer goes to the session, and no file is made.
 constexpr bool IsAnswer(Kind kind) { return kind == Kind::Chat || kind == Kind::Judge; }
 

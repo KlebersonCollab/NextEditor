@@ -17,6 +17,8 @@ const std::vector<KindWords>& Kinds() {
 
 const KindWords& WordsOf(Kind kind) { return *std::ranges::find(Kinds(), kind, &KindWords::kind); }
 
+const char* UnitOf(Kind kind) { return kind == Kind::Chat ? "tokens" : WordsOf(kind).many; }
+
 std::vector<Service> KnownServices() {
     return {
         OpenAi(),

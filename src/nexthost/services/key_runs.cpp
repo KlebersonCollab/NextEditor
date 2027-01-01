@@ -29,6 +29,9 @@ long long NumberFrom(std::string_view text) {
 
 bool IsLendable(const Service& service, Kind kind) { return service.begin && !service.isOwn && !service.isOfLogins && std::ranges::contains(service.ready, kind); }
 
+/// What a day begins with when the person lends it, in the unit of the kind.
+double UsualDay(Kind kind) { return kind == Kind::Chat ? 200'000 : kind == Kind::Judge ? 200 : WordsOf(kind).mostInHour; }
+
 /// What a fall left is asked for again only when nothing was sent, and for that its words and pictures have to be there.
 [[noreturn]] void StartedAgain() { throw std::runtime_error("That PC started again before it was made"); }
 
@@ -115,7 +118,7 @@ std::vector<lend::Lendable> KeyRuns::All() const {
             const Standing standing = m_choices.Of(service, kind, m_outside.hasKey(service), now);
             const std::optional<Mark> mark = m_choices.MarkOf(service.id, now);
             const bool isReady = standing == Standing::Ready;
-            all.push_back({.kind = std::format("{}:{}", service.id, WordsOf(kind).id), .name = service.name, .title = WordsOf(kind).title, .takes = IsAnswer(kind) ? 0 : service.mostPictures, .isReady = isReady, .why = isReady ? "" : Words(service, standing, mark ? mark->until : 0, now)});
+            all.push_back({.kind = std::format("{}:{}", service.id, WordsOf(kind).id), .name = service.name, .title = WordsOf(kind).title, .unit = UnitOf(kind), .usualDay = UsualDay(kind), .takes = IsAnswer(kind) ? 0 : service.mostPictures, .isReady = isReady, .why = isReady ? "" : Words(service, standing, mark ? mark->until : 0, now)});
         }
     return all;
 }

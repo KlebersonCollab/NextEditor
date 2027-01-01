@@ -41,7 +41,7 @@ public:
     // ─── What the person of this PC does and sees ───────────────────────
 
     // What these three give is what went wrong, empty when nothing did.
-    std::string Lend(const std::string& person, Minutes limit);
+    std::string Lend(const std::string& person, const std::string& kind, Minutes limit);
     std::string SetOnlyAway(bool isOnlyAway);
     std::string Stop(const std::string& id);
     Json Board() const;
@@ -82,6 +82,10 @@ private:
     void Tell();
     Json StateOf(const Uses::Open& open) const;
     Json LentTo(const std::string& person, const std::vector<Lendable>& all) const;
+    /// The services for the page: what can be lent, who has or used something of it, and what is there now.
+    Json ServicesBoard() const;
+    Json NowOf(Lent group) const;
+    Json HistoryOf(Lent group) const;
     void SayTo(const std::string& pc, Json word) { m_link.Say({{"do", "send"}, {"to", pc}, {"line", std::move(word)}}); }
     bool IsOn(const std::string& pc) const;
 
@@ -121,7 +125,7 @@ private:
     /// What was said last: of each request, and to each PC that is connected.
     std::map<std::string, Json> m_told, m_lends;
     /// When a PC may ask for its lines again.
-    std::map<std::string, double> m_asksAgain;
+    std::map<std::pair<std::string, Lent>, double> m_asksAgain;
     bool m_toSweep = true;
     double m_sweepsAt = 0;
 };

@@ -66,7 +66,10 @@ fs::path PictureFile(const fs::path& folder, const Json& pictures, size_t number
 }
 
 /// The service in the name of a kind, such as "openai" of "openai:image".
-std::string_view ServiceOf(const Uses::Open& open) { return std::string_view(open.kind).substr(0, open.kind.find(':')); }
+std::string_view ServiceOf(std::string_view kind) { return kind.substr(0, kind.find(':')); }
+
+/// Without one there is nothing to lend it to.
+bool HasOtherPc(const team::Members& members, const team::Members::Person& person) { return &person != members.Me() || person.pcs.size() > 1; }
 
 std::string Stage(const Uses::Open& open) { return open.more.at("state"); }
 std::string PcOf(const Uses::Open& open) { return open.more.at("from"); }
@@ -155,7 +158,7 @@ void Lender::RestAt(HostBase& host, const fs::path& place) {
 void Lender::HasFallen() { m_isFresh = true, m_told.clear(), m_lends.clear(); }
 
 void Lender::SetOn(const std::string& pc) {
-    m_lends.erase(pc), m_asksAgain.erase(pc);
+    m_lends.erase(pc), m_asksAgain.erase({pc, Lent::Script}), m_asksAgain.erase({pc, Lent::Services});
     for (const Uses::Open& open : m_uses.All())
         if (PcOf(open) == pc) m_told.erase(open.id), m_again.erase(open.id);
 }
@@ -252,7 +255,7 @@ void Lender::Start(const Uses::Open& open) {
     const bool isOfService = IsOfService(open.kind);
     if (isOfService) {
         // Those that were asked for before had their turn in this round.
-        if (std::ranges::count_if(m_uses.All(), [&](const Uses::Open& each) { return Stage(each) == "runs" && ServiceOf(each) == ServiceOf(open); }) >= static_cast<std::ptrdiff_t>(kMostAtService)) return;
+        if (std::ranges::count_if(m_uses.All(), [&](const Uses::Open& each) { return Stage(each) == "runs" && ServiceOf(each.kind) == ServiceOf(open.kind); }) >= static_cast<std::ptrdiff_t>(kMostAtService)) return;
         if (const std::string why = m_keys->WhyNot(open.kind, open.most); !why.empty()) return End(open.id, "refused", why);
     } else if (WaitsForAway() || Before(open.id)) return;
     if (std::string wrong = m_uses.Begin(open.id, Now()); !wrong.empty()) return void(m_problem = std::move(wrong)); // the disk: the next round tries again
@@ -367,7 +370,7 @@ size_t Lender::Before(const std::string& id) const {
     size_t before = isOfService ? 0 : m_maker->Ahead();
     for (const Uses::Open& open : m_uses.All()) {
         if (open.id == id) break;
-        before += Stage(open) == "waits" && (isOfService ? ServiceOf(open) == ServiceOf(*own) : !IsOfService(open.kind));
+        before += Stage(open) == "waits" && (isOfService ? ServiceOf(open.kind) == ServiceOf(own->kind) : !IsOfService(open.kind));
     }
     return before;
 }
@@ -436,11 +439,15 @@ void Lender::TakeWord(const std::string& pc, const Json& word) {
     const Json say = word.at("say");
     if (say == "lend-uses") {
         const team::Members::Person* person = m_members.PersonOf(pc);
-        if (!person || !HasOnly(word, {"say"}) || m_asksAgain[pc] > SteadySeconds()) return;
-        m_asksAgain[pc] = SteadySeconds() + kBetweenAsks;
-        Json lines = Json::array();
-        for (const Uses::Line& line : m_uses.Newest(kNewest, person->id, Lent::Script)) lines.push_back({{"time", line.time}, {"pc", line.pc}, {"kind", line.kind}, {"minutes", line.minutes}, {"end", line.end}});
-        return SayTo(pc, {{"say", "lend-uses"}, {"lines", std::move(lines)}});
+        const bool isOfServices = HasOnly(word, {"say", "of"}) && word["of"] == "services";
+        if (!person || (!isOfServices && !HasOnly(word, {"say"}))) return;
+        double& again = m_asksAgain[{pc, isOfServices ? Lent::Services : Lent::Script}];
+        if (again > SteadySeconds()) return;
+        again = SteadySeconds() + kBetweenAsks;
+        Json answer = word;
+        answer["lines"] = Json::array();
+        for (const Uses::Line& line : m_uses.Newest(kNewest, person->id, isOfServices ? Lent::Services : Lent::Script)) answer["lines"].push_back({{"time", line.time}, {"pc", line.pc}, {"kind", line.kind}, {"minutes", line.minutes}, {"end", line.end}});
+        return SayTo(pc, std::move(answer));
     }
     if (!word.contains("id") || !IsHex(word["id"], kIdSize)) return;
     if (say == "lend-make") return TakeRequest(pc, word);
@@ -547,13 +554,17 @@ void Lender::Tell() {
 
 // ─── What the person of this PC does and sees ───────────────────────────────
 
-std::string Lender::Lend(const std::string& person, Minutes limit) {
+std::string Lender::Lend(const std::string& person, const std::string& kind, Minutes limit) {
     const bool isTaken = limit.day == 0 && limit.week == 0;
     if (!m_maker || m_place.empty()) return "The network is not ready yet. Try it again in a moment";
     if (!isTaken && !m_members.Find(person)) return "This person is not in the team";
+    if (IsOfService(kind)) {
+        if (!isTaken && !std::ranges::contains(m_keys->All(), kind, &Lendable::kind)) return "This cannot be lent";
+        return m_uses.SetLimit(person, kind, limit, 1);
+    }
     const std::optional<Able> able = m_maker->AbleNow();
     if (!isTaken && !able) return "There is no 3D script on this PC. Name it in AI Services first";
-    return m_uses.SetLimit(person, kScript, limit, able ? able->most : 0);
+    return m_uses.SetLimit(person, kind, limit, able ? able->most : 0);
 }
 
 std::string Lender::SetOnlyAway(bool isOnlyAway) { return m_place.empty() ? "The network is not ready yet. Try it again in a moment" : m_uses.SetOnlyAway(isOnlyAway); }
@@ -566,23 +577,47 @@ std::string Lender::Stop(const std::string& id) {
 }
 
 Json Lender::Board() const {
-    Json people = Json::array(), now = Json::array();
+    Json people = Json::array();
     const std::optional<Able> able = m_maker ? m_maker->AbleNow() : std::nullopt;
     for (const team::Members::Person& person : m_members.People()) {
-        if (&person == m_members.Me() && person.pcs.size() < 2) continue; // there is no other PC to lend it to
+        if (!HasOtherPc(m_members, person)) continue;
         const Minutes limit = m_uses.LimitOf(person.id, kScript), used = m_uses.Used(person.id, kScript, Now());
         people.push_back({{"person", person.id}, {"name", person.name}, {"day", limit.day}, {"week", limit.week}, {"usedDay", used.day}, {"usedWeek", used.week}});
     }
+    return {{"hasScript", able.has_value()}, {"most", able ? able->most : 0}, {"onlyAway", m_uses.IsOnlyAway()}, {"isAway", m_isAway}, {"people", std::move(people)}, {"now", NowOf(Lent::Script)}, {"services", ServicesBoard()}};
+}
+
+Json Lender::ServicesBoard() const {
+    Json all = Json::array(), people = Json::array();
+    for (const Lendable& each : m_maker ? m_keys->All() : std::vector<Lendable>{}) {
+        all.push_back({{"kind", each.kind}, {"service", ServiceOf(each.kind)}, {"name", each.name}, {"title", each.title}, {"unit", each.unit}, {"isReady", each.isReady}, {"why", each.why}, {"beginDay", each.usualDay}, {"beginWeek", 3 * each.usualDay}});
+        for (const team::Members::Person& person : m_members.People()) {
+            const Minutes limit = m_uses.LimitOf(person.id, each.kind), used = m_uses.Used(person.id, each.kind, Now());
+            if (!HasOtherPc(m_members, person) || (limit.day <= 0 && used.week <= 0)) continue;
+            people.push_back({{"person", person.id}, {"name", person.name}, {"kind", each.kind}, {"day", limit.day}, {"week", limit.week}, {"usedDay", used.day}, {"usedWeek", used.week}});
+        }
+    }
+    return {{"all", std::move(all)}, {"people", std::move(people)}, {"now", NowOf(Lent::Services)}};
+}
+
+Json Lender::NowOf(Lent group) const {
+    Json now = Json::array();
     for (const Uses::Open& open : m_uses.All())
-        if (!IsOfService(open.kind)) now.push_back({{"id", open.id}, {"person", open.person}, {"name", open.name}, {"pc", open.pc}, {"state", Stage(open)}, {"before", Stage(open) == "waits" && m_maker ? Before(open.id) : 0}, {"minutes", MinutesOf(open)}, {"asked", open.asked}, {"began", open.began}});
-    return {{"hasScript", able.has_value()}, {"most", able ? able->most : 0}, {"onlyAway", m_uses.IsOnlyAway()}, {"isAway", m_isAway}, {"people", std::move(people)}, {"now", std::move(now)}};
+        if (GroupOf(open.kind) == group) now.push_back({{"id", open.id}, {"person", open.person}, {"name", open.name}, {"pc", open.pc}, {"kind", open.kind}, {"state", Stage(open)}, {"before", Stage(open) == "waits" && m_maker ? Before(open.id) : 0}, {"minutes", MinutesOf(open)}, {"most", open.most}, {"asked", open.asked}, {"began", open.began}});
+    return now;
 }
 
 Json Lender::History() const {
+    Json history = HistoryOf(Lent::Script);
+    history["services"] = HistoryOf(Lent::Services);
+    return history;
+}
+
+Json Lender::HistoryOf(Lent group) const {
     Json lines = Json::array(), sums = Json::array();
     if (m_place.empty()) return {{"lines", lines}, {"sums", sums}};
-    for (const Uses::Line& line : m_uses.Newest(kNewest, "", Lent::Script)) lines.push_back(ToJson(line));
-    for (const Uses::Sum& sum : m_uses.Sums(Now(), Lent::Script)) sums.push_back({{"person", sum.person}, {"name", sum.name}, {"day", sum.day}, {"week", sum.week}, {"month", sum.month}});
+    for (const Uses::Line& line : m_uses.Newest(kNewest, "", group)) lines.push_back(ToJson(line));
+    for (const Uses::Sum& sum : m_uses.Sums(Now(), group)) sums.push_back({{"person", sum.person}, {"name", sum.name}, {"kind", sum.kind}, {"day", sum.day}, {"week", sum.week}, {"month", sum.month}});
     return {{"lines", std::move(lines)}, {"sums", std::move(sums)}};
 }
 

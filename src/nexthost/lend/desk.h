@@ -72,6 +72,9 @@ struct Lendable {
     std::string kind;
     /// Of the service, and of the kind of work.
     std::string name, title;
+    /// What is counted, such as "pictures", and how many of it a day begins with when the person lends it.
+    std::string unit;
+    double usualDay = 0;
     /// The most pictures that it takes.
     size_t takes = 0;
     bool isReady = false;

@@ -23,8 +23,8 @@ std::vector<HostOperation> Team::LendOperations() {
         if (m_state != State::Member) throw std::runtime_error("This PC is in no network");
     };
     return {
-        Pressed("team.lend", "Lends the 3D script of this PC to a person of the team: so many minutes of the graphics card for a `day` and for a `week`, with all their PCs together. 0 for both takes it away.", R"({"press": {"type": "string"}, "person": {"type": "string"}, "day": {"type": "number"}, "week": {"type": "number"}})", {"press", "person", "day", "week"}, check,
-            [this](HostBase& host, const HostCall& call) { return Done(host, m_lender.Lend(call.Get<std::string>("person", ""), {call.Get<double>("day", 0), call.Get<double>("week", 0)})); }),
+        Pressed("team.lend", "Lends the 3D script of this PC to a person of the team: so many minutes of the graphics card for a `day` and for a `week`, with all their PCs together. With `kind`, such as openai:image, a service with a key: so many things, tokens or decisions. The key stays here. 0 for both takes it away.", R"({"press": {"type": "string"}, "person": {"type": "string"}, "kind": {"type": "string"}, "day": {"type": "number"}, "week": {"type": "number"}})", {"press", "person", "day", "week"}, check,
+            [this](HostBase& host, const HostCall& call) { return Done(host, m_lender.Lend(call.Get<std::string>("person", ""), call.Get<std::string>("kind", lend::kScript), {call.Get<double>("day", 0), call.Get<double>("week", 0)})); }),
         Pressed("team.lend-away", "If what is lent begins only after 10 minutes without mouse and keyboard.", R"({"press": {"type": "string"}, "on": {"type": "boolean"}})", {"press", "on"}, check,
             [this](HostBase& host, const HostCall& call) { return Done(host, m_lender.SetOnlyAway(call.Get<bool>("on", true))); }),
         Pressed("team.lend-stop", "Ends what the graphics card makes for somebody else, or takes it out of the queue.", R"({"press": {"type": "string"}, "id": {"type": "string"}})", {"press", "id"}, check,
