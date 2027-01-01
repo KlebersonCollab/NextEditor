@@ -1,7 +1,9 @@
 /// A docker.exe for the tests: no Docker, no network, nothing of this PC is touched. What it has is state.json in the folder of the variable
 /// FAKE_DOCKER, and each call is a line of log.jsonl there. A program "in a container" is one of the sh of Git, in the folder of the mount.
 /// Files there that change what it does: stopped, context (the host), windows, wide (ps forgets its filters), fail.json {"create": times},
-/// slow.json {"create": milliseconds}. As "Docker Desktop.exe" it takes `stopped` away.
+/// slow.json {"create": milliseconds}. As "Docker Desktop.exe" it takes `stopped` away. With the variable FAKE_BOX the nextbox of a container
+/// that runs is fake_box.py.
+#include "fake_box.h"
 #include "platform/files.h"
 #include "platform/json_text.h"
 #include "platform/process.h"
@@ -9,6 +11,7 @@
 #include <format>
 #include <fstream>
 #include <windows.h>
+#include <tlhelp32.h>
 
 namespace {
 
@@ -117,6 +120,21 @@ void Create(const Parsed& parsed) {
     });
 }
 
+/// The nextbox in a container that stops ends with it.
+void LetBoxRun(bool runs) {
+    const wchar_t* folder = _wgetenv(L"FAKE_BOX_FOLDER");
+    if (!folder) return;
+    if (const fs::path gone = fs::path(folder) / "gone"; runs) fs::remove(gone);
+    else std::ofstream(gone, std::ios::app).flush();
+}
+
+/// What ports.cpp asks: the processor of Docker, the copy of nextbox and its start.
+bool IsOfBox(const std::string& verb, const Words& all) {
+    if (!_wgetenv(L"FAKE_BOX")) return false;
+    if (verb == "exec") return all.back().starts_with("/.nextbox-");
+    return verb == "cp" || (verb == "version" && all.back().contains("Arch"));
+}
+
 /// The end of a run in a container that is there.
 void StopRuns(const std::string& container, const Words& program) {
     With([&](Json& state) {
@@ -127,7 +145,7 @@ void StopRuns(const std::string& container, const Words& program) {
             else left[process] = each, hasOther |= each["container"] == container && each["run"] != "";
         }
         state["runs"] = left;
-        if (program.at(4) == "1" && !hasOther) Container(state, container)["State"]["Running"] = false;
+        if (program.at(4) == "1" && !hasOther) Container(state, container)["State"]["Running"] = false, LetBoxRun(false);
     });
 }
 
@@ -245,7 +263,7 @@ int Do(const Words& all) {
         for (const auto& [name, each] : state[deed == "ps" ? "containers" : "volumes"].items())
             if (Matches(deed == "ps" ? each["Config"]["Labels"] : each.value("Labels", Json()), parsed)) std::puts(name.c_str());
     });
-    else if (deed == "start" || deed == "stop") With([&](Json& state) { Container(state, parsed.words.at(0))["State"]["Running"] = deed == "start"; });
+    else if (deed == "start" || deed == "stop") With([&](Json& state) { Container(state, parsed.words.at(0))["State"]["Running"] = deed == "start", LetBoxRun(deed == "start"); });
     else if (deed == "rename") With([&](Json& state) { Container(state, parsed.words.at(0))["Name"] = "/" + parsed.words.at(1); });
     else if (deed == "rm" && verb == "image") With([&](Json& state) {
         for (const Json& each : state["containers"])
@@ -261,9 +279,23 @@ int Do(const Words& all) {
     return 0;
 }
 
+/// The true docker.exe does nothing then: it waits 5 seconds and ends with 1, for a person who opened it with two presses.
+bool IsOfDesktop() {
+    DWORD desktop = 0;
+    GetWindowThreadProcessId(GetShellWindow(), &desktop);
+    const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W each{.dwSize = sizeof each};
+    bool isOfDesktop = false;
+    for (BOOL has = Process32FirstW(all, &each); has; has = Process32NextW(all, &each))
+        if (each.th32ProcessID == GetCurrentProcessId()) isOfDesktop = desktop && each.th32ParentProcessID == desktop;
+    CloseHandle(all);
+    return isOfDesktop;
+}
+
 } // namespace
 
 int wmain(int count, wchar_t** arguments) {
+    if (IsOfDesktop()) return 1;
     wchar_t folder[MAX_PATH]{};
     GetEnvironmentVariableW(L"FAKE_DOCKER", folder, MAX_PATH);
     g_folder = folder;
@@ -282,6 +314,7 @@ int wmain(int count, wchar_t** arguments) {
         std::ofstream(g_folder / "log.jsonl", std::ios::app | std::ios::binary) << line.dump() << "\n";
     });
     try {
+        if (all.size() > 3 && !Has("stopped") && IsOfBox(all[2], all)) return GiveToBox(count, arguments);
         return Do(all);
     } catch (const Failure& failure) {
         std::fprintf(stderr, "Error response from daemon: %s\n", failure.text.c_str());

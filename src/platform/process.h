@@ -109,13 +109,14 @@ std::filesystem::path FindProgram(const wchar_t* name);
 
 /// The line that starts a program, as the programs of Windows take it apart.
 std::wstring CommandLineOf(const std::filesystem::path& program, const std::vector<std::string>& arguments);
-/// Opens a program that goes on when the editor ends. Returns false when it did not start.
+/// Opens a program that goes on when the editor ends. One that writes to a console has none to be seen. Returns false when it did not start.
 bool OpenProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments);
 /// Windows ends what was started from inside of an editor, by an agent or in a terminal, together with that editor. So this
 /// program starts again, with the same arguments, as if the desktop had opened it. Returns if it did, and then this one ends.
 bool StartApart();
 /// Starts a program that goes on when this one ends, also when this one was opened by an agent or in a terminal of an editor, as
 /// StartApart does. One that writes to a console has none to be seen. Returns its process, to close with CloseHandle, and null when it did not start.
+/// Not for docker.exe and others made with Cobra: as a child of the desktop they only tell the person to use a console, and end.
 void* OpenApart(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder);
 /// This program, to start itself as a child.
 std::filesystem::path OwnProgram();

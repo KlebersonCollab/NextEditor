@@ -461,7 +461,7 @@ bool OpenProgram(const std::filesystem::path& program, const std::vector<std::st
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION information{};
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &information)) return false;
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &information)) return false;
     CloseHandle(information.hThread);
     CloseHandle(information.hProcess);
     return true;

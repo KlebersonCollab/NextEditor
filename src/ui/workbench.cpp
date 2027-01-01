@@ -9,6 +9,7 @@
 #include "pulls/pulls_screen.h"
 #include "settings/settings.h"
 #include "team_page/assets.h"
+#include "terminal/container_ports.h"
 #include "ui/bars.h"
 #include "ui/file_icons.h"
 #include "ui/file_work.h"
@@ -685,10 +686,10 @@ void DrawTabWindows(App& app, const Editor*& begun, GroupFrame& frame) {
 
 // ─── Over everything ────────────────────────────────────────────────────────
 
-void DrawToasts(const App& app) {
+void DrawToasts(App& app) {
     ImGuiViewport* viewport = FrontViewport();
     ImDrawList* draw = ImGui::GetForegroundDrawList(viewport);
-    float bottom = viewport->Pos.y + viewport->Size.y - Px(44);
+    float bottom = viewport->Pos.y + viewport->Size.y - Px(44) - DrawPortNotice(app);
     const float widest = std::min(Px(560), viewport->Size.x * 0.6f);
     for (auto toast = app.toasts.rbegin(); toast != app.toasts.rend(); ++toast) {
         const bool isError = toast->level == LogLevel::Error, isWarning = toast->level == LogLevel::Warning;

@@ -1,4 +1,5 @@
 #pragma once
+#include "machines/port_rules.h"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -20,8 +21,16 @@ struct ContainerPlace {
 std::string NewRun();
 /// From a file that others can write, so nothing in it can be read by docker as another argument.
 bool IsWellFormed(const ContainerPlace& place);
-/// The container has the label of this project. Asks docker, so never on the thread of the window.
-bool IsOfProject(const ContainerPlace& place, const std::filesystem::path& project);
+/// What docker says of a container that a session before was in.
+struct KnownContainer {
+    /// It has the label of this project.
+    bool isOurs = false;
+    bool isRunning = false;
+    /// Of the label of its image and of the file as it is now.
+    PortRules ports;
+};
+/// Asks docker, so never on the thread of the window.
+KnownContainer LookAtContainer(const ContainerPlace& place, const std::filesystem::path& project, const std::filesystem::path& file);
 /// Ends what these runs started, also when the editor ends now. All are in one container.
 void EndRuns(const ContainerPlace& place, const std::vector<std::string>& runs, bool andContainer);
 

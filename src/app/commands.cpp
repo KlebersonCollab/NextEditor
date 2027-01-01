@@ -256,6 +256,7 @@ std::vector<Command> BuildCommands() {
         {"terminal.clear", "Terminal: Clear", icon::kEraser, 0, ClearTerminal, [](const App&) { return HasTerminal(); }, {}},
         {"terminal.kill", "Terminal: Kill Terminal", icon::kTrash2, 0, KillTerminal, [](const App&) { return HasTerminal(); }, {}},
         {"container.open", "Container: New Terminal in the Container", icon::kBox, 0, [](App& app) { app.containers.Open(app); }, [](const App& app) { return app.containers.HasFile(app); }, {}},
+        {"container.ports", "Container: Ports...", icon::kPlug, 0, [](App& app) { app.containers.ShowPorts(app); }, [](const App& app) { return app.containers.HasFile(app); }, {}},
         {"container.rebuild", "Container: Rebuild...", icon::kHammer, 0, [](App& app) { app.containers.Ask(app, ContainerDeed::Rebuild); }, [](const App& app) { return app.containers.HasFile(app); }, {}},
         {"container.stop", "Container: Stop...", icon::kSquare, 0, [](App& app) { app.containers.Ask(app, ContainerDeed::Stop); }, [](const App& app) { return app.containers.HasFile(app); }, {}},
         {"container.take-away", "Container: Take Away...", icon::kTrash2, 0, [](App& app) { app.containers.Ask(app, ContainerDeed::TakeAway); }, [](const App& app) { return app.containers.HasFile(app); }, {}},

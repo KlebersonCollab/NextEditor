@@ -1,10 +1,10 @@
 #include "terminal/container_place.h"
 #include "machines/container.h"
+#include "platform/files.h"
 #include "platform/process.h"
 #include <algorithm>
 #include <format>
 #include <random>
-#include <windows.h>
 
 namespace next {
 namespace {
@@ -23,22 +23,30 @@ std::string NewRun() {
 
 bool IsWellFormed(const ContainerPlace& place) { return IsOf(place.context, "_.+-") && IsOf(place.container, "") && IsOf(place.run, ""); }
 
-bool IsOfProject(const ContainerPlace& place, const std::filesystem::path& project) {
+KnownContainer LookAtContainer(const ContainerPlace& place, const std::filesystem::path& project, const std::filesystem::path& file) {
     const std::filesystem::path docker = FindDocker();
-    if (docker.empty() || !IsWellFormed(place)) return false;
+    if (docker.empty() || !IsWellFormed(place)) return {};
     const ProgramResult result = RunProgram(docker, {"--context", place.context, "container", "inspect", place.container}, HomeOfUser());
     const Json all = Json::parse(result.output, nullptr, false);
-    if (result.code || !all.is_array() || all.size() != 1) return false;
-    const Json label = all[0].value(Json::json_pointer("/Config/Labels/" + std::string(kProjectLabel)), Json());
-    return label.is_string() && label.get<std::string>() == NumberOfProject(project);
+    if (result.code || !all.is_array() || all.size() != 1) return {};
+    const auto labelOf = [&](const std::string& name) {
+        const Json label = all[0].value(Json::json_pointer("/Config/Labels/" + name), Json());
+        return label.is_string() ? label.get<std::string>() : "";
+    };
+    if (labelOf(kProjectLabel) != NumberOfProject(project)) return {};
+    KnownContainer known{.isOurs = true, .isRunning = all[0].value(Json::json_pointer("/State/Running"), Json()) == true, .ports = {}};
+    if (known.isRunning && !file.empty()) known.ports = ReadDevcontainer(ReadFile(file), labelOf("devcontainer.metadata"), {project, file, "", [](const std::string&) { return std::optional<std::string>(); }}).ports;
+    return known;
 }
 
 void EndRuns(const ContainerPlace& place, const std::vector<std::string>& runs, bool andContainer) {
     const std::filesystem::path docker = FindDocker();
     if (docker.empty() || !IsWellFormed({place.context, place.container, "0"})) return;
-    Arguments all{"--context", place.context};
-    for (const std::string& each : StopArguments(place.container, runs, andContainer)) all.push_back(each);
-    if (const HANDLE process = OpenApart(docker, all, HomeOfUser())) CloseHandle(process);
+    Arguments all = StopArguments(place.container, runs, andContainer);
+    // Docker has all of it in a moment and goes on without docker.exe, so that one may end with an editor that an agent opened.
+    all.insert(all.begin() + 1, "--detach");
+    all.insert(all.begin(), {"--context", place.context});
+    OpenProgram(docker, all);
 }
 
 } // namespace next

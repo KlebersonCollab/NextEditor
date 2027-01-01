@@ -7,6 +7,7 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/json_text.h"
+#include "terminal/container_ports.h"
 #include "terminal/terminal.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
@@ -104,6 +105,7 @@ void ContainerMenu::DrawDeedEntries(App& app, const fs::path& file) {
     if (file.empty() || !std::ranges::contains(found.files, file, &File::path)) return;
     ImGui::Separator();
     std::optional<ContainerDeed> deed;
+    if (MenuEntry("Ports...", icon::kPlug)) ShowPorts(app, file);
     if (MenuEntry("Stop Container...", icon::kSquare)) deed = ContainerDeed::Stop;
     if (MenuEntry("Rebuild Container...", icon::kHammer)) deed = ContainerDeed::Rebuild;
     if (MenuEntry("Take Away Container...", icon::kTrash2)) deed = ContainerDeed::TakeAway;
@@ -128,9 +130,16 @@ void ContainerMenu::UseImage(App& app) {
     if (CanUseImage(app) && MayStart(app)) m_image = "", m_problem.clear();
 }
 
+void ContainerMenu::ShowPorts(App& app, const fs::path& path) {
+    const Found found = Look(app);
+    auto file = std::ranges::find(found.files, path.empty() ? ContainerInFront() : path, &File::path);
+    if (file == found.files.end()) file = found.files.begin();
+    if (file != found.files.end() && MayStart(app)) m_ports = *file;
+}
+
 // ─── The questions ──────────────────────────────────────────────────────────
 
-bool ContainerMenu::IsAsking() const { return m_deed || m_image || AskingContainer().second; }
+bool ContainerMenu::IsAsking() const { return m_deed || m_image || m_ports || AskingContainer().second; }
 
 bool ContainerMenu::BeginBox(const std::string& title, const std::string& key) {
     const std::string name = title + kContainerQuestion;
@@ -278,12 +287,26 @@ void ContainerMenu::DrawOfWork(App& app) {
     if (answer) work->Answer(*answer);
 }
 
+void ContainerMenu::DrawPortList(App& app) {
+    const std::string title = "Ports of " + m_ports->name;
+    if (!BeginBox(title, title)) return;
+    m_mayAnswer = !IsAgentInput() && !isDriven;
+    DrawPorts(app, m_ports->path);
+    ImGui::Spacing();
+    // Enter is for the field, so only Escape is the button too.
+    const bool isDone = TextButton(icon::kX, "Done", true) || ImGui::Shortcut(ImGuiKey_Escape);
+    if (isDone) ImGui::CloseCurrentPopup();
+    EndBox();
+    if (isDone) m_ports.reset();
+}
+
 void ContainerMenu::DrawQuestion(App& app) {
     Look(app); // so that the commands know it before the first menu opens
     m_mayAnswer = false;
     if (m_deed) DrawDeed(app);
     else if (m_image) DrawImage(app);
     else if (AskingContainer().second) DrawOfWork(app);
+    else if (m_ports) DrawPortList(app);
     else m_shown.clear();
 }
 
@@ -292,13 +315,13 @@ std::string ContainerMenu::State() const {
     Json files = Json::array();
     for (const File& each : m_found.files) files.push_back(each.name);
     Json lines = Json::array();
-    std::string asks = m_deed ? "deed" : m_image ? "image" : "";
+    std::string asks = m_deed ? "deed" : m_image ? "image" : m_ports ? "ports" : "";
     if (const ContainerWork* work = AskingContainer().second)
         if (const std::optional<ContainerQuestion> question = work->Question()) {
             asks = question->kind == ContainerQuestion::Kind::StartDocker ? "docker" : question->kind == ContainerQuestion::Kind::Features ? "features" : "reaches";
             for (const ContainerReach& each : question->reaches) lines.push_back(each.line);
         }
-    return std::format("\"containers\":{},\"containerAsks\":{},\"containerLines\":{},\"containerMayAnswer\":{}", files.dump(), Quoted(asks), lines.dump(-1, ' ', false, Json::error_handler_t::replace), m_mayAnswer);
+    return std::format("\"containers\":{},\"containerAsks\":{},\"containerLines\":{},\"containerMayAnswer\":{},{}", files.dump(), Quoted(asks), lines.dump(-1, ' ', false, Json::error_handler_t::replace), m_mayAnswer, PortsState());
 }
 
 } // namespace next

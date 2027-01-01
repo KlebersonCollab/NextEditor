@@ -29,6 +29,8 @@ public:
     /// Asks, and then stops it, makes it anew or takes it away. Without a file it is the one of the terminal in front, or of the first file.
     void Ask(App& app, ContainerDeed deed, const std::filesystem::path& file = {});
     void UseImage(App& app);
+    /// Opens the list of its ports. Without a file it is the same container as in Ask.
+    void ShowPorts(App& app, const std::filesystem::path& file = {});
     bool HasFile(const App& app) const;
     bool CanUseImage(const App& app) const;
     /// The person is at the keys and trusts the folder. Asks for the trust when it is not there.
@@ -65,12 +67,15 @@ private:
     void DrawDeed(App& app);
     void DrawImage(App& app);
     void DrawOfWork(App& app);
+    void DrawPortList(App& app);
 
     mutable Found m_found;
     mutable Later<Found> m_looking;
     mutable double m_lookedAt = -1;
     std::optional<Deed> m_deed;
     std::optional<std::string> m_image;
+    /// The container whose ports are on the screen.
+    std::optional<File> m_ports;
     std::string m_problem;
     /// What the box asks now, and since when.
     std::string m_shown;

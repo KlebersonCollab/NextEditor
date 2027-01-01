@@ -11,6 +11,7 @@
 #include "remote/keepers.h"
 #include "settings/settings.h"
 #include "terminal/container_place.h"
+#include "terminal/container_ports.h"
 #include "terminal/shell_console.h"
 #include "terminal/shell_kinds.h"
 #include "terminal/sign_fonts.h"
@@ -87,7 +88,7 @@ struct InContainer {
     /// A shell of the session before says where it is, and that file can have been written by others. Nothing is stopped there before
     /// Docker said that the container is of this project.
     bool isOurs = false;
-    Later<bool> asking;
+    Later<KnownContainer> asking;
 };
 
 struct Shell {
@@ -268,7 +269,7 @@ void Open(const App& app, const ShellKind& kind, const Shell* beside = nullptr, 
     shell.name = kind.name;
     shell.kind = kind;
     shell.box.place = before.inside;
-    if (!before.inside.container.empty()) shell.box.asking.Start([place = before.inside, project = app.folder] { return IsOfProject(place, project); });
+    if (!before.inside.container.empty()) shell.box.asking.Start([place = before.inside, project = app.folder, file = kind.devcontainer] { return LookAtContainer(place, project, file); });
     else if (!kind.devcontainer.empty()) return StartWork(app, shell, ContainerDeed::Open);
     if (before.keeper.empty() || !shell.console.Attach(before.keeper)) return StartAfter(app, shell, before);
     shell.folder = before.folder, shell.comesBack = before;
@@ -342,6 +343,7 @@ std::vector<int> LeaveContainer(const fs::path& file, const std::string& unless)
     for (Shell& shell : All().shells) {
         if (shell.kind.devcontainer != file || shell.box.place.container.empty() || shell.box.place.container == unless) continue;
         All().containers.erase(shell.box.place.container);
+        EndPorts(shell.box.place.container);
         shell.box.isOurs = false, left.push_back(shell.id);
     }
     return left;
@@ -354,6 +356,7 @@ void EnterContainer(App& app, Shell& shell, const ReadyContainer& ready) {
     ContainerPlace& place = shell.box.place;
     place = {ready.context, ready.run.container, NewRun(), ready.stopsWithWindow};
     shell.box.isOurs = true, all.containers[place.container] = place;
+    BeginPorts(place, shell.kind.devcontainer, NameOfContainer(app.folder, shell.kind.devcontainer), ready.ports);
     shell.kind.program = FindDocker(), shell.kind.arguments = TerminalArguments(ready, place.run);
     shell.notice = ready.notice;
     // Its terminal begins with an empty screen, so what the work said goes above it.
@@ -392,7 +395,10 @@ void ReadShells(App& app) {
     Terminals& all = All();
     std::vector<int> ended;
     for (Shell& shell : all.shells) {
-        if (const std::optional<bool> isOurs = shell.box.asking.Take(); isOurs && *isOurs) shell.box.isOurs = true, all.containers.try_emplace(shell.box.place.container, shell.box.place);
+        if (const std::optional<KnownContainer> known = shell.box.asking.Take(); known && known->isOurs) {
+            shell.box.isOurs = true, all.containers.try_emplace(shell.box.place.container, shell.box.place);
+            if (known->isRunning && shell.problem.empty() && !app.containers.isDriven) BeginPorts(shell.box.place, shell.kind.devcontainer, NameOfContainer(app.folder, shell.kind.devcontainer), known->ports);
+        }
         if (!shell.problem.empty()) continue;
         if (shell.box.work) {
             for (const int id : FollowWork(app, shell)) ended.push_back(id);
@@ -1071,11 +1077,12 @@ Json KeepTerminals() {
 }
 
 void EndTerminals(bool goOn) {
+    EndAllPorts();
     // A window that closes right after it opened still hears from docker whose container it is, or that one would run on.
     const auto until = std::chrono::steady_clock::now() + kLongestAnswer;
     for (Shell& shell : All().shells) {
         while (shell.box.asking.IsWorking()) {
-            if (const std::optional<bool> isOurs = shell.box.asking.Take()) shell.box.isOurs = *isOurs;
+            if (const std::optional<KnownContainer> known = shell.box.asking.Take()) shell.box.isOurs = known->isOurs;
             else if (std::chrono::steady_clock::now() > until) break;
             else std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
@@ -1154,6 +1161,7 @@ std::string ShellState() {
 
 void ReadTerminals(App& app) {
     ReadShells(app);
+    ReadPorts(app);
     ReadScriptOutput(app);
 }
 
