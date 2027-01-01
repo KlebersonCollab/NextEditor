@@ -7,6 +7,8 @@ use iroh::RelayUrl;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::records;
+
 /// The secret half of the key of this PC. It has no `Debug`, so no text can be made of it.
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -208,6 +210,8 @@ pub enum Order {
     },
     /// Signs the next change and gives it back. It counts only after it came with `members`.
     Sign(Action),
+    /// Signs or checks the bytes of records of assets.
+    Records(records::Ask),
     /// One line for another PC, on the stream `team`.
     Send {
         to: Key,
@@ -259,6 +263,14 @@ pub fn read(line: &[u8], is_check: bool) -> Result<Order, &'static str> {
             fields["do"] = Value::String(what);
             let ask = serde_json::from_value(fields).map_err(|_| "bad-ask")?;
             Ok(Order::Door(ask))
+        }
+        "sign-records" => {
+            let sign = serde_json::from_value(fields).map_err(|_| "bad-records")?;
+            Ok(Order::Records(records::Ask::Sign(sign)))
+        }
+        "check-records" => {
+            let check = serde_json::from_value(fields).map_err(|_| "bad-records")?;
+            Ok(Order::Records(records::Ask::Check(check)))
         }
         "send" => {
             let Send { to, line } = serde_json::from_value(fields).map_err(|_| "bad-send")?;

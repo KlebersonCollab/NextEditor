@@ -7,7 +7,10 @@ writes what else it has to do to orders.jsonl, one object in each line:
   {"answers": {"<do>": [...]}}   says these lines to an order from now on, and not its usual ones. An empty list is silence,
                                  and null brings the usual ones back
   {"change": {"change": ...}}    what an owner on another computer did. The key "me" is the one of this computer
-The list of the network is in list.json, so it is there after a start too. The fake checks no right and no signature.
+The list of the network is in list.json, so it is there after a start too. The fake checks no right and no signature of the list.
+For the records of assets it has signatures of its own: see sign.
+
+wires.json has the folders of other ones by the ids of their computers: what is sent to these comes out there, while they run.
 """
 import hashlib
 import json
@@ -49,7 +52,7 @@ def change(what, **fields):
     now["number"] += 1
     persons = now["persons"]
     if what in ("make", "add"):
-        pc = {"id": fields["key"], "pc": fields["pc"]}
+        pc = {"id": fields["key"], "pc": fields["pc"], "number": now["number"]}
         if person := next((each for each in persons if each["person"] == fields["person"]), None):
             person["pcs"].append(pc)
         else:
@@ -73,9 +76,27 @@ def members(changes=()):
     say("members", **now, me=mine, **({"changes": list(changes)} if changes else {}))
 
 
+def sign(key, record):
+    """Stands for the signature of these bytes by this computer."""
+    return hashlib.sha256((key + record).encode()).hexdigest() * 2
+
+
+def send(order):
+    wires = ROOM / "wires.json"
+    if to := json.loads(wires.read_text(encoding="utf-8")).get(order["to"]) if wires.exists() else None:
+        with open(Path(to) / f"wire-{me}.jsonl", "a", encoding="utf-8") as file:
+            file.write(json.dumps({"say": {"is": "came", "id": me, "line": order["line"]}}) + "\n")
+
+
 def usual(order):
     do = order["do"]
-    if do == "open":
+    if do == "send":
+        send(order)
+    elif do == "sign-records":
+        say("signed-records", batch=order["batch"], signs=[sign(me, each) for each in order["records"]])
+    elif do == "check-records":
+        say("checked-records", batch=order["batch"], good=[each["sign"] == sign(each["key"], each["bytes"]) for each in order["records"]])
+    elif do == "open":
         say("is-open", id=me, port=order.get("port") or 41000, version="fake", protocol=1)
         say("relay", on=True)
         say("door", on=True)
@@ -104,13 +125,26 @@ def usual(order):
 
 def obey():
     """Reads what the test wants, from the start of this program on."""
-    file = ROOM / "orders.jsonl"
-    done = len(file.read_bytes()) if file.exists() else 0
+    def files():
+        return [ROOM / "orders.jsonl", *ROOM.glob("wire-*.jsonl")]
+
+    def read(file, done):
+        """The whole lines after these bytes, and where they end."""
+        if not file.exists():
+            return [], done
+        with open(file, "rb") as text:
+            text.seek(done)
+            new = text.read()
+        whole = new.rfind(b"\n") + 1
+        return new[:whole].split(b"\n")[:-1], done + whole
+
+    done = {file: file.stat().st_size for file in files() if file.exists()}
     while True:
-        text = file.read_bytes() if file.exists() else b""
-        whole = text.rfind(b"\n") + 1
-        for line in text[done:whole].splitlines():
-            order = json.loads(line)
+        orders = []
+        for file in files():
+            lines, done[file] = read(file, done.get(file, 0))
+            orders += map(json.loads, lines)
+        for order in orders:
             if "say" in order:
                 put(order["say"])
             if "fall" in order:
@@ -120,7 +154,6 @@ def obey():
                 change(what, **{key: me if value == "me" and key != "person" else value for key, value in order["change"].items()})
             for do, lines in order.get("answers", {}).items():
                 answers.pop(do, None) if lines is None else answers.update({do: lines})
-        done = max(done, whole)
         time.sleep(0.02)
 
 

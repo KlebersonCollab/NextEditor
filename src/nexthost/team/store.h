@@ -67,6 +67,8 @@ public:
     bool Settle();
     bool IsSettled() const { return m_place != m_folder / kNew; }
 
+    /// The folder of the network. It has another name after Settle.
+    const std::filesystem::path& Place() const { return m_place; }
     /// Every change of the list, the oldest first.
     const Json& Changes() const { return m_changes; }
     /// Writes them before anybody hears of them. A change with a number that is known takes the place of that one and of those after

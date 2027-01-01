@@ -1,0 +1,59 @@
+#include "nexthost/team/team.h"
+#include "platform/files.h"
+
+/// What the page asks of the projects that the team shares.
+namespace next::team {
+namespace {
+
+constexpr HostRoles kForWindows = static_cast<HostRoles>(HostRole::Window);
+
+std::string TextOf(const HostCall& call, const char* name) { return call.Get<std::string>(name, ""); }
+
+} // namespace
+
+Json Team::ShareProject(const HostCall& call) {
+    std::string id = TextOf(call, "id"), problem;
+    if (id.empty() && !AddRandomHex(20, id)) throw std::runtime_error("Windows gave no number for this project"); // a folder without git
+    const std::optional<Shared> shared = ReadShared({{"id", id}, {"name", TextOf(call, "name")}, {"git", TextOf(call, "git")}, {"all", call.Get<std::string>("all", "changes")}, {"people", call.Get<Json>("people", Json::object())}}, problem);
+    if (shared) problem = m_meeting.Share(*shared, PathFrom(TextOf(call, "folder")));
+    if (!problem.empty()) throw std::runtime_error("The project is not shared: " + problem);
+    return {{"id", id}};
+}
+
+std::vector<HostOperation> Team::ProjectOperations() {
+    const auto checkMember = [this](const HostCall&) {
+        CheckOrder();
+        if (m_state != State::Member) throw std::runtime_error("This PC is in no network");
+    };
+    const auto checkShared = [this](const HostCall& call) {
+        if (!m_meeting.Has(TextOf(call, "id"))) throw std::runtime_error("This project is not shared here");
+    };
+    return {
+        {"team.projects", "The projects that this PC shares with the team.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return m_meeting.List(); }, true},
+        {"team.assets", "500 assets of a shared project from the number `from` on, by their paths. The first call has no `list`, and the next ones have the number that it gave.", R"({"id": {"type": "string"}, "list": {"type": "integer"}, "from": {"type": "integer"}})", {"id"}, RemoteEffect::Reads, kForWindows,
+         [this, checkShared](HostBase&, HostCall& call) -> std::optional<Json> {
+             checkShared(call);
+             Json assets = m_meeting.Assets(TextOf(call, "id"), call.Get<long long>("list", 0), static_cast<size_t>(std::max(0ll, call.Get<long long>("from", 0))));
+             if (assets.is_null()) throw std::runtime_error("This list is not there any more. Ask for it from its start");
+             return assets;
+         }, true},
+        Pressed("team.share", "Shares a folder of this PC with the team, or changes its name and rights. The id is the first commit of its git. Without one it gets a new one, which the others have to give.", R"({"press": {"type": "string"}, "folder": {"type": "string"}, "name": {"type": "string"}, "id": {"type": "string"}, "git": {"type": "string"}, "all": {"type": "string"}, "people": {"type": "object"}})", {"press", "folder", "name"}, checkMember, [this](HostBase&, const HostCall& call) { return ShareProject(call); }),
+        Pressed("team.unshare", "This PC shares the project no more. The files stay where they are.", R"({"press": {"type": "string"}, "id": {"type": "string"}})", {"press", "id"}, checkShared,
+            [this](HostBase&, const HostCall& call) {
+                if (const std::string problem = m_meeting.Unshare(TextOf(call, "id")); !problem.empty()) throw std::runtime_error("The project is still shared: " + problem);
+                return Json::object();
+            }),
+        {"team.tell-files", "Only for a check: what would have been seen in the folder of a shared project. A file without an id was deleted.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
+         [this, checkShared](HostBase& host, HostCall& call) -> std::optional<Json> {
+             if (!host.IsHidden()) throw std::runtime_error("This is only for a check");
+             checkShared(call);
+             std::vector<Meeting::Change> changes;
+             for (const Json& file : call.Get<Json>("files", Json::array())) changes.push_back({file.at("path"), file.value("id", ""), file.value("size", uint64_t{0}), file.value("time", int64_t{0})});
+             m_meeting.Changed(TextOf(call, "id"), std::move(changes));
+             host.Wake();
+             return Json::object();
+         }, true},
+    };
+}
+
+} // namespace next::team

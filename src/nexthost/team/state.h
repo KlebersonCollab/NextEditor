@@ -85,6 +85,12 @@ public:
     Made MakeNewest(const std::string& path, const std::string& id, uint64_t size, int64_t time);
     /// Somebody was taken out, and a PC that is new would refuse what they signed. This PC signs those versions. A path with two versions waits for the person.
     std::vector<Record> SignAgain(uint32_t pc);
+    /// What Means::sign gives when the signature comes later. Until SetSign, nothing of this state may be told.
+    static constexpr const char* kSignedLater = "-";
+    /// False when the record is no current version any more, so that nobody has to hear of it.
+    bool SetSign(const Record& record);
+    /// The current versions that wait for SetSign.
+    std::vector<Record> Unsigned() const;
 
     /// The first message of a meeting. One side sends it, and each gives what Receive answers to the other until nothing is answered.
     Json Digests() const;

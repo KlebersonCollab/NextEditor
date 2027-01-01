@@ -14,6 +14,8 @@ class Members {
 public:
     struct Pc {
         std::string id, name;
+        /// Of the change that let it in: the records of assets name it by this. Never given twice, and 0 when the program did not say it.
+        uint32_t number = 0;
     };
     struct Person {
         std::string id, name;
@@ -47,6 +49,8 @@ public:
     const Person* Find(std::string_view person) const;
     /// Whose PC it is, and null when the list does not have it.
     const Person* PersonOf(std::string_view pc) const;
+    /// The PC with this number and its person, both null when the list does not have it (any more).
+    std::pair<const Person*, const Pc*> WithNumber(uint32_t number) const;
 
     /// Only of a PC that is in the list, and null for another.
     Way* WayOf(const std::string& pc);

@@ -1,9 +1,10 @@
 //! nextlink: the connections between the computers of a team, for the host of NextEditor.
 //!
 //! Lines of JSON in: `open`, `members`, `sign`, `send`, for the door on the server `make`,
-//! `new-code`, `stop-code`, `enter`, `wait`, `knocks`, `answer`, `change`, and for files `hash`,
-//! `offer`, `withdraw`, `fetch`, `stop`, `limit`. Lines of JSON out: `is-open`, `relay`, `members`,
-//! `signed`, `is-on`, `way`, `came`, `is-off`, `failed`, `bad-command`, of the door `door`, `made`,
+//! `new-code`, `stop-code`, `enter`, `wait`, `knocks`, `answer`, `change`, for records of assets
+//! `sign-records` and `check-records`, and for files `hash`, `offer`, `withdraw`, `fetch`, `stop`,
+//! `limit`. Lines of JSON out: `is-open`, `relay`, `members`,
+//! `signed`, `signed-records`, `checked-records`, `is-on`, `way`, `came`, `is-off`, `failed`, `bad-command`, of the door `door`, `made`,
 //! `code`, `no-code`, `knocked`, `not-let-in`, `knocks`, `answered`, `changed`, `taken-out`, and for
 //! files `hashed`, `piece-count`, `whole`, `gone`, `gave`, `wrong-piece`. The fields of the first
 //! ones are in `orders.rs`. It ends when its input ends.
@@ -17,6 +18,7 @@ mod net;
 mod orders;
 mod out;
 mod pieces;
+mod records;
 mod streams;
 mod why;
 
@@ -35,6 +37,7 @@ use members::Members;
 use net::Net;
 use orders::{AtDoor, Open, Order};
 use out::Out;
+use records::Records;
 
 /// 10 thousand changes, each with the longest names.
 const ORDER_LIMIT: usize = 8 << 20;
@@ -43,6 +46,7 @@ const ORDER_LIMIT: usize = 8 << 20;
 struct Link {
     net: Arc<Net>,
     members: Arc<Members>,
+    records: Records,
     door: Option<mpsc::UnboundedSender<AtDoor>>,
 }
 
@@ -63,7 +67,13 @@ impl Link {
             door.is_some(),
         ));
         let door = door.map(|door| door::start(door, members.clone(), net.clone(), out.clone()));
-        Ok(Link { net, members, door })
+        let records = Records::start(members.clone(), out.clone());
+        Ok(Link {
+            net,
+            members,
+            records,
+            door,
+        })
     }
 
     fn follow(&self, order: Order, out: &Out) {
@@ -88,6 +98,7 @@ impl Link {
                     out.say(failed(what, "no-door"));
                 }
             }
+            Order::Records(ask) => self.records.ask(ask),
             Order::Send { to, line } => {
                 if let Err(why) = self.net.send(&to, &line) {
                     out.say(json!({"is": "failed", "what": "send", "id": to, "why": why}));

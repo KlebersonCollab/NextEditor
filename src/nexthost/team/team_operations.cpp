@@ -213,7 +213,7 @@ std::vector<HostOperation> Team::Operations() {
         CheckOwner(true);
         if (m_members.Role() != "second") throw std::runtime_error("You are the owner already");
     };
-    return {
+    std::vector<HostOperation> operations = {
         {"team.board", "What the page Team shows. With the number of the last one it waits until something changes.", R"({"after": {"type": "integer"}, "seconds": {"type": "number"}})", {}, RemoteEffect::Reads, kForWindows,
          [this](HostBase&, HostCall& call) -> std::optional<Json> {
              if (call.Get<long long>("after", 0) == m_version && call.seconds < std::min(kLongestWait, call.Get<double>("seconds", 0))) return std::nullopt;
@@ -244,6 +244,8 @@ std::vector<HostOperation> Team::Operations() {
              return Json::object();
          }, true},
     };
+    std::ranges::move(ProjectOperations(), std::back_inserter(operations));
+    return operations;
 }
 
 } // namespace next::team

@@ -80,6 +80,8 @@ void Team::TakeLine(HostBase& host, const Json& line) {
         if (TakeWay(kind, line.at("id"), line)) KeepNow(host);
     } else if (kind == "came") {
         TakeWord(host, line.at("id"), line.at("line"));
+    } else if (kind == "signed-records" || kind == "checked-records") {
+        m_meeting.TakeBatch(line);
     } else if (kind == "failed" || kind == "bad-command") {
         TakeFailure(host, line);
     }
@@ -114,6 +116,7 @@ void Team::TakeMembers(HostBase& host, const Json& line) {
     LookAtCode(host, hasNews ? *changes : Json::array());
     if (isFirst) SayKnocks();
     if (!hasNews) return;
+    m_meeting.ListChanged();
     for (const auto& [pc, way] : m_members.Ways()) {
         if (!way.IsOn()) continue;
         SendChanges(pc, *m_members.WayOf(pc));
@@ -148,6 +151,7 @@ bool Team::TakeWay(const std::string& kind, const std::string& pc, const Json& l
     if (!way) return false;
     m_isUnkept = true;
     if (kind == "is-off") {
+        m_meeting.SetOff(pc);
         // Both called at once, and the other one of the two connections stays.
         if (line.value("why", "") == "called-twice") return *way = {.way = "calling"}, false;
         *way = {.way = "off"};
@@ -162,6 +166,7 @@ bool Team::TakeWay(const std::string& kind, const std::string& pc, const Json& l
     m_store.kept.seen[pc] = Now();
     SayTo(pc, {{"say", "hello"}, {"build", m_build}, {"number", m_store.Changes().size()}});
     SayCode(pc);
+    m_meeting.SetOn(pc);
     return isFirst;
 }
 
@@ -183,6 +188,8 @@ void Team::TakeWord(HostBase& host, const std::string& pc, const Json& word) {
         TakeCodeOf(host, pc, word);
     } else if (say == "asks-code") {
         SayCode(pc);
+    } else if (say == "state" || say == "taken") {
+        m_meeting.TakeWord(pc, word);
     }
 }
 

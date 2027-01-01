@@ -306,6 +306,25 @@ std::vector<Record> State::SignAgain(uint32_t pc) {
     return made;
 }
 
+bool State::SetSign(const Record& record) {
+    Entry* const entry = Find(record.path);
+    if (!entry) return false;
+    const auto hash = Hash(SignedBytes(m_project, record)); // the signature is not in it
+    const auto head = std::ranges::find(entry->heads, Mark{hash[0], hash[1]}, &Head::mark);
+    if (head == entry->heads.end()) return false;
+    head->record.sign = record.sign;
+    return true;
+}
+
+std::vector<Record> State::Unsigned() const {
+    std::vector<Record> records;
+    for (const Group& group : m_groups)
+        for (const auto& [path, entry] : group)
+            for (const Head& head : entry.heads)
+                if (head.record.sign == kSignedLater) records.push_back(head.record);
+    return records;
+}
+
 Json State::Digests() const {
     std::string all;
     for (const uint64_t digest : m_digests) all += std::format("{:016x}", digest);

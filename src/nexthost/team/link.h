@@ -28,6 +28,8 @@ public:
     std::vector<Json> Take(HostBase& host, bool& hasFallen);
 
     void Say(const Json& order);
+    /// An order that is text already.
+    void SayText(std::string order) { Give(std::move(order) + "\n"); }
     /// The same with one member more, which is a secret. It is put together only while it is written.
     void Say(const Json& order, std::string_view name, std::string_view secret);
 

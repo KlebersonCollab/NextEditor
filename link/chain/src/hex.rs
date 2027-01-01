@@ -20,6 +20,19 @@ impl<const N: usize> Hex<N> {
     }
 }
 
+/// Bytes of any count, written in the same way.
+pub struct Bytes(pub Vec<u8>);
+
+impl<'de> Deserialize<'de> for Bytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let bytes = HEXLOWER.decode(text.as_bytes());
+        bytes
+            .map(Bytes)
+            .map_err(|_| de::Error::custom("not hex letters"))
+    }
+}
+
 impl<const N: usize> fmt::Display for Hex<N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&HEXLOWER.encode(&self.0))

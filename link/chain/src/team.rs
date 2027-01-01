@@ -30,6 +30,9 @@ pub struct Pc {
     /// The id of its person.
     pub person: String,
     pub name: String,
+    /// Of the change that let it in, so no two PCs have the same one, and one that comes back gets
+    /// another. It is the same on every PC.
+    pub number: u64,
 }
 
 /// Who is in the team after some change. There is always one owner, with one PC or more.
@@ -52,6 +55,7 @@ impl Team {
         let pc = Pc {
             person: person.clone(),
             name: pc.clone(),
+            number: change.number,
         };
         Ok(Team {
             persons: BTreeMap::from([(person.clone(), owner)]),
@@ -130,6 +134,7 @@ impl Team {
                 let pc = Pc {
                     person: person.clone(),
                     name: pc.clone(),
+                    number: change.number,
                 };
                 self.pcs.insert(*key, pc);
             }

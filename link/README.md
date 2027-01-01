@@ -29,6 +29,8 @@ In, each with `"do"`:
 | `open` | `key` (64 hex letters: 32 random bytes that the host makes and seals), `network` (absent only for who makes one), `relay`, `listen` (`["0.0.0.0", "::"]` in the product, no usual value), `port` (the one of the last time), `askModem` (UPnP, off), `addresses` (`{"<id>": ["ip:port"]}`) |
 | `members` | `changes`: the whole chain, or what comes after the changes that are known |
 | `sign` | `change` and its fields. It comes back as `signed` and **counts only after it came with `members`**, so the door can take it first |
+| `sign-records` | `batch` (any number of the host), `records`: the bytes of each record of an asset in hex. Comes back as `signed-records` with `batch` and `signs`. The words `next-team record 1` go in front of the bytes, so **no such signature counts for a change of the list** |
+| `check-records` | `batch`, `records`: of each one `key` (of the PC, as the list has it), `bytes`, `sign`. Comes back as `checked-records` with `batch` and `good`, a true or false for each |
 | `send` | `to`, `line` (an object, at most 1 MB) |
 | `hash` | `path`. Comes back as `hashed` with the id of the file |
 | `offer`, `withdraw` | `file` (the id), `path`: others may get it from there, or not any more. Say `offer` before the others are told that the file is here: who asks sooner gets `gone` |

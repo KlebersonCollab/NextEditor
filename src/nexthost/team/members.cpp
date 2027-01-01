@@ -68,7 +68,7 @@ void Members::Take(const Json& line) {
     for (const Json& each : line.at("persons")) {
         Person person{each.at("person"), ShownName(each.at("name").get_ref<const std::string&>()), each.at("role"), {}};
         for (const Json& pc : each.at("pcs")) {
-            person.pcs.push_back({pc.at("id"), ShownName(pc.at("pc").get_ref<const std::string&>())});
+            person.pcs.push_back({pc.at("id"), ShownName(pc.at("pc").get_ref<const std::string&>()), pc.value("number", 0u)});
             const auto known = m_ways.find(person.pcs.back().id);
             ways[person.pcs.back().id] = known == m_ways.end() ? Way() : known->second;
         }
@@ -88,6 +88,13 @@ const Members::Person* Members::PersonOf(std::string_view pc) const {
     for (const Person& person : m_people)
         if (std::ranges::find(person.pcs, pc, &Pc::id) != person.pcs.end()) return &person;
     return nullptr;
+}
+
+std::pair<const Members::Person*, const Members::Pc*> Members::WithNumber(uint32_t number) const {
+    if (number == 0) return {};
+    for (const Person& person : m_people)
+        if (const auto found = std::ranges::find(person.pcs, number, &Pc::number); found != person.pcs.end()) return {&person, &*found};
+    return {};
 }
 
 Members::Way* Members::WayOf(const std::string& pc) {

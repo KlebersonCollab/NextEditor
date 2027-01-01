@@ -5,12 +5,14 @@
 
 mod change;
 mod hex;
+mod record;
 mod refusal;
 mod team;
 
 pub use change::{Action, Change, MAX_NAME, MAX_PC, MAX_PERSON, is_key, is_name};
 pub use ed25519_dalek::SigningKey;
-pub use hex::{Hash, Hex, Key, Signature};
+pub use hex::{Bytes, Hash, Hex, Key, Signature};
+pub use record::{is_record_of, sign_record};
 pub use refusal::Refusal;
 pub use team::{Pc, Person, Role, Team};
 

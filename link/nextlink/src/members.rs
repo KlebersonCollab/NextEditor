@@ -188,7 +188,7 @@ impl Members {
                     .pcs()
                     .iter()
                     .filter(|(_, pc)| pc.person == *id)
-                    .map(|(key, pc)| json!({"id": key, "pc": pc.name}))
+                    .map(|(key, pc)| json!({"id": key, "pc": pc.name, "number": pc.number}))
                     .collect();
                 json!({"person": id, "name": person.name, "role": person.role.word(), "pcs": pcs})
             })

@@ -1,6 +1,7 @@
 #pragma once
 #include "nexthost/part.h"
 #include "nexthost/team/link.h"
+#include "nexthost/team/meeting.h"
 #include "nexthost/team/members.h"
 #include "nexthost/team/store.h"
 #include <memory>
@@ -53,6 +54,10 @@ private:
     Json Answer(const HostCall& call);
     Json Remove(const HostCall& call);
     Json MakeSecond(const HostCall& call);
+
+    // team_projects.cpp
+    std::vector<HostOperation> ProjectOperations();
+    Json ShareProject(const HostCall& call);
 
     // team_lines.cpp
     /// `open`, and what this computer has to say after it by itself.
@@ -116,6 +121,7 @@ private:
     Store m_store;
     Link m_link;
     Members m_members;
+    Meeting m_meeting{m_link, m_store, m_members};
     std::shared_ptr<Order> m_order;
     /// The order `make` without its password, for the same one again after a server that did not answer.
     Json m_make;

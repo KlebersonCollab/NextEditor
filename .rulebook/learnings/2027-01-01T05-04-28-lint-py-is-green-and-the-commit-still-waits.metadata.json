@@ -1,0 +1,13 @@
+{
+  "id": "2027-01-01T05-04-28-lint-py-is-green-and-the-commit-still-waits",
+  "title": "lint.py is green and the commit still waits",
+  "content": "Cause: the hook of the commit also runs tests/test_look.py (rules of the look, such as PushText), which lint.py does not. An agent left ImGui::PushFont in the panel Work and two commits waited 50 minutes. Fix: the line, and brief-common.md names the test.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T05:04:28.845Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T05:04:28.845Z",
+  "technique": "agent-briefs",
+  "check": "python tests/test_look.py after each change in src/, before an agent hands back.",
+  "proven": true
+}
