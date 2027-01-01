@@ -2,6 +2,7 @@
 #include "nexthost/services/project_files.h"
 #include "nexthost/services/replies.h"
 #include "platform/files.h"
+#include "platform/secret_text.h"
 #include "platform/secrets.h"
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,19 @@ double Steady() { return std::chrono::duration<double>(std::chrono::steady_clock
 std::string Readable(const std::string& reason) {
     std::string text = HideSecrets(reason);
     return text.size() <= kLongestReason ? text : CutText(text, kLongestReason) + "...";
+}
+
+/// A service can repeat the key that it got, and HideSecrets knows only how the keys of some services look. So a text with the key itself
+/// goes whole, before anything cuts it.
+void HideKeys(Outcome& outcome, const WebKeys& keys) {
+    for (const auto& [name, secret] : keys.keys) {
+        if (!secret || !secret->Size()) continue;
+        Wiped key;
+        key.text.reserve(secret->Size());
+        secret->AppendTo(key);
+        for (std::string* text : {&outcome.reason, &outcome.progress, &outcome.note, &outcome.cost, &outcome.text})
+            if (text->contains(key.text)) *text = "Its answer had the key in it, so it is not shown";
+    }
 }
 
 /// Everything that waits for the network: the request, what its answer means, and the files that it only gave the address of.
@@ -71,6 +85,13 @@ void Services::Open(HostBase& host) {
         .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); },
         .ceiling = &m_ceiling});
     Resume(host);
+    m_lent = std::make_unique<KeyRuns>(m_services, m_choices, m_ceiling, store / "lent", KeyRuns::Outside{
+        .steady = Steady,
+        .now = Now,
+        .hasKey = [this](const Service& service) { return IsSetUp(service); },
+        .send = [this, &host](const Service& service, WebRequest request, std::function<void(Outcome)> done) { Send(host, service, std::move(request), std::move(done)); },
+        .tellEmpty = [this, &host](const std::string& text, const Service& service) { Tell(host, "service.empty", text, service, nullptr); },
+        .log = [&host](const std::string& problem) { host.Log(LogLevel::Error, kPart, problem); }});
     m_programs.Open(store, [this, &host, arrived = m_arrived](std::shared_ptr<ProgramRequest> request) {
         {
             const std::scoped_lock lock(arrived->mutex);
@@ -102,6 +123,7 @@ void Services::Send(HostBase& host, const Service& service, WebRequest request, 
         Outcome outcome;
         try {
             outcome = Ask(service, request, keys);
+            HideKeys(outcome, keys);
             outcome.reason = Readable(outcome.reason);
         } catch (const std::exception&) {
             outcome = {.answer = Answer::Broken, .reason = "Its answer was not understood", .mayBeMade = true};
@@ -184,6 +206,7 @@ void Services::Update(HostBase& host) {
     for (const std::function<void()>& each : arrived) each();
     LookAtKeys(host);
     m_jobs->Update();
+    m_lent->Update();
     m_programs.Update();
     AnswerPrograms();
     LookAtCredits(host);

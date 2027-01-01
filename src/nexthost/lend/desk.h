@@ -1,12 +1,14 @@
 #pragma once
+#include "platform/json_text.h"
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
-/// Where the two parts of the host meet that lending needs: the one with the script and the one with the network. Both run on one thread.
+/// Where the two parts of the host meet that lending needs: the one with the script and the services, and the one with the network. Both run on one thread.
 namespace next::lend {
 
 /// What the script of this PC can for somebody of the team.
@@ -33,27 +35,61 @@ struct LentRun {
         uint64_t size = 0;
     };
     State state = State::None;
-    /// On the card until now, or until its end. All that it could take when its end is not known.
+    /// On the card until now, or until its end. All that it could take when its end is not known. Of a service: things, tokens or
+    /// decisions, and while it runs the most that it can take.
     double minutes = 0;
     /// The word of Uses::Line.
     std::string end = {};
     std::string why = {};
     std::vector<File> files = {};
+    /// For the history, of a service: its model, the cost as it says it, the seconds and the tokens.
+    Json line = Json::object();
 };
 
-/// Makes the runs, each known by a number that is never given twice.
-class Maker {
+/// Runs for somebody of the team, whoever makes them. Each is known by a number that is never given twice.
+class LentRuns {
 public:
-    virtual ~Maker() = default;
+    virtual ~LentRuns() = default;
+    virtual LentRun LookAtLent(long long number) const = 0;
+    /// The runs that are wanted. Each other one is ended and deleted. Before the first call all of them stay.
+    virtual void KeepLent(std::set<long long> wanted) = 0;
+};
+
+/// Makes the runs of the 3D script.
+class Maker : public LentRuns {
+public:
     /// Nothing while there is no script.
     virtual std::optional<Able> AbleNow() const = 0;
     /// How many are on the card or go on it before any that is lent.
     virtual size_t Ahead() const = 0;
     /// Starts it now, for at most so many minutes. Gives why it did not, empty when it did.
     virtual std::string MakeLent(long long number, const std::vector<std::filesystem::path>& pictures, const std::string& words, double most) = 0;
-    virtual LentRun LookAtLent(long long number) const = 0;
-    /// The runs that are wanted. Each other one is ended and deleted. Before the first call all of them stay.
-    virtual void KeepLent(std::set<long long> wanted) = 0;
+};
+
+/// A kind of work of a service with a key that the person can lend.
+struct Lendable {
+    /// As in Uses, such as "openai:image".
+    std::string kind;
+    /// Of the service, and of the kind of work.
+    std::string name, title;
+    /// The most pictures that it takes.
+    size_t takes = 0;
+    bool isReady = false;
+    /// Why it is not ready, in words that the other PC may have.
+    std::string why = {};
+};
+
+/// Makes the runs of the services with a key. Nothing that it gives has the key, or words of a service that it did not look through.
+class KeyMaker : public LentRuns {
+public:
+    /// Cheap: it reads no file.
+    virtual std::vector<Lendable> All() const = 0;
+    /// Checks the whole file of a work and gives the most that it can take, or why it is refused.
+    virtual std::expected<double, std::string> MostOf(const std::string& kind, const std::string& work, size_t pictures) const = 0;
+    /// Why nothing that takes so much can be made now, empty when it can: how the service is, and the limit of the person themselves.
+    virtual std::string WhyNot(const std::string& kind, double most) const = 0;
+    /// Starts it. Gives why it did not, empty when it did. A number that is known makes nothing new.
+    virtual std::string MakeLent(long long number, const std::string& kind, const std::vector<std::filesystem::path>& pictures, const std::filesystem::path& work, double most) = 0;
 };
 
 /// Why nobody can be asked, when nobody lends. Who has no team reads this nowhere.
@@ -110,6 +146,8 @@ public:
 struct Desk {
     /// Null while the part with the script is not there.
     Maker* maker = nullptr;
+    /// Comes and goes with it.
+    KeyMaker* keys = nullptr;
     /// Null while the part with the network is not there.
     Borrower* borrower = nullptr;
 };

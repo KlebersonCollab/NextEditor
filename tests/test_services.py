@@ -841,13 +841,18 @@ class ImageTest(ServicesTest):
         self.assertEqual(self.standing("router")["state"], "ready")
 
     def test_a_service_that_gives_the_key_back(self):
-        for status in (400, 401, 500):
-            self.router.answers = [error(status, f"You sent {self.key} and it is wrong")]
+        # JSON can write each letter as a number, and only who reads the answer sees the key in that.
+        other_way = error(400, f"You sent {self.key} and it is wrong")
+        other_way["body"] = json.dumps(other_way["body"]).replace(self.key, f"\\u{ord(self.key[0]):04x}{self.key[1:]}").encode()
+        for status, answer in ((400, None), (401, None), (500, None), ("400-other", other_way)):
+            self.router.answers = [answer or error(status, f"You sent {self.key} and it is wrong")]
             self.other.answers = [error(400, "no")]
             if status == 400:
                 self.ready()
             with self.assertRaises(nexteditor.EditorError) as raised:
                 self.call("generate_image", prompt="a door", to=f"door-{status}.png", service="router")
+            if answer:
+                self.assertIn("Its answer had the key in it", str(raised.exception))
             self.page.call("services.retry", service="router")
             self.assert_never_written(str(raised.exception), self.call("services"), self.page.call("services.list"))
 

@@ -3,8 +3,9 @@
 #include "nexthost/services/ceiling.h"
 #include "nexthost/services/choices.h"
 #include "nexthost/services/jobs.h"
-#include "nexthost/services/own_runs.h"
+#include "nexthost/services/key_runs.h"
 #include "nexthost/services/keys.h"
+#include "nexthost/services/own_runs.h"
 #include "nexthost/services/programs.h"
 #include "nexthost/services/team_script.h"
 #include <functional>
@@ -24,7 +25,7 @@ public:
     std::vector<HostOperation> Operations() override;
     void Open(HostBase& host) override;
     void Update(HostBase& host) override;
-    bool IsBusy() const override { return m_jobs && m_jobs->IsBusy(); }
+    bool IsBusy() const override { return m_jobs && (m_jobs->IsBusy() || m_lent->IsBusy()); }
     void Describe(Json& status) const override;
     void Close(HostBase& host) override { Write(host); }
 
@@ -103,6 +104,8 @@ private:
     double m_usedAt = 0;
     own::Runs m_own;
     TeamScript m_team;
+    /// What the team asks of the services with a key.
+    std::unique_ptr<KeyRuns> m_lent;
     /// When the file of the keys was looked at, in steady seconds, and what was wrong with it then.
     double m_lookedAt = 0;
     std::string m_keysProblem;

@@ -50,6 +50,8 @@ public:
     bool IsNeeded() const;
 
 private:
+    void TakeDesk();
+    LentRuns& MakerOf(const Uses::Open& open) const;
     void Read(HostBase& host, const std::filesystem::path& place);
     void Forget();
     /// Ends what belongs to people or PCs that are not in the team any more.
@@ -70,7 +72,7 @@ private:
     void Keep(const std::string& id, Json more);
     double MinutesOf(const Uses::Open& open) const;
     bool WaitsForAway() const { return m_uses.IsOnlyAway() && !m_isAway; }
-    /// How many come on the card before this one, or before a new one.
+    /// How many come on the card before this one, or before a new one. Of a service: that wait for the same service.
     size_t Before(const std::string& id) const;
 
     void TakeRequest(const std::string& pc, const Json& word);
@@ -79,7 +81,7 @@ private:
     /// Tells each PC what changed for it.
     void Tell();
     Json StateOf(const Uses::Open& open) const;
-    Json LentTo(const std::string& person) const;
+    Json LentTo(const std::string& person, const std::vector<Lendable>& all) const;
     void SayTo(const std::string& pc, Json word) { m_link.Say({{"do", "send"}, {"to", pc}, {"line", std::move(word)}}); }
     bool IsOn(const std::string& pc) const;
 
@@ -93,7 +95,9 @@ private:
     team::Link& m_link;
     const team::Store& m_store;
     const team::Members& m_members;
+    /// Both or none of them.
     Maker* m_maker = nullptr;
+    KeyMaker* m_keys = nullptr;
     Uses m_uses;
     /// The folder of the network. Empty while nothing was read.
     std::filesystem::path m_place;

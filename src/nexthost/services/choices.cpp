@@ -151,4 +151,18 @@ Standing Choices::Of(const Service& service, Kind kind, bool hasKey, int64_t now
 
 long long Choices::NextJob() { return m_hasChanged = true, ++m_lastJob; }
 
+std::string Words(const Service& service, Standing standing, int64_t until, int64_t now) {
+    const std::string when = UntilWords(until, now);
+    switch (standing) {
+    case Standing::Ready: return std::format("{} is ready", service.name);
+    case Standing::NotBuilt: return std::format("{} is not here yet", service.name);
+    case Standing::Off: return std::format("{} is off", service.name);
+    case Standing::NoKey: return std::format("{} has no key", service.name);
+    case Standing::KeyRefused: return std::format("{} did not take its key", service.name);
+    case Standing::NotSetUp: return std::format("{} is not set up", service.name);
+    case Standing::Empty: break;
+    }
+    return std::format("{} has no credit{}{}", service.name, when.empty() ? "" : " ", when);
+}
+
 } // namespace next::services

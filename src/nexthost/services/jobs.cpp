@@ -43,21 +43,6 @@ int64_t MidnightAfter(int64_t now) {
     return std::mktime(&day);
 }
 
-/// "GPT has no credit until 18:00".
-std::string Words(const Service& service, Standing standing, int64_t until, int64_t now) {
-    const std::string when = UntilWords(until, now);
-    switch (standing) {
-    case Standing::Ready: return std::format("{} is ready", service.name);
-    case Standing::NotBuilt: return std::format("{} is not here yet", service.name);
-    case Standing::Off: return std::format("{} is off", service.name);
-    case Standing::NoKey: return std::format("{} has no key", service.name);
-    case Standing::KeyRefused: return std::format("{} did not take its key", service.name);
-    case Standing::NotSetUp: return std::format("{} is not set up", service.name);
-    case Standing::Empty: break;
-    }
-    return std::format("{} has no credit{}{}", service.name, when.empty() ? "" : " ", when);
-}
-
 std::string Joined(const std::vector<std::string>& parts, const char* between) {
     std::string text;
     for (const std::string& part : parts) text += (text.empty() ? "" : between) + part;
@@ -65,11 +50,7 @@ std::string Joined(const std::vector<std::string>& parts, const char* between) {
 }
 
 /// The most that is still to be made of it: things, tokens or decisions.
-double MostOf(const Job& job) {
-    const Work& work = *job.work;
-    if (work.kind == Kind::Chat) return static_cast<double>(TokensOf(work)) + MostWritten(work);
-    return static_cast<double>(work.kind == Kind::Judge ? work.questions.size() : std::max<size_t>(job.count, job.files.size()) - job.files.size());
-}
+double MostLeft(const Job& job) { return MostOf(*job.work, std::max<size_t>(job.count, job.files.size()) - job.files.size()); }
 
 std::string WithReason(const std::string& what, const std::string& reason) { return reason.empty() ? what : what + ": " + reason; }
 
@@ -89,7 +70,7 @@ std::string Jobs::WhyNot(const Job& job, const Service& service) const {
 }
 
 std::string Jobs::WhyOver(const Job& job, const Service& service) const {
-    return m_outside.ceiling && !service.isOwn ? m_outside.ceiling->WhyNot(service.id, service.name, WordsOf(job.work->kind).id, MostOf(job), m_outside.now()) : "";
+    return m_outside.ceiling && !service.isOwn ? m_outside.ceiling->WhyNot(service.id, service.name, WordsOf(job.work->kind).id, MostLeft(job), m_outside.now()) : "";
 }
 
 void Jobs::Settle(Job& job, const Outcome* done) {
@@ -98,8 +79,9 @@ void Jobs::Settle(Job& job, const Outcome* done) {
     if (done && IsAnswer(job.work->kind)) {
         if (const auto tokens = static_cast<double>(done->tokensIn + done->tokensOut); job.work->kind == Kind::Chat && tokens > 0) used.things = tokens;
         if (done->dollars >= 0) used.dollars = done->dollars;
-    } else if (!done && !job.mayBeMade) used = {.things = IsAnswer(job.work->kind) ? 0.0 : std::max(0.0, used.things - MostOf(job))};
+    } else if (!done && !job.mayBeMade) used = {.things = IsAnswer(job.work->kind) ? 0.0 : std::max(0.0, used.things - MostLeft(job))};
     job.mayBeMade = false;
+    job.used += used.things;
     m_outside.ceiling->Settle(job.held, used);
 }
 
@@ -167,6 +149,7 @@ std::string Jobs::PriceOf(const Job& job) const {
 }
 
 std::string Jobs::WhyAsk(const Job& job) const {
+    if (m_outside.asksNobody) return {};
     const Service& service = *services::Find(m_services, job.service);
     if (service.isOwn || std::ranges::contains(job.allowed, job.service)) return {};
     if (service.isPaidByUse) return std::format("{} is paid by use: each request costs money", service.name);
@@ -240,7 +223,7 @@ void Jobs::Send(Job& job) {
     }
     if (job.step != Job::Step::Look) job.step = service.upload && job.uploaded.size() < job.work->from.size() ? Job::Step::Upload : Job::Step::Begin;
     if (m_outside.ceiling && !job.held && job.step != Job::Step::Look)
-        if (std::string why = m_outside.ceiling->Take(service.id, service.name, WordsOf(job.work->kind).id, MostOf(job), m_outside.now(), job.held); !why.empty()) return Leave(job, service, std::move(why));
+        if (std::string why = m_outside.ceiling->Take(service.id, service.name, WordsOf(job.work->kind).id, MostLeft(job), m_outside.now(), job.held); !why.empty()) return Leave(job, service, std::move(why));
     WebRequest request;
     switch (job.step) {
     case Job::Step::Upload: request = service.upload(service, job.work->from[job.uploaded.size()]); break;
@@ -379,6 +362,7 @@ Json Jobs::Kept() const {
         if (job->state != Job::State::Working) continue; // what was asked for is not kept longer than it is needed
         each["prompt"] = job->work->prompt, each["size"] = job->work->size, each["format"] = job->work->format, each["voice"] = job->work->voice, each["seconds"] = job->work->seconds, each["from"] = job->from;
         each["made"] = job->made;
+        if (job->used) each["used"] = job->used;
         if (job->held) each["held"] = {{"service", job->held.service}, {"week", job->held.week}, {"things", job->held.most.things}, {"dollars", job->held.most.dollars}};
         if (job->work->kind == Kind::Judge) each["questions"] = job->work->questions, each["options"] = job->work->options, each["levels"] = job->work->levels;
         each["mayBeMade"] = job->isSending && job->step == Job::Step::Begin;
@@ -396,7 +380,7 @@ void Jobs::Resume(const Json& kept) {
         const auto files = [&](const char* name) { return each.value(name, std::vector<std::string>()); };
         Job made{.id = each.at("id"), .work = std::make_shared<const Work>(Work{.kind = kind->kind}), .from = files("from"), .count = each.at("count"), .made = each.value("made", 0), .project = PathFrom(each.at("project").get<std::string>()), .to = each.at("to"), .session = each.at("session"), .asked = each.at("asked"),
                  .state = state == "working" ? Job::State::Working : state == "done" ? Job::State::Done : Job::State::Failed, .service = each.at("service"), .files = files("files"), .note = each.at("note"), .problem = each.at("problem"), .cost = each.value("cost", ""),
-                 .began = each.at("began"), .ended = each.at("ended"), .handle = each.value("handle", ""), .wasSent = each.value("sent", false)};
+                 .began = each.at("began"), .ended = each.at("ended"), .handle = each.value("handle", ""), .wasSent = each.value("sent", false), .used = each.value("used", 0.0)};
         for (const Json& left : each.value("left", Json::array())) made.left.push_back({left.at("service"), left.at("why")});
         Job& job = *m_jobs.emplace_back(std::make_unique<Job>(std::move(made)));
         if (job.state == Job::State::Done && IsAnswer(kind->kind)) job.state = Job::State::Failed, job.problem = "The editor ended after it was answered, and an answer is never on the disk. Ask again";

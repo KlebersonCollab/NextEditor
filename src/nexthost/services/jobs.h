@@ -69,6 +69,8 @@ struct Job {
     std::vector<std::string> allowed = {};
     /// It went out to a service, so it may have cost something.
     bool wasSent = false;
+    /// What it took by now at its services: things, tokens or decisions, and the most of it where nobody knows. Only with a Ceiling.
+    double used = 0;
     /// What it holds of the limit of the week at its service, and if something may have been made there by now.
     Ceiling::Held held = {};
     bool mayBeMade = false;
@@ -110,6 +112,8 @@ public:
         std::function<void(const char* kind, const std::string& text, const Service& service, const Job* job)> tell = {};
         /// Counts what goes out, except for a script of this PC or of the team. Without one nothing is counted.
         const Ceiling* ceiling = nullptr;
+        /// The person said yes before, with a limit, so they are asked about none of them.
+        bool asksNobody = false;
     };
 
     Jobs(const std::vector<Service>& services, Choices& choices, Outside outside) : m_services(services), m_choices(choices), m_outside(std::move(outside)) {}

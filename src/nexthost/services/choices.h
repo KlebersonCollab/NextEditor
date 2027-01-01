@@ -65,6 +65,8 @@ private:
     bool m_hasChanged = false;
 };
 
+/// "GPT has no credit until 18:00", for the person and for who asked.
+std::string Words(const Service& service, Standing standing, int64_t until, int64_t now);
 /// "until 18:00", with the day when it is not today. Empty for 0.
 std::string UntilWords(int64_t until, int64_t now);
 

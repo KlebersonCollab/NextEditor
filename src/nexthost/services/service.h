@@ -152,6 +152,8 @@ struct Service {
     bool isOwn = false;
     /// With isOwn: the one that somebody of the team lends. See team_script.h.
     bool isOfTeam = false;
+    /// It asks with the logins of the person at other services, and those are theirs alone: it is never lent to the team.
+    bool isOfLogins = false;
     /// It works without a key too.
     bool isKeyOptional = false;
     /// The kinds that want the key also then.
