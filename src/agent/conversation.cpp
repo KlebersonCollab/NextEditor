@@ -40,6 +40,10 @@ constexpr int64_t kSettles = 3;
 constexpr const char* kStoppedWithWork = "Stopped with work left: the editor asked and nothing moved. ";
 /// Seconds after a limit returned, and those to wait for one that nobody told the end of. A request that is refused costs nothing.
 constexpr int64_t kAfterLimit = 5, kLimitUnknown = 3600;
+/// Seconds that a request may still take when its account reached the ceiling of the person, and between two looks if that still holds.
+constexpr double kRequestEndsWithin = 60, kLooksAtCeiling = 5;
+/// Seconds that a message waits at most for how much of its plan is used. Kimi needs about six for the answer.
+constexpr double kPlanReadWithin = 10;
 /// Names in the file of the editor, in the order of Attachment::Kind.
 constexpr std::string_view kAttachments[] = {"file", "picture", "text"};
 /// Name of what Claude Code asks the editor before each tool that reads or changes a file.
@@ -279,13 +283,17 @@ Json Conversation::Saved() const {
     addAll(m_queue);
     addRelayed(m_relayed);
     if (!relayed.empty()) saved["relayed"] = std::move(relayed);
-    if (m_wasCutOff || m_isBlocked) saved["interrupted"] = true;
+    // What the editor says for the person is not in the draft, so the next start says it again. A message of the person goes from the draft by itself.
+    const bool isOnlyUnsent = m_isUnsent && std::ranges::none_of(m_open, [](const Queued& message) { return message.draft.IsEmpty() && message.relayed.empty(); });
+    const bool waitsInWork = m_isAtCeiling && !isOnlyUnsent;
+    if (m_wasCutOff || (m_isBlocked && !isOnlyUnsent)) saved["interrupted"] = true;
+    if (isOnlyUnsent && draft.IsEmpty()) saved["sends"] = true;
     if (m_wasAlone) saved["alone"] = true;
     add(draft);
     saved["draft"] = std::move(text);
     if (!attachments.empty()) saved["attachments"] = std::move(attachments);
     // A restart ends the process in the middle of the work, and the next start goes on with it.
-    if (m_isWorking || m_goesOnAfterStart || m_isToldToGoOn || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::ComesAlong)) {
+    if (m_isWorking || m_goesOnAfterStart || m_isToldToGoOn || waitsInWork || std::ranges::any_of(m_timeline.Agents(), &RunningAgent::ComesAlong)) {
         Json lost = Json::array(); // it may end again before it went on
         for (const LostAgent& agent : m_lostAgents) lost.push_back({{"name", agent.name}, {"id", agent.id}});
         if (!m_isTaken)
@@ -349,6 +357,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     const bool beginsAgain = own && own->state == OwnAgent::State::Works && session.empty() && !own->next.empty();
     if (beginsAgain) own->state = OwnAgent::State::Waits;
     if (own && (own->IsOver() || beginsAgain)) m_relayed.clear();
+    m_sendsDraft = goesOn && FlagOf(saved, "sends");
     if (m_providerId != "claude") {
         if (IsFree(m_mode) && !GetSettings().On("agent.bypass")) m_mode = "default";
         m_session = session;
@@ -363,7 +372,7 @@ void Conversation::Restore(const Json& saved, bool goesOn) {
     // A second window with the same folder leaves the conversation to the first, which is still there.
     const Json& kept = PartOf(saved, "keeper");
     const bool isElsewhere = IsInAnotherWindow(kept);
-    if (!isElsewhere && TakeProcess(saved, goesOn)) return;
+    if (!isElsewhere && TakeProcess(saved, goesOn)) return void(m_sendsDraft = false); // it has the messages one by one
     if (!goesOn) m_work.LeaveHere(); // the person closed the window, so nothing was cut off
     m_isAtLimit = m_work.LimitUntil() > 0;
     const Account* owner = m_shared.accounts.Find(account);
@@ -554,7 +563,7 @@ void Conversation::TakePast(const ReadConversation& read) {
     if (!m_isNamed) m_title = read.hasName || m_title.empty() || !read.isCut ? read.title : ShortTitle(m_title);
     if (!read.problem.empty()) m_timeline.Add(Kind::Problem, read.problem);
     if (m_wasAlone) m_timeline.Add(Kind::Notice, "Claude Code was without a window for too long, so it ended. It stopped here and goes on with your next message");
-    if (FlagOf(m_elsewhere, "refused")) m_timeline.Add(Kind::Notice, "The editor that started this conversation is at another place on the disk, and its Claude Code still works here. Your next message ends that one and goes on in this window");
+    if (FlagOf(m_elsewhere, "refused")) m_timeline.Add(Kind::Notice, "Another window or another copy of the editor has this conversation, and its Claude Code still works here. Your next message ends that one and goes on in this window");
 }
 
 void Conversation::Rename(const std::string& title) {
@@ -581,7 +590,12 @@ bool Conversation::IsProcessOfOthers() const {
 
 bool Conversation::IsModelStarting() const { return HasOtherModel() && m_shared.others.IsStarting(GoesOnWith().service); }
 
-bool Conversation::HasToWaitForModel() {
+bool Conversation::HasToWaitForModel(const App& app) {
+    if (!m_isWorking && !m_goesUnread && HasToReadPlan(app)) {
+        if (m_modelBy <= 0) m_modelBy = ImGui::GetTime() + kPlanReadWithin;
+        m_goesUnread = ImGui::GetTime() >= m_modelBy;
+        return !m_goesUnread;
+    }
     if (m_isWorking || !HasOtherModel()) return false;
     const std::string& service = GoesOnWith().service;
     m_shared.others.Want();
@@ -799,7 +813,7 @@ void Conversation::Update(App& app) {
             if (!brief->empty() && msg.content.is_array())
                 msg.content.insert(msg.content.begin(), TextBlock("<system-reminder>" + *brief + "</system-reminder>"));
             Send(app, {std::move(msg)});
-            if (m_title.empty() && !titleText.empty() && m_link && m_link->IsRunning()) AskTitle(titleText);
+            TitleFrom(app, titleText);
         }
     }
     const bool isWanted = !own || !own->IsOver() || !m_relayed.empty() || app.chat.IsSeen(*this); // an agent that is over starts no program only to be there
@@ -813,7 +827,7 @@ void Conversation::Update(App& app) {
     if (std::optional<ReadConversation> read = m_reading.Take()) TakePast(*read);
     if (m_comesBack && !m_reading.IsWorking()) ComeBack(app);
     if (m_comesBack) return app.host.Wake();
-    if (m_modelBy > 0 && !m_leaves && (m_queue.empty() || !HasToWaitForModel())) SendWaited(app);
+    if (m_modelBy > 0 && !m_leaves && (m_queue.empty() || !HasToWaitForModel(app))) SendWaited(app);
     // Another maker tells what was said when it opens the conversation, and that comes before the message.
     if (m_goesOnAfterStart && !IsReading() && !IsModelStarting() && (m_providerId == "claude" || (!m_needsLoad && m_link && m_link->IsReady()))) {
         m_goesOnAfterStart = false;
@@ -821,6 +835,11 @@ void Conversation::Update(App& app) {
         Send(app, {Queued{NewUuid(), Json::array({TextBlock(kAfterRestart)}), {}, false}});
         m_isToldToGoOn = true;
     }
+    if (m_sendsDraft && !IsReading() && !WillGoOn() && (m_providerId == "claude" || !m_link || m_link->IsReady())) {
+        m_sendsDraft = false;
+        if (!draft.IsEmpty()) Say(app, std::exchange(draft, {}));
+    }
+    LeaveCeiling(app);
     for (const std::string& each : m_serverUses.TakeNews()) Relay(app, "supervisor", each);
     SendRelayed(app);
     KeepWorking(app);
@@ -841,6 +860,7 @@ void Conversation::Update(App& app) {
             if (m_providerId != "claude" && !std::ranges::contains(m_timeline.Entries(), Kind::Text, &ChatEntry::kind)) m_work.StopHere();
         }
     }
+    HoldAtCeiling(app);
     if (const KeptProcess* kept = m_link ? m_link->Kept() : nullptr; kept && IsAtRest()) m_restLine = kept->LastLine(), m_answered.clear();
     if (!m_file.empty()) {
         std::vector<AgentFiles::Work> agents;
@@ -859,7 +879,7 @@ void Conversation::Update(App& app) {
     if (!m_isWorking && !m_nextMode.empty()) SetMode(std::exchange(m_nextMode, {}));
     const bool isHeld = !m_queue.empty() && std::ranges::all_of(m_queue, &Queued::isHeld);
     if (m_leaves && !IsWorking() && !IsReading() && (m_isBlocked || !m_timeline.HasAgentAtWork()) && (m_queue.empty() || isHeld)) Leave(app);
-    else if (!m_leaves && !IsWorking() && !WaitsForModel() && isHeld && !m_asksPerson && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
+    else if (!m_leaves && !IsWorking() && !WaitsForModel() && isHeld && !m_asksPerson && !m_isAtCeiling && !(m_isBlocked && m_providerId == "claude")) SendHeld(app);
     if (m_isAskingAgyServers) {
         const bool isAlive = m_agyServers.IsRunning();
         for (const std::string& line : m_agyServers.ReadLines()) m_agyServersBuffer += line + "\n";
@@ -913,6 +933,7 @@ void Conversation::Update(App& app) {
     if (sleeps) app.host.WakeIn(static_cast<double>(std::max<int64_t>(1, m_work.LimitUntil() - Now())));
     else if (!isRunning && (m_work.State() == Work::Rest::Working || m_work.State() == Work::Rest::Waits)) app.host.WakeIn(kSettles);
     if (IsWorking() || IsReading() || WaitsForModel() || (isRunning && !sleeps) || m_isAskingAgyServers || m_isRunningAgyServerOp || m_isAskingAgyAside || m_isAskingAgyTitle || (!m_relayed.empty() && ImGui::GetTime() < m_relayedUntil)) app.host.Wake();
+    if (m_isAtCeiling) app.host.WakeIn(kLooksAtCeiling);
 }
 
 // ─── Messages of the person ─────────────────────────────────────────────────
@@ -927,12 +948,13 @@ void Conversation::Show(const Queued& message) {
 
 void Conversation::Send(App& app, std::vector<Queued> messages) {
     if (messages.empty()) return;
-    if (HasToWaitForModel()) {
-        for (Queued& message : messages) message.isHeld = true;
+    if (HasToWaitForModel(app)) {
+        for (Queued& message : messages) message.isHeld = message.isBriefed = true;
         m_queue.insert(m_queue.begin(), std::make_move_iterator(messages.begin()), std::make_move_iterator(messages.end()));
         return Changed();
     }
-    m_modelBy = 0;
+    m_modelBy = 0, m_goesUnread = false;
+    if (!m_isWorking && (m_isAtCeiling || CeilingUntil(app))) return KeepForCeiling(app, std::move(messages));
     m_endedBadly = m_isAtLimit = false, m_work.LeaveLimit();
     const bool isInLine = m_isWorking;
     if (!isInLine) m_open.clear(), m_toldAgents.clear(), m_didSomething = m_isInterrupted = m_isLimited = m_isBlocked = m_isTaken = m_isToldToGoOn = m_asksPerson = m_hasAnswered = m_wasStopped = m_isBehindLimited = false, m_error.clear(), m_workingSince = ImGui::GetTime();
@@ -969,7 +991,117 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
     }
     m_isWorking = isThere;
     m_suggestion.clear();
+    if (isThere && !m_titleFrom.empty()) AskTitle(std::exchange(m_titleFrom, {}));
 }
+
+// ─── The ceiling of the person ──────────────────────────────────────────────
+
+std::pair<std::string, int> Conversation::CeilingOf() const {
+    if (m_providerId == "claude") {
+        const Account* ofProcess = m_link ? m_shared.accounts.Find(m_processAccount) : nullptr;
+        const Account& account = ofProcess ? *ofProcess : GoesOnWith();
+        return {account.Id(), account.service.empty() ? account.ceiling : kNoCeiling};
+    }
+    // The process goes on with the account that it was started with, also when the person chose another one since then.
+    const std::vector<ProviderAccount>& all = m_shared.providerAccounts.List(m_providerId);
+    const auto ofProcess = m_link && m_isWorking ? std::ranges::find(all, m_processHome, &ProviderAccount::folder) : all.end();
+    const std::string key = m_providerId + "/" + (ofProcess == all.end() ? m_shared.providerAccounts.Active(m_providerId).id : ofProcess->id);
+    return {key, m_shared.ceilings.Of(key)};
+}
+
+int64_t Conversation::CeilingUntil(const App& app) const {
+    const auto [account, ceiling] = CeilingOf();
+    if (ceiling >= kNoCeiling) return 0;
+    const std::string& model = m_model.empty() || m_model == "default" ? m_modelInUse : m_model;
+    if (m_providerId == "claude") return next::CeilingUntil(m_shared.accounts.Find(account)->limits, ceiling, model, Now());
+    // What another window read counts too, and what was read before the editor started.
+    const AccountCeilings::Entry* kept = m_shared.ceilings.Find(account);
+    const auto use = app.chat.planUse.find(account);
+    const bool isNewer = use != app.chat.planUse.end() && use->second.ReadAt() >= kept->read;
+    return next::CeilingUntil(isNewer ? use->second.Limits() : kept->limits, ceiling, model, Now());
+}
+
+std::string Conversation::PlanToRead() const {
+    if (!PlanUsage::IsTold(m_providerId)) return {};
+    std::string account = CeilingOf().first;
+    const AccountCeilings::Entry* kept = m_shared.ceilings.Find(account);
+    if (!kept) return {};
+    const bool isEndUnknown = m_isAtCeiling && std::ranges::any_of(kept->limits, [](const AccountLimit& limit) { return IsOfWeek(limit) && !limit.returns; });
+    return m_isWorking || m_timeline.HasAgentAtWork() || WaitsForModel() || isEndUnknown ? account : std::string();
+}
+
+bool Conversation::HasToReadPlan(const App& app) const {
+    if (!PlanUsage::IsTold(m_providerId) || m_isAtCeiling) return false; // what it holds back waits for the week or the person
+    const auto [account, ceiling] = CeilingOf();
+    const AccountCeilings::Entry* kept = m_shared.ceilings.Find(account);
+    if (!kept || CeilingUntil(app)) return false;
+    if (const auto login = m_shared.logins.find(account); login != m_shared.logins.end() && login->second.Now() != ProviderLogin::State::In && login->second.Now() != ProviderLogin::State::Unknown) return false; // nobody can tell it
+    const auto use = app.chat.planUse.find(account);
+    const PlanUsage none;
+    const PlanUsage& usage = use == app.chat.planUse.end() ? none : use->second;
+    return usage.IsOld(PaceAtCeiling(usage.ReadAt() >= kept->read ? usage.Limits() : kept->limits, ceiling), kept->read);
+}
+
+void Conversation::KeepForCeiling(App& app, std::vector<Queued> messages) {
+    const bool waitsInWork = m_isAtCeiling && !m_isUnsent; // what the ceiling stopped goes on first
+    if (!waitsInWork && !m_isUnsent) m_open.clear(), m_didSomething = false;
+    for (Queued& message : messages) message.isHeld = true;
+    std::ranges::move(messages, std::back_inserter(waitsInWork ? m_queue : m_open));
+    if (!waitsInWork) {
+        m_isUnsent = true;
+        if (std::exchange(m_isTaken, false)) m_toldAgents.clear();
+    }
+    StopAtCeiling(app);
+}
+
+void Conversation::StopAtCeiling(App& app) {
+    const bool isNew = !std::exchange(m_isAtCeiling, true);
+    m_isBlocked = m_providerId == "claude", m_isLoggedOut = false;
+    m_isAtLimit = m_endedBadly = true;
+    if (const int64_t until = CeilingUntil(app); isNew && until) {
+        const auto [account, ceiling] = CeilingOf();
+        const std::string name = m_providerId == "claude" ? m_shared.accounts.Find(account)->name : ProviderName();
+        m_timeline.Add(Kind::Notice, std::format("{} reached {}, so {} by itself at {}, or when you allow more", name, CeilingText(ceiling), m_isUnsent ? "this was not sent. It goes" : "the work stopped here. It goes on", ClockText(until)));
+    }
+    if (m_providerId == "claude") m_shared.accounts.TakeCeiling();
+    Changed();
+}
+
+bool Conversation::IsInTool() const {
+    return std::ranges::any_of(m_timeline.Entries() | std::views::reverse, [&](const ChatEntry& entry) {
+        return entry.kind == Kind::Tool && (entry.tool.state == ToolUse::State::Working || entry.tool.state == ToolUse::State::Asking) && !std::ranges::contains(m_timeline.Agents(), entry.tool.id, &RunningAgent::tool);
+    });
+}
+
+void Conversation::HoldAtCeiling(App& app) {
+    const bool hasAgent = m_timeline.HasAgentAtWork(), isAtWork = m_isWorking || hasAgent;
+    // Claude Code begins a turn by itself for a message that it has already.
+    const bool readsOn = m_providerId == "claude" && std::ranges::any_of(m_queue, [](const Queued& message) { return !message.isHeld; });
+    if (!m_link || (!isAtWork && !readsOn) || IsStopping() || IsReading() || !CeilingUntil(app)) return void(m_holdBy = 0);
+    app.host.Wake();
+    const double now = ImGui::GetTime();
+    const bool isInTool = m_isWorking && IsInTool();
+    if (m_holdBy <= 0) m_holdBy = now + kRequestEndsWithin, m_isBetween = false;
+    if (isInTool && !hasAgent) m_holdBy = now + kRequestEndsWithin; // the tool may end its work, which takes nothing of the account
+    if (isAtWork && now < m_holdBy && (isInTool || !m_isBetween)) return;
+    m_holdBy = 0;
+    if (m_leaves) return Leave(app);
+    for (Queued& message : m_queue) message.isHeld = true;
+    CloseProcess();
+    EndTurn();
+    m_questions.clear(); // of an agent or a tool that ended with it
+    if (!m_isUnsent && isAtWork && m_open.empty()) TellToGoOn();
+    if (!isAtWork) return KeepForCeiling(app, std::exchange(m_queue, {}));
+    StopAtCeiling(app);
+}
+
+void Conversation::LeaveCeiling(App& app) {
+    if (!m_isAtCeiling || IsWorking() || IsReading() || m_leaves || CeilingUntil(app)) return;
+    if (CanContinue()) return Repeat(app, "The ceiling of the account does not hold it back any more");
+    m_isAtCeiling = m_isUnsent = m_isBlocked = m_isAtLimit = m_endedBadly = false, m_work.LeaveLimit();
+}
+
+// ─── Messages of the person, and of other windows ───────────────────────────
 
 void Conversation::Say(App& app, Draft said) {
     m_toldShut.clear();
@@ -982,7 +1114,7 @@ void Conversation::Say(App& app, Draft said) {
     if (!text.starts_with('/') && !IsReading() && !m_goesOnAfterStart) relayed = std::exchange(m_relayed, {});
     for (size_t i = 0; i < relayed.size(); ++i) content.insert(content.begin() + static_cast<std::ptrdiff_t>(i), TextBlock(relayed[i].second));
     Deliver(app, {NewUuid(), std::move(content), std::move(said), m_leaves, std::move(relayed)});
-    if (m_title.empty() && m_link && m_link->IsRunning()) AskTitle(text);
+    TitleFrom(app, text);
 }
 
 void Conversation::Deliver(App& app, Queued message) {
@@ -997,7 +1129,7 @@ void Conversation::Deliver(App& app, Queued message) {
 
 void Conversation::SendOrBrief(App& app, Queued message) {
     // A command has to be the beginning of its message, and nothing of a folder runs before the person trusts it.
-    if (m_providerId != "claude" && !m_folder.empty() && message.content.is_array() && !message.draft.text.starts_with('/') && m_shared.isTrusted(m_folder) && !m_briefCancelled) {
+    if (m_providerId != "claude" && !message.isBriefed && !m_folder.empty() && message.content.is_array() && !message.draft.text.starts_with('/') && m_shared.isTrusted(m_folder) && !m_briefCancelled) {
         const ProviderSpec* spec = m_shared.FindProvider(m_providerId);
         std::string requestText = message.draft.text;
         if (requestText.empty() && !message.relayed.empty()) requestText = SentText(message.relayed.front().second);
@@ -1041,12 +1173,12 @@ bool Conversation::SendRelayed(App& app) {
     if (m_relayed.empty() || ImGui::GetTime() < m_relayedUntil) return false;
     if (m_providerId != "claude" && !m_isWorking && m_link && !m_link->IsReady()) return false; // it still tells what was said before
     // At the limit of the account, or without its login, the request that ended there is still open, and a new one would take its place.
-    if (IsReading() || m_goesOnAfterStart || m_wasAlone || m_needsLoad || !m_questions.empty() || m_isBlocked || m_asksPerson || IsModelStarting()) return false;
+    if (IsReading() || m_goesOnAfterStart || m_wasAlone || m_needsLoad || !m_questions.empty() || m_isBlocked || m_isAtCeiling || m_asksPerson || IsModelStarting()) return false;
     Queued message{NewUuid(), Json::array(), {}, m_leaves, std::exchange(m_relayed, {})};
     for (const auto& [from, whole] : message.relayed) message.content.push_back(TextBlock(whole));
     const std::string first = SentText(message.relayed.front().second);
     Deliver(app, std::move(message));
-    if (m_title.empty() && m_link && m_link->IsRunning()) AskTitle(first);
+    TitleFrom(app, first);
     return true;
 }
 
@@ -1073,9 +1205,9 @@ void Conversation::FollowWork(const Json& message) {
 
 int64_t Conversation::LimitReturns(const App& app) const {
     const int64_t now = Now();
-    int64_t until = 0;
+    int64_t until = CeilingUntil(app);
     if (m_providerId == "claude" && !HasOtherModel()) {
-        if (const Account* account = m_shared.accounts.Find(m_account.empty() ? m_processAccount : m_account)) until = account->FullUntil(now);
+        if (const Account* account = m_shared.accounts.Find(m_account.empty() ? m_processAccount : m_account)) until = std::max(until, account->LimitUntil(now));
     } else if (const auto use = app.chat.planUse.find(m_providerId + "/" + m_shared.providerAccounts.Active(m_providerId).id); use != app.chat.planUse.end()) {
         for (const AccountLimit& limit : use->second.Limits())
             if (limit.used >= 1) until = std::max(until, limit.returns);
@@ -1158,6 +1290,10 @@ void Conversation::KeepWorking(App& app) {
     if (m_isAtLimit || m_isBlocked) {
         if (waitsForPerson) return;
         if (m_isBlocked && app.chat.IsLookingForAccount()) return; // it may go on with another one in a moment
+        if (m_isAtCeiling) { // it said so itself, and LeaveCeiling goes on
+            if (m_work.State() != Work::Rest::Limit && m_work.State() != Work::Rest::Stopped) m_work.TakeLimit(LimitReturns(app)), Changed();
+            return;
+        }
         if (m_work.State() != Work::Rest::Limit && m_work.State() != Work::Rest::Stopped) {
             m_work.TakeLimit(LimitReturns(app));
             if (const int64_t until = m_work.LimitUntil()) m_timeline.Add(Kind::Notice, "At the limit of its model. The editor goes on by itself at " + ClockText(until));
@@ -1216,8 +1352,15 @@ std::string StuckText(const Conversation& chat) { return "Since " + ClockText(ch
 
 void Conversation::LetRest() {
     m_work.StopHere();
+    m_isAtCeiling = false;
     m_timeline.Add(Kind::Notice, "It rests until you write");
     Changed();
+}
+
+void Conversation::TitleFrom(const App& app, const std::string& text) {
+    if (!m_title.empty() || text.empty()) return;
+    if (CeilingUntil(app)) m_title = ShortTitle(text), m_titleFrom = text, Changed(); // a model makes the better one, when it may
+    else if (m_link && m_link->IsRunning()) AskTitle(text);
 }
 
 void Conversation::AskTitle(const std::string& text) { // only with a process, so in a folder that is trusted
@@ -1282,7 +1425,13 @@ void Conversation::EndTurn() {
 
 void Conversation::Repeat(App& app, const std::string& notice) {
     if (!CanContinue()) return;
+    if (CeilingUntil(app)) return StopAtCeiling(app); // the person asked for it, so another account may have room by now
+    m_isAtCeiling = false;
     std::vector<Queued> open = std::exchange(m_open, {});
+    if (std::exchange(m_isUnsent, false)) { // it stands there already
+        if (!notice.empty()) m_timeline.Add(Kind::Notice, notice);
+        return Send(app, std::move(open));
+    }
     CloseProcess();
     if (m_providerId != "claude" && m_wasCutOff) { // as after a restart: it opens again, tells what was said, and then goes on
         m_wasCutOff = false, m_needsLoad = m_goesOnAfterStart = true;
@@ -1351,6 +1500,8 @@ void Conversation::Leave(App& app, bool hasWord) {
         return Repeat(app, notice);
     }
     if (!m_timeline.Entries().empty()) m_timeline.Add(Kind::Notice, notice);
+    if (std::exchange(m_isUnsent, false)) m_queue.insert(m_queue.begin(), std::make_move_iterator(m_open.begin()), std::make_move_iterator(m_open.end())), m_open.clear();
+    m_isAtCeiling = false;
     SendHeld(app);
 }
 
@@ -1376,8 +1527,8 @@ void Conversation::SendWaited(App& app) {
     const auto first = std::ranges::find_if(m_queue, [](const Queued& message) { return !message.draft.text.empty() || !message.relayed.empty(); });
     const std::string words = first == m_queue.end() ? "" : first->draft.text.empty() ? SentText(first->relayed.front().second) : first->draft.text;
     SendHeld(app);
-    m_modelBy = 0; // also when the person took back all that waited
-    if (m_title.empty() && !words.empty() && m_link && m_link->IsRunning()) AskTitle(words);
+    m_modelBy = 0, m_goesUnread = false; // also when the person took back all that waited
+    TitleFrom(app, words);
 }
 
 void Conversation::RemoveQueued(const std::string& id) {
@@ -1478,6 +1629,7 @@ void Conversation::CutFor(const std::string& id) {
 void Conversation::Take(App& app, const Json& message) {
     const std::string type = TextOf(message, "type"), subtype = TextOf(message, "subtype");
     hasNews |= m_providerId == "claude" || m_isWorking; // the others say nothing new before a message
+    m_isBetween |= type == "user" || type == "result";
     if (type == "control_request") return TakeRequest(app, message);
     if (type == "control_cancel_request") return void(std::erase_if(m_questions, [&](const Question& question) { return question.request == TextOf(message, "request_id"); }));
     if (type == "rate_limit_event") return TakeLimit(PartOf(message, "rate_limit_info"));
@@ -1558,6 +1710,10 @@ void Conversation::Take(App& app, const Json& message) {
 }
 
 void Conversation::BeginTurn() {
+    if (std::exchange(m_isUnsent, false)) { // it goes after this turn, when it may
+        m_queue.insert(m_queue.begin(), std::make_move_iterator(m_open.begin()), std::make_move_iterator(m_open.end()));
+        m_open.clear(), m_isAtCeiling = m_isBlocked = m_isAtLimit = false;
+    }
     if (!m_isBlocked) m_open.clear(), m_didSomething = false; // what the limit ended is still to be done
     m_error.clear();
     m_isLimited = m_hasAnswered = m_wasStopped = false, m_isWorking = true, m_workingSince = ImGui::GetTime();
@@ -2096,6 +2252,8 @@ void Conversation::AskAside(App& app, const std::string& text) {
         m_timeline.Add(Kind::Notice, ProviderName() + " does not support /btw side questions");
         return;
     }
+    if (const int64_t until = CeilingUntil(app))
+        return void(m_timeline.Add(Kind::Problem, std::format("Your question beside the conversation was not sent: {}\nThe account reached {}. Ask again after {}, or allow more", text, CeilingText(CeilingOf().second), ClockText(until))));
     if (!Start(app) || !m_link) return;
     m_timeline.Add(Kind::Notice, "Beside the conversation: " + text);
     m_link->AskControl({{"subtype", "side_question"}, {"question", text}}, [this](const Json& answer, const std::string& problem) {

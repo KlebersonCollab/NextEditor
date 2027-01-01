@@ -186,6 +186,8 @@ void Assistant::ReadStore() {
         store = Json::parse(ReadFile(m_places.store / kStoreFile), nullptr, false);
     }
     shared.accounts.Open(m_places.home, m_places.isOwnHome, store);
+    shared.ceilings.Open(m_places.store);
+    FollowCeilings(0); // before the first request
     shared.providerAccounts.Open(m_places.home, store);
     m_providers = shared.providerAccounts.Saved();
     m_accounts = shared.accounts.Saved();
@@ -300,6 +302,18 @@ Assistant::Note& Assistant::NoteOf(const std::string& session) {
 
 // ─── A frame ────────────────────────────────────────────────────────────────
 
+void Assistant::FollowCeilings(double now) {
+    shared.ceilings.Update(now);
+    for (const auto& account : shared.accounts.All()) {
+        const std::string key = AccountCeilings::KeyOf(*account);
+        const AccountCeilings::Entry* kept = shared.ceilings.Find(key);
+        account->ceiling = kept ? kept->most : kNoCeiling, account->ceilingSince = kept ? kept->since : 0;
+        if (!kept) continue;
+        if (kept->read > account->usageRead) account->limits = kept->limits, account->usageRead = kept->read, account->limitsRead = std::max(account->limitsRead, kept->read);
+        else if (account->usageRead > kept->read) shared.ceilings.Tell(key, account->limits, account->usageRead);
+    }
+}
+
 void Assistant::FollowPlans(App& app) {
     std::set<const Conversation*> working;
     for (const auto& tab : m_tabs) {
@@ -321,10 +335,33 @@ void Assistant::FollowPlans(App& app) {
     if (login.IsAsking() || usage.IsAsking()) app.host.Wake();
 }
 
+void Assistant::ReadPlansAtWork(App& app) {
+    std::set<std::string> keys;
+    for (const auto& tab : m_tabs)
+        if (std::string key = tab->PlanToRead(); !key.empty()) keys.insert(std::move(key));
+    for (const std::string& key : keys) {
+        const std::string provider = key.substr(0, key.find('/'));
+        const ProviderSpec* spec = shared.FindProvider(provider);
+        const std::vector<ProviderAccount>& all = shared.providerAccounts.List(provider);
+        const auto account = std::ranges::find(all, key.substr(provider.size() + 1), &ProviderAccount::id);
+        const AccountCeilings::Entry* kept = shared.ceilings.Find(key);
+        if (!spec || spec->program.empty() || account == all.end() || !kept) continue;
+        ProviderLogin& login = shared.logins[key];
+        login.Update(*spec, account->folder, false);
+        PlanUsage& usage = planUse[key];
+        usage.WantAfter(PaceAtCeiling(kept->limits, kept->most), kept->read);
+        usage.Update(*spec, account->folder, login);
+        if (login.IsAsking() || usage.IsAsking()) app.host.Wake();
+    }
+    for (const auto& [key, usage] : planUse)
+        if (usage.ReadAt()) shared.ceilings.Tell(key, usage.Limits(), usage.ReadAt()); // also what the page or the shown conversation asked for
+}
+
 void Assistant::Update(App& app) {
     if (!m_isOpen) return;
     m_dropped.clear();
     shared.accounts.Update(shared.program);
+    FollowCeilings(ImGui::GetTime());
     shared.others.Update();
     for (const auto& account : shared.accounts.All()) {
         if (account->service.empty()) continue;
@@ -353,8 +390,11 @@ void Assistant::Update(App& app) {
     FollowTabs(app);
     if (const Document* document = app.ActiveDocument(); document && !document->IsChat() && !document->IsPanel()) m_document = document->IsPreview() ? document->Previewed() : document->Name();
     for (const auto& tab : m_tabs) tab->Update(app);
+    for (const auto& account : shared.accounts.All()) // also one that another conversation than the shown one works with
+        if (account->ceiling < kNoCeiling && std::ranges::any_of(m_tabs, [&](const auto& tab) { return tab->WorksWith(account->Id()); })) shared.accounts.FreshenAtWork(*account);
     OwnAgents::Update(app);
     FollowPlans(app);
+    ReadPlansAtWork(app);
     m_change.Update(app, *this);
     FollowNews(app);
     if (m_isAskingAgyHistory) {
@@ -954,7 +994,7 @@ Json Assistant::Describe() const {
     Json list = Json::array();
     for (const auto& tab : m_tabs) {
         const std::string behind = BackgroundText(tab->Lines().Behind());
-        const std::string state = !tab->Questions().empty() || tab->WaitsForPerson() ? "waits for the person" : tab->IsWorking() ? "working" : tab->StandsStill() ? "stands still with work left" : tab->IsAwaited() ? "waits for its program" : tab->WaitsForModel() ? "waits for the way to its model" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
+        const std::string state = !tab->Questions().empty() || tab->WaitsForPerson() ? "waits for the person" : tab->IsWorking() ? "working" : tab->StandsStill() ? "stands still with work left" : tab->IsAwaited() ? "waits for its program" : tab->WaitsForModel() ? tab->HasOtherModel() ? "waits for the way to its model" : "looks how much of its plan is used" : tab->IsBlocked() && !tab->IsLoggedOut() ? "stopped at the limit of the account" : tab->WasCutOff() || tab->CanContinue() ? "interrupted" : !behind.empty() ? behind : "idle";
         const bool isClaude = tab->ProviderId() == "claude";
         const std::string account = isClaude ? shared.accounts.InUse().name : shared.providerAccounts.Active(tab->ProviderId()).name;
         Json each = {{"title", tab->Title().empty() ? "New conversation" : tab->Title()}, {"session", tab->Session()}, {"account", account}, {"state", state}};
