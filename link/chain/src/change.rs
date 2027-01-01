@@ -272,7 +272,7 @@ fn is_person(text: &str) -> bool {
 }
 
 /// A name that a page can show in one line, and that does not turn the text around it.
-fn is_name(text: &str, most: usize) -> bool {
+pub fn is_name(text: &str, most: usize) -> bool {
     (1..=most).contains(&text.len())
         && text.trim() == text
         && !text.chars().any(|c| {

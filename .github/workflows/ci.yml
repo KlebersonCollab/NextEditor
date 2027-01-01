@@ -79,6 +79,8 @@ jobs:
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/zig-out/link
       NEXTLINK: ${{ github.workspace }}/zig-out/link/release/nextlink.exe
+      NEXTDOOR: ${{ github.workspace }}/zig-out/link/release/nextdoor.exe
+      DOOR_SAY: ${{ github.workspace }}/zig-out/link/release/examples/door-say.exe
       IROH_RELAY: ${{ github.workspace }}/zig-out/relay/bin/iroh-relay.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,10 +91,14 @@ jobs:
           python-version: "3.13"
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --package door-talk --features client --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo build --release --locked --package nextlink
       - run: cargo install iroh-relay --version 1.7.0 --locked --features server --root ${{ github.workspace }}/zig-out/relay
+      - run: cargo build --release --locked --package nextdoor
+      - run: cargo build --release --locked --package door-talk --features client --example door-say
       - run: python tests/test_nextlink.py
+      - run: python tests/test_nextdoor.py
 
   # The same build for each part, and the one that is kept. Every class of the tests is in one part.
   test:

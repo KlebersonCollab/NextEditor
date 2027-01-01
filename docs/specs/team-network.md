@@ -1,6 +1,6 @@
 # The network of a team
 
-Built: step 1, the list of members and `nextlink` ([link/](../../link/README.md)). Nothing of it is in the editor yet. It is a part of the [host](nexthost.md) and uses the [AI services](ai-services.md). What is marked with (?) was not tried or confirmed.
+Built: step 1, the list of members and `nextlink` ([link/](../../link/README.md)), and of step 2 the door `nextdoor`, the words it speaks (`door-talk`) and the [guide of the server](../team-server.md); [Steps](#steps) says what is missing. Nothing of it is in the editor yet. It is a part of the [host](nexthost.md) and uses the [AI services](ai-services.md). What is marked with (?) was not tried or confirmed.
 
 ## Goal
 
@@ -60,19 +60,22 @@ A member who lends decides alone about their accounts: the owner of the network 
 4. After **Let in** her PC finds itself in the list and connects. It works also when the owner answers hours later: the knock waits at the door.
 
 - **The code opens nothing,** also when it leaks. It only lets somebody knock, 5 times an hour from one address, with a number that nobody of the team has. It is good for 7 days, 20 open knocks and until **New code**. Each removal stops it too.
+- **A "yes" to a knock is only a hint.** Who waits also asks for the list, and is in when the list has them.
+- **Only who made a code has its letters,** so only they open its knocks. A second owner needs the letters over the stream `team` to answer them (step 3).
 - **The server cannot put itself between.** It knows only a hash of the letters. The invitation, with the key of the owner, and the knock are sealed with a key that comes from the letters.
 
 ### The list of members
 
 A chain of small signed changes: `{"number": 12, "before": "<hash of 11>", "change": "add", "key", "person", "name", "pc", "by", "time", "sign"}`. The others are `make`, `remove`, `second`, `not-second`, `takes-over`, `rename`. `make` is the first one, and its hash is the name of the network. What is signed are the fields with their lengths and not the JSON, and a change or field that is not known refuses the list, so a new kind of change needs a new build on all PCs first. A second owner cannot add a PC to the owner or to another second owner, and `takes-over` puts out every PC of the old owner. A change counts when its signer had that right in the list just before it.
 
+- **`nextlink` asks the door,** because it holds the key of this PC (not built yet). Any member may bring a signed change to the door: its own signature says if it counts. So a door that was put back from an old backup gets what it lost.
 - The whole chain is at the door and on each PC. A PC that was away asks for what comes after its last number and checks one after the other. An older chain than its own is refused, so neither the server nor a member can hide a removal from who knows it.
 - **Two owners at once:** a PC writes a change only while the door answers, and the door takes only one change for each number. The second one is asked to look again. The door cannot write a change itself.
 - **The door is off:** the network goes on with the list that all have. Nobody enters and nobody is taken out, and the page says so.
 
 ### Taking somebody out
 
-The press writes the change and tells the door and all PCs that are on. Each ends its connections with that key at once, with the downloads and AI requests on them. The relay asks the door only when somebody connects, so `nextdoor` starts it again after a removal; direct connections live on through that.
+The press writes the change and tells the door and all PCs that are on. Each ends its connections with that key at once, with the downloads and AI requests on them. The relay asks the door only when somebody connects, and it cannot end the connection of one key. So after a removal the door writes the file `restart-relay`, at most once in 60 s, and the server starts the relay again. Everybody on the relay is away for a moment; direct connections live on through that.
 
 | Case | What happens |
 |------|--------------|
@@ -99,7 +102,9 @@ It keeps the chains and the knocks, about 1 MB for a team, and no asset. When tw
 **On the server** (Linux, a name such as `relay.example.com`):
 
 - `iroh-relay` as its makers publish it, with `access.http`: it asks `nextdoor` for each key that connects ([source](https://github.com/n0-computer/iroh/blob/main/iroh-relay/src/main.rs)). `client.rx` limits what one PC sends through it, 2 MB/s to begin with, so 2 GB take 17 minutes. A security fix of theirs then needs no build of ours.
-- `nextdoor` beside it, from the same Rust workspace as `nextlink`, so both check the chain with the same code. Making a network needs the password that it printed at its first start. TCP 443 and UDP 7842 for the relay, TCP 8443 for the door. certbot gets the certificate and both read its files (?).
+- `nextdoor` beside it, from the same Rust workspace as `nextlink`, so both check the chain with the same code. Making a network needs the password of the server, made by hand with `--new-password` so that it is not in the journal. TCP 443 and UDP 7842 for the relay, TCP 8443 for the door, TCP 80 for certbot. certbot gets the certificate, and each program reads its own copy of the files (?).
+- The relay asks the door by plain HTTP on `127.0.0.1`, in the product too. That port has only this question.
+- Limits of the door for one address: 120 asks a minute, 10 wrong passwords an hour, 16 connections. In all: 256 connections and 20 networks.
 
 ## Messages
 
@@ -308,7 +313,10 @@ Settings: `team.enabled`, off until it is proven, needs `host.enabled`. `team.st
 | Threat | What holds, and what does not |
 |--------|-------------------------------|
 | Somebody finds the address of the server | The relay takes only keys of members. The door gives nothing without the letters of a code |
-| The server is taken over | It can stop the network, and sees the [table above](#what-the-server-sees). It cannot read, enter or add a member |
+| The server is taken over | It can stop the network, and sees the [table above](#what-the-server-sees). It cannot read, enter or add a member. **Not held:** it can show two lists to two parts of the team when an owner signed two changes for one number. It is seen when those PCs talk |
+| A code that leaked | It opens nothing. **Not held:** it can fill the 20 open knocks until **New code** |
+| The password of the server is stolen | It enters no other network. **Not held:** it can fill the 20 networks, and make the relay start again by taking keys out of its own |
+| The door is killed in the 60 s before its signal to the relay | **Not held:** a PC taken out in that time stays on the relay until the relay starts again. The other PCs refuse it |
 | A member who means harm | Can offer bad assets: the signature says who, and nothing is replaced or deleted on a PC before its person presses. Can use up what was lent, up to the limit |
 | An asset that attacks the program that opens it, such as scripts in a `.blend` | **Not held.** Only kinds that run by themselves are refused |
 | A program on the PC of a member | **Not held.** It has the rights of the person, so it can be that PC. The same as with the keys of the services |
@@ -336,6 +344,8 @@ Each is the work of one agent. A step begins when those that it names are done. 
 | 12 | **Hardware** (11) | `src/nexthost/lend/local_maker.*`, `src/team_page/hardware.*` | A stand-in program makes a model for another PC, waits while the person is there, and one that hangs is let go |
 
 1, then 2 and 5 beside each other, then 3, then 4, 6 and 10. The owner can use the network after 4, assets after 8 and AI after 11.
+
+**Step 2, what is built:** `link/nextdoor/`, `link/door-talk/` with the program `door-say` to try a server by hand, and [docs/team-server.md](../team-server.md). The Linux program is not built. No true server ran it, so the systemd files, the certificate, two houses, memory and traffic are not tried.
 
 **Proven by a trial on one PC (2026-12-31, iroh 1.7.0, 25 checks):** a stranger is refused before a line of ours is read; a removal closes the connection in under 7 ms; one PC gives about 145 MB/s, two about 210, the relay about 105; memory under 14 MB; `nextlink.exe` has 9.8 MB. **Not proven:** the way through the modems of two houses, and if Windows asks about the firewall when `nextlink` listens for other PCs, and if a direct way works after **Cancel**.
 

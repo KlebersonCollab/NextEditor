@@ -8,7 +8,7 @@ mod hex;
 mod refusal;
 mod team;
 
-pub use change::{Action, Change, MAX_NAME, MAX_PC, MAX_PERSON, is_key};
+pub use change::{Action, Change, MAX_NAME, MAX_PC, MAX_PERSON, is_key, is_name};
 pub use ed25519_dalek::SigningKey;
 pub use hex::{Hash, Hex, Key, Signature};
 pub use refusal::Refusal;

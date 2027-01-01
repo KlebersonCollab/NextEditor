@@ -2,7 +2,7 @@ The owner wants the code to begin beside 1.0 (2026-12-31). It holds nothing back
 
 ## 1. Implementation
 - [x] 1.1 Chain and link (link/chain/tests: 26 tests; link/tests/test_nextlink.py: 15 tests): Two processes with a chain talk, a third key is refused before its first line is read. Tests of the chain: wrong signer, missing number, shorter chain, takes over
-- [ ] 1.2 Server (after 1): A real server lets two PCs in different houses talk, with direct ways refused too. A key that was taken out is refused by the relay. Memory and traffic are written down
+- [ ] 1.2 Server (after 1): A real server lets two PCs in different houses talk, with direct ways refused too. A key that was taken out is refused by the relay. Memory and traffic are written down — open: the code is proven on one PC (link/tests/test_nextdoor.py, 25 tests, with the true relay) and builds for Linux with zig cc; missing a true server and two houses
 - [ ] 1.3 Network in the host (after 1, 2): Code, knock, yes, no, second owner, takes over, and every line of the table "Taking somebody out", with 4 hosts. `nextlink` is killed and comes back
 - [ ] 1.4 Page (after 3): The owner makes a network and lets in a second PC with the mouse alone. An agent and a mod can press nothing
 - [ ] 1.5 Pieces (after 1): 3 PCs get 2 GB from one, and it sends less than 1.6 times the size. Killed in the middle: only what is missing comes. One wrong byte is found. Memory stays under 200 MB

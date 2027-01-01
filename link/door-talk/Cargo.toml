@@ -1,0 +1,30 @@
+[package]
+name = "door-talk"
+description = "What a computer of a team says to nextdoor, and what it hears"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# The connection to the door. The door itself needs only the words.
+client = ["dep:reqwest", "dep:rustls", "dep:webpki-roots"]
+
+[dependencies]
+blake3.workspace = true
+chain.workspace = true
+data-encoding.workspace = true
+ed25519-dalek.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio.workspace = true
+
+[[example]]
+name = "door-say"
+required-features = ["client"]

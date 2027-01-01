@@ -1,12 +1,18 @@
 # The network of a team
 
-The list of members (`chain`) and the program with the connections (`nextlink`), in Rust. Why: [0009](../docs/decisions/0009-iroh-for-the-team.md). What for: [team-network.md](../docs/specs/team-network.md). The installer does not have it yet.
+The list of members (`chain`), the program with the connections (`nextlink`), the door of the server (`nextdoor`) and what is said to it (`door-talk`), in Rust. Why: [0009](../docs/decisions/0009-iroh-for-the-team.md). What for: [team-network.md](../docs/specs/team-network.md). The installer does not have it yet.
 
 ## Build
 
 - `cargo build --release --locked -p nextlink`, started **in `link/`**: `.cargo/config.toml` there links the C runtime in, so the program needs no `vcruntime140.dll`. Target `x86_64-pc-windows-msvc`, Rust 1.91 or later (built here with 1.97.1). `CARGO_TARGET_DIR` into `zig-out/`. About 3 minutes with `-j 4`, 10 MB.
 - `zig build link` runs this and puts `nextlink.exe` into `zig-out/bin`. No other step needs Rust. The CI has a job of its own for it.
 - `tests/test_nextlink.py` gets both programs by `NEXTLINK` and `IROH_RELAY`, takes 160 s and only listens on `127.0.0.1`. `iroh-relay` 1.7.0 is not in this workspace: `cargo install iroh-relay --version 1.7.0 --locked --features server --root <folder in zig-out>` (the features were not tried again here).
+
+## The door
+
+- `nextdoor` runs on the server: the list of each network, the knocks, and who may use the relay. How to set it up: [team-server.md](../docs/team-server.md). The Linux program is not built yet.
+- `door-talk` has the words between a PC and the door; its feature `client` adds the connection. `cargo build --release --locked -p door-talk --features client --example door-say` builds a program that speaks with a door by hand, one line of JSON in and one out.
+- `tests/test_nextdoor.py` gets the programs by `NEXTDOOR`, `DOOR_SAY`, `NEXTLINK` and `IROH_RELAY`.
 
 ## THIRD-PARTY
 
