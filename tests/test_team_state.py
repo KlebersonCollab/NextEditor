@@ -99,12 +99,14 @@ class Team(unittest.TestCase):
             self.assertEqual(ask(f"seed{seed}", deed="simulate", seed=seed, runs=1)["problem"], "", seed)
 
     def test_a_hundred_thousand(self):
-        said = ask("many", deed="many", count=100_000)
+        few, said, again = (ask("many", deed="many", count=count) for count in (10_000, 100_000, 10_000))
         print(json.dumps(said), flush=True)
         for meeting in ("halves", "empty"):
             self.assertTrue(said[meeting]["equal"])
             self.assertEqual(said[meeting]["count"], 100_000)
-            self.assertLess(said[meeting]["seconds"], 2)
+            # Ten times as many take about 12 times as long, and 100 times if each one looked at all. The seconds themselves say nothing:
+            # the same work took from 1 to 4 of them, as other programs used the memory.
+            self.assertLess(said[meeting]["seconds"], 35 * max(0.05, few[meeting]["seconds"], again[meeting]["seconds"]))
         for meeting in ("one", "one the other way"):
             self.assertTrue(said[meeting]["equal"])
             self.assertLess(said[meeting]["bytes"], 20_000)
