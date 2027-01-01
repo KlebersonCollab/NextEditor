@@ -464,8 +464,14 @@ void AccountsPage::DrawMenu(App& app, Assistant& assistant, Account& account, si
     if (MenuEntry("Rename", icon::kPencil)) m_isRenaming = m_wantsName = true, m_renamed = account.Id(), m_name = account.name;
     if (MenuEntry("Look again", icon::kRefreshCw)) account.isLoginLost = false, accounts.AskStatus(account), accounts.AskUsage(account); // a login made outside the editor counts
     if (account.service.empty() && MenuEntry(account.isOn ? "Do not go on with it when a limit ends" : "Go on with it when a limit ends", account.isOn ? icon::kEyeOff : icon::kEye)) account.isOn = !account.isOn, assistant.shared.hasChanged = true;
-    if (MenuEntry("Move up", icon::kArrowUp, nullptr, false, index > 0)) accounts.Move(index, index - 1), assistant.shared.hasChanged = true;
-    if (MenuEntry("Move down", icon::kArrowDown, nullptr, false, index + 1 < accounts.All().size())) accounts.Move(index, index + 1), assistant.shared.hasChanged = true;
+    // The next one in its own part of the page: an account of Claude and one of a service can be beside each other in the list.
+    const size_t count = accounts.All().size();
+    const auto isBeside = [&](size_t other) { return accounts.All()[other]->service.empty() == account.service.empty(); };
+    size_t above = index, below = index + 1;
+    while (above > 0 && !isBeside(above - 1)) --above;
+    while (below < count && !isBeside(below)) ++below;
+    if (MenuEntry("Move up", icon::kArrowUp, nullptr, false, above > 0)) accounts.Move(index, above - 1), assistant.shared.hasChanged = true;
+    if (MenuEntry("Move down", icon::kArrowDown, nullptr, false, below < count)) accounts.Move(index, below), assistant.shared.hasChanged = true;
     ImGui::Separator();
     if (account.state == Account::State::In && account.service.empty() && MenuEntry("Log out...", icon::kLogOut)) m_isLeaving = true, m_leaving = account.Id();
     if (account.state != Account::State::In && !account.isLoggingIn && MenuEntry("Log in again...", icon::kLogIn)) accounts.Login(account, true);
@@ -485,7 +491,7 @@ void AccountsPage::DrawOne(App& app, Assistant& assistant, size_t index) {
     head.nameTint = !account.isOn && !isUsed ? color::kFaint : head.isOut ? color::kMuted : color::kText;
     std::string plan = account.plan;
     if (!plan.empty()) plan[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(plan[0])));
-    head.below = !account.service.empty() ? AccountStateText(account) : plan.empty() ? "Claude" : "Claude " + plan;
+    head.below = !account.service.empty() ? AccountStateText(account) : plan.empty() ? "Claude" : plan.starts_with("Claude") ? plan : "Claude " + plan;
     AddLine(head.about, account.state == State::Failed ? "" : account.detail);
     if (!account.isOn) AddLine(head.about, "The conversations do not go on with it when a limit ends");
     if (account.limitsRead) AddLine(head.about, ReadText(account.limitsRead));
@@ -768,12 +774,15 @@ void AccountsPage::Draw(App& app, Assistant& assistant) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Px(6), Px(6)));
     DrawSwitch(assistant);
     const Accounts& accounts = assistant.shared.accounts;
-    const size_t count = accounts.All().size();
-    SectionTitle("Claude", count == 1 ? "1 account" : std::format("{} accounts, one in use", count), "All the conversations with Claude use one account. When you choose another, they go on with it and keep what was said.");
-    std::vector<Card> cards;
-    for (size_t i = 0; i < count; ++i) cards.push_back({"claude/" + accounts.All()[i]->Id(), accounts.All()[i].get() == &accounts.InUse(), [&, i] { DrawOne(app, assistant, i); }});
+    std::vector<Card> cards, others;
+    for (size_t i = 0; i < accounts.All().size(); ++i) {
+        const Account& account = *accounts.All()[i];
+        (account.service.empty() ? cards : others).push_back({"claude/" + account.Id(), &account == &accounts.InUse(), [&, i] { DrawOne(app, assistant, i); }});
+    }
+    SectionTitle("Claude", cards.size() == 1 ? "1 account" : std::format("{} accounts{}", cards.size(), accounts.InUse().service.empty() ? ", one in use" : ""), "All the conversations with Claude use one account. When you choose another, they go on with it and keep what was said.");
     DrawGrid(app, cards);
     DrawOffers(app, assistant);
+    if (!others.empty()) SectionTitle("Other models", "they answer in Claude Code in the place of Claude", "No conversation goes on with one of these by itself. You choose it here, or in the menu of the model below the message box."), DrawGrid(app, others);
     DrawOtherProviders(app, assistant);
     DrawEnd(assistant);
     ImGui::PopStyleVar();
