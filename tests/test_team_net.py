@@ -421,6 +421,21 @@ class Looked(NetTest, ProjectTest):
         for pc in (rui, bia):
             self.until(pc, {})
 
+    def test_all_of_some_small_ones(self):
+        rui, bia = self.team("Rui", "Bia")
+        games = [self.place / pc.name / "game" for pc in (rui, bia)]
+        for pc, game in zip((rui, bia), games, strict=True):
+            self.share(pc)
+            (game / ".gitignore").write_text("# NextEditor assets: shared by the network of the team\n*.png\n# NextEditor assets end\n", encoding="utf-8")
+        his = {f"{name}.png": os.urandom(count) for name, count in (("hero", 3_000_000), ("sky", 200_000), ("old", 1000), ("step", 50_000))}
+        for name, data in his.items():
+            (games[0] / name).write_bytes(data)
+        self.until(bia, dict.fromkeys(his, "not-here"))
+        wait_until(lambda: [each["pcs"] for each in assets(bia).values()] == [1] * 4, 20, "she does not know that he has them")
+        self.press(bia, "team.get", id=PROJECT, paths=[""])
+        wait_until(lambda: project(bia)["get"]["done"] == 4, 20, lambda: f"they never came: {project(bia)['get']}, {assets(bia)}")
+        self.assertEqual({name: (games[1] / name).read_bytes() for name in his}, his)
+
     def comes(self, before, after):
         """Rui has `after` as big.png, and Bia presses for it and has `before` there, if anything."""
         rui, bia = self.team("Rui", "Bia")

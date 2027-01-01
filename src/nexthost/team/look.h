@@ -54,6 +54,8 @@ public:
     /// What the program says of a path, without an id when it could not read it. False when it was not asked from here.
     bool TakeHash(const std::string& path, const std::string& id);
     void HasFallen();
+    /// The host put a file there itself, and the state has it. So it is missed when it goes before it was looked at.
+    void IsPut(std::string path);
     /// Null until .gitignore was read.
     std::shared_ptr<const AssetRules> Rules() const;
     /// For the page: what it does now, how many assets it knows, and what it does not look at.
@@ -92,6 +94,7 @@ private:
     void ReadRules();
     void LookAll();
     void Visit(const std::string& folder, AssetRules::Named named, double at);
+    void TakePut();
     void LookAtTouched();
     void LookAtFile(const std::string& path, uint64_t size, uint64_t time, double at);
     void TakeHashes();
@@ -130,6 +133,7 @@ private:
     std::set<std::string> m_hashing;
     std::vector<std::pair<std::string, std::string>> m_hashed;
     std::vector<Seen> m_seen;
+    std::vector<std::string> m_put;
     std::shared_ptr<const AssetRules> m_shownRules;
     About_ m_shown;
 

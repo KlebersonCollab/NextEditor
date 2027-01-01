@@ -142,7 +142,6 @@ private:
     };
     /// What the page reads in pieces.
     struct Lines {
-        long long number = 0;
         std::string project;
         std::vector<const std::string*> paths;
         double usedAt = 0;
@@ -170,6 +169,7 @@ private:
     void TellHave(const std::string& id, Queue& queue);
     /// Another PC says what it has, or asks for that.
     void TakeHave(const std::string& id, const std::string& pc, const Json& message);
+    void AskHave(const std::string& id);
     /// The other PCs that have this version, those that are connected first. What a PC said stays known while it is off.
     std::vector<std::string> WhoHas(const std::string& id, const Record& version) const;
     /// Waits for what another thread writes, before somebody changes the state or takes it away.
@@ -209,7 +209,8 @@ private:
     /// Those of `checks` that are good, while their message is taken.
     std::unordered_set<std::string> m_good;
     std::set<uint32_t> m_removed;
-    Lines m_list;
+    /// By their numbers. Each window reads its own.
+    std::map<long long, Lines> m_lists;
     long long m_lastList = 0;
 };
 

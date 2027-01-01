@@ -137,7 +137,7 @@ void AssetsDesk::AskPage(App& app, const Json& list) {
         const auto now = reading.lock();
         if (!now) return;
         app.host.Wake();
-        // The next page is refused when another window began a list of its own. What else is wrong is said at the first one.
+        // The next page is refused when the host dropped the list, such as at a new start of it. What else is wrong is said at the first one.
         if (!isFirst && !problem.empty()) return void(now->isOld = true);
         if (!problem.empty() || !answer.is_object()) return void(now->problem = problem.empty() ? "The host gave no list of the assets" : problem);
         const Json assets = answer.value("assets", Json::array());

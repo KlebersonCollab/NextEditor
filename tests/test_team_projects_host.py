@@ -186,7 +186,13 @@ class Together(ProjectTest):
         self.rests(rui)
         last = rui.page.call("team.assets", id=PROJECT, list=first["list"], **{"from": 1000})
         self.assertEqual([each["path"] for each in last["assets"]], [f"art/{i:04}.png" for i in range(1000, 1201)])
-        self.assertEqual(rui.page.call("team.assets", id=PROJECT)["count"], 1202)
+        other = rui.page.call("team.assets", id=PROJECT)  # another window begins, and both go on
+        self.assertEqual(other["count"], 1202)
+        for each in (first, other):
+            self.assertEqual(rui.page.call("team.assets", id=PROJECT, list=each["list"], **{"from": 1000})["count"], each["count"])
+        for _ in range(15):
+            rui.page.call("team.assets", id=PROJECT)
+        self.assertEqual(rui.page.call("team.assets", id=PROJECT, list=other["list"])["count"], 1202)
         self.refused("not there any more", rui.page.call, "team.assets", id=PROJECT, list=first["list"])
         self.assertLessEqual(max(len(order["records"]) for order in rui.got("sign-records")), 500)
 

@@ -130,7 +130,7 @@ void DrawMenus(App& app) {
         ImGui::EndMenu();
     }
     if (BeginBarMenu("Tools")) {
-        Entries(app, {"tools.plugins", "tools.learning", "tools.settings", "tools.reports"});
+        Entries(app, {"tools.plugins", "tools.learning", "tools.team", "tools.settings", "tools.reports"});
         DrawPythonMenu(app);
         DrawPluginMenu(app);
         ImGui::EndMenu();

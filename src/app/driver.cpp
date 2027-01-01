@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
+#include <fstream>
 #include <imgui_internal.h>
 
 namespace next {
@@ -155,6 +156,7 @@ void Driver::Start(App& app, const std::string& step) {
     else if (verb == "frames") PrintFrames();
     else if (verb == "names") std::printf("{\"names\":%s}\n", ItemNames().c_str());
     else if (verb == "cut") std::printf("{\"cut\":%s}\n", CutNames().c_str());
+    else if (verb == "follow") m_followed = rest, m_read = 0;
     else problem = "unknown step: " + step;
     if (!problem.empty()) PrintError(problem);
     std::fflush(stdout);
@@ -166,6 +168,15 @@ void Driver::PrintFrames() {
     std::printf("{\"frames\":%zu,\"seconds\":%.2f,\"longest\":%.1f,\"middle\":%.2f}\n", m_took.size(), now - m_tookSince, m_took.empty() ? 0 : m_took.back(), m_took.empty() ? 0 : m_took[m_took.size() / 2]);
     m_took.clear();
     m_tookSince = now;
+}
+
+void Driver::ReadFollowed() {
+    std::ifstream file(std::filesystem::path(reinterpret_cast<const char8_t*>(m_followed.c_str())), std::ios::binary);
+    file.seekg(m_read);
+    for (std::string line; std::getline(file, line) && !file.eof();) { // the last one without its end is still being written
+        m_read += static_cast<std::streamoff>(line.size()) + 1;
+        m_steps.push_back(line);
+    }
 }
 
 void Driver::Advance(App& app) {
@@ -183,6 +194,10 @@ void Driver::Advance(App& app) {
             PrintError("never saw " + m_until + m_see);
         }
         m_until.clear(), m_see.clear();
+    }
+    if (m_next == m_steps.size() && !m_followed.empty()) {
+        ReadFollowed();
+        if (m_next == m_steps.size()) return void(m_rests = true);
     }
     if (m_next == m_steps.size()) return app.host.CloseNow();
     m_wait = kSettleFrames;

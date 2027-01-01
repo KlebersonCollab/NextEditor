@@ -10,7 +10,7 @@ namespace {
 
 constexpr size_t kMostInBatch = 500, kMostWaiting = 3000, kMostGives = 20'000, kInPage = 500;
 constexpr int kMostOpen = 16, kMostFromOne = 64;
-constexpr size_t kMostSeen = 5000, kMostHashing = 64;
+constexpr size_t kMostSeen = 5000, kMostHashing = 64, kMostLists = 16;
 constexpr double kBetweenTries = 5, kBetweenSaves = 1, kListStays = 60;
 /// The two halves of a renamed file come together. The new one is hashed first, which can take long, so the old one is remembered for longer.
 constexpr double kRenamedWithin = 60, kGoneStays = 3600;
@@ -92,7 +92,7 @@ void Meeting::Update(HostBase& host, const std::string& me) {
         SaveAndTell(host, id, queue);
     }
     if (hasMore) host.Wake();
-    if (m_list.number && SteadySeconds() - m_list.usedAt > kListStays) m_list = {};
+    std::erase_if(m_lists, [now = SteadySeconds()](const auto& each) { return now - each.second.usedAt > kListStays; });
 }
 
 void Meeting::Close() {
@@ -101,7 +101,7 @@ void Meeting::Close() {
         if (queue.isDirty &&queue.unsign.empty() && queue.asked.empty()) m_projects.Save(id);
     }
     m_projects.Close();
-    m_queues.clear(), m_peers.clear(), m_has.clear(), m_toWithdraw.clear(), m_removed.clear(), m_problem.clear(), m_list = {};
+    m_queues.clear(), m_peers.clear(), m_has.clear(), m_toWithdraw.clear(), m_removed.clear(), m_problem.clear(), m_lists.clear();
     m_isOpen = false, m_triesAgainAt = 0;
 }
 
@@ -127,6 +127,7 @@ void Meeting::ListChanged() {
     // Each of the two begins: what came from a PC that was not in the list of one yet was refused there
     for (const auto& [pc, peer] : m_peers)
         if (peer.isOn) Meet(pc);
+    for (const auto& [id, project] : m_projects.All()) AskHave(id);
 }
 
 void Meeting::FindRemoved() {
@@ -194,7 +195,9 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
         if (made.record) queue.unsign.push_back(std::move(*made.record));
         if (!made.problem.empty()) queue.problem = taken.change.path + ": " + made.problem;
     }
-    if ((taken.change.kind == Change::Kind::kTook || taken.change.kind == Change::Kind::kNewest) && queue.get) queue.get->AtStep("took");
+    if (taken.change.kind != Change::Kind::kTook && taken.change.kind != Change::Kind::kNewest) return;
+    if (queue.look && !m_projects.Find(id)->state.HereAt(taken.change.path).empty()) queue.look->IsPut(taken.change.path);
+    if (queue.get) queue.get->AtStep("took");
 }
 
 std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& queue, const Change& change) {
@@ -443,6 +446,12 @@ void Meeting::TakeHave(const std::string& id, const std::string& pc, const Json&
     if (message.contains("have") && !m_projects.Find(id)->state.ReadHave(message, m_has[pc][id])) Say(id, pc, {{"asks-have", true}});
 }
 
+/// Another PC tells what it has once. It was lost when it came before this PC shared the project, or could hear that PC on it.
+void Meeting::AskHave(const std::string& id) {
+    for (const auto& [pc, peer] : m_peers)
+        if (!m_has[pc].contains(id)) Say(id, pc, {{"asks-have", true}});
+}
+
 std::vector<std::string> Meeting::WhoHas(const std::string& id, const Record& version) const {
     const uint64_t mark = m_projects.Find(id)->state.MarkOf(version);
     std::vector<std::string> pcs;
@@ -558,6 +567,7 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
         for (auto& [pc, peer] : m_peers) peer.knowsHave.erase(shared.id);
     }
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());
+    AskHave(shared.id);
     return "";
 }
 
@@ -583,7 +593,7 @@ std::string Meeting::Unshare(const std::string& id) {
         SayTaken(step.from, step.connection);
     }
     m_queues.erase(queue);
-    if (m_list.project == id) m_list = {};
+    std::erase_if(m_lists, [&](const auto& each) { return each.second.project == id; });
     return "";
 }
 
@@ -634,17 +644,19 @@ Json Meeting::List() const {
 Json Meeting::Assets(const std::string& id, long long list, size_t from) {
     const Projects::Project& project = *m_projects.Find(id);
     if (!list) {
-        m_list = {.number = ++m_lastList, .project = id, .paths = project.state.Paths(), .usedAt = 0};
-    } else if (list != m_list.number || m_list.project != id) {
-        return nullptr;
+        if (m_lists.size() >= kMostLists) m_lists.erase(std::ranges::min_element(m_lists, {}, [](const auto& each) { return each.second.usedAt; }));
+        m_lists[list = ++m_lastList] = {.project = id, .paths = project.state.Paths(), .usedAt = 0};
     }
-    m_list.usedAt = SteadySeconds();
+    const auto found = m_lists.find(list);
+    if (found == m_lists.end() || found->second.project != id) return nullptr;
+    const std::vector<const std::string*>& paths = found->second.paths;
+    found->second.usedAt = SteadySeconds();
     Json assets = Json::array();
     const Queue& queue = m_queues.at(id);
     const PathRules rules = project.Rules([asset = queue.look ? queue.look->Rules() : nullptr](const std::string& path) { return !asset || asset->IsAsset(path); });
-    const size_t count = m_list.paths.size(), end = std::min(count, from + kInPage);
+    const size_t count = paths.size(), end = std::min(count, from + kInPage);
     for (size_t i = from; i < end; ++i) {
-        const State::Line line = project.state.LineOf(*m_list.paths[i], rules);
+        const State::Line line = project.state.LineOf(*paths[i], rules);
         Json versions = Json::array();
         for (const Record& record : line.versions) {
             const auto [person, pc] = m_members.WithNumber(record.by.pc);
@@ -666,7 +678,7 @@ Json Meeting::Assets(const std::string& id, long long list, size_t from) {
         for (const Members::Pc& pc : m_members.PersonOf(last)->pcs)
             if (pc.id == last) assets.back()["only"] = {{"pc", pc.name}, {"since", seen(last)}};
     }
-    return {{"list", m_list.number}, {"count", count}, {"assets", std::move(assets)}};
+    return {{"list", list}, {"count", count}, {"assets", std::move(assets)}};
 }
 
 } // namespace next::team

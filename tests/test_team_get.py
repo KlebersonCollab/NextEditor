@@ -2,6 +2,7 @@
 See docs/specs/team-network.md, "Downloading" and "Putting it in its place".
 """
 import json
+import shutil
 import time
 import unittest
 
@@ -74,6 +75,23 @@ class WhoHas(GetTest):
             self.has(rui, path, 1)
         self.has(rui, "c.png", 0)
 
+    def test_shared_later_by_one(self):
+        """What he told while she did not share the project yet was lost, so it is told again."""
+        rui = self.owner()
+        bia = self.member(rui)
+        self.wire(rui, bia)
+        self.connect(rui, bia)
+        self.shared(rui)
+        self.write(rui, a="a1", b="b1")
+        self.sees_all(rui)
+        for shares in (self.shared, self.share):  # also after she left it
+            shares(bia)
+            self.until(bia, {"a.png": "not-here", "b.png": "not-here"})
+            self.rests(rui, bia)
+            for path in ("a.png", "b.png"):
+                self.has(bia, path, 1)
+            self.press(bia, "team.unshare", id=PROJECT)
+
     def test_offered_again_by_a_new_program(self):
         rui, bia = self.both()
         self.assertEqual(sorted(self.offers(rui)), sorted([content("a1"), content("b1")]))
@@ -122,6 +140,20 @@ class Comes(GetTest):
         self.until(rui, {})
         self.has(rui, "art/c.png", 1)
         self.assertIn(content("c1"), self.offers(bia))
+
+    def test_gone_before_it_was_looked_at(self):
+        rui, bia = self.both()
+        self.write(rui, art__c="c1", d="d1")
+        self.until(bia, {"art/c.png": "not-here", "d.png": "not-here"})
+        for path in ("art/c.png", "d.png"):
+            self.has(bia, path, 1)
+        self.get(bia, "")
+        self.ends(bia, done=2)
+        shutil.rmtree(self.game(bia) / "art")
+        (self.game(bia) / "d.png").unlink()
+        self.until(bia, {"art/c.png": "not-here", "d.png": "not-here"})
+        self.sees_all(bia)
+        self.assertEqual(project(bia)["look"]["files"], 2)
 
     def test_one_that_is_behind(self):
         rui, bia = self.both()

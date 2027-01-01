@@ -125,6 +125,12 @@ void Look::HasFallen() {
     for (const std::string& path : std::exchange(m_hashing, {})) m_toHash.push_back(path);
 }
 
+void Look::IsPut(std::string path) {
+    const std::lock_guard lock(m_lock);
+    m_put.push_back(std::move(path));
+    SetEvent(m_watch->called);
+}
+
 std::shared_ptr<const AssetRules> Look::Rules() const {
     const std::lock_guard lock(m_lock);
     return m_shownRules;
@@ -132,7 +138,7 @@ std::shared_ptr<const AssetRules> Look::Rules() const {
 
 Json Look::About() const {
     const std::lock_guard lock(m_lock);
-    return {{"isBusy", m_shown.isBusy || !m_toHash.empty() || !m_hashing.empty() || !m_hashed.empty() || !m_seen.empty()}, {"files", m_shown.files}, {"refused", m_shown.refused}, {"why", m_shown.why}, {"problem", m_shown.problem}};
+    return {{"isBusy", m_shown.isBusy || !m_toHash.empty() || !m_hashing.empty() || !m_hashed.empty() || !m_put.empty() || !m_seen.empty()}, {"files", m_shown.files}, {"refused", m_shown.refused}, {"why", m_shown.why}, {"problem", m_shown.problem}};
 }
 
 // ─── Its own thread ─────────────────────────────────────────────────────────
@@ -164,6 +170,7 @@ void Look::Run() {
         if (m_looksAgain || (m_againAt && SteadySeconds() > m_againAt)) LookAll();
         if (!IsThere()) continue; // nobody tells that the folder has another name or another place now
         TakeHashes();
+        TakePut();
         LookAtTouched();
         Keep();
         SetAbout();
@@ -373,6 +380,17 @@ void Look::TakeHashes() {
         m_isUnkept = true;
         Say({.path = ask.path, .id = id, .size = size, .time = static_cast<int64_t>(time / kSecond - k1970), .at = ask.at, .isNew = isNew});
     }
+}
+
+void Look::TakePut() {
+    std::vector<std::string> put;
+    {
+        const std::lock_guard lock(m_lock);
+        put.swap(m_put);
+    }
+    // The folder may have said already that it came and went, when nobody knew it
+    for (const std::string& path : put)
+        if (m_known.try_emplace(path).second) Touched(path, SteadySeconds(), false);
 }
 
 void Look::LookAtTouched() {

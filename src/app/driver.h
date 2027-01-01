@@ -1,5 +1,6 @@
 #pragma once
 #include "app/hands.h"
+#include <ios>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@ class App;
 ///   frames                 print how many frames there were since the last time, their seconds, and the milliseconds of the longest and the middle one
 ///   state                  print the state as one line of JSON
 ///   names                  print the names that can be a place, as one line of JSON
+///   follow <file>          after the last step, those that another program writes at the end of this file, one on each line; without a file no more
 class Driver {
 public:
     explicit Driver(std::vector<std::string> steps);
@@ -39,8 +41,12 @@ public:
 private:
     void Start(App& app, const std::string& step);
     void PrintFrames();
+    /// Takes the steps that were written since the last look.
+    void ReadFollowed();
 
     std::vector<std::string> m_steps;
+    std::string m_followed;
+    std::streamoff m_read = 0;
     Hands m_hands;
     size_t m_next = 0;
     int m_wait = 5;
