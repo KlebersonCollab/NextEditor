@@ -79,9 +79,9 @@ void Services::Open(HostBase& host) {
         .picture = [](const Job& job, const std::string& from) { return ReadPicture(job.project, from); },
         .texts = [](const Job& job) { return ReadTexts(job.project, job.from, kMostText); },
         .save = [](const Job& job, const std::string& bytes) { return SaveMade(job.project, job.work->kind, job.to, static_cast<int>(job.files.size()) + 1, bytes); },
-        .whyNot = [this](const Service& service, const Work& work) { return service.isOfTeam ? m_team.WhyNot(work) : m_own.WhyNot(work); },
-        .begin = [this](const Job& job) { return job.service == kTeamScript ? m_team.Begin(job) : m_own.Begin(job); },
-        .look = [this](const Job& job) { return job.service == kTeamScript ? m_team.Look(job) : m_own.Look(job); },
+        .whyNot = [this](const Service& service, const Job& job) { return !service.lender.empty() ? m_teamKeys.WhyNot(service, job) : service.isOfTeam ? m_team.WhyNot(*job.work) : m_own.WhyNot(*job.work); },
+        .begin = [this](const Job& job) { const Service& service = *Find(m_services, job.service); return !service.lender.empty() ? m_teamKeys.Begin(service, job) : service.isOfTeam ? m_team.Begin(job) : m_own.Begin(job); },
+        .look = [this](const Job& job) { const Service& service = *Find(m_services, job.service); return !service.lender.empty() ? m_teamKeys.LookAt(service, job) : service.isOfTeam ? m_team.Look(job) : m_own.Look(job); },
         .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); },
         .ceiling = &m_ceiling});
     Resume(host);
@@ -136,7 +136,7 @@ void Services::Send(HostBase& host, const Service& service, WebRequest request, 
 }
 
 void Services::Run(HostBase& host, const Service& service, std::function<std::function<void()>(const WebKeys&)> work) {
-    // A service lives as long as the host, and nothing of it changes after Open.
+    // A service lives as long as the host and never moves. Nothing of it changes after Open, except for those of the team, which ask nobody here.
     std::thread([&host, arrived = m_arrived, keys = m_keys.For(service), work = std::move(work)] {
         std::function<void()> then = work(keys);
         {
@@ -205,6 +205,7 @@ void Services::Update(HostBase& host) {
     }
     for (const std::function<void()>& each : arrived) each();
     LookAtKeys(host);
+    m_teamKeys.Look(m_services);
     m_jobs->Update();
     m_lent->Update();
     m_programs.Update();
@@ -216,7 +217,7 @@ void Services::Update(HostBase& host) {
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;
     Write(host);
     m_own.Tidy(m_jobs->All()); // after it is on the disk that they are not needed any more
-    m_team.Tidy(m_jobs->All());
+    m_team.Tidy(m_jobs->All(), TeamKeys::Wanted(m_jobs->All()));
 }
 
 void Services::Write(HostBase& host) {
@@ -232,7 +233,9 @@ void Services::Resume(HostBase& host) {
     std::error_code problem;
     if (!std::filesystem::exists(file, problem)) return;
     try {
-        m_jobs->Resume(Json::parse(ReadFile(file)));
+        const Json kept = Json::parse(ReadFile(file));
+        m_teamKeys.Know(m_services, kept);
+        m_jobs->Resume(kept);
     } catch (const std::exception&) {
         host.Log(LogLevel::Warning, kPart, "What was being made before cannot be read");
     }

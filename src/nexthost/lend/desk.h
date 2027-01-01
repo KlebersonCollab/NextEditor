@@ -123,13 +123,17 @@ struct Asked {
     std::string pc = {};
     /// Why it failed, without a full stop.
     std::string why = {};
+    /// Nothing was made of it and nothing was paid: the other PC said no to it. Each other failure may have been made there.
+    bool isNotMade = false;
+    /// Of a service, as the other PC said it. Empty when it did not.
+    std::string model = {};
     /// When it is made: 1 or more, whole, looked at and inside of `folder`, where who takes them may write a file of its own.
     std::vector<LentRun::File> files = {};
     std::filesystem::path folder = {};
 };
 
-/// Asks the PCs of the team for runs of their scripts. Each has a name that who asks gives it, such as "j12-1", and is known by it
-/// after the end of the host too. Nothing here waits, and LookAt is called each second for each one.
+/// Asks the PCs of the team for runs of their scripts and for work of their services. Each has a name that who asks gives it, such as
+/// "j12-1", and is known by it after the end of the host too. Nothing here waits, and LookAt is called each second for each one.
 class Borrower {
 public:
     virtual ~Borrower() = default;
@@ -142,6 +146,16 @@ public:
     /// makes nothing new.
     virtual std::string Ask(const std::string& name, const std::vector<Picture>& pictures, const std::string& words) = 0;
     virtual Asked LookAt(const std::string& name) const = 0;
+    /// The services with a key that others lend, one for each PC and kind of work: `id` is the PC, `kind` such as "openai:image", then
+    /// service, serviceName, person, name, pc, isOn, isReady, why, takes, unit, day and week.
+    virtual Json Services() const { return Json::array(); }
+    /// Why this PC cannot make it now, in one sentence without a full stop. `most` is what it can take: things, tokens or decisions.
+    virtual std::string WhyNotAskKey(const std::string& /*pc*/, const std::string& /*kind*/, double /*most*/, size_t /*pictures*/, size_t /*largestPicture*/) const { return "Nobody of the team lends this to you"; }
+    /// As Ask, of one PC and with the file of WriteWork. What it asks for is made and paid once at most.
+    virtual std::string AskKey(const std::string& name, const std::string& pc, const std::string& kind, double most, const std::vector<Picture>& pictures, const std::string& work) {
+        static_cast<void>(name), static_cast<void>(work);
+        return WhyNotAskKey(pc, kind, most, pictures.size(), 0);
+    }
     /// Those that are wanted. Each other one is given up, and its files are deleted. Before the first call all of them stay.
     virtual void KeepAsked(std::set<std::string> wanted) = 0;
 };

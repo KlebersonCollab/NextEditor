@@ -20,8 +20,8 @@ std::string Services::ServiceFor(const std::string& model) const {
     if (model == "auto") return {};
     std::string names;
     for (const Service& service : m_services) {
-        if (!service.begin || !service.Can(Kind::Chat)) continue;
-        if (model == service.id || model == m_choices.ModelOf(service, Kind::Chat)) return service.id;
+        if ((!service.begin && service.lender.empty()) || !service.Can(Kind::Chat)) continue;
+        if (model == service.id || (!model.empty() && model == m_choices.ModelOf(service, Kind::Chat))) return service.id;
         names += std::string(", ") + service.id;
     }
     throw std::runtime_error(std::format("The person chooses the models. Write \"auto\" as the model, or the name of a service: {}", names.substr(std::min<size_t>(2, names.size()))));

@@ -14,7 +14,7 @@ int main(int count, char** values) try {
     namespace fs = std::filesystem;
     if (count != 2) return 2;
     const Json asked = Json::parse(ReadFile(PathFrom(values[1])));
-    const std::vector<services::Service> all = services::KnownServices();
+    const services::ServiceList all = services::KnownServices();
     const int64_t begin = asked.at("now");
     double passed = 0;
     fs::path folder;

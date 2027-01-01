@@ -32,7 +32,7 @@ double Steady() { return std::chrono::duration<double>(std::chrono::steady_clock
 const char* StateOf(const Job& job) { return job.question ? "asking" : job.state == Job::State::Working ? "working" : job.state == Job::State::Done ? "done" : "failed"; }
 
 /// A job for the session that asked. One that failed is thrown.
-Json ToJson(const std::vector<Service>& services, const Job& job) {
+Json ToJson(const ServiceList& services, const Job& job) {
     if (job.state == Job::State::Failed) {
         std::string files;
         for (const std::string& file : job.files) files += (files.empty() ? "" : ", ") + file;

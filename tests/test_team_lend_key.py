@@ -253,9 +253,9 @@ class Refuses(KeyTest):
         mine = self.own_keys["openai"]
         plain = f"You sent {mine} and it is wrong"
         hidden = {"status": 400, "body": json.dumps({"error": {"message": plain}}).replace(mine, f"\\u{ord(mine[0]):04x}{mine[1:]}").encode()}
-        for answer in (error(400, plain), hidden, error(500, plain), error(401, plain)):
+        for answer, state in ((error(400, plain), "failed"), (hidden, "failed"), (error(500, plain), "failed"), (error(401, plain), "no")):
             self.services["openai"].answers = [answer]
-            self.state(pc, self.wants(pc, IMAGE), "failed")
+            self.state(pc, self.wants(pc, IMAGE), state)
             self.no_key_anywhere(pc)
 
 

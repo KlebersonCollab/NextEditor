@@ -43,7 +43,7 @@ lend::LentRun RunFrom(const fs::path& folder, const Json& ended) {
 
 } // namespace
 
-KeyRuns::KeyRuns(const std::vector<Service>& services, Choices& choices, const Ceiling& ceiling, fs::path folder, Outside outside)
+KeyRuns::KeyRuns(const ServiceList& services, Choices& choices, const Ceiling& ceiling, fs::path folder, Outside outside)
     : m_services(services), m_choices(choices), m_ceiling(ceiling), m_folder(std::move(folder)), m_outside(std::move(outside)) {
     m_jobs = std::make_unique<Jobs>(m_services, m_choices, Jobs::Outside{
         .steady = m_outside.steady,
@@ -239,7 +239,10 @@ std::string KeyRuns::WriteEnd(const Job& job) {
     const bool isMade = !files.empty();
     const Service* service = services::Find(m_services, job.service);
     Json line = {{"model", !job.model.empty() || !service ? job.model : m_choices.ModelOf(*service, job.work->kind)}, {"cost", CutText(job.cost, kLongestCost)}, {"seconds", job.ended - job.began}, {"tokensIn", job.tokensIn}, {"tokensOut", job.tokensOut}};
-    const Json ended = {{"end", isMade ? "made" : "failed"}, {"used", job.used}, {"why", isMade ? "" : job.problem.empty() ? "What was made is not there" : job.problem}, {"files", std::move(files)}, {"line", std::move(line)}};
+    // The service took nothing, such as without credit, so who asked may go to another one.
+    const bool isRefused = !isMade && job.state == Job::State::Failed && !job.left.empty() && job.used == 0;
+    const std::string why = isMade ? "" : isRefused ? job.left.back().why : job.problem.empty() ? "What was made is not there" : job.problem;
+    const Json ended = {{"end", isMade ? "made" : isRefused ? "refused" : "failed"}, {"used", job.used}, {"why", why}, {"files", std::move(files)}, {"line", std::move(line)}};
     return WriteWhole(job.project / kEnded, ended.dump(1, ' ', false, Json::error_handler_t::replace));
 }
 

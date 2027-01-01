@@ -31,7 +31,7 @@ public:
     };
 
     /// Goes on with what the host before this one was making. The services, the choices and the ceiling live longer than this.
-    KeyRuns(const std::vector<Service>& services, Choices& choices, const Ceiling& ceiling, std::filesystem::path folder, Outside outside);
+    KeyRuns(const ServiceList& services, Choices& choices, const Ceiling& ceiling, std::filesystem::path folder, Outside outside);
     ~KeyRuns() override;
     KeyRuns(const KeyRuns&) = delete;
     KeyRuns& operator=(const KeyRuns&) = delete;
@@ -59,7 +59,7 @@ private:
     /// Ends and deletes what nobody wants any more.
     void Tidy();
 
-    const std::vector<Service>& m_services;
+    const ServiceList& m_services;
     Choices& m_choices;
     const Ceiling& m_ceiling;
     std::filesystem::path m_folder;

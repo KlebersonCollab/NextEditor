@@ -137,6 +137,14 @@ class BorrowTest(LendTest):
     def switch(self, is_on):
         (self.two.store / "settings.json").write_text(json.dumps({"team.enabled": is_on}), encoding="utf-8")
 
+    def asked_before(self, seconds):
+        """Her clock went on so far while her host was off."""
+        file = self.two.network() / "asked.json"
+        kept = json.loads(file.read_text(encoding="utf-8"))
+        for each in kept["open"]:
+            each["asked"] -= seconds
+        file.write_text(json.dumps(kept), encoding="utf-8")
+
     def keeps_nothing(self):
         """No picture, model or request is left in the folder of the network, on either side."""
         def left():
@@ -295,14 +303,6 @@ class Ends(BorrowTest):
         self.asks()
         self.works("Waits until the person at STUDIO-01 is away")
 
-    def asked_before(self, seconds):
-        """Her clock went on so far while her host was off."""
-        file = self.two.network() / "asked.json"
-        kept = json.loads(file.read_text(encoding="utf-8"))
-        for each in kept["open"]:
-            each["asked"] -= seconds
-        file.write_text(json.dumps(kept), encoding="utf-8")
-
     def test_the_right_is_taken_away_while_it_waits(self):
         self.both()
         self.waits_there()
@@ -443,7 +443,7 @@ class Kept(BorrowTest):
         self.keeps_nothing()  # he hears that it is over once it is on again
 
 
-class Lies(BorrowTest):
+class PlayedTest(BorrowTest):
     """One host, of Bia. What the PC of Rui says is from the test, and it can be anything."""
 
     def setUp(self):
@@ -499,6 +499,8 @@ class Lies(BorrowTest):
         wait_until(lambda: not list((self.two.network() / "asked").glob("*")), 20, "a folder stayed")
         self.assertEqual([each for each in self.place.rglob("*") if each.name.startswith("evil") or each.suffix in (".exe", ".part")], [])
 
+
+class Lies(PlayedTest):
     def test_lent_with_the_first_list(self):
         wait_until(lambda: [each["isOn"] for each in self.lending()["others"]] == [True], 3, "what he lends was not heard")
 

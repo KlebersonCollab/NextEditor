@@ -12,11 +12,14 @@
 
 namespace next::lend {
 
-/// The PC that asks others of the team for a run of their script: chooses the one that can begin soonest, gives only that one the pictures,
-/// and brings the files. All is in asked.json before anything is said, so that nothing is made twice after a fall. See
-/// docs/specs/team-network.md, "Hardware of others".
+/// The PC that asks others of the team for a run of their script, or for work of a service with a key. Of the script it chooses the one that
+/// can begin soonest. It gives only the one that it asks the pictures, and brings the files. All is in asked.json before anything is said, so that nothing is made twice after a fall. See
+/// docs/specs/team-network.md, "Hardware of others" and "AI services of others".
 class TeamBorrower : public Borrower {
 public:
+    /// The type of the file with the work, beside those of the pictures.
+    static constexpr const char* kWork = "work";
+
     TeamBorrower(team::Link& link, const team::Store& store, const team::Members& members) : m_link(link), m_store(store), m_members(members) {}
     ~TeamBorrower() override;
     TeamBorrower(const TeamBorrower&) = delete;
@@ -53,13 +56,14 @@ public:
     std::string Ask(const std::string& name, const std::vector<Picture>& pictures, const std::string& words) override;
     Asked LookAt(const std::string& name) const override;
     void KeepAsked(std::set<std::string> wanted) override;
+    Json Services() const override;
+    std::string WhyNotAskKey(const std::string& pc, const std::string& kind, double most, size_t pictures, size_t largestPicture) const override;
+    std::string AskKey(const std::string& name, const std::string& pc, const std::string& kind, double most, const std::vector<Picture>& pictures, const std::string& work) override;
 
     // ─── What the person of this PC does and sees ───────────────────────
 
     /// What others lend to this person.
     Json Others() const;
-    /// The services with a key among it, one for each PC and kind.
-    Json Services() const;
     /// What was asked for and did not end yet.
     Json AskedNow() const;
     /// Gives why it did not, empty when it did.
@@ -83,7 +87,7 @@ private:
         /// The name that who asked gave it, and the one that the other PC knows.
         std::string name, id;
         std::string pc, pcName, words;
-        /// As they are in the request. Without `file` while they have no id.
+        /// As they are in the request. Without `file` while they have no id. Of a service the last one is the work, with the type kWork.
         Json pictures = Json::array();
         int64_t asked = 0;
         bool isHeard = false;
@@ -91,6 +95,11 @@ private:
         /// As the other PC said them, once they were looked at.
         Json files = Json::array();
         std::string why = {};
+        /// As in Uses. The ones below are of a service.
+        std::string kind = kScript;
+        uint64_t most = 0;
+        std::string model = {};
+        bool isNotMade = false;
 
         // Not on the disk, because the other PC and the connection program say it again.
         Json told = {};
@@ -135,6 +144,9 @@ private:
     /// All of its files are here, and the other PC may forget it.
     void TakeMade(Request& request);
     void Fail(Request& request, std::string why, bool isOver = false);
+    /// Puts its files on the disk and then the request itself, before anybody hears of it. Gives why it could not.
+    std::string Keep(Request request, const std::vector<Picture>& pictures);
+    Json WordFor(const Request& request) const;
     /// What can have gone on for too long, or belongs to a PC that is not in the team any more.
     void GiveUpOld();
     /// Nobody gets or gives its files any more.
@@ -145,7 +157,11 @@ private:
     void TakeUses(const std::string& pc, const Json& word);
     void TakeState(const std::string& pc, const Json& word);
     /// Why these files of another PC are not fetched, empty when they are good.
-    std::string WhyNotFetch(const Json& files) const;
+    std::string WhyNotFetch(const Request& request, const Json& files) const;
+    /// The same for one file of a service.
+    static std::string WhyNotOfKey(const Request& request, const Json& file);
+    /// A text of another PC that goes to a person and a conversation: short, in one line, and it cannot end its own quotation.
+    static std::string Said(const std::string& pc, const Json& why);
     std::string ProgressOf(const Request& request) const;
 
     static int64_t TimeNow();
@@ -154,6 +170,8 @@ private:
     std::string NameOf(const std::string& pc) const;
     std::filesystem::path FolderOf(const Request& request) const { return m_place / "asked" / request.id; }
     std::filesystem::path FileOf(const Request& request, size_t number) const;
+    /// One of its pictures, or the work of a service.
+    std::filesystem::path PictureOf(const Request& request, size_t number) const;
     /// If this is a file of a request, also of one that is gone.
     bool IsHere(const std::filesystem::path& file) const { return !m_place.empty() && file.parent_path().parent_path() == m_place / "asked"; }
     void SayTo(const std::string& pc, Json word) { m_link.Say({{"do", "send"}, {"to", pc}, {"line", std::move(word)}}); }
