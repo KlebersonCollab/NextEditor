@@ -99,10 +99,36 @@ There is no secret for a `.pfx` file, because since June 2023 the key of a new c
 
 What has a signature already, such as the files of Python, keeps it. The release fails when a signature is missing, has no time of a server, or is one that Windows does not trust. Then change the words about the signature in `README.md` and `.github/release-notes.md`.
 
+## The button Upgrade, before a version goes out
+
+`.github/workflows/upgrade.yml` proves on a clean Windows of GitHub that who installed a version with the MSI gets the next one by the button. It starts only by hand and publishes nothing:
+
+```powershell
+gh workflow run upgrade.yml -f old=0.9.1 -f new=1.0.0
+```
+
+It has to be on `main` to start, and both versions need a release with the MSI, the zip and `SHA256SUMS.txt`. The old one is published. The new one is the draft that the tag made, or the latest published one. `scripts/try_upgrade.py` has the steps, and refuses to run anywhere else:
+
+1. compares the files with the sums, installs the old MSI, and looks at every file, the entry in the installed apps, `AppFolder` in the registry and the shortcut
+2. opens the installed editor, hidden, with a store of its own and a text that is not saved, waits for the button and presses it
+3. looks that the window that comes back is the new program, with the text and the settings of before
+4. waits until `updates\` is gone. The new window does that in its second minute, and the step waits 3 at most
+5. compares every file of `app\` with the zip of the new version, and looks again at the entry, which has to be the only one, and the shortcut
+6. removes it, and looks that only the settings and sessions stayed
+
+The pictures, the logs of `msiexec` and of the editor and `steps.txt` are the artifact `upgrade-seen`, also when it fails.
+
+**A draft** is shown by GitHub [only to who may write](https://docs.github.com/en/rest/releases/releases#list-releases), so:
+
+- The job that downloads has `contents: write`, because no smaller permission shows a draft. It runs only `gh`. The job that runs the editor can only read.
+- The editor asks without a login and would not see it. So the script stands for GitHub on that computer, and writes its address into the resource `RELEASES` of the old program after the installation, as `tests/test_release.py` does. The new version is not changed. The look and the download from GitHub itself are proven only with a published version.
+
+A computer of GitHub shares its address with others, and GitHub answers 60 questions an hour without a login. When a published version is not seen, `steps.txt` has the answer: 403 means to start it again later.
+
 ## Not done yet
 
 - **A certificate.** The owner decided to go without one for now. Windows can show ["Windows protected your PC"](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) for the downloaded installer, and the person chooses **More info**, then **Run anyway**. Smart App Control of Windows 11, where it is on, can block it without that choice.
-- **An upgrade from one release to the next** ([update-and-reopen](update-and-reopen.md)) is tried here with a server and releases of a test. With GitHub and with the MSI it needs two published versions.
+- **An upgrade from one release to the next** ([update-and-reopen](update-and-reopen.md)) is tried here with a server and releases of a test. With the MSI it is the workflow above, which has not run yet.
 - **What the person turned on in the editor** stays in Windows after the removal: the menu of the Explorer and the command `next` (`--register`), the bridge of Chrome, and the start with Windows.
 - **The host** ([nexthost](nexthost.md)) runs from a copy in `%APPDATA%\NextEditor`, which stays. It ends 1 minute after the last window, but with the assistant on it goes on after the removal.
 - **An upgrade while Chrome uses its bridge**, or while Claude works in a window, is not tried.

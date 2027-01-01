@@ -1,0 +1,92 @@
+name: Upgrade
+
+# Only by hand, before a version goes out: who installed the old one with the MSI gets the new one by the button Upgrade. The new one can
+# be the draft that release.yml made. It publishes and changes nothing. See docs/specs/release.md.
+on:
+  workflow_dispatch:
+    inputs:
+      old:
+        description: Published version that is installed first, such as 0.9.1
+        required: true
+        type: string
+      new:
+        description: Version that the button has to bring, such as 1.0.0. Its release can be a draft
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: upgrade-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Apart, because GitHub shows a draft only to who may write, and no smaller permission gives that. This job gets the files and runs
+  # nothing of them, and the job that runs them cannot write.
+  files:
+    name: Get the files of both releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to read a draft
+    env:
+      OLD: ${{ inputs.old }}
+      NEW: ${{ inputs.new }}
+    steps:
+      - name: Download them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for version in "$OLD" "$NEW"; do
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::A version is three numbers, such as 1.0.0"
+              exit 1
+            fi
+          done
+          get() {
+            gh release download "v$1" --dir "files/$2" --pattern "NextEditor-$1-windows-x64.msi" --pattern "NextEditor-$1-windows-x64.zip" --pattern SHA256SUMS.txt
+          }
+          get "$OLD" old
+          get "$NEW" new
+          address=$(gh release view "v$NEW" --json apiUrl --jq .apiUrl)
+          gh api "$address" > files/new/release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-of-both
+          path: files
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  upgrade:
+    name: Install the old one, press Upgrade, remove the new one
+    needs: files
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      OLD: ${{ inputs.old }}
+      NEW: ${{ inputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-of-both
+          path: zig-out/upgrade/files
+      - name: Try it
+        timeout-minutes: 20 # of the step, so that the pictures and the logs go up also then
+        shell: pwsh
+        run: python scripts/try_upgrade.py --old "$env:OLD" --new "$env:NEW" --files zig-out/upgrade/files --seen zig-out/upgrade/seen
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: upgrade-seen
+          path: zig-out/upgrade/seen
+          retention-days: 14
