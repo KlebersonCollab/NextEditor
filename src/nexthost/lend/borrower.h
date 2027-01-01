@@ -1,5 +1,7 @@
 #pragma once
 #include "nexthost/lend/desk.h"
+#include "nexthost/lend/their_services.h"
+#include "nexthost/lend/uses.h"
 #include "nexthost/part.h"
 #include "nexthost/team/link.h"
 #include "nexthost/team/members.h"
@@ -56,13 +58,15 @@ public:
 
     /// What others lend to this person.
     Json Others() const;
+    /// The services with a key among it, one for each PC and kind.
+    Json Services() const;
     /// What was asked for and did not end yet.
     Json AskedNow() const;
     /// Gives why it did not, empty when it did.
     std::string Cancel(const std::string& id);
     /// Asks that PC for what this person used of it, and throws when it cannot.
     void AskUses(const std::string& pc);
-    /// Its lines, when they came at this time of SteadySeconds or later.
+    /// Its `lines`, and those of its `services` when it lends one, when they came at this time of SteadySeconds or later.
     std::optional<Json> UsesSince(const std::string& pc, double time) const;
 
 private:
@@ -166,6 +170,7 @@ private:
     std::vector<Request> m_open;
     std::vector<Over> m_overs;
     std::map<std::string, Lent> m_lends;
+    TheirServices m_services;
     bool m_isLocked = false;
     /// The network is off, and only what was made is here.
     bool m_isAtRest = false;
@@ -176,9 +181,18 @@ private:
     /// The files that are on their way, by where they are put together, with the id of the request. And those that were told to stop.
     std::map<std::string, std::string> m_fetches;
     std::set<std::string> m_stopping;
+    /// The history of one PC, of the script and of its services apart. Only who lends a service is asked for those, because an older
+    /// version does not answer that.
     struct Lines {
-        double askedAt = 0, cameAt = -1;
-        Json lines = {};
+        struct Part {
+            double cameAt = -1;
+            Json lines = {};
+        };
+        double askedAt = 0;
+        bool isOfServices = false;
+        Part script = {}, services = {};
+
+        bool CameSince(double time) const { return script.cameAt >= time && (!isOfServices || services.cameAt >= time); }
     };
     std::map<std::string, Lines> m_lines;
     bool m_toSweep = true;

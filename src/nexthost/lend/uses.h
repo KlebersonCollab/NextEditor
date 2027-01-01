@@ -12,6 +12,8 @@ namespace next::lend {
 
 /// The 3D script that the person of this PC named. The other kinds are `<service>:<kind of work>`, such as "openai:image".
 inline constexpr const char* kScript = "3d-script";
+/// The most of a day and of a week for a service, whose units differ a lot: one thing or many tokens.
+inline constexpr double kMostOfService = 1e9;
 inline bool IsOfService(std::string_view kind) { return kind != kScript; }
 /// Requests of one person that wait or run at once, the script and the services apart: a long queue of the card keeps no question
 /// waiting. Those that ended wait only until the other PC took the result.

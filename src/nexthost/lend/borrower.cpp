@@ -30,21 +30,13 @@ constexpr std::array<std::string_view, 8> kEnds{"made", "failed", "by-time", "st
 constexpr const char* kOff = "The network of the team is off";
 constexpr const char* kNotReady = "The network is not ready yet. Try it again in a moment";
 
-bool IsNumber(const Json& json, double most) { return json.is_number() && json.get<double>() >= 0 && json.get<double>() <= most; }
-bool IsCount(const Json& json, double most) { return json.is_number_unsigned() && IsNumber(json, most); }
-
-/// What was used and the limit.
-bool IsUse(const Json& json) {
-    return json.is_array() && json.size() == 2 && std::ranges::all_of(json, [](const Json& each) { return IsNumber(each, kMostNumber); });
-}
-
 bool IsThing(const Json& thing) {
     return HasOnly(thing, {"kind", "takes", "most", "day", "week", "before", "forAway"}) && thing["kind"] == kScript && thing["takes"].is_array() && !thing["takes"].empty() && thing["takes"].size() <= kMostPictures + 1 &&
-        std::ranges::all_of(thing["takes"], [](const Json& each) { return IsCount(each, kMostPictures); }) && IsNumber(thing["most"], kMostMinutes) && IsUse(thing["day"]) && IsUse(thing["week"]) && IsCount(thing["before"], kMostNumber) && thing["forAway"].is_boolean();
+        std::ranges::all_of(thing["takes"], [](const Json& each) { return IsCount(each, kMostPictures); }) && IsNumber(thing["most"], kMostMinutes) && IsUse(thing["day"], kMostNumber) && IsUse(thing["week"], kMostNumber) && IsCount(thing["before"], kMostNumber) && thing["forAway"].is_boolean();
 }
 
-bool IsLine(const Json& line) {
-    return HasOnly(line, {"time", "pc", "kind", "minutes", "end"}) && line["time"].is_number_unsigned() && line["time"].get<uint64_t>() < (1ull << 40) && line["pc"].is_string() && line["kind"] == kScript && IsNumber(line["minutes"], kMostMinutes) && line["end"].is_string() &&
+bool IsLine(const Json& line, bool isOfServices) {
+    return HasOnly(line, {"time", "pc", "kind", "minutes", "end"}) && line["time"].is_number_unsigned() && line["time"].get<uint64_t>() < (1ull << 40) && line["pc"].is_string() && (isOfServices ? ServiceKindOf(line["kind"]).words != nullptr : line["kind"] == kScript) && IsNumber(line["minutes"], isOfServices ? kMostOfService : kMostMinutes) && line["end"].is_string() &&
         std::ranges::contains(kEnds, line["end"].get_ref<const std::string&>());
 }
 
@@ -82,7 +74,7 @@ void TeamBorrower::Update(HostBase& host) {
 }
 
 void TeamBorrower::HasFallen() {
-    m_fetches.clear(), m_stopping.clear();
+    m_fetches.clear(), m_stopping.clear(), m_services.Clear();
     for (Request& request : m_open) request.Restart();
     for (auto& [pc, lent] : m_lends) lent.isSaid = false;
 }
@@ -110,7 +102,7 @@ void TeamBorrower::Read(const fs::path& place) {
 }
 
 void TeamBorrower::Forget() {
-    m_place.clear(), m_open.clear(), m_overs.clear(), m_lends.clear(), m_fetches.clear(), m_stopping.clear(), m_lines.clear();
+    m_place.clear(), m_open.clear(), m_overs.clear(), m_lends.clear(), m_fetches.clear(), m_stopping.clear(), m_lines.clear(), m_services.Clear();
     m_toSweep = true, m_isUnwritten = m_isAtRest = false;
 }
 
@@ -143,7 +135,7 @@ void TeamBorrower::Rest() {
     // What was made is paid for, and needs nobody any more on its way into the project.
     std::erase_if(m_open, [](const Request& request) { return request.stage != Request::Stage::Made; });
     Write();
-    m_fetches.clear(), m_stopping.clear(), m_lines.clear();
+    m_fetches.clear(), m_stopping.clear(), m_lines.clear(), m_services.Clear();
     for (auto& [pc, lent] : m_lends) lent.isSaid = false;
     m_isAtRest = m_toSweep = true, m_sweepsAt = 0;
 }
@@ -331,6 +323,7 @@ bool TeamBorrower::IsNeeded() const {
 }
 
 void TeamBorrower::SetOn(const std::string& pc) {
+    m_services.Erase(pc);
     if (const auto lent = m_lends.find(pc); lent != m_lends.end()) lent->second.isSaid = false;
     for (Request& request : m_open)
         if (request.pc == pc) request.isAnswered = false, request.saysAt = request.fetchesAt = 0;
@@ -347,7 +340,7 @@ void TeamBorrower::TakeWord(const std::string& pc, const Json& word) {
     // It can come with the list that lets this PC in, before the first round. What is lent is said once.
     ReadOnce();
     if (!IsInNetwork()) return;
-    const Json say = word.at("say");
+    const Json& say = word.at("say");
     if (say == "lends") TakeLent(pc, word);
     else if (say == "lend-uses") TakeUses(pc, word);
     else if (say == "lend-state") TakeState(pc, word);
@@ -355,6 +348,7 @@ void TeamBorrower::TakeWord(const std::string& pc, const Json& word) {
 
 void TeamBorrower::TakeLent(const std::string& pc, const Json& word) {
     if (!HasOnly(word, {"say", "things"}) || !word["things"].is_array() || word["things"].size() > kMostThings) return;
+    m_services.Take(pc, word["things"]);
     const auto thing = std::ranges::find_if(word["things"], [](const Json& each) { return each.is_object() && each.value("kind", Json()) == kScript; });
     if (thing == word["things"].end()) {
         if (m_lends.erase(pc)) Write();
@@ -369,8 +363,11 @@ void TeamBorrower::TakeLent(const std::string& pc, const Json& word) {
 
 void TeamBorrower::TakeUses(const std::string& pc, const Json& word) {
     const auto found = m_lines.find(pc);
-    if (found == m_lines.end() || found->second.cameAt >= found->second.askedAt) return; // it was not asked
-    if (!HasOnly(word, {"say", "lines"}) || !word["lines"].is_array() || word["lines"].size() > kNewest || !std::ranges::all_of(word["lines"], IsLine)) return;
+    const bool isOfServices = HasOnly(word, {"say", "of", "lines"}) && word["of"] == "services";
+    if (found == m_lines.end() || (isOfServices && !found->second.isOfServices)) return; // it was not asked
+    Lines::Part& part = isOfServices ? found->second.services : found->second.script;
+    if (part.cameAt >= found->second.askedAt) return; // nor was it here
+    if ((!isOfServices && !HasOnly(word, {"say", "lines"})) || !word["lines"].is_array() || word["lines"].size() > kNewest || !std::ranges::all_of(word["lines"], [&](const Json& line) { return IsLine(line, isOfServices); })) return;
     const team::Members::Person* me = m_members.Me();
     if (!me) return;
     Json lines = Json::array();
@@ -378,7 +375,7 @@ void TeamBorrower::TakeUses(const std::string& pc, const Json& word) {
         line["pc"] = team::ShownName(line["pc"].get_ref<const std::string&>()), line["person"] = me->id, line["name"] = me->name;
         lines.push_back(std::move(line));
     }
-    found->second.cameAt = SteadySeconds(), found->second.lines = std::move(lines);
+    part = {.cameAt = SteadySeconds(), .lines = std::move(lines)};
 }
 
 void TeamBorrower::TakeState(const std::string& pc, const Json& word) {
@@ -548,6 +545,18 @@ Json TeamBorrower::Others() const {
     return others;
 }
 
+Json TeamBorrower::Services() const {
+    Json all = Json::array();
+    for (Json& each : m_services.All()) {
+        const std::string pc = each["id"];
+        const team::Members::Person* person = m_members.PersonOf(pc);
+        if (!person) continue; // it is taken out, and says nothing any more
+        each["pc"] = NameOf(pc), each["person"] = person->id, each["name"] = person->name, each["isOn"] = IsOn(pc);
+        all.push_back(std::move(each));
+    }
+    return all;
+}
+
 Json TeamBorrower::AskedNow() const {
     Json now = Json::array();
     for (const Request& request : m_open)
@@ -567,14 +576,18 @@ void TeamBorrower::AskUses(const std::string& pc) {
     if (!m_members.PersonOf(pc)) throw std::runtime_error("This PC is not in the team");
     if (!IsOn(pc)) throw std::runtime_error(std::format("{} is off", NameOf(pc)));
     Lines& lines = m_lines[pc];
-    if (lines.cameAt < lines.askedAt && SteadySeconds() - lines.askedAt < kUsesAgain) return; // the answer to the ask before is for this one too
-    lines.askedAt = SteadySeconds();
+    if (!lines.CameSince(lines.askedAt) && SteadySeconds() - lines.askedAt < kUsesAgain) return; // the answer to the ask before is for this one too
+    lines.askedAt = SteadySeconds(), lines.isOfServices = m_services.Has(pc);
     SayTo(pc, {{"say", "lend-uses"}});
+    if (lines.isOfServices) SayTo(pc, {{"say", "lend-uses"}, {"of", "services"}});
 }
 
 std::optional<Json> TeamBorrower::UsesSince(const std::string& pc, double time) const {
     const auto found = m_lines.find(pc);
-    return found != m_lines.end() && found->second.cameAt >= time ? std::optional(found->second.lines) : std::nullopt;
+    if (found == m_lines.end() || !found->second.CameSince(time)) return {};
+    Json uses = {{"lines", found->second.script.lines}, {"sums", Json::array()}};
+    if (found->second.isOfServices) uses["services"] = {{"lines", found->second.services.lines}, {"sums", Json::array()}};
+    return uses;
 }
 
 } // namespace next::lend

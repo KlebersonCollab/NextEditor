@@ -128,7 +128,7 @@ class KeyTest(LendTest):
 class Makes(KeyTest):
     def test_a_picture(self):
         pc = self.lends(openai=picture(png(33)))
-        self.assertNotIn(IMAGE, self.things(pc) if pc.got("send") else {})
+        self.assertNotIn(IMAGE, json.dumps(pc.got("send")))
         self.right(pc, IMAGE)
         thing = self.hears(pc, IMAGE, lambda thing: thing["isReady"])
         self.assertEqual((thing["day"], thing["week"], thing["name"], thing["why"]), ([0, 3], [0, 9], "GPT", ""))
@@ -317,6 +317,135 @@ class Limits(KeyTest):
         self.assertEqual(self.told(pc, script)[-1]["state"], "runs")
         self.go()
         self.state(pc, script, "done")
+
+
+class Falls(KeyTest):
+    STEPS = ("lend-taken", "lend-brought", "lend-began", "lend-started", "lend-ended", "lend-done", "lend-closed")
+
+    def falls(self, pc, step, one):
+        wait_until(lambda: pc.process.poll() == 9, 30, f"it did not fall at {step}")
+        pc.end()
+        self.again(pc)
+        self.wants(pc, IMAGE, number=one)  # as the PC that asks does at each connection
+
+    def line_of(self, pc, one):
+        lines = [each for each in pc.page.call("team.lend-uses")["services"]["lines"] if each["id"] == one]
+        self.assertEqual(len(lines), 1)
+        return lines[0]
+
+    def used_of(self, pc):
+        return next(each["usedDay"] for each in self.mine(pc)["services"]["people"] if each["kind"] == IMAGE)
+
+    def test_the_host_falls_at_each_step(self):
+        """The service is asked once, so nothing is paid twice, it counts once, and she gets it."""
+        pc = self.lends(openai=picture(png(33)))
+        self.right(pc, IMAGE, 20, 20)
+        service = self.services["openai"]
+        for at, step in enumerate(self.STEPS, 1):
+            with self.subTest(step):
+                pc.end()
+                self.again(pc, "--team-dies", step)
+                one = self.wants(pc, IMAGE)
+                if step == "lend-closed":
+                    self.state(pc, one, "done")
+                    self.over(pc, one)
+                self.falls(pc, step, one)
+                if step != "lend-closed":
+                    self.state(pc, one, "done")
+                    self.over(pc, one)
+                self.state(pc, one, "over")
+                self.assertEqual((len(service.asked), self.used_of(pc)), (at, at))
+                self.assertEqual((self.line_of(pc, one)["end"], self.line_of(pc, one)["minutes"]), ("made", 1))
+        self.nothing_left(pc)
+
+    def test_the_host_is_killed_while_the_service_works(self):
+        """Nobody knows if it was made, so it counts, and it is not asked for again."""
+        pc = self.lends(openai=picture(png(33), seconds=3))
+        self.right(pc, IMAGE, 20, 20)
+        one = self.wants(pc, IMAGE, most=2, count=2)
+        wait_until(lambda: self.services["openai"].asked, 20, "the service was not asked")
+        pc.end()
+        asked = len(self.services["openai"].asked)
+        self.again(pc)
+        self.wants(pc, IMAGE, number=one, most=2, count=2)
+        self.assertIn("may have been made", self.state(pc, one, "failed")["why"])
+        self.over(pc, one)
+        self.state(pc, one, "over")
+        self.assertEqual((self.line_of(pc, one)["end"], self.used_of(pc)), ("failed", 2))
+        self.assertEqual(len(self.services["openai"].asked), asked)
+        self.nothing_left(pc)
+
+    def test_the_connection_program_falls(self):
+        pc = self.lends(openai=picture(png(33)))
+        self.right(pc, IMAGE)
+        one = self.wants(pc, IMAGE)
+        file = self.state(pc, one, "done")["files"][0]["file"]
+        pc.tell(fall=True)
+        self.orders(pc, "open", 2)
+        self.board(pc, lambda board: board["link"] == "on")
+        self.connect(pc)
+        wait_until(lambda: [each["to"] for each in pc.got("offer") if each["file"] == file] == [[HERS]] * 2, 20, "it is not offered again")
+        wait_until(lambda: [each["state"] for each in self.told(pc, one)].count("done") == 2, 20, "she is not told again")
+        self.hears(pc, IMAGE, lambda thing: thing["day"] == [1, 3])
+        self.assertEqual(len(self.services["openai"].asked), 1)
+
+
+class Ends(KeyTest):
+    def begins(self):
+        pc = self.lends(openai=picture(png(33), seconds=3))
+        self.right(pc, IMAGE, 20, 20)
+        one = self.wants(pc, IMAGE)
+        self.state(pc, one, "runs")
+        wait_until(lambda: self.services["openai"].asked, 20, "the service was not asked")
+        return pc, one
+
+    def ended(self, pc, one, end):
+        """It went out, so it counts with the most, and the answer that comes later goes to nobody."""
+        line = wait_until(lambda: next((each for each in pc.page.call("team.lend-uses")["services"]["lines"] if each["id"] == one), None), 10, "it did not end")
+        self.assertEqual((line["end"], line["minutes"]), (end, 1))
+        self.nothing_left(pc)
+        self.assertEqual(([each for each in pc.got("offer") if each["path"].endswith(".png")], len(self.services["openai"].asked)), ([], 1))
+
+    def test_she_is_taken_out(self):
+        pc, one = self.begins()
+        pc.tell(change={"change": "remove", "key": HERS})
+        self.ended(pc, one, "taken-out")
+        self.assertEqual(self.mine(pc)["services"]["now"], [])
+
+    def test_the_person_stops_it(self):
+        pc, one = self.begins()
+        self.press(pc, "team.lend-stop", id=one)
+        self.assertTrue(self.state(pc, one, "failed")["why"])
+        self.over(pc, one)
+        self.state(pc, one, "over")
+        self.ended(pc, one, "stopped")
+
+    def test_she_gives_it_up(self):
+        pc, one = self.begins()
+        self.over(pc, one)
+        self.state(pc, one, "over")
+        self.ended(pc, one, "given-up")
+
+    def test_the_network_is_turned_off(self):
+        pc = self.lends(openai=picture(png(33), seconds=3))
+        self.right(pc, IMAGE, 20, 20)
+        pc.end()
+        settings = pc.store / "settings.json"
+        settings.write_text(json.dumps({"team.enabled": True}), encoding="utf-8")
+        self.again(pc, on=False)
+        self.board(pc, lambda board: len(board["people"]) > 1)
+        self.connect(pc)
+        one = self.wants(pc, IMAGE)
+        wait_until(lambda: self.services["openai"].asked, 20, "the service was not asked")
+        settings.write_text(json.dumps({"team.enabled": False}), encoding="utf-8")
+        self.board(pc, lambda board: board["state"] == "off")
+        self.nothing_left(pc)
+        settings.write_text(json.dumps({"team.enabled": True}), encoding="utf-8")
+        self.board(pc, lambda board: len(board["people"]) > 1)
+        self.connect(pc)
+        self.assertIn("turned it off", self.state(pc, one, "failed")["why"])
+        self.over(pc, one)
+        self.ended(pc, one, "stopped")
 
 
 class Shows(KeyTest):

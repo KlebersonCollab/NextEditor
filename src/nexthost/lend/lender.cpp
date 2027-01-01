@@ -436,7 +436,7 @@ bool Lender::IsOn(const std::string& pc) const {
 
 void Lender::TakeWord(const std::string& pc, const Json& word) {
     if (!m_maker || m_place.empty()) return; // not ready yet, and it says it again
-    const Json say = word.at("say");
+    const Json& say = word.at("say");
     if (say == "lend-uses") {
         const team::Members::Person* person = m_members.PersonOf(pc);
         const bool isOfServices = HasOnly(word, {"say", "of"}) && word["of"] == "services";
@@ -532,7 +532,7 @@ Json Lender::LentTo(const std::string& person, const std::vector<Lendable>& all)
         things.push_back(std::move(thing));
     };
     if (const std::optional<Able> able = m_maker->AbleNow()) add(kScript, {{"takes", able->takes}, {"most", able->most}, {"before", Before({})}, {"forAway", WaitsForAway()}});
-    for (const Lendable& each : all) add(each.kind, {{"name", each.name}, {"takes", each.takes}, {"isReady", each.isReady}, {"why", each.why}});
+    for (const Lendable& each : all) add(each.kind, {{"name", each.name}, {"takes", std::min(each.takes, kMostPictures)}, {"isReady", each.isReady}, {"why", each.why}});
     return things;
 }
 

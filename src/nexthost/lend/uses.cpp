@@ -16,8 +16,6 @@ namespace fs = std::filesystem;
 
 constexpr const char *kFile = "lend.json", *kLines = "uses";
 constexpr double kMostDay = 24 * 60, kMostWeek = 7 * kMostDay;
-/// The most of a day and of a week for a service, whose units differ a lot: one thing or many tokens.
-constexpr double kMostOfService = 1e9;
 constexpr int kMonthsKept = 12;
 
 int MonthNumber(int64_t time) {
