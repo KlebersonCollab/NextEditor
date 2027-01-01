@@ -251,6 +251,14 @@ void DrawGetAll(App& app, const AssetList& list, const Json& get) {
 }
 
 void DrawNotShared(App& app) {
+    if (const Json offered = app.assets.Offered(); offered.is_object()) {
+        Line(app, offered.value("by", "") + " shares this project with you.", color::kText);
+        Line(app, "Nothing comes before you ask for it.", color::kMuted);
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!MayPress(app));
+        if (TextButton(icon::kFolderOpen, "Use this folder...", true)) app.assets.AskUse(app);
+        return ImGui::EndDisabled();
+    }
     Line(app, "This project is not shared with your team yet.", color::kText);
     ImGui::Spacing();
     Line(app, "Its assets then go from PC to PC, and git stays for the code.", color::kMuted);
@@ -258,13 +266,8 @@ void DrawNotShared(App& app) {
     const ProjectOrigin* origin = app.assets.Origin();
     if (!origin) return Line(app, "Looking at the git of this folder...", color::kMuted);
     if (origin->isShallow) return Line(app, "Only the last commits are here, so nobody can know that it is the same project on two PCs. Run \"git fetch --unshallow\" first.", color::kGold);
-    ImGui::BeginDisabled(!app.team.MayPress() || app.team.IsWaiting());
-    if (TextButton(icon::kUsers, "Share this project...", true))
-        app.team.Ask({"Share " + app.ProjectName() + " with the team?",
-                      std::string("Everybody in the network can bring its assets to their PC, change them and delete them. Nothing of it goes to a server.") +
-                          (origin->id.empty() ? " This folder has no git, so it gets a number that the others have to give." : ""),
-                      icon::kUsers, "Share", "team.share",
-                      {{"folder", PathText(app.folder)}, {"name", app.ProjectName()}, {"id", origin->id}, {"git", origin->address}, {"all", "changes"}, {"people", Json::object()}}});
+    ImGui::BeginDisabled(!MayPress(app));
+    if (TextButton(icon::kUsers, "Share this project...", true)) app.team.projects.Share(app, app.folder);
     ImGui::EndDisabled();
 }
 
@@ -307,7 +310,7 @@ void DrawShared(App& app, const Json& project) {
     } else if (!app.assets.Rows().empty()) {
         DrawRows(app);
     } else if (!isLooking) {
-        const std::string detail = list->all ? std::format("{} {} the same as the team", list->all, list->all == 1 ? "asset is" : "assets are") : "None is named in .gitignore";
+        const std::string detail = list->all ? std::format("{} {} the same as the team", list->all, list->all == 1 ? "asset is" : "assets are") : project.value("parts", Json::array()).empty() ? "None is named in .gitignore" : "Nothing is in the shared parts yet";
         app.assets.shown.insert(app.assets.shown.end(), {list->all ? "Nothing to do" : "No asset yet", detail});
         EmptyState(list->all ? icon::kCircleCheck : icon::kPackage, list->all ? "Nothing to do" : "No asset yet", detail.c_str());
     }

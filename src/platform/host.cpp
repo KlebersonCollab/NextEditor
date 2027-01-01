@@ -750,7 +750,8 @@ bool Host::CopySecret(const std::string& token) const {
 }
 
 void Host::PickFolder(Later<std::filesystem::path>& result) const {
-    result.Start([owner = m_state->window] {
+    result.Start([owner = m_state->window, isHidden = m_state->hidden, answer = std::exchange(m_state->place, {})] {
+        if (isHidden) return answer.value_or(std::filesystem::path());
         const std::vector<std::filesystem::path> chosen = AskForItems(owner, FOS_PICKFOLDERS, nullptr);
         return chosen.empty() ? std::filesystem::path() : chosen.front();
     });

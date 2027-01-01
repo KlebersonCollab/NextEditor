@@ -195,6 +195,14 @@ class TeamPageTest(HostTest):
         self.assertEqual([file.name for file in files if any(form in file.read_bytes() for form in (secret.encode(), secret.encode("utf-16-le"), secret.encode().hex().encode()))], [])
 
 
+for _, lines, buttons in STATES.values():  # the projects are between who knocks and the people
+    if "People" in lines and "Projects" not in lines:
+        lines[lines.index("People"):lines.index("People")] = ["Projects", "Nobody shares a project yet."]
+        above = [i for i, name in enumerate(buttons) if name in ("Start it again", "Code for a new member", "Let in", "Another PC of...", "No")]
+        start = above[-1] + 1 if above else 0
+        buttons[start:start] = ["Share this folder...", "Share another folder..."]
+
+
 class StateTest(TeamPageTest):
     def test_each_state_shows_its_text_and_only_its_buttons(self):
         for name, (what, lines, buttons) in STATES.items():

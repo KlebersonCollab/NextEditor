@@ -458,9 +458,18 @@ class ShareTest(TeamAssetsViewTest):
         self.git("init")
         self.git("commit", "--allow-empty", "-m", "First")
         self.git("remote", "add", "origin", "https://rui:" + "-".join(("invented", "word")) + "@example.com/game.git")
-        self.view('click "Share this project..."', OPEN, 'click "Share"', "wait 90", until='"hasOrigin":true')
+        self.view('click "Share this project..."', "wait 5", 'until "form":"', 'until "isBusy":false', OPEN, 'click "Share"', "wait 90", until='"hasOrigin":true')
         ((operation, fields),) = self.orders()
         self.assertEqual((operation, fields["id"], fields["git"], fields["all"], fields["people"]), ("share", self.git("rev-parse", "HEAD"), "https://example.com/game.git", "changes", {}))
+
+    def test_a_clone_of_what_somebody_shares_is_used_and_not_shared_again(self):
+        self.git("init")
+        self.git("commit", "--allow-empty", "-m", "First")
+        offered = {"id": self.git("rev-parse", "HEAD"), "name": "Invented game", "git": "", "all": "changes", "people": {}, "parts": [], "by": BIA, "mayChange": False}
+        self.write("projects.json", {"projects": [], "offered": [offered], "problem": ""})
+        said = last(self.view("state", 'click "Use this folder..."', OPEN, 'click "Use it"', "wait 60", until='"hasOrigin":true'), "assets")
+        self.assertIn(f"{BIA} shares this project with you.", said["lines"])
+        self.assertEqual(self.orders(), [("have", {"id": offered["id"], "folder": Path(self.folder).resolve().as_posix(), "parts": [], "withFiles": True})])
 
     def test_a_folder_without_git_says_so(self):
         self.projects()

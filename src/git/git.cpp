@@ -139,7 +139,7 @@ std::optional<std::string> Ask(const fs::path& root, std::vector<std::string> ar
 
 /// Runs a git that can wait for the network or for a hook, until it ends, it takes too long or somebody stops it. Returns why it
 /// did not work, empty when it did.
-std::string RunFor(const fs::path& root, const std::vector<std::string>& arguments, std::chrono::duration<double> most, const std::atomic<bool>* stops, const char* late) {
+std::string RunFor(const fs::path& root, const std::vector<std::string>& arguments, std::chrono::duration<double> most, const std::atomic<bool>* stops, const char* late, const char* what = "The pull") {
     const fs::path git = FindGit();
     if (git.empty()) return "Git was not found on this computer";
     ChildProcess process;
@@ -151,9 +151,9 @@ std::string RunFor(const fs::path& root, const std::vector<std::string>& argumen
         isRunning = process.IsRunning(); // before the reading, so that its last lines are not lost
         for (const std::string& line : process.ReadLines()) said.append(line) += '\n';
         if (said.size() > 2 * kMostOfFailure) said.erase(0, said.find('\n', said.size() - kMostOfFailure) + 1);
-        if (stops && *stops) return "The pull was stopped. No file was changed";
+        if (stops && *stops) return std::format("{} was stopped. {}", what, late);
         if (!isRunning) break;
-        if (std::chrono::steady_clock::now() - start > most) return std::format("The pull was ended because it took longer than {:.3g} minutes. {}", most.count() / 60, late);
+        if (std::chrono::steady_clock::now() - start > most) return std::format("{} was ended because it took longer than {:.3g} minutes. {}", what, most.count() / 60, late);
         std::this_thread::sleep_for(kReadEvery);
     }
     const unsigned long code = process.ExitCode();
@@ -345,6 +345,12 @@ std::string Git::Join(const fs::path& root, const Fetched& fetched, std::chrono:
     if (problem.empty()) return "";
     std::string files = InTheWay(root, fetched.upstream);
     return files.empty() ? problem : files;
+}
+
+std::string Git::Clone(const std::string& address, const fs::path& folder, std::chrono::duration<double> most, const std::atomic<bool>& stops) {
+    // The address is of somebody else, so only these two ways count, whatever the settings of git allow
+    return RunFor(folder.parent_path(), {"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "clone", "--quiet", "--no-recurse-submodules", "--", address, PathText(folder)},
+                  most, &stops, "What came of it is still there", "The clone");
 }
 
 std::vector<std::string> Git::Branches(const fs::path& root) {

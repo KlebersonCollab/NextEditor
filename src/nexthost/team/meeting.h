@@ -68,8 +68,8 @@ public:
     // What these give as text is what went wrong, empty when nothing did.
     /// Shares a folder from now on, or says another name, parts and rights of a project. Without a folder it stays where it is.
     std::string Share(Shared shared, const std::filesystem::path& folder);
-    /// A project that somebody shares gets this folder here. `withFiles`: what is in it already may go to the team.
-    std::string TakeProject(const std::string& id, const std::filesystem::path& folder, bool withFiles);
+    /// A project that somebody shares gets this folder here. `withFiles`: what is in it already may go to the team. `seen`: the parts that the person saw, or null.
+    std::string TakeProject(const std::string& id, const std::filesystem::path& folder, bool withFiles, const Json& seen = nullptr);
     std::string Unshare(const std::string& id);
     bool Has(const std::string& id) const { return m_projects.Find(id) != nullptr; }
     void Changed(const std::string& id, std::vector<Change> changes);

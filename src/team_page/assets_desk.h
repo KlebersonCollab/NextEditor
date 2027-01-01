@@ -25,6 +25,9 @@ struct ProjectOrigin {
     bool isShallow = false;
 };
 
+/// Asks git, so not on the thread of the interface.
+ProjectOrigin OriginOf(const std::filesystem::path& folder);
+
 /// The assets of the project of this window that wait for the person, as the host of the team says them. It asks often only while
 /// somebody looks. See docs/specs/team-network.md.
 class AssetsDesk {
@@ -38,6 +41,8 @@ public:
 
     /// The project of this folder as the host has it, null when it is not shared or nobody knows yet.
     const Json& Project() const { return m_known->project; }
+    /// What the host says of a project that somebody else shares and that this folder is, null when there is none.
+    Json Offered() const;
     /// The host said which projects are shared.
     bool IsKnown() const { return m_known->isKnown; }
     const std::string& Problem() const { return m_known->problem.empty() ? m_listProblem : m_known->problem; }
@@ -61,6 +66,8 @@ public:
     void AskDelete(App& app, const AssetLine& line);
     /// Asks once more, and this PC shares the project no more after that.
     void AskUnshare(App& app);
+    /// Makes this folder the one of a project that somebody else shares, after a question.
+    void AskUse(App& app);
     /// When the menu of the project opened, for its entries not to take the second click of a double one.
     double projectMenuAt = 0;
     /// Assets to which the last press did nothing, and why.
@@ -90,6 +97,8 @@ private:
     static constexpr double kLongAgo = -1000;
     struct Known {
         Json project;
+        /// Those of others without a folder on this PC.
+        Json offered = Json::array();
         bool isKnown = false, isAsking = false;
         /// When the host answered last.
         double at = kLongAgo;

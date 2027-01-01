@@ -664,11 +664,12 @@ std::string Meeting::Share(Shared shared, const std::filesystem::path& folder) {
     return problem;
 }
 
-std::string Meeting::TakeProject(const std::string& id, const std::filesystem::path& folder, bool withFiles) {
+std::string Meeting::TakeProject(const std::string& id, const std::filesystem::path& folder, bool withFiles, const Json& seen) {
     if (!m_isOpen) return m_problem.empty() ? kNotReady : m_problem;
     const Members::Person* const me = m_members.Me();
     const Said* const said = m_catalogue.Find(id);
     if (!me || !said || said->shared.Of(me->id) == Right::kNone) return "nobody shares this project with you";
+    if (seen.is_array() && seen != Json(said->shared.parts)) return "other parts of it are shared since you looked";
     if (std::string why = WrongFolder(folder); !why.empty()) return why;
     std::error_code problem;
     if (said->shared.parts.empty() && !std::filesystem::exists(folder / ".git", problem)) return "this project comes by git, so its folder has to be a clone of it";

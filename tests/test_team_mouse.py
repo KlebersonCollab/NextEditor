@@ -156,6 +156,35 @@ class MouseTest(HostTest):
         self.deletes_too(rui, bia)
         self.is_taken_out(rui, bia)
 
+    def test_a_folder_without_git(self):
+        """Rui shares a folder of models on the page, Bia picks an empty folder for it and brings one model."""
+        rui, bia = Person(self, "rui"), Person(self, "bia")
+        self.lets_her_in(rui, bia, self.makes_the_network(rui))
+        his, hers = rui.room / "models", bia.room / "my models"
+        for name in ("castle.fbx", "dragon.fbx"):
+            (his / name).parent.mkdir(exist_ok=True)
+            (his / name).write_bytes(os.urandom(100_000))
+        hers.mkdir()
+        rui.do("see Share another folder...", *SETTLED, 'click "Share another folder..."', "wait 20", *SETTLED, f"place {his}", 'click "Pick a folder..."', "wait 20", 'until "isBusy":false', *SETTLED,
+               'click "What"', "wait 5", 'click "All of the folder"', *SETTLED)
+        self.assertIn("1 person gets it.", rui.do("wait 5")["team"]["lines"])
+        self.picture("8a-form", rui)
+        rui.do('click "Share"', *PAGE_ANSWERED)
+        bia.until("team", lambda team: f"{RUI} shares it: all of the folder. You can get it and change it." in team["lines"])
+        self.picture("8b-shared", rui, bia)
+        bia.do("see Pick a folder...", *SETTLED, f"place {hers}", 'click "Pick a folder..."', "wait 20", 'until "isBusy":false', *PAGE_ANSWERED)
+        bia.until("team", lambda team: any(line.startswith("models is in ") for line in team["lines"]))
+        self.picture("8c-has-a-folder", bia)
+        bia.open(hers)
+        bia.do("wait 20", ASSETS, "wait 20")
+        bia.groups(missing=2)
+        self.assertEqual(list(hers.iterdir()), [])
+        bia.do('move "castle.fbx"', "see Download castle.fbx", *SETTLED, 'click "Download castle.fbx"', *ANSWERED)
+        bia.groups(missing=1)
+        self.assertEqual([file.name for file in hers.iterdir() if file.is_file()], ["castle.fbx"])
+        self.assertEqual((hers / "castle.fbx").read_bytes(), (his / "castle.fbx").read_bytes())
+        self.picture("8d-one-model", bia)
+
     def share(self, rui, bia):
         """A project that both have by git, whose assets only Rui has."""
         for name, count in (("art/hero.png", 3_000_000), ("art/sky.png", 200_000), ("art/old.png", 1000), ("sound/step.wav", 50_000)):
@@ -171,9 +200,10 @@ class MouseTest(HostTest):
         self.assertEqual(bia.hashes(), {})
         for person in (rui, bia):
             person.open(person.game)
-            person.do("wait 20", ASSETS,"see Share this project...", *SETTLED, 'click "Share this project..."', *SETTLED)
+            first, last = ("Share this project...", "Share") if person is rui else ("Use this folder...", "Use it")
+            person.do("wait 20", ASSETS, f"see {first}", *SETTLED, f'click "{first}"', "wait 20", *(['until "isBusy":false'] if person is rui else []), *SETTLED)
             self.picture("3a-question", person)
-            person.do('click "Share"', *ANSWERED, 'until "isRead":true')
+            person.do(f'click "{last}"', *ANSWERED, 'until "isRead":true')
         bia.groups(missing=4)
         rui.until("assets", lambda assets: "Nothing to do" in assets["lines"])
         self.picture("3b-not-on-this-pc", rui, bia)

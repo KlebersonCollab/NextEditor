@@ -96,6 +96,9 @@ public:
     /// Only while the commits come: a branch that is half joined would be left broken.
     void StopPull();
     bool IsFetching() const { return m_fetching.IsWorking(); }
+    /// Brings a repository by https or ssh into a folder that is not there yet. Waits, so not on the thread of the interface. Returns why it
+    /// did not work, empty when it did.
+    static std::string Clone(const std::string& address, const std::filesystem::path& folder, std::chrono::duration<double> most, const std::atomic<bool>& stops);
     static std::vector<std::string> Branches(const std::filesystem::path& root);
     /// The commits of all branches, or those of one file, also under the names that it had before.
     static std::vector<GitCommit> History(const std::filesystem::path& root, const std::string& path = "", int limit = 40);

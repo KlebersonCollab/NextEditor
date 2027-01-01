@@ -288,7 +288,7 @@ These differ from PC to PC. Refusing the record for them would leave two states 
 
 The **catalogue** is the one of the project Assets3D (the owner, 2026-12-31): its finished models are shared as parts of the project, and a member downloads one model or a folder of it without the rest.
 
-The host part is built (`catalogue.*`, `rules.*`, `Meeting::Share` and `TakeProject`). The page is not: who gets a project, its parts, **Clone...** and the choice of a folder have no buttons yet.
+The host part is built (`catalogue.*`, `rules.*`, `Meeting::Share` and `TakeProject`). So is the page (`src/team_page/projects.*`): under **Projects** are first those without a folder here, and **Share this folder...** opens the form. The button of the view **Assets** opens the same form, or takes the folder for a project that somebody shares already. A clone is compared with the project by its first commit, and another one is refused and stays on the disk. Nothing opens the folder by itself, so it is not trusted until the person says so.
 
 - **Share the assets of this project** asks who gets them: all, or persons. Each one **gets** or **gets and changes**. **Stop sharing** is for the PC where it is pressed: it sends nothing of the project any more, its files stay, and the others keep sharing.
 - **The project itself comes by git**, with the login of each person. When a member opens a clone of a shared project, the editor knows it by its first commit and shows its assets under **Not here**. The page lists the shared projects with their address in git and **Clone...**, only for `https://` or ssh.

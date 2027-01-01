@@ -99,12 +99,13 @@ std::string TeamDesk::BarText() const {
 }
 
 Json TeamDesk::State() const {
-    return {{"board", Board()}, {"isWaiting", m_said->isWaiting}, {"problem", m_said->problem}, {"box", secrets.Title()}, {"question", m_question ? Json(m_question->text + " " + m_question->detail) : Json()}, {"bar", BarText()}};
+    return {{"board", Board()}, {"isWaiting", m_said->isWaiting}, {"problem", m_said->problem}, {"box", secrets.Title()}, {"question", m_question ? Json(m_question->text + " " + m_question->detail) : Json()}, {"bar", BarText()}, {"projects", projects.State()}};
 }
 
 void TeamDesk::Draw(App& app) {
     Refresh(app);
     secrets.Draw(app);
+    projects.Update(app);
     DrawQuestion(app);
 }
 

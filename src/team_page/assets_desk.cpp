@@ -5,6 +5,7 @@
 #include "platform/process.h"
 #include "settings/settings.h"
 #include "team_page/asset_words.h"
+#include "team_page/projects.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
 #include <algorithm>
@@ -44,6 +45,14 @@ std::string PlainAddress(std::string address) {
     return secret < at ? address.erase(secret, at - secret) : address;
 }
 
+/// The project without what changes at each moment of a download, to see if the list has to be read again.
+std::string SignOf(Json project, const Json& board) {
+    if (project["get"].is_object()) project["get"].erase("have");
+    return project.dump(-1, ' ', false, Json::error_handler_t::replace) + std::to_string(board.value("version", 0LL));
+}
+
+} // namespace
+
 ProjectOrigin OriginOf(const std::filesystem::path& folder) {
     ProjectOrigin origin;
     const auto git = [&](std::vector<std::string> words) {
@@ -57,14 +66,6 @@ ProjectOrigin OriginOf(const std::filesystem::path& folder) {
     origin.address = PlainAddress(FirstWord(git({"remote", "get-url", "origin"})));
     return origin;
 }
-
-/// The project without what changes at each moment of a download, to see if the list has to be read again.
-std::string SignOf(Json project, const Json& board) {
-    if (project["get"].is_object()) project["get"].erase("have");
-    return project.dump(-1, ' ', false, Json::error_handler_t::replace) + std::to_string(board.value("version", 0LL));
-}
-
-} // namespace
 
 void AssetsDesk::NoteDrawn() { m_drawnIn = ImGui::GetFrameCount(); }
 bool AssetsDesk::IsSeen() const { return m_drawnIn >= ImGui::GetFrameCount() - 1; }
@@ -119,8 +120,18 @@ void AssetsDesk::AskDelete(App& app, const AssetLine& line) {
 void AssetsDesk::AskUnshare(App& app) {
     if (!Project().is_object()) return;
     m_untouched.clear();
-    app.team.Ask({"Stop sharing " + app.ProjectName() + " from this PC?", "This is for this PC only. Its files stay where they are, and the others keep sharing.", icon::kUsers, "Stop sharing", "team.unshare",
-                  {{"id", Project()["id"]}}, AfterPress()});
+    app.team.Ask(UnshareQuestion(app.ProjectName(), Project()["id"], AfterPress()));
+}
+
+Json AssetsDesk::Offered() const {
+    if (m_origin && !m_origin->id.empty())
+        for (const Json& each : m_known->offered)
+            if (each.value("id", "") == m_origin->id) return each;
+    return nullptr;
+}
+
+void AssetsDesk::AskUse(App& app) {
+    if (const Json offered = Offered(); offered.is_object()) app.team.Ask(HaveQuestion(app, offered, app.folder, AfterPress()));
 }
 
 void AssetsDesk::AskProjects(App& app) {
@@ -130,7 +141,7 @@ void AssetsDesk::AskProjects(App& app) {
         if (!now) return;
         now->isAsking = false, now->at = ImGui::GetTime(), now->isKnown = true;
         now->problem = problem.empty() ? answer.value("problem", "") : problem;
-        now->project = nullptr;
+        now->project = nullptr, now->offered = answer.is_object() ? answer.value("offered", Json::array()) : Json::array();
         for (const Json& each : answer.is_object() ? answer.value("projects", Json::array()) : Json::array())
             if (const std::string at = each.value("folder", ""); at.size() == folder.size() && Matches(at, folder)) now->project = each;
         host.Wake();

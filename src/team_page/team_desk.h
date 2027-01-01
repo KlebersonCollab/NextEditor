@@ -1,4 +1,5 @@
 #pragma once
+#include "team_page/projects.h"
 #include "team_page/team_secrets.h"
 #include <functional>
 #include <memory>
@@ -13,17 +14,6 @@ inline constexpr const char* kTeamQuestion = "##teamQuestion";
 inline constexpr std::string_view kTeamDocument = "Team";
 /// Why no button counts while `remote.enabled` is off.
 inline constexpr const char* kTeamNeedsRemote = "This needs the setting \"Let other programs control the editor\". With it off, NextEditor cannot make sure that it was you who pressed the button.";
-
-/// Something that is asked once more before it is done.
-struct TeamQuestion {
-    std::string text, detail;
-    const char* icon = "";
-    const char* yes = "";
-    const char* operation = "";
-    Json parameters = Json::object();
-    /// Gets the answer of the host when it is no error.
-    std::function<void(const Json& answer)> then = {};
-};
 
 /// The network of the team in this window: what the host says of it, for the page and the bar, and what the person presses. Each press
 /// has a number that counts once, by which the host knows that the person pressed and no program did. See docs/specs/team-network.md.
@@ -63,6 +53,7 @@ public:
     std::string BarText() const;
 
     TeamSecrets secrets;
+    TeamProjects projects;
 
 private:
     struct Known {

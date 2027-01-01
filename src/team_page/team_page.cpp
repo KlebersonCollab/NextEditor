@@ -3,6 +3,7 @@
 #include "app/hands.h"
 #include "platform/host.h"
 #include "settings/settings.h"
+#include "team_page/page_parts.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
 #include "ui/widgets.h"
@@ -10,12 +11,11 @@
 #include <ctime>
 #include <format>
 #include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
 
 namespace next {
 namespace {
 
-constexpr float kMostWidth = 860, kField = 320, kLabel = 110;
+constexpr float kMostWidth = 860;
 /// Columns of a computer, from the left: its name and how it is reached.
 constexpr float kPc = 20, kWay = 220;
 /// Who knocks comes at any moment, so a click that was meant for something else is no answer.
@@ -53,31 +53,6 @@ std::string Spoken(std::string number) {
     if (number.size() == 6) number.insert(3, " ");
     return number;
 }
-
-/// The text that comes next is as high as a button beside it.
-void AlignToButton() {
-    const FieldRow field;
-    ImGui::AlignTextToFramePadding();
-}
-
-/// The next button goes beside the last one, or under it when it does not fit.
-void StayInRow(const char* image, const char* label) {
-    const float end = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + TextButtonWidth(image, label);
-    if (end < ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
-}
-
-void TextField(const char* label, const char* hint, std::string& text, const char* tooltip) {
-    const FieldRow field;
-    ImGui::AlignTextToFramePadding();
-    Muted(label);
-    ImGui::SameLine(Px(kLabel));
-    ImGui::SetNextItemWidth(std::min(Px(kField), ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint((std::string("##") + label).c_str(), hint, &text);
-    NameItem(label);
-    Tooltip(tooltip);
-}
-
-bool IsEmpty(const std::string& text) { return text.find_first_not_of(" \t") == std::string::npos; }
 
 } // namespace
 
@@ -227,6 +202,7 @@ void TeamPage::DrawMember(App& app, const Json& board) {
             const std::string way = pc["way"];
             on += way == "here" || way == "direct" || way == "relay", ++all, rows += pc["id"].get<std::string>() + " ";
         }
+    rows += app.team.projects.Sign();
     if (rows != m_rows) m_rows = rows, m_movedAt = ImGui::GetTime();
     const bool hasMoved = ImGui::GetTime() - m_movedAt < kMayBePressed;
     if (hasMoved) app.host.Wake(); // so that the buttons come on by themselves
@@ -243,6 +219,9 @@ void TeamPage::DrawMember(App& app, const Json& board) {
     }
     ImGui::BeginDisabled(hasMoved || app.team.IsWaiting());
     DrawKnocks(app, board);
+    Title(app.team.projects.Title());
+    app.team.projects.Draw(app);
+    m_lines.insert(m_lines.end(), app.team.projects.shown.begin(), app.team.projects.shown.end());
     Title("People");
     for (const Json& person : people) DrawPerson(app, board, person);
     ImGui::Spacing();
