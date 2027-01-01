@@ -5,7 +5,8 @@ python.exe of that name. In its folder are:
   board.json    the board to give. A new one counts as soon as its `version` is another one.
   answers.json  for an operation: {"result": {...}, "problem": "...", "board": {what changes in the board},
                 "assets": [what team.assets gives from then on], "isListLate": team.projects is not answered any more}. All of it may be left out.
-  projects.json what team.projects answers, and assets.json all that team.assets gives in pages. Neither is noted in asked.jsonl.
+  projects.json what team.projects answers, and assets.json all that team.assets gives in pages. None of these is noted in asked.jsonl.
+  lending.json  what team.lending answers, and uses.json what team.lend-uses answers, by the id of the PC, "" for this one.
   asked.jsonl   written here: {"method", "fields", "good"} for each `team.*` but the board: if the number of the press was good when the
                 host asked the window for it, and when it asked once more. Empty without a number.
 """
@@ -108,6 +109,10 @@ class Host:
             while (self.folder / "list-is-late").exists():
                 time.sleep(MOMENT)
             return self.read("projects.json") if (self.folder / "projects.json").exists() else {"projects": [], "problem": ""}
+        if method == "team.lending":
+            return self.read("lending.json") if (self.folder / "lending.json").exists() else {"mine": {"hasScript": False}, "others": [], "asked": []}
+        if method == "team.lend-uses":
+            return self.read("uses.json")[fields.get("pc", "")]
         if method == "team.assets":
             return self.page(**fields)
         return self.order(method, fields, window) if method.startswith("team.") else {}

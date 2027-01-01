@@ -197,10 +197,10 @@ class TeamPageTest(HostTest):
 
 for _, lines, buttons in STATES.values():  # the projects are between who knocks and the people
     if "People" in lines and "Projects" not in lines:
-        lines[lines.index("People"):lines.index("People")] = ["Projects", "Nobody shares a project yet."]
+        lines[lines.index("People"):lines.index("People")] = ["Projects", "Nobody shares a project yet.", "Graphics card", 'This PC has no 3D script, so it lends nothing. You name one in AI Services, at "Your own 3D script".']
         above = [i for i, name in enumerate(buttons) if name in ("Start it again", "Code for a new member", "Let in", "Another PC of...", "No")]
         start = above[-1] + 1 if above else 0
-        buttons[start:start] = ["Share this folder...", "Share another folder..."]
+        buttons[start:start] = ["Share this folder...", "Share another folder...", "AI Services"]
 
 
 class StateTest(TeamPageTest):
@@ -372,7 +372,8 @@ class ProgramTest(TeamPageTest):
                 raise OSError("the host gave no place")
 
             def ask():
-                for method, more in (("team.remove", {{"person": "caio"}}), ("team.answer", {{"knock": "00", "yes": True}}), ("team.code", {{}})):
+                for method, more in (("team.remove", {{"person": "caio"}}), ("team.answer", {{"knock": "00", "yes": True}}), ("team.code", {{}}),
+                                     ("team.lend", {{"person": "caio", "day": 60, "week": 180}}), ("team.lend-away", {{"on": False}}), ("team.lend-stop", {{"id": "r1"}}), ("team.lend-cancel", {{"id": "q1"}})):
                     line = connect()
                     line.write(json.dumps({{"method": method, "client": "Mod", "parameters": {{"press": PRESS, **more}}}}).encode() + b"\\n")
                     lines.append(line)
@@ -396,10 +397,10 @@ class ProgramTest(TeamPageTest):
         editor.command("thief.ask")
         file = self.fake / "asked.jsonl"
         try:
-            wait_until(lambda: file.exists() and len(file.read_text(encoding="utf-8").splitlines()) == 3, 20)
+            wait_until(lambda: file.exists() and len(file.read_text(encoding="utf-8").splitlines()) == 7, 20)
         except AssertionError:
             self.fail(f"the host heard {self.asked()}, said {(self.fake / 'said.txt').read_text()[-900:]}, and the window {editor.log()['messages'][-3:]}")
-        self.assertEqual([each["good"] for each in self.asked()], [[False, False]] * 3)
+        self.assertEqual([each["good"] for each in self.asked()], [[False, False]] * 7)
 
 
 class SecretTest(TeamPageTest):

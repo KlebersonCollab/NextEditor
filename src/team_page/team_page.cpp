@@ -202,7 +202,7 @@ void TeamPage::DrawMember(App& app, const Json& board) {
             const std::string way = pc["way"];
             on += way == "here" || way == "direct" || way == "relay", ++all, rows += pc["id"].get<std::string>() + " ";
         }
-    rows += app.team.projects.Sign();
+    rows += app.team.projects.Sign() + app.team.lending.Sign();
     if (rows != m_rows) m_rows = rows, m_movedAt = ImGui::GetTime();
     const bool hasMoved = ImGui::GetTime() - m_movedAt < kMayBePressed;
     if (hasMoved) app.host.Wake(); // so that the buttons come on by themselves
@@ -222,6 +222,9 @@ void TeamPage::DrawMember(App& app, const Json& board) {
     Title(app.team.projects.Title());
     app.team.projects.Draw(app);
     m_lines.insert(m_lines.end(), app.team.projects.shown.begin(), app.team.projects.shown.end());
+    Title(app.team.lending.Title());
+    app.team.lending.Draw(app);
+    m_lines.insert(m_lines.end(), app.team.lending.shown.begin(), app.team.lending.shown.end());
     Title("People");
     for (const Json& person : people) DrawPerson(app, board, person);
     ImGui::Spacing();

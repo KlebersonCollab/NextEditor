@@ -1,4 +1,5 @@
 #pragma once
+#include "team_page/lending.h"
 #include "team_page/projects.h"
 #include "team_page/team_secrets.h"
 #include <functional>
@@ -54,6 +55,7 @@ public:
 
     TeamSecrets secrets;
     TeamProjects projects;
+    TeamLending lending;
 
 private:
     struct Known {
