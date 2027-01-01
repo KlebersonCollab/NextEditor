@@ -528,10 +528,7 @@ private:
             Port& port = m_ports[inside];
             if (port.isClosed || (m_rules.NewsOf(inside) == PortNews::Ignore && !port.isOfFile && !port.isOpened)) continue;
             OpenHere(inside, port);
-            if (port.here && !std::exchange(port.wasTold, true) && m_rules.NewsOf(inside) == PortNews::Tell) {
-                const std::scoped_lock lock(m_state->mutex);
-                m_state->news.push_back(inside);
-            }
+            if (port.here && !std::exchange(port.wasTold, true) && m_rules.NewsOf(inside) == PortNews::Tell) m_news.push_back(inside);
         }
     }
 
@@ -593,10 +590,12 @@ private:
         return list;
     }
 
+    /// The news go with the list that has their ports, because who reads them looks there.
     void Publish() {
         std::vector<ContainerPort> list = ListNow();
         const std::scoped_lock lock(m_state->mutex);
         m_state->list = std::move(list);
+        m_state->news.insert(m_state->news.end(), m_news.begin(), m_news.end()), m_news.clear();
         ++m_state->changes;
     }
 
@@ -606,6 +605,7 @@ private:
     const PortPlaces m_places;
     const PortRules m_rules;
     std::string m_name, m_problem;
+    std::vector<unsigned short> m_news;
     std::unique_ptr<PipedProgram> m_program;
     std::shared_ptr<Inbox> m_inbox;
     std::string m_unread;
