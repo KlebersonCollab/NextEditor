@@ -29,7 +29,7 @@ double TextSeconds(const std::string& text) { return kSecondsOfName + static_cas
 bool IsQuietHour(std::string_view hours, int hour) {
     int from = -1, to = -1;
     const char* end = hours.data() + hours.size();
-    const auto first = std::from_chars(hours.data(), end, from);
+    const auto first = std::from_chars(hours.data(), hours.data() + hours.size(), from);
     if (first.ec != std::errc() || first.ptr == end || *first.ptr != '-') return false;
     const auto second = std::from_chars(first.ptr + 1, end, to);
     if (second.ec != std::errc() || second.ptr != end || from < 0 || from > 24 || to < 0 || to > 24) return false;

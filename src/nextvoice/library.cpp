@@ -17,7 +17,7 @@ HMODULE Load(const std::filesystem::path& file) {
 
 template <typename Function>
 bool Take(HMODULE module, const char* name, Function& function) {
-    function = reinterpret_cast<Function>(reinterpret_cast<void*>(GetProcAddress(module, name)));
+    function = reinterpret_cast<Function>(reinterpret_cast<void (*)()>(GetProcAddress(module, name)));
     return function != nullptr;
 }
 

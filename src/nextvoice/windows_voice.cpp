@@ -46,7 +46,9 @@ Com<ISpObjectToken> Choose(const std::string& name) {
         Com<IEnumSpObjectTokens> tokens;
         if (FAILED(CoCreateInstance(__uuidof(SpObjectTokenCategory), nullptr, CLSCTX_ALL, __uuidof(ISpObjectTokenCategory), reinterpret_cast<void**>(category.Place())))) break;
         if (FAILED(category->SetId(place, FALSE)) || FAILED(category->EnumTokens(nullptr, nullptr, tokens.Place()))) continue;
-        for (Com<ISpObjectToken> token; tokens->Next(1, token.Place(), nullptr) == S_OK;) {
+        while (true) {
+            Com<ISpObjectToken> token;
+            if (tokens->Next(1, token.Place(), nullptr) != S_OK) break;
             if (!wanted.empty() && Attribute(token.Get(), L"Name") == wanted) return token;
             if (!chosen && Attribute(token.Get(), L"Language").starts_with(language)) chosen = std::move(token);
         }

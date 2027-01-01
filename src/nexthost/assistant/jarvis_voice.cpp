@@ -64,7 +64,7 @@ std::optional<Phrase> Jarvis::HearApproval(HostBase& host, const Voice::Heard& h
         choice = static_cast<size_t>(std::ranges::find(question->asked.choices, plain, [](const std::string& each) { return PlainWords(each); }) - question->asked.choices.begin());
         if (choice == question->asked.choices.size()) return std::nullopt;
     }
-    if (const Phrase wrong = WhyNotByVoice(host, heard, *question); !wrong.IsEmpty()) return wrong;
+    if (Phrase wrong = WhyNotByVoice(host, heard, *question); !wrong.IsEmpty()) return wrong;
     if (choice >= question->asked.choices.size()) return Both("That question has no such choice.", "Essa pergunta não tem essa opção.");
     m_marked = {question->Id(), static_cast<int>(choice)};
     return Both("{0}: {1}. To answer that, say \"confirm {0}\".", "{0}: {1}. Para responder isso, diga: confirma {0}.", question->project, question->asked.choices[choice]);
@@ -84,7 +84,7 @@ std::optional<Phrase> Jarvis::HearAllow(HostBase& host, const Voice::Heard& hear
         if (!IsProject(host, name)) return std::nullopt;
         return Both("No permission for {} is asked on the bar.", "Não há pedido de permissão de {} na barra.", name);
     }
-    if (const Phrase wrong = WhyNotByVoice(host, heard, *question); !wrong.IsEmpty()) return wrong;
+    if (Phrase wrong = WhyNotByVoice(host, heard, *question); !wrong.IsEmpty()) return wrong;
     const std::string project = question->project;
     m_questions.Answer(host, question->Id(), 0); // the first one is the yes of a permission
     return Both("Allowed for {}.", "Permitido para {}.", project);
@@ -108,7 +108,7 @@ std::optional<Phrase> Jarvis::HearConfirm(HostBase& host, const Voice::Heard& he
         return std::nullopt; // a sentence, such as "confirm that the tests pass"
     }
     if (isOfQuestion) {
-        if (const Phrase wrong = WhyNotByVoice(host, heard, *question); !wrong.IsEmpty()) return wrong;
+        if (Phrase wrong = WhyNotByVoice(host, heard, *question); !wrong.IsEmpty()) return wrong;
         const std::string project = question->project;
         const Marked marked = std::exchange(m_marked, {});
         m_questions.Answer(host, marked.question, marked.choice);

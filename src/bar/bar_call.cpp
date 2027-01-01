@@ -165,7 +165,7 @@ struct BarCall::State {
 
     std::string Text() const {
         const std::string how = name.empty() ? "" : std::format(" ({})", name);
-        const std::string text = waiting ? std::format("NextEditor, assistant{}: {} new", how, waiting) : "NextEditor, assistant" + how;
+        std::string text = waiting ? std::format("NextEditor, assistant{}: {} new", how, waiting) : "NextEditor, assistant" + how;
         if (word.empty()) return text;
         return std::format("{}\n{}{}", text, word, muteName.empty() ? "" : std::format(" ({})", muteName));
     }

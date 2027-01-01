@@ -129,9 +129,9 @@ public:
         m_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         DontWait(m_socket);
         sockaddr_in address = Here(0);
-        bind(m_socket, reinterpret_cast<const sockaddr*>(&address), sizeof address);
+        m_isGood = m_isStarted && bind(m_socket, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0;
         address = Here(PortOf(m_socket));
-        m_isGood = m_isStarted && connect(m_socket, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0;
+        m_isGood = m_isGood && connect(m_socket, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0;
     }
     ~Bell() {
         if (m_socket != INVALID_SOCKET) closesocket(m_socket);
