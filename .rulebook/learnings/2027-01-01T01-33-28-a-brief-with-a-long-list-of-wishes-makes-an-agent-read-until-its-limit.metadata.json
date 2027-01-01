@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-01T01-33-28-a-brief-with-a-long-list-of-wishes-makes-an-agent-read-until-its-limit",
+  "title": "A brief with a long list of wishes makes an agent read until its limit",
+  "content": "Cause: briefs for a whole step of a spec named many files and rules, and 5 of 7 agents of the night of 2026-12-31 ended at 150k tokens with half of the work, one without a line of code. Fix: first an agent that only plans and writes state.md, then writers with one part each, a limit on calls of reading before the first write, and an order of points that each compile.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T01:33:28.433Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T01:33:28.433Z",
+  "technique": "coordination",
+  "check": "A brief for writing says after how many calls of reading the first file is written, and names at most one layer (host, page or tests)"
+}

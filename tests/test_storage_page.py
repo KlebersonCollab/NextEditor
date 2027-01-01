@@ -4,6 +4,7 @@ Only invented projects in zig-out/tests are touched.
 
 Build first (zig build), then: python -m unittest test_storage_page.py
 """
+import _winapi
 import json
 import os
 from pathlib import Path
@@ -334,6 +335,16 @@ class OnlyThePersonTest(PageTest):
         state = self.play_remembering(*SEEN, 'click "Clean tools/out"', "wait 10", 'click "Move tools/out"', "wait 10", "state")[-1]
         self.assertEqual((state["storageAsks"], state["storageWorks"], state["storageLast"]), ("", "", ""))
         self.assertEqual(self.row(state, "tools/out")["noClean"], "", "only the hand is wrong")
+        self.assert_untouched()
+
+    def test_steps_with_the_settings_of_the_person_press_nothing(self):
+        """The accounts are of a test, and what the editor remembers is not."""
+        data = self.store.parent / "AppData"
+        data.mkdir()
+        _winapi.CreateJunction(str(self.store), str(data / "NextEditor"))
+        with mock.patch.dict(os.environ, APPDATA=str(data)):
+            state = self.show(*SEEN, 'click "Clean tools/out"', "wait 10", 'click "Move tools/out"', "wait 10")
+        self.assertEqual((state["storageAsks"], state["storageWorks"], state["storageLast"]), ("", "", ""))
         self.assert_untouched()
 
     def test_no_tool_moves_or_cleans(self):

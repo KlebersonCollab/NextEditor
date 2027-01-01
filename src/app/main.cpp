@@ -402,6 +402,14 @@ bool IsHomeOfPerson(const fs::path& accounts) {
     return accounts.empty() || (home && fs::equivalent(accounts, home, failed));
 }
 
+/// Steps stand for the person, and never where something of the person is at stake: their accounts, or what their editor remembers.
+bool IsDrivenAsPerson(const Arguments& arguments, const fs::path& store) {
+    if (arguments.steps.empty()) return false;
+    const wchar_t* data = _wgetenv(L"APPDATA");
+    std::error_code failed;
+    return IsHomeOfPerson(arguments.accounts) || (data && fs::equivalent(store, fs::path(data) / "NextEditor", failed));
+}
+
 next::AgentLimits LimitsOfAgents() {
     const next::Settings& settings = next::GetSettings();
     return {settings.Number("agent.cpu-limit"), settings.Number("agent.memory-limit"), settings.Number("agent.program-limit"), settings.Number("agent.cpu-away")};
@@ -489,8 +497,8 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.chat.shared.others.Open({store, arguments.host, arguments.window.hidden});
     app.rulebook.Open(app, store); // before the agents, which would start with the permissions of an install that was cut off
     app.chat.Open(app, AgentPlaces(arguments, store, entry)); // before the session, whose tabs of the agent are its conversations
-    if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts)); // a step never answers for the person
-    app.storagePage.isDriven = !arguments.steps.empty() && IsHomeOfPerson(arguments.accounts); // nor moves or cleans a folder
+    if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), IsDrivenAsPerson(arguments, store)); // a step never answers for the person
+    app.storagePage.isDriven = IsDrivenAsPerson(arguments, store); // nor moves or cleans a folder
     app.supervisor.steps.Open(app.chat.Folder(), store, store.empty() ? fs::path() : store / "steps" / sessions.File().filename());
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));
