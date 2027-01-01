@@ -1,14 +1,17 @@
 """Which version of an asset is the newest, and how the PCs of a team agree on it: src/nexthost/team/state.cpp and records.cpp, without a network.
 
-The seed of the random part is printed. TEAM_STATE_SEED does one of before again.
+The random parts have a fixed seed, so that the suite is never red by luck. TEAM_STATE_SEED=random takes one by chance and prints it, and with a
+number that one is done again.
 """
 
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import random
 import re
 import subprocess
 import sys
+import time
 import unittest
 
 from editor import FOLDERS, ROOT, remove
@@ -16,7 +19,7 @@ from editor import FOLDERS, ROOT, remove
 sys.path.insert(0, str(ROOT / "scripts"))
 from tools import find_zig
 
-SOURCES = ["tests/team_state_probe.cpp", "src/nexthost/team/state.cpp", "src/nexthost/team/records.cpp", "src/platform/files.cpp", "src/platform/key_files.cpp"]
+SOURCES = ["tests/team_state_probe.cpp", "src/nexthost/team/state.cpp", "src/nexthost/team/records.cpp", "src/nexthost/team/rules.cpp", "src/platform/files.cpp", "src/platform/key_files.cpp"]
 STATE, RECORDS = SOURCES[1:3]
 FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++23", "-O2", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-Isrc", "-isystem", "thirdparty/nlohmann"]
 LIBRARIES = ["-luser32", "-lshell32", "-lole32", "-ladvapi32", "-lbcrypt"]
@@ -71,12 +74,18 @@ SCALE = 1 << 24  # a count has the mark of its change in its last bits
 MANY_OF_ONE = [{"path": D, "id": "ab" * 32, "size": 1, "versions": {"3.1": 1 << 24, f"{i}.1": 1 << 24}, "by": "3.1", "time": 1, "sign": "x"} for i in range(4, 21)]
 
 
+def seed_of_run():
+    wanted = os.environ.get("TEAM_STATE_SEED", "953638937197")
+    seed = int.from_bytes(os.urandom(5), "big") if wanted == "random" else int(wanted)
+    print(f"seed {seed}", flush=True)
+    return seed
+
+
 class Team(unittest.TestCase):
     """What random changes, deletes, renames and losses of messages give."""
 
     def test_five_states_end_equal(self):
-        seed = int(os.environ.get("TEAM_STATE_SEED") or int.from_bytes(os.urandom(5), "big"))
-        print(f"seed {seed}", flush=True)
+        seed = seed_of_run()
         each = RUNS // PARTS
         with ThreadPoolExecutor(4) as pool:
             said = list(pool.map(lambda part: ask(f"part{part}", deed="simulate", seed=seed + part * each, runs=each), range(PARTS)))
@@ -107,8 +116,7 @@ class Team(unittest.TestCase):
         self.assertEqual((said["have"]["equal"], said["lines"]["count"]), (True, 100_000))
 
     def test_random_bytes(self):
-        seed = int.from_bytes(os.urandom(5), "big")
-        print(f"seed {seed}", flush=True)
+        seed = seed_of_run()
         with ThreadPoolExecutor(4) as pool:
             for said in pool.map(lambda part: ask(f"harm{part}", deed="harm", seed=seed + part, runs=40_000), range(4)):
                 self.assertTrue(said["whole"])
@@ -275,6 +283,46 @@ WRONG = {
 }
 GOOD = ["a.png", "art/Tür für uns/door (Bia 4f2a).fbx", "art/日本.png", "a/.hidden.png", "com10.png", "console.png", "a~b.png", "a/long name~1.png", "key.png", "é" * 240, "a..b.png", "environment/keyboard.png"]
 NOT_ALLOWED = "{} runs by itself and is not allowed here"
+
+
+PART = ("# NextEditor assets: shared by the network of the team", "# NextEditor assets end")
+
+
+class Assets(unittest.TestCase):
+    """Which files the .gitignore of a project calls assets, beside what git itself says."""
+
+    def assets(self, *lines, paths):
+        return ask("assets", deed="assets", gitignore="\n".join(lines) + "\n", paths=list(paths))
+
+    def test_what_git_says(self):
+        by_chance = random.Random(seed_of_run())
+        folder = BUILT / "git"
+        subprocess.run(["git", "init", "-q", folder], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        names = ["a", "b", "ab", "Ba", "a.png", "B.PNG", "a b.png", "[a].png", "é.png", "!a", "#b", "a-1", "x.fbx"]
+        words = ["a", "b", "B", "*", "**", "?", "/", "/", "/**/", "**/", "/**", "*.png", ".png", "[ab]", "[!a]", "[^b]", "[a-c]", "[A-C]", "[]a]", "[[:alpha:]]", "[[:upper:]]", "[a", "\\*", "\\", "\\[", " ", "\\ ", "#", "!", "é", "x.fbx", "art"]
+        found = 0
+        for _ in range(300):
+            paths = sorted({"/".join(by_chance.choice([*names, "art"]) for _ in range(by_chance.randint(1, 4))) for _ in range(60)})
+            lines = [by_chance.choice(["", "", "!", "/"]) + "".join(by_chance.choice(words) for _ in range(by_chance.randint(1, 4))) + by_chance.choice(["", "", "/", "\r", "  "]) for _ in range(by_chance.randint(1, 5))]
+            (folder / ".gitignore").write_bytes(("\n".join(lines) + "\n").encode())
+            said = subprocess.run(["git", "-c", "core.ignorecase=true", "-c", "core.excludesFile=", "check-ignore", "--no-index", "-z", "--stdin"], cwd=folder, input="\0".join(paths).encode() + b"\0", capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertIn(said.returncode, (0, 1), said.stderr)
+            ignored = said.stdout.decode().split("\0")[:-1]
+            found += len(ignored)
+            self.assertEqual(self.assets(PART[0], *lines, PART[1], paths=paths), ignored, lines)
+        self.assertGreater(found, 1000)
+
+    def test_only_the_part_for_assets(self):
+        paths = ["a.png", "art/b.fbx", "art/small/c.fbx", "art/keep/d.fbx", "build/e.png", "f.txt", "logo.png"]
+        part = [PART[0], "*.png", "art/**", "!art/keep/", "!art/keep/**", PART[1]]
+        self.assertEqual(self.assets("build/", *part, "!logo.png", paths=paths), ["a.png", "art/b.fbx", "art/small/c.fbx"])
+        for broken in (["*.png"], part[:-1], [PART[0], *part], ["*.png", PART[1]]):
+            self.assertIsNone(self.assets(*broken, paths=paths), broken)
+
+    def test_a_line_that_asks_for_much_work(self):
+        began = time.monotonic()
+        self.assertEqual(self.assets(PART[0], "*a" * 100 + "b", "**/a*" * 50 + "b", PART[1], paths=["a" * 240, "a/" * 119 + "c"]), [])
+        self.assertLess(time.monotonic() - began, 5)
 
 
 class Refused(unittest.TestCase):

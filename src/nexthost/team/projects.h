@@ -81,6 +81,8 @@ public:
     Project* Find(const std::string& id);
     const Project* Find(const std::string& id) const;
     Right RightOf(const std::string& id, const std::string& person) const;
+    /// Where the look at the folder of this project keeps what it saw.
+    std::filesystem::path LookOf(const std::string& id) const { return m_place / id / "look.lines"; }
     const std::map<std::string, std::unique_ptr<Project>>& All() const { return m_projects; }
 
 private:

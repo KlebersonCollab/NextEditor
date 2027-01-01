@@ -502,6 +502,18 @@ const State::Item* State::RenamedFrom(const Record& version) const {
     return old && old->second.mine.id == version.id && WhatOf(old->second, ignored) == What::kDeleted ? old : nullptr;
 }
 
+std::vector<std::string> State::Here() const {
+    std::vector<std::string> paths;
+    for (const Item* const item : m_sorted)
+        if (item->second.mine.isHere) paths.push_back(item->first);
+    return paths;
+}
+
+std::string State::HereAt(const std::string& path) const {
+    const Item* const item = FindItem(path);
+    return item && item->second.mine.isHere && item->second.mine.untold.empty() ? item->second.mine.id : "";
+}
+
 std::vector<const std::string*> State::Paths() const {
     std::vector<const Item*> items;
     std::vector<const Record*> versions;

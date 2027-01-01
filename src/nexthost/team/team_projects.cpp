@@ -43,12 +43,17 @@ std::vector<HostOperation> Team::ProjectOperations() {
                 if (const std::string problem = m_meeting.Unshare(TextOf(call, "id")); !problem.empty()) throw std::runtime_error("The project is still shared: " + problem);
                 return Json::object();
             }),
-        {"team.tell-files", "Only for a check: what would have been seen in the folder of a shared project. A file without an id was deleted.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
+        {"team.tell-files", "Only for a check: what would have been seen in the folder of a shared project. `what` of each is seen, lost, deleted, took or newest. Without it a file that has no id was deleted.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
          [this, checkShared](HostBase& host, HostCall& call) -> std::optional<Json> {
              if (!host.IsHidden()) throw std::runtime_error("This is only for a check");
              checkShared(call);
              std::vector<Meeting::Change> changes;
-             for (const Json& file : call.Get<Json>("files", Json::array())) changes.push_back({file.at("path"), file.value("id", ""), file.value("size", uint64_t{0}), file.value("time", int64_t{0})});
+             using Kind = Meeting::Change::Kind;
+             const std::map<std::string, Kind> kinds = {{"seen", Kind::kSeen}, {"lost", Kind::kLost}, {"deleted", Kind::kDeleted}, {"took", Kind::kTook}, {"newest", Kind::kNewest}};
+             for (const Json& file : call.Get<Json>("files", Json::array())) {
+                 const std::string fileId = file.value("id", "");
+                 changes.push_back({.kind = kinds.at(file.value("what", fileId.empty() ? "deleted" : "seen")), .path = file.at("path"), .id = fileId, .size = file.value("size", uint64_t{0}), .time = file.value("time", int64_t{0})});
+             }
              m_meeting.Changed(TextOf(call, "id"), std::move(changes));
              host.Wake();
              return Json::object();

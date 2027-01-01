@@ -1,5 +1,6 @@
 #pragma once
 #include "nexthost/team/link.h"
+#include "nexthost/team/look.h"
 #include "nexthost/team/members.h"
 #include "nexthost/team/projects.h"
 #include "nexthost/team/store.h"
@@ -18,11 +19,26 @@ namespace next::team {
 /// Each project has one queue. Nothing of it goes on while the program works for it, so its state is the same at the answer as at the ask.
 class Meeting {
 public:
-    /// What was seen in the folder of the project. Without an id the person deleted it.
+    /// What happened in the folder of the project.
     struct Change {
-        std::string path, id;
+        enum class Kind {
+            kSeen,
+            /// It is not there any more, and nobody said that it is deleted.
+            kLost,
+            /// The person deleted it.
+            kDeleted,
+            /// The version with this id was put there, or the file was deleted after a deletion, which has no id.
+            kTook,
+            /// The person wants what is there to count above all others.
+            kNewest,
+        };
+        Kind kind = Kind::kSeen;
+        std::string path, id = {};
         uint64_t size = 0;
         int64_t time = 0;
+        /// When the folder said so, 0 when nobody knows, and if no file was there before: that is how a renamed one is found.
+        double at = 0;
+        bool isNew = false;
     };
 
     Meeting(Link& link, const Store& store, const Members& members);
@@ -40,6 +56,8 @@ public:
     void TakeWord(const std::string& pc, const Json& word);
     /// "signed-records" and "checked-records".
     void TakeBatch(const Json& line);
+    /// "hashed", or that it failed, without an id then.
+    void TakeHash(const std::string& path, const std::string& id);
 
     // What these give as text is what went wrong, empty when nothing did.
     std::string Share(const Shared& shared, const std::filesystem::path& folder);
@@ -84,6 +102,10 @@ private:
         double savedAt = 0, saveTook = 0;
         size_t refused = 0;
         std::string why, problem;
+        /// By the id of what it was: the files that are gone, each with the time. One that is new elsewhere right then was renamed.
+        std::multimap<std::string, std::pair<std::string, double>> gone;
+        /// None when the person has no copy.
+        std::unique_ptr<Look> look;
     };
     struct Peer {
         int connection = 0;
@@ -108,6 +130,9 @@ private:
     /// True when there is more to do at once.
     bool Work(const std::string& id, Queue& queue, double until);
     void TakeStep(const std::string& id, Queue& queue);
+    /// What the look at the folder has to say and to ask. True when it has more.
+    bool TakeLook(HostBase& host, const std::string& id, Queue& queue);
+    std::vector<State::Made> TakeChange(Projects::Project& project, Queue& queue, const Change& change);
     void TakeMessage(const std::string& id, Queue& queue, const Step& step);
     void AskSigns(const std::string& id, Queue& queue);
     /// Asks who signed these records, whose message stays at the front of the queue until the answer.

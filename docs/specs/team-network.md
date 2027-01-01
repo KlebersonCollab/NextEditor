@@ -152,15 +152,27 @@ The project comes by git, as today (the owner, 2026-12-31). What is an asset is 
 # NextEditor assets: shared by the network of the team
 *.png
 art/**
+!art/small/
 !art/small/**
 # NextEditor assets end
 ```
+
+- The lines are read as git reads them on Windows (`rules.cpp`, compared with `git check-ignore`). So a folder is brought back by two lines: with `!art/small/**` alone git still ignores the folder `art/small` and all in it.
+- A file is an asset when these lines name it, no other line of the file does, and no later line brings it back. Without the whole part nothing is told. Only the `.gitignore` of the folder of the project is read.
 
 - What else `.gitignore` names, such as builds and caches, is no asset and is never offered.
 - The project is known by the hash of its first commit, which is the same in every clone. So git needs no file of ours, and nothing in git changes when an asset does. A clone without its history (`--depth`) asks the person which shared project it is.
 - `.next-team/` has the downloads that are not whole. It is on the same disk, so that a file is put in its place by one rename, and it is kept out of git by `.git/info/exclude`.
 
 **Take the assets out of git** on the page shows what the lines find in git today, with sizes, and after the yes writes them and calls `git rm --cached`. The person commits. On the PC of somebody who pulls that commit git deletes those files, so the host keeps them before the pull of the editor and puts them back; after a pull in a terminal they are **Not here** and one press brings them. What git has of the past stays in git too: making that smaller changes the history of everybody, and the editor does not do it.
+
+### What is in the folder
+
+Built (`look.cpp`, and `Meeting::TakeLook`). Each shared project with a folder here has one thread of the lowest priority. Windows tells it what changes, and it reads names, sizes and times only. nextlink hashes what has another size or time, at most 64 files at once, and sizes, times and ids are kept in `look.lines`, so the next start hashes only what is another one. It writes nothing in the folder and costs no tokens.
+
+- A file counts when nobody changed it for 10 seconds and no program has it open for writing.
+- A file that is gone is `not here`, and never told as deleted. One with the same content that is new elsewhere within 60 seconds was renamed. What was renamed while the host was off is a new file and a missing one.
+- When the folder is away, or `.gitignore` has no part for assets, nothing is said, also nothing as gone.
 
 ### The state
 
@@ -186,6 +198,8 @@ Two PCs that meet compare 256 digests, one for each group of paths. One side beg
 
 **Built and not called yet:** the state and the projects are logic with tests. The host does not open them, and no record goes over the network: that comes with step 7. Who may share a project and change its rights, and how that is signed, is for step 9. The state is written whole each time, 36 MB with 100 thousand assets, so several changes have to be written together.
 
+- A PC whose state alone was put back can make the version of another PC look old there. That PC made its version itself, so the press puts it in the Recycle Bin and nothing is lost.
+
 ### A change is told, not sent
 
 1. A file of the rules was saved and rests for 10 s, and no program writes it any more. `nextlink` cuts it in pieces of 1 MB and hashes them, in the background.
@@ -210,7 +224,8 @@ After the press, and right before the rename, on the same handle, the host looks
 
 | The file in the project | What happens |
 |---|---|
-| Is a version that this PC got or told before | It is replaced by one rename. The old version is gone |
+| Is a version that this PC got from another one | It is replaced by one rename. The old version is gone |
+| Is a version that this PC made itself | It goes to the Recycle Bin, and the new one takes its place. So a state that was put back from a backup can never lose a change |
 | Was changed here and there | **It is not touched** before the person chose, see below |
 | Is open in a program that does not let go | It waits. `door.fbx is open in blender.exe. The new one comes when it closes` |
 | Is not known to this network, such as a file from before | When it has the same hash it is taken as it is. Otherwise as changed here |

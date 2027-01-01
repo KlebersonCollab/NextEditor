@@ -362,5 +362,39 @@ class Shared(NetTest, ProjectTest):
         return {version["by"] for each in assets(pc).values() for version in each["versions"]}
 
 
+class Looked(NetTest, ProjectTest):
+    """True files, hashed by the true nextlink."""
+
+    def pc(self, name="one", *extra, **options):
+        return super().pc(name, "--team-rest", "0.5", *extra, **options)
+
+    def test_true_files(self):
+        rui, bia = self.team("Rui", "Bia")
+        games = []
+        for pc in (rui, bia):
+            self.share(pc)
+            games.append(self.place / pc.name / "game")
+            (games[-1] / ".gitignore").write_text("# NextEditor assets: shared by the network of the team\n*.png\n# NextEditor assets end\n", encoding="utf-8")
+        large = bytes(range(256)) * 20_000  # 5 MB, more than one piece
+        for game in games:
+            (game / "a.png").write_text("a1", encoding="utf-8")
+            (game / "large.png").write_bytes(large)
+        for pc in (rui, bia):
+            wait_until(lambda pc=pc: project(pc)["look"]["files"] == 2, 20, f"{pc.name} did not see its files")
+        self.rests(rui, bia)
+        self.until(rui, {})
+        self.until(bia, {})
+        before = assets(bia)
+        (games[0] / "a.png").write_text("a2", encoding="utf-8")
+        (games[0] / "large.png").rename(games[0] / "größe.png")
+        self.until(bia, {"a.png": "behind", "größe.png": "renamed"})
+        found, his = assets(bia), assets(rui)
+        changed, renamed = (found[path]["versions"][0] for path in ("a.png", "größe.png"))
+        self.assertEqual((changed["id"], found["a.png"]["here"]), (his["a.png"]["here"], before["a.png"]["here"]))
+        self.assertNotEqual(changed["id"], before["a.png"]["here"])
+        self.assertEqual((renamed["id"], renamed["size"], found["größe.png"]["from"]), (before["large.png"]["here"], len(large), "large.png"))
+        self.assertEqual([project(pc)["refused"] for pc in (rui, bia)], [0, 0])
+
+
 if __name__ == "__main__":
     unittest.main()

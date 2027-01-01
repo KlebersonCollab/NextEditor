@@ -128,6 +128,10 @@ public:
     /// The line of one of them as it is now. A path that has none any more says deleted.
     Line LineOf(const std::string& path, const PathRules& rules) const;
     size_t Count() const { return m_count; }
+    /// The paths of the files that are in the folder.
+    std::vector<std::string> Here() const;
+    /// The id of the file that is there with this path, empty when none is or when it may not be told.
+    std::string HereAt(const std::string& path) const;
 
     std::string Text() const;
     /// Takes the place of all. False when something in it was not whole: what could be read is there, and this PC counts as a new one.

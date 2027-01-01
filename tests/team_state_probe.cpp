@@ -1,5 +1,6 @@
 /// Lets states of a team change, lose messages and meet, for test_team_state.py: team_state_probe <question as JSON>. The "deed" of the question
 /// says which part. The answer is one line of JSON.
+#include "nexthost/team/rules.h"
 #include "nexthost/team/state.h"
 #include "platform/files.h"
 #include <algorithm>
@@ -562,13 +563,22 @@ Json Paths(const Json& asked) {
     return {{"paths", answers}, {"records", records}, {"beside", beside}, {"differs", SignedBytes("p", one) != SignedBytes("p", other) && SignedBytes("p", one) != SignedBytes("q", one)}};
 }
 
+/// The paths that are assets by this .gitignore, and null when it says nothing of assets.
+Json Assets(const Json& asked) {
+    const AssetRules rules(asked["gitignore"].get_ref<const std::string&>());
+    Json assets = Json::array();
+    for (const Json& path : asked["paths"])
+        if (rules.IsAsset(path.get_ref<const std::string&>())) assets.push_back(path);
+    return rules.IsThere() ? assets : Json();
+}
+
 } // namespace
 
 int main(int count, char** arguments) {
     if (count < 2) return 2;
     const Json asked = Json::parse(ReadFile(PathFrom(arguments[1])));
     const std::string deed = asked["deed"];
-    const Json answer = deed == "simulate" ? Simulate(asked) : deed == "many" ? Many(asked) : deed == "harm" ? Harm(asked) : deed == "paths" ? Paths(asked) : Tell(asked);
+    const Json answer = deed == "simulate" ? Simulate(asked) : deed == "many" ? Many(asked) : deed == "harm" ? Harm(asked) : deed == "paths" ? Paths(asked) : deed == "assets" ? Assets(asked) : Tell(asked);
     std::puts(answer.dump(-1, ' ', false, Json::error_handler_t::replace).c_str());
     return 0;
 }

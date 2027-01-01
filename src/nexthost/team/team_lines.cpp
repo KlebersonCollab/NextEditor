@@ -82,6 +82,10 @@ void Team::TakeLine(HostBase& host, const Json& line) {
         TakeWord(host, line.at("id"), line.at("line"));
     } else if (kind == "signed-records" || kind == "checked-records") {
         m_meeting.TakeBatch(line);
+    } else if (kind == "hashed") {
+        m_meeting.TakeHash(line.at("path"), line.at("file"));
+    } else if (kind == "failed" && line.value("what", "") == "hash") {
+        m_meeting.TakeHash(line.at("path"), ""); // another program holds it, or it is gone again: nothing for the log
     } else if (kind == "failed" || kind == "bad-command") {
         TakeFailure(host, line);
     }

@@ -157,6 +157,8 @@ struct TeamPrograms {
     /// Empty when there is none. A script in Python stands for it in a check.
     std::filesystem::path link;
     std::string relay;
+    /// How many seconds nobody may have changed a file of a shared project before it counts.
+    double rest = 10;
 };
 
 /// What the host gives to a part.

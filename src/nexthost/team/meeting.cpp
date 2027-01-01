@@ -9,7 +9,10 @@ namespace {
 
 constexpr size_t kMostInBatch = 500, kMostWaiting = 3000, kMostGives = 20'000, kInPage = 500;
 constexpr int kMostOpen = 16, kMostFromOne = 64;
+constexpr size_t kMostSeen = 5000, kMostHashing = 64;
 constexpr double kBetweenTries = 5, kBetweenSaves = 1, kListStays = 60;
+/// The two halves of a renamed file come together. The new one is hashed first, which can take long, so the old one is remembered for longer.
+constexpr double kRenamedWithin = 60, kGoneStays = 3600;
 /// How long one pass may hold the thread of the host, which also answers the page.
 constexpr double kLongestPass = 0.02;
 
@@ -80,6 +83,7 @@ void Meeting::Update(HostBase& host, const std::string& me) {
     const double until = SteadySeconds() + kLongestPass;
     bool hasMore = false;
     for (auto& [id, queue] : m_queues) {
+        hasMore |= TakeLook(host, id, queue);
         SaveAndTell(host, id, queue);
         hasMore |= Work(id, queue, until);
         SaveAndTell(host, id, queue);
@@ -104,6 +108,7 @@ void Meeting::HasFallen() {
         std::erase_if(queue.steps, [](const Step& step) { return !step.from.empty(); });
         queue.batch = 0, queue.checks.clear();
         Append(queue.unsign, std::exchange(queue.asked, {}));
+        if (queue.look) queue.look->HasFallen();
     }
 }
 
@@ -166,12 +171,59 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
     const Step taken = std::move(step);
     queue.steps.pop_front();
     if (!taken.from.empty()) return TakeMessage(id, queue, taken);
-    State& state = m_projects.Find(id)->state;
-    const Change& change = taken.change;
-    State::Made made = change.id.empty() ? state.Deleted(change.path, change.time) : state.Changed(change.path, change.id, change.size, change.time);
     queue.isDirty = true;
-    if (made.record) queue.unsign.push_back(std::move(*made.record));
-    if (!made.problem.empty()) queue.problem = change.path + ": " + made.problem;
+    for (State::Made& made : TakeChange(*m_projects.Find(id), queue, taken.change)) {
+        if (made.record) queue.unsign.push_back(std::move(*made.record));
+        if (!made.problem.empty()) queue.problem = taken.change.path + ": " + made.problem;
+    }
+}
+
+std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& queue, const Change& change) {
+    State& state = project.state;
+    switch (change.kind) {
+    case Change::Kind::kSeen:
+        if (change.isNew && change.at) {
+            const auto [begin, end] = queue.gone.equal_range(change.id);
+            const auto old = std::find_if(begin, end, [&](const auto& each) { return std::abs(change.at - each.second.second) <= kRenamedWithin && state.HereAt(each.second.first).empty(); });
+            if (old != end) {
+                const std::string from = std::move(old->second.first);
+                queue.gone.erase(old);
+                if (from != change.path) return state.Renamed(from, change.path, change.size, change.time);
+            }
+        }
+        return {state.Changed(change.path, change.id, change.size, change.time)};
+    case Change::Kind::kLost:
+        if (const std::string id = state.HereAt(change.path); change.at && !id.empty()) queue.gone.emplace(id, std::pair(change.path, change.at));
+        state.Lost(change.path);
+        return {};
+    case Change::Kind::kDeleted: return {state.Deleted(change.path, change.time)};
+    case Change::Kind::kTook:
+        for (const Record& version : state.LineOf(change.path, project.Rules([](const std::string&) { return true; })).versions)
+            if (version.id == change.id) return {state.Took(version, change.time)};
+        return {{.problem = "this version is not the newest one any more"}};
+    case Change::Kind::kNewest: return {state.MakeNewest(change.path, change.id, change.size, change.time)};
+    }
+    return {};
+}
+
+bool Meeting::TakeLook(HostBase& host, const std::string& id, Queue& queue) {
+    const Projects::Project& project = *m_projects.Find(id);
+    if (!queue.look && !project.folder.empty())
+        queue.look = std::make_unique<Look>(Look::Given{.folder = project.folder, .kinds = project.kinds, .file = m_projects.LookOf(id), .here = project.state.Here(), .rest = host.Team().rest, .wake = [&host] { host.Wake(); }});
+    if (!queue.look) return false;
+    std::vector<Look::Seen> seen = queue.look->Take(kMostSeen);
+    if (!seen.empty()) std::erase_if(queue.gone, [now = SteadySeconds()](const auto& each) { return now - each.second.second > kGoneStays; });
+    for (Look::Seen& each : seen)
+        queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = {.kind = each.id.empty() ? Change::Kind::kLost : Change::Kind::kSeen, .path = std::move(each.path), .id = std::move(each.id), .size = each.size, .time = each.time, .at = each.at, .isNew = each.isNew}});
+    // Each project has its part of what goes to the program at once, so that a large one does not hold up the others
+    const size_t most = std::max<size_t>(1, kMostHashing / m_queues.size()), hashing = queue.look->Hashing();
+    for (const std::string& path : queue.look->ToHash(most - std::min(most, hashing))) m_link.Say({{"do", "hash"}, {"path", path}});
+    return seen.size() == kMostSeen;
+}
+
+void Meeting::TakeHash(const std::string& path, const std::string& id) {
+    for (auto& [project, queue] : m_queues)
+        if (queue.look && queue.look->TakeHash(path, id)) return;
 }
 
 void Meeting::TakeMessage(const std::string& id, Queue& queue, const Step& step) {
@@ -375,7 +427,10 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
     }
     Queue& queue = m_queues[shared.id];
     queue.looksForRemoved = true; // this PC may have the right to change it only now
-    if (m_projects.Find(shared.id)->folder != before) std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); }); // they are of the other folder
+    if (m_projects.Find(shared.id)->folder != before) { // all these are of the other folder
+        std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); });
+        queue.gone.clear(), queue.look.reset();
+    }
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());
     return "";
 }
@@ -384,6 +439,9 @@ std::string Meeting::Unshare(const std::string& id) {
     const auto queue = m_queues.find(id);
     if (queue == m_queues.end()) return "";
     EndSave(queue->second);
+    queue->second.look.reset(); // when the project stays after all, it begins again
+    std::error_code ignored;
+    std::filesystem::remove(m_projects.LookOf(id), ignored);
     if (std::string problem = m_projects.Remove(id); !problem.empty()) return problem;
     for (auto& [pc, peer] : m_peers) peer.gives.erase(id);
     for (const Step& step : queue->second.steps) {
@@ -406,7 +464,7 @@ Json Meeting::List() const {
     for (const auto& [id, project] : m_projects.All()) {
         const Queue& queue = m_queues.at(id);
         const bool isBusy = queue.batch || queue.isDirty || !queue.steps.empty() || !queue.unsign.empty() || !queue.words.empty();
-        projects.push_back({{"id", id}, {"name", project->shared.name}, {"git", project->shared.git}, {"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}});
+        projects.push_back({{"id", id}, {"name", project->shared.name}, {"git", project->shared.git}, {"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}});
     }
     return {{"projects", std::move(projects)}, {"problem", m_problem}};
 }
@@ -420,7 +478,8 @@ Json Meeting::Assets(const std::string& id, long long list, size_t from) {
     }
     m_list.usedAt = SteadySeconds();
     Json assets = Json::array();
-    const PathRules rules = project.Rules([](const std::string&) { return true; });
+    const Queue& queue = m_queues.at(id);
+    const PathRules rules = project.Rules([asset = queue.look ? queue.look->Rules() : nullptr](const std::string& path) { return !asset || asset->IsAsset(path); });
     const size_t count = m_list.paths.size(), end = std::min(count, from + kInPage);
     for (size_t i = from; i < end; ++i) {
         const State::Line line = project.state.LineOf(*m_list.paths[i], rules);

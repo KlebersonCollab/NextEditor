@@ -96,6 +96,12 @@ def usual(order):
         say("signed-records", batch=order["batch"], signs=[sign(me, each) for each in order["records"]])
     elif do == "check-records":
         say("checked-records", batch=order["batch"], good=[each["sign"] == sign(each["key"], each["bytes"]) for each in order["records"]])
+    elif do == "hash":
+        try:
+            content = Path(order["path"]).read_bytes()
+            say("hashed", path=order["path"], file=hashlib.sha256(content).hexdigest(), size=len(content))
+        except OSError as why:
+            say("failed", what="hash", path=order["path"], why=str(why))
     elif do == "open":
         say("is-open", id=me, port=order.get("port") or 41000, version="fake", protocol=1)
         say("relay", on=True)
