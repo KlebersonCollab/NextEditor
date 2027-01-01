@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import time
@@ -1641,7 +1642,9 @@ class StartTest(FolderTest):
         before, after = (self.place / f"{name}.png" for name in ("before", "after"))
         self.play("wait 60", f"shot {before.as_posix()}", "wait 3", "lose-card", "wait 400", f"shot {after.as_posix()}", "wait 3")
         self.assertGreater(before.stat().st_size, 10000)
-        self.assertEqual(before.read_bytes(), after.read_bytes())
+        if before.read_bytes() != after.read_bytes():  # seen only in the run of all tests: what differs is not known yet
+            kept = [shutil.copy(each, self.place.parent / f"card-{each.name}") for each in (before, after)]
+            self.fail(f"the window is another one after the reset: {kept}")
 
 
 class CrashTest(FolderTest):

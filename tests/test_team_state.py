@@ -101,9 +101,6 @@ class Team(unittest.TestCase):
     def test_a_hundred_thousand(self):
         said = ask("many", deed="many", count=100_000)
         print(json.dumps(said), flush=True)
-        if max(said["halves"]["seconds"], said["empty"]["seconds"]) >= 2:  # once more, when other programs had the computer
-            said = ask("many", deed="many", count=100_000)
-            print(json.dumps(said), flush=True)
         for meeting in ("halves", "empty"):
             self.assertTrue(said[meeting]["equal"])
             self.assertEqual(said[meeting]["count"], 100_000)

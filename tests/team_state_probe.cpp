@@ -5,12 +5,12 @@
 #include "platform/files.h"
 #include <algorithm>
 #include <bitset>
-#include <chrono>
 #include <cstdio>
 #include <format>
 #include <memory>
 #include <random>
 #include <ranges>
+#include <windows.h>
 
 namespace {
 
@@ -403,7 +403,13 @@ Json Simulate(const Json& asked) {
     return {{"problem", ""}, {"changes", changes}, {"conflicts", conflicts}, {"taken out", takenOut}};
 }
 
-double Since(std::chrono::steady_clock::time_point start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+/// Seconds of the processor that this thread had, so that what other programs take is not in it.
+double Worked() {
+    FILETIME made, ended, system, user;
+    GetThreadTimes(GetCurrentThread(), &made, &ended, &system, &user);
+    const auto of = [](const FILETIME& time) { return static_cast<double>((static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime) / 1e7; };
+    return of(system) + of(user);
+}
 
 Json Many(const Json& asked) {
     const auto random = std::make_shared<Random>(1);
@@ -413,9 +419,9 @@ Json Many(const Json& asked) {
     for (size_t i = 0; i < count; ++i) (i % 2 ? one : other).Changed(path(i), IdOf(std::to_string(i)), 1000, 1'800'000'000);
     Json result;
     const auto measure = [&](const char* name, State& from, State& to) {
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = Worked();
         const size_t bytes = Meet(from, to, *random, 0, kNobody);
-        result[name] = {{"seconds", Since(start)}, {"bytes", bytes}, {"equal", from.Digests() == to.Digests()}, {"count", to.Count()}};
+        result[name] = {{"seconds", Worked() - start}, {"bytes", bytes}, {"equal", from.Digests() == to.Digests()}, {"count", to.Count()}};
     };
     measure("halves", one, other);
     measure("empty", empty, one);
@@ -423,14 +429,14 @@ Json Many(const Json& asked) {
     one.Changed(path(7), IdOf("new"), 1000, 1'800'000'100);
     measure("one", one, other);
     measure("one the other way", empty, one);
-    auto start = std::chrono::steady_clock::now();
+    auto start = Worked();
     const std::string text = one.Text();
     State read = MakeState(1, random);
     const bool isWhole = read.Read(text);
-    result["disk"] = {{"seconds", Since(start)}, {"bytes", text.size()}, {"equal", isWhole && read.Text() == text}};
-    start = std::chrono::steady_clock::now();
+    result["disk"] = {{"seconds", Worked() - start}, {"bytes", text.size()}, {"equal", isWhole && read.Text() == text}};
+    start = Worked();
     const size_t lines = LinesOf(one, AllAllowed()).size();
-    result["lines"] = {{"seconds", Since(start)}, {"count", lines}};
+    result["lines"] = {{"seconds", Worked() - start}, {"count", lines}};
     std::unordered_set<uint64_t> has;
     size_t bytes = 0;
     bool isEqual = true;

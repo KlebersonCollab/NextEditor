@@ -186,7 +186,7 @@ class HistoryTest(LendPageTest):
         rows = said[start + 4:]
         self.assertEqual(rows[:4], [when(NOW - 90000), f"{BIA}, on STUDIO-02", "4 minutes", "made"])
         self.assertEqual(rows[3:4 * len(ENDS):4], list(ENDS.values()))
-        self.assertEqual(rows[4 * len(ENDS) + 2::4], ["not on the card", "under a minute", "1 minute", "under a minute"])
+        self.assertEqual(rows[4 * len(ENDS) + 2::4], ["0 minutes", "under a minute", "1 minute", "under a minute"])
 
     def test_of_another_pc_only_the_own_use(self):
         uses = {other()["id"]: {"lines": [line(RUI, "STUDIO-01", end="stopped")], "sums": []}}

@@ -34,7 +34,7 @@ std::string WhenText(int64_t time) {
 }
 
 std::string MinutesText(double minutes) {
-    if (minutes <= 0) return "not on the card";
+    if (minutes <= 0) return "0 minutes"; // it never began, or ended after some seconds
     if (minutes < 1) return "under a minute";
     const long long whole = std::llround(minutes);
     return std::format("{} {}", whole, whole == 1 ? "minute" : "minutes");

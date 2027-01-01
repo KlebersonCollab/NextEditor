@@ -12,7 +12,7 @@ The owner wants the code to begin beside 1.0 (2026-12-31). It holds nothing back
 - [x] 1.9 Shared projects and the catalogue (after 8): A clone is known by its first commit. A folder without git is shared. Who has no right does not see the project. Done: `tests/test_team_catalogue.py` (`test_who_has_no_right_does_not_see_it`), `tests/test_team_projects_page.py` (`test_a_clone_of_another_project_is_not_taken`), `tests/test_team_mouse.py` (`test_a_folder_without_git`)
 - [ ] 1.10 Lending (after 3): Limits of a day and a week hold with 2 PCs of a person at once and after a kill. No prompt and no key is in any file. With 50 requests waiting, a window keeps its frames
 - [ ] 1.11 Borrowing (after 4, 10): `generate_image` of Bia gives the file by the key of Rui, falls to the next service at the limit, and nothing is made twice when the connection breaks
-- [ ] 1.12 Hardware (after 11): A stand-in program makes a model for another PC, waits while the person is there, and one that hangs is let go
+- [x] 1.12 Hardware (after 11): A stand-in program makes a model for another PC, waits while the person is there, and one that hangs is let go. Done before 10 and 11, as it needs no key: `tests/test_team_lend.py`, `tests/test_team_borrow.py`, `tests/test_lend_limits.py`, `tests/test_team_mouse.py` (the story of lending). Not tried: the true script on the true card, two houses
 
 ## 2. Tail (docs + tests — check or waive with tailWaiver)
 - [ ] 2.1 Update or create documentation covering the implementation (user-visible change: a `rulebook changelog add` fragment, never CHANGELOG.md edits)
