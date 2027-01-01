@@ -8,6 +8,7 @@ that runs in this folder, and goes before the others that wait.
 """
 from contextlib import nullcontext
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -29,6 +30,8 @@ def main():
     python = sys.executable
     step("build", find_zig(), "build", "-j8", "--prefix", PLACE, "--summary", "failures")
     step("lint", python, "-B", "scripts/lint.py")
+    if gitleaks := shutil.which("gitleaks"):  # GitHub looks in any case, but only when all can see it
+        step("secrets", gitleaks, "git", "--redact=100", "--no-banner", "--log-level", "warn", *(["--staged"] if "--commit" in sys.argv else []), ".")
     step("rules", python, "-B", "-m", "unittest", "test_look", "test_workbench.DeclarationTest", PYTHONPATH="tests")
     if "--commit" not in sys.argv:
         step("tests", python, "-B", "scripts/test.py", "--again", NEXTEDITOR_PROGRAM=str(ROOT / PLACE / "bin/nexteditor.exe"))

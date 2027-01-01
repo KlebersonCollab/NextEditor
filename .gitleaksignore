@@ -1,2 +1,4 @@
 # Invented by a test: the name of a commit that does not exist, 0123456789abcdef twice
 b6b5c57d486f65a97fe38828843ca9551e63d645:tests/test_assistant.py:generic-api-key:532
+# The lesson about it, which quoted the line
+5b80ff161198ff9f7620da619cca5f62ae897363:.rulebook/learnings/2026-12-31T22-38-28-the-check-for-secrets-runs-only-on-github-so-an-invented-value-turns-it-red-after-the-push.md:generic-api-key:7
