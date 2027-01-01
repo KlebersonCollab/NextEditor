@@ -1,0 +1,167 @@
+#pragma once
+#include "nexthost/team/records.h"
+#include <array>
+#include <map>
+#include <unordered_set>
+
+namespace next::team {
+
+/// What the team knows of the assets of one project, and which version of each is in the folder here.
+///
+/// For each path it keeps the versions that no other one is newer than: one, or several when PCs changed it without knowing of each other. Two
+/// states that got the same records are equal, in whatever order they came and however often. No clock has a part in it.
+///
+/// It is logic only: it reads no asset, and who uses it sends the messages. What it says has to be on the disk (Save) before it is told to
+/// another PC, or a crash in between makes this PC count the same number twice.
+class State {
+public:
+    struct Means {
+        /// The signature of these bytes by this PC, empty when there is none.
+        std::function<std::string(const std::string& bytes)> sign;
+        /// If the PC of record.by signed the bytes, and may change this project.
+        std::function<bool(const Record& record, const std::string& bytes)> check;
+        /// Any number, for a new life of the state.
+        std::function<uint32_t()> random;
+    };
+    /// What a change here gave: a record to tell to all, or nothing when the team knew it already. Or why it was not done.
+    struct Made {
+        std::optional<Record> record = {};
+        std::string problem = {};
+    };
+    struct Received {
+        /// For the PC that sent the message. The project is to be added.
+        std::vector<Json> answers = {};
+        /// What was new here, for every other PC that is connected, and what this PC made because of it, for all.
+        std::vector<Record> news = {}, made = {};
+        /// Each with its reason, at most 20 of them.
+        std::vector<std::string> refused = {};
+    };
+    enum class What {
+        kSame,
+        kBehind,
+        /// Changed by two without knowing of each other: the person has to choose.
+        kBoth,
+        kNotHere,
+        /// Deleted by somebody, and still here.
+        kDeleted,
+        /// It is here with its old path: one press renames it.
+        kRenamed,
+        /// Changed here by a person who may not change the project.
+        kOnlyHere,
+    };
+    struct Line {
+        std::string path;
+        What what = What::kSame;
+        /// The versions to choose from, those of the later time first. That order is all that a clock decides. When deleted, the deletion.
+        std::vector<Record> versions = {};
+        /// Id of the file that is here, empty when none is.
+        std::string here = {};
+        std::string from = {};
+        /// Why this PC neither offers nor fetches it.
+        std::string refused = {};
+    };
+
+    State(std::string project, uint32_t pc, Means means);
+
+    /// Without it a change stays a difference of this copy.
+    void SetMayChange(bool mayChange) { m_mayChange = mayChange; }
+
+    /// A file of the rules has this content now, also when it is found for the first time.
+    Made Changed(const std::string& path, const std::string& id, uint64_t size, int64_t time);
+    /// The person deleted it. A file that only is not there, such as after a pull of git, is Lost.
+    Made Deleted(const std::string& path, int64_t time);
+    void Lost(const std::string& path);
+    /// The project is in another folder now, and the files there can be older ones. So nothing is known of them, and this PC counts as a new one:
+    /// an older file says both, and is not told as the newest.
+    void LeaveFolder();
+    /// Two records: the new path with the old one in it, and the old path as deleted.
+    std::vector<Made> Renamed(const std::string& from, const std::string& to, uint64_t size, int64_t time);
+    /// The path of a file with this content that was lost, for a caller that saw a new file appear within a minute.
+    std::string LostWith(const std::string& id) const;
+    /// This version is in its place now, or the file was deleted after a deletion. When a change made here is not in it, the person has chosen
+    /// against their own, and that is told.
+    Made Took(const Record& version, int64_t time);
+    /// What is here counts above all that is known: Mine counts, Keep it, Get both, and Take back the version of somebody.
+    Made MakeNewest(const std::string& path, const std::string& id, uint64_t size, int64_t time);
+    /// Somebody was taken out, and a PC that is new would refuse what they signed. This PC signs those versions. A path with two versions waits for the person.
+    std::vector<Record> SignAgain(uint32_t pc);
+
+    /// The first message of a meeting. One side sends it, and each gives what Receive answers to the other until nothing is answered.
+    Json Digests() const;
+    /// The records as messages.
+    static std::vector<Json> Tell(const std::vector<Record>& records);
+    Received Receive(const Json& message);
+
+    /// Which current versions are whole here, as messages: after a meeting, or only those of these paths.
+    std::vector<Json> Have() const;
+    Json Have(const std::vector<std::string>& paths) const;
+    /// Takes such a message of another PC into what is known of it. False when the two states are not equal yet, so a meeting has to come first.
+    bool ReadHave(const Json& message, std::unordered_set<uint64_t>& has) const;
+    /// What stands for the record in these messages.
+    uint64_t MarkOf(const Record& record) const;
+
+    std::vector<Line> Lines(const PathRules& rules) const;
+    size_t Count() const { return m_count; }
+
+    std::string Text() const;
+    /// Takes the place of all. False when something in it was not whole: what could be read is there, and this PC counts as a new one.
+    bool Read(const std::string& text);
+    std::string Save(const std::filesystem::path& file) const;
+    bool Load(const std::filesystem::path& file);
+
+private:
+    struct Mark {
+        uint64_t first = 0, second = 0;
+        bool operator==(const Mark&) const = default;
+    };
+    struct Head {
+        Record record;
+        Mark mark;
+    };
+    /// The file in the folder here.
+    struct Mine {
+        /// Of the version that it is or was made from. Without any the file was never seen.
+        Versions versions = {};
+        std::string id = {};
+        uint64_t size = 0;
+        bool isHere = false;
+        /// The life in which this PC made that version, and its count in it before that.
+        std::optional<uint32_t> life = {};
+        uint64_t before = 0;
+        /// Id of what is here and may not be told.
+        std::string untold = {};
+    };
+    struct Entry {
+        std::vector<Head> heads = {};
+        Mine mine = {};
+    };
+    using Group = std::map<std::string, Entry>;
+    enum class Merged { kNew, kKnown, kRefused };
+
+    Entry* Find(const std::string& path);
+    Entry* FindOrMake(const std::string& path);
+    Merged Merge(const Record& record, bool isOurs, std::string& problem, std::vector<Record>* made);
+    Made Issue(Record record);
+    Made Make(const std::string& path, const std::string& id, uint64_t size, const Versions& base, int64_t time, const std::string& from = {});
+    Made Change(const std::string& path, const std::string& id, uint64_t size, int64_t time, const std::string& from);
+    std::optional<Writer> CountedTwice(const Entry& entry, const Record& record) const;
+    static void JoinEqual(Entry& entry);
+    /// If the team knows what the file here is or was made from. Otherwise it is a change that nobody has.
+    static bool IsKnown(const Entry& entry);
+    void BeginLife();
+    Writer Me() const { return {m_pc, m_lives.back()}; }
+    uint64_t Total() const;
+
+    std::string m_project;
+    uint32_t m_pc;
+    Means m_means;
+    bool m_mayChange = true;
+    /// The last one is that of now.
+    std::vector<uint32_t> m_lives;
+    std::array<Group, 256> m_groups;
+    /// The sum of the marks of each group, so that one record more changes it without reading the others.
+    std::array<uint64_t, 256> m_digests = {};
+    size_t m_count = 0;
+};
+
+} // namespace next::team
