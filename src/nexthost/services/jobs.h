@@ -1,4 +1,5 @@
 #pragma once
+#include "nexthost/services/ceiling.h"
 #include "nexthost/services/choices.h"
 #include "nexthost/services/service.h"
 #include "platform/json_text.h"
@@ -68,6 +69,9 @@ struct Job {
     std::vector<std::string> allowed = {};
     /// It went out to a service, so it may have cost something.
     bool wasSent = false;
+    /// What it holds of the limit of the week at its service, and if something may have been made there by now.
+    Ceiling::Held held = {};
+    bool mayBeMade = false;
     /// Times that this service was asked again: at the limit of the moment, without an answer, and while it works.
     int slow = 0, broken = 0, silent = 0;
     double waited = 0;
@@ -104,6 +108,8 @@ public:
         std::function<Outcome(const Job& job)> begin = {}, look = {};
         /// Tells whoever listens: the kind of the event, a text for the person and the job, null for a service.
         std::function<void(const char* kind, const std::string& text, const Service& service, const Job* job)> tell = {};
+        /// Counts what goes out, except for a script of this PC or of the team. Without one nothing is counted.
+        const Ceiling* ceiling = nullptr;
     };
 
     Jobs(const std::vector<Service>& services, Choices& choices, Outside outside) : m_services(services), m_choices(choices), m_outside(std::move(outside)) {}
@@ -155,6 +161,10 @@ private:
     void Again(Job& job, double seconds);
     /// If this service can be asked for this work now. The reason, when it cannot.
     std::string WhyNot(const Job& job, const Service& service) const;
+    /// Why the limit of the week keeps this job from the service, empty when it does not.
+    std::string WhyOver(const Job& job, const Service& service) const;
+    /// Counts what the job took at its service in the place of the most that it held.
+    void Settle(Job& job, const Outcome* done = nullptr);
 
     const std::vector<Service>& m_services;
     Choices& m_choices;

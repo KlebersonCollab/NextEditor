@@ -251,10 +251,11 @@ std::vector<HostOperation> Services::Tools() {
 
 Json Services::Board() const {
     Json kinds = Json::array(), jobs = Json::array(), more = Json::object();
-    for (const KindWords& words : Kinds()) kinds.push_back({{"id", words.id}, {"title", words.title}});
+    for (const KindWords& words : Kinds()) kinds.push_back({{"id", words.id}, {"title", words.title}, {"unit", words.kind == Kind::Chat ? "tokens" : words.kind == Kind::Judge ? "decisions" : words.many}});
     for (const Service& service : m_services) {
         Json& each = more[service.id] = {{"isOn", m_choices.IsOn(service.id)}, {"isBuilt", service.begin || service.isOwn}, {"isOwn", service.isOwn}, {"isOfTeam", service.isOfTeam}, {"hasKey", IsSetUp(service)}, {"isKeyOptional", service.isKeyOptional}, {"models", Json::object()}};
         if (const auto left = m_left.find(service.id); left != m_left.end() && left->second.credit && m_keys.Has(service.id)) each["credit"] = left->second.credit->words;
+        if (!service.isOwn) each["limits"] = m_used["limits"].value(service.id, Json::object()), each["tellsDollars"] = service.tellsDollars;
         for (const Kind kind : service.ready) each["models"][WordsOf(kind).id] = m_choices.ModelOf(service, kind);
     }
     for (const auto& job : m_jobs->All()) {
@@ -262,7 +263,7 @@ Json Services::Board() const {
         jobs.push_back({{"id", job->id}, {"state", StateOf(*job)}, {"service", service ? service->name : ""}, {"to", job->isOfProgram ? "1 answer for a program" : IsAnswer(job->work->kind) ? Jobs::ThingsOf(*job) : job->to}, {"project", PathText(job->project.filename())}, {"began", job->began}, {"ended", job->ended},
                         {"words", job->question ? job->question->why : job->state == Job::State::Failed ? job->problem : job->progress.empty() ? job->note : job->progress}});
     }
-    return {{"kinds", std::move(kinds)}, {"order", Standings(false)}, {"services", std::move(more)}, {"jobs", std::move(jobs)}, {"programs", m_programs.State()}, {"own", m_own.Current() ? own::ToJson(*m_own.Current()) : Json()}};
+    return {{"kinds", std::move(kinds)}, {"week", m_used["week"]}, {"weeks", m_used["weeks"]}, {"countProblem", m_used["problem"]}, {"order", Standings(false)}, {"services", std::move(more)}, {"jobs", std::move(jobs)}, {"programs", m_programs.State()}, {"own", m_own.Current() ? own::ToJson(*m_own.Current()) : Json()}};
 }
 
 Json Services::Questions() const {
@@ -357,6 +358,7 @@ std::vector<HostOperation> Services::Operations() {
     std::ranges::move(OfImport(), std::back_inserter(all));
     std::ranges::move(OfPrograms(), std::back_inserter(all));
     std::ranges::move(OfOwnScript(), std::back_inserter(all));
+    std::ranges::move(OfCeiling(), std::back_inserter(all));
     return all;
 }
 

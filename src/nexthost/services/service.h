@@ -107,6 +107,8 @@ struct Outcome {
     std::string note = {};
     /// As the service tells it, such as "30 credits".
     std::string cost = {};
+    /// The same in US$, below 0 when the service does not say it.
+    double dollars = -1;
     struct Result {
         std::string bytes = {};
         /// Where to get it, when the answer did not have it.
@@ -165,6 +167,8 @@ struct Service {
     bool isPaidByUse = false;
     /// Every request takes from a credit that was bought before.
     bool takesCredit = false;
+    /// Each answer says what it cost in US$, so the person can limit those too.
+    bool tellsDollars = false;
     /// What one of these costs, in words for the person and with where it is from. Empty, or null, when that is not known.
     std::string (*price)(const Work& work) = nullptr;
     /// The most pictures that it takes to start from.

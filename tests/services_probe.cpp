@@ -66,6 +66,11 @@ Json Play(const Json& scene) {
     Json asked = Json::array(), events = Json::array(), jobs = Json::array();
     std::string kept;
     std::unique_ptr<Jobs> all;
+    Ceiling ceiling;
+    if (scene.contains("limits")) {
+        ceiling.Open(PathFrom(scene["ceiling"].get<std::string>()));
+        for (const auto& [id, most] : scene["limits"].items()) ceiling.SetLimit(id, "image", most);
+    }
     bool hasEnded = false;
     const auto reply = [&](const Service& service, const std::string& address) {
         asked.push_back({service.id, address, static_cast<int64_t>(g_clock)});
@@ -92,7 +97,8 @@ Json Play(const Json& scene) {
         .whyNot = [&](const Service&, const Work&) { return hasEnded ? scene.value("whyNotAfter", "") : ""; },
         .begin = [&](const Job& job) { return reply(*Find(services, job.service), "begin"); },
         .look = [&](const Job& job) { return reply(*Find(services, job.service), "look " + job.handle); },
-        .tell = [&](const char* kind, const std::string& text, const Service& service, const Job*) { events.push_back({kind, service.id, text}); }}); };
+        .tell = [&](const char* kind, const std::string& text, const Service& service, const Job*) { events.push_back({kind, service.id, text}); },
+        .ceiling = scene.contains("limits") ? &ceiling : nullptr}); };
     all = open();
     for (int i = 0; i < scene.value("jobs", 1); ++i) {
         if (i) g_clock += scene.value("later", 0.0);
@@ -133,7 +139,36 @@ Json Play(const Json& scene) {
         else jobs.push_back({{"id", job->id}, {"state", job->state == Job::State::Done ? "done" : "failed"}, {"service", job->service}, {"files", job->files}, {"note", job->note}, {"problem", job->problem}, {"seconds", job->ended - job->began}});
     }
     choices.Write();
-    return {{"jobs", jobs}, {"asked", asked}, {"events", events}, {"questions", questions}};
+    Json used = Json::object();
+    if (scene.contains("limits")) {
+        const Json state = ceiling.State(kStart + static_cast<int64_t>(g_clock));
+        for (const auto& [id, kinds] : state["weeks"].value(std::to_string(state["week"].get<int64_t>()), Json::object()).items()) used[id] = kinds["image"]["things"];
+    }
+    return {{"jobs", jobs}, {"asked", asked}, {"events", events}, {"questions", questions}, {"used", used}};
+}
+
+/// The count of a week by itself: each step is ["limit", kind, most], ["take", kind, things], ["settle", things, dollars] of the last
+/// one that was taken, or ["days", how many go by]. Gives what each "take" and "limit" was told, and the count at the end.
+Json Count(const Json& scene) {
+    Ceiling ceiling;
+    ceiling.Open(PathFrom(scene["ceiling"].get<std::string>()));
+    Json said = Json::array();
+    int64_t now = scene.value("start", kStart);
+    Ceiling::Held held;
+    for (int i = 0; i < scene.value("times", 1); ++i)
+        for (const Json& step : scene["steps"]) {
+            const std::string what = step[0];
+            if (what == "days") now += step[1].get<int64_t>() * 24 * 60 * 60;
+            else if (what == "take") said.push_back(ceiling.Take("first", "First", step[1], step[2], now, held));
+            else if (what == "settle") ceiling.Settle(held, {.things = step[1], .dollars = step[2]});
+            else try {
+                    ceiling.SetLimit("first", step[1], step[2]);
+                } catch (const std::runtime_error& wrong) {
+                    said.push_back(wrong.what());
+                }
+        }
+    const Json state = ceiling.State(now);
+    return {{"said", said}, {"now", state["weeks"].value(std::to_string(state["week"].get<int64_t>()), Json::object()).value("first", Json::object())}, {"weeks", state["weeks"].size()}, {"limits", state["limits"]}, {"problem", state["problem"]}};
 }
 
 WebReply ReplyFrom(const Json& json) {
@@ -212,6 +247,7 @@ int main(int count, char** arguments) {
     const Json scene = Json::parse(ReadFile(PathFrom(arguments[2])));
     Json said;
     if (command == "play") said = Play(scene);
+    else if (command == "count") said = Count(scene);
     else if (command == "read") said = Read(scene);
     else if (command == "write") said = Write(scene);
     else if (command == "send") said = Send(scene);

@@ -47,6 +47,8 @@ private:
     Json m_programs;
     /// The same of the 3D script of the person.
     Json m_ownScript;
+    /// The same of the limits for the week.
+    Json m_weekLimit = Json::object();
 };
 
 } // namespace next

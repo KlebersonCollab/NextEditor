@@ -55,7 +55,13 @@ void AnswerReader::Take(std::string_view piece) {
 void AnswerReader::TakeJson(std::string_view text) {
     const Json said = Json::parse(text, nullptr, false);
     if (!said.is_object()) return;
-    if (const Json usage = said.value("usage", Json()); usage.is_object() && usage.contains("cost") && usage["cost"].is_number()) m_read.cost = usage["cost"].get<double>(); // the last one counts all
+    const Json message = said.value("message", Json()); // a stream begins with it
+    for (const Json& usage : {message.is_object() ? message.value("usage", Json()) : Json(), said.value("usage", Json())}) {
+        const auto number = [&](const char* name) { return usage.is_object() && usage.contains(name) && usage[name].is_number() ? usage[name].get<double>() : 0; };
+        if (usage.is_object() && usage.contains("cost") && usage["cost"].is_number()) m_read.cost = std::max(0.0, number("cost")), m_read.saysCost = true; // the last one counts all
+        m_read.tokensIn = std::max(m_read.tokensIn, number("input_tokens") + number("cache_read_input_tokens") + number("cache_creation_input_tokens"));
+        m_read.tokensOut = std::max(m_read.tokensOut, number("output_tokens"));
+    }
     const Json error = said.value("error", Json());
     if (!error.is_object()) return;
     const auto word = [&](const char* name) { return error.contains(name) && error[name].is_string() ? error[name].get<std::string>() : ""; };

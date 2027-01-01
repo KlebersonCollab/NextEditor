@@ -134,6 +134,27 @@ The limits of an hour are for each project: 20 pictures, 5 models, 30 recordings
 - **Who can answer:** only a window or the bar. The host refuses `services.asks` and `services.allow` from a session, `window_input` does not touch the notice, and its buttons are off while an agent has the mouse and in the first 0.7 seconds, so that a click for something else is no answer.
 - **What this does not stop:** a [mod](mods.md) runs inside of the window with the rights of the person, and the host knows a window only by its process. So a mod that the person allowed could answer in their place, and an agent can write the mods of a folder whose mods are allowed. It cannot be refused: whatever the window could show as a proof, a mod inside of it can read too. It was found by reading the code and not tried. Whoever allows the mods of a folder trusts them with this too; a limit of money at the service itself is the only one that holds against it.
 
+### A limit for the week
+
+Some keys are shared with other people. So the person can say, for each service and kind of work, the most that the editor may use in a week: pictures, 3D models, recordings, sounds, tokens or decisions. OpenRouter tells what each answer cost, so it can have a limit in US$ too. Without a limit it only counts.
+
+| Case | What happens |
+|---|---|
+| The request would pass the limit | It does not go out. The next service of the order makes it, and the note of the job says why. A service that was asked for by name gives an error with the day when the week begins anew |
+| A conversation with a model of OpenRouter or of the local router | Error 429 with `x-should-retry: false`, so Claude Code does not try again. The reason is in the conversation |
+| The request goes out | The most that it can take counts at once, and the real number takes its place when the answer is there. When the answer breaks or nobody knows if it was charged, the most stays |
+| The service refused it | It counts nothing |
+| Claude Code only counts the tokens of a message | It is free and always goes |
+| `ceiling.json` cannot be read | Nothing goes out, and the page says so |
+
+- **The week** begins on Monday at midnight, by the clock of this computer. The last 8 weeks are kept, and the mouse over the number shows them.
+- **Where it is:** `services/ceiling.json`, in `src/nexthost/services/ceiling.cpp`. It has numbers only, never what was asked or answered. The host and every window that talks with such a model count in the same file, one at a time.
+- **Who can change it:** only a click of the person in the page, with the number of the press that the [import](#import-from-env-files) has. A session, the bar, the voice and `window_input` cannot. With `remote.enabled` off the host cannot ask the window if the press was real, so the button is off and the page says why, with a button that turns the setting on. A limit that is there counts all the same.
+- **What this does not stop:** `ceiling.json` is a plain file, so a program with the rights of the person can write it. And a limit in US$ may be passed by the first paid answer of a week, because nobody knows what it costs before it is there. After it, the dearest answer of the week is kept free for the next one. Answers that are out at the same time can do the same.
+- **What is not counted:** what other people use with the same key, what a program asks with a key of its own, such as the gate of Rulebook, and the plans of Claude, Codex, Kimi and Grok that a conversation logs in to. Only a limit at the service itself holds for everybody.
+- **A large request near the limit** is refused early: a message counts a third of its bytes and its `max_tokens` until the answer is there, and a picture in it has many bytes.
+- **What it costs:** no conversation is woken, and no model is asked. A session reads one sentence more when a limit keeps it.
+
 ## Keys
 
 | | |
@@ -160,7 +181,7 @@ An experiment: Claude Code itself works, with its files, its terminal, its agent
 - **Who else can reach that port:** every program of this computer and every page of a browser. A request with an `Origin`, another `Host`, no token of an open conversation or another path is refused before its body is read. The start of a request has 10 seconds and 64 KB, a body 64 MB, and there are 64 requests at once. What an agent could add to be answered by something dearer (`models`, `fallbacks`, `provider`, `plugins`, a tool of OpenRouter and the like) is refused, and the body is written again, so that OpenRouter reads what was looked at.
 - **The accounts of Claude stay as they are:** these conversations are in `.claude-openrouter`, a folder without a login. The variables of Claude Code that name an address, a login or a model are only the ones of this conversation.
 - **Not there:** the review of pull requests, which needs an account of Claude, and how much a model thinks.
-- **Not confirmed:** nothing was tried yet with a real key. There is no limit of money here: a command of an agent has the token too and can ask that model as often as it wants, so give the key a limit at OpenRouter. A program with the rights of the person can still open the file of the keys, as in every part of the services.
+- **Not confirmed:** nothing was tried yet with a real key. A command of an agent has the token too and can ask that model as often as it wants, until the [limit for a week](#a-limit-for-the-week) when the person set one. The sure one is a limit of the key at OpenRouter. A program with the rights of the person can still open the file of the keys, as in every part of the services.
 
 A second choice is the address of MiniMax itself, which speaks the same protocol. By guides of other people it is `https://api.minimax.io/anthropic`; its own documentation was not checked. It would need one more service with its key, and has only models of MiniMax.
 
@@ -305,7 +326,7 @@ A line that says "not confirmed" is tried by hand with the person before its ada
 
 ## The page
 
-Command **AI Services**, a tab of the editor. A service is moved by dragging its row or with its arrow, and the model of each one can be typed. "Asks first" is beside a service that asks each time. **Bring keys from .env files** opens the [import](#import-from-env-files) in the place of the lists. Below the lists, **Programs that you write** has the [address](#programs-of-the-developer) and the projects that have a token. Limits, cancel and the status bar are not there yet:
+Command **AI Services**, a tab of the editor. A service is moved by dragging its row or with its arrow, and the model of each one can be typed. "Asks first" is beside a service that asks each time. **Bring keys from .env files** opens the [import](#import-from-env-files) in the place of the lists. Below the lists, **Programs that you write** has the [address](#programs-of-the-developer) and the projects that have a token. Beside the model of a service that has a key is what was used this week and its [limit](#a-limit-for-the-week). The limits of an hour, cancel and the status bar are not there yet:
 
 ```
 AI Services                                             [Import keys...]
@@ -321,7 +342,7 @@ Being made
 
 A word with every mark, never only a colour. The status bar shows something only when it matters: a job in progress, or a kind of work without any service.
 
-Messages of the page, only for a window: `services.list {"after", "seconds"}`, which waits for news, `services.order {"kind", "services"}`, `services.set {"service", "isOn", "models"}`, `services.key {"service", "sealed"}`, which forgets it without `sealed`, `services.retry {"service"}`, `services.asks {"after", "seconds"}`, which waits for news, and `services.allow {"id", "answer", "most"}` with `once`, `today` or `no`. After a press in the page, and only for the window with it: `services.look {"folder", "press"}` → `{"keys": [{"file", "variable", "service", "name", "hasKey", "same", "isOfServer"}], "files", "others", "withoutKey", "isCut"}`, and `services.import {"folder", "press", "keys": [{"service", "file", "variable"}]}` → `{"kept", "problems"}`. `services.programs {"folder", "press", "sealed"}` gives a project its token, and without `sealed` takes it back, which needs no press. `services.list` has `"programs": {"address", "problem", "projects"}`, and never a token.
+Messages of the page, only for a window: `services.list {"after", "seconds"}`, which waits for news, `services.order {"kind", "services"}`, `services.set {"service", "isOn", "models"}`, `services.key {"service", "sealed"}`, which forgets it without `sealed`, `services.retry {"service"}`, `services.asks {"after", "seconds"}`, which waits for news, and `services.allow {"id", "answer", "most"}` with `once`, `today` or `no`. After a press in the page, and only for the window with it: `services.look {"folder", "press"}` → `{"keys": [{"file", "variable", "service", "name", "hasKey", "same", "isOfServer"}], "files", "others", "withoutKey", "isCut"}`, and `services.import {"folder", "press", "keys": [{"service", "file", "variable"}]}` → `{"kept", "problems"}`. `services.programs {"folder", "press", "sealed"}` gives a project its token, and without `sealed` takes it back, which needs no press. `services.limit {"service", "kind", "most", "press"}` sets the limit of a week, with `dollars` as the kind for money, and without `most` takes it away. `services.list` has `"programs": {"address", "problem", "projects"}`, and never a token.
 
 ## Done when
 
@@ -330,4 +351,5 @@ Messages of the page, only for a window: `services.list {"after", "seconds"}`, w
 - [x] A job goes on when the host is killed in the middle, also one that goes on at a service (tested with a stand-in for Meshy).
 - [x] Nothing that costs goes out before the person said yes.
 - [x] A test looks for the value of a key in every file, log, answer and command line that the editor wrote, and finds none.
+- [x] At the limit of a week nothing goes out, from a session, a program or a conversation, and only the person sets it (tested with stand-ins).
 - [x] A program works through the address of the host, without a key of a service: a press in the page gives the token, and a question with it gets its answer (tested with a stand-in for OpenRouter).

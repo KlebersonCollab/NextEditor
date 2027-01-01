@@ -322,6 +322,101 @@ class AddressTest(AddressLine):
                 self.assertEqual(subprocess.run([str(HOST), "--store", str(self.store), "--models", "0", *options], stdin=subprocess.DEVNULL, timeout=20, check=False).returncode, 2)
 
 
+class AddressWeekTest(AddressLine):
+    """The limit of a week, for the messages of a conversation."""
+
+    def limit(self, **most):
+        """Limits that the person set before: limit(chat=900)."""
+        file = self.store / "host/services/ceiling.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"limits": {"openrouter": most}, "weeks": {}}), encoding="utf-8")
+
+    def used(self):
+        """Tokens and US$ of this week."""
+        weeks = json.loads((self.store / "host/services/ceiling.json").read_text(encoding="utf-8"))["weeks"]
+        used = [week["openrouter"]["chat"] for week in weeks.values()]
+        return (used[0]["things"], round(used[0]["dollars"], 6)) if used else (0, 0)
+
+    def through(self, **options):
+        """The status of a message and what the window hears of it."""
+        answer = self.post(**options)
+        answer.read()
+        return answer.status, self.said()
+
+    def assert_kept(self, **options):
+        before = len(self.service.asked)
+        answer = self.post(**options)
+        said = self.said()
+        self.assertEqual((answer.status, answer.headers["x-should-retry"], len(self.service.asked)), (429, "false", before), "nothing goes out and Claude Code does not try again")
+        self.assertEqual((json.loads(answer.read())["error"], said["status"], said["cost"]), ({"type": "rate_limit_error", "message": said["problem"]}, 429, 0))
+        self.assertRegex(said["problem"], r"^OpenRouter is at the limit that the person set for a week: .* It begins anew on Monday, \d+ \w+$")
+        return said["problem"]
+
+    def test_real_tokens_and_money_are_counted(self):
+        self.begin()
+        for count in (1, 2):
+            self.assertEqual(self.through(more={"max_tokens": 32000})[0], 200)
+            self.assertEqual(self.used(), (12 * count, 0.0123 * count), "the most of the request stayed in the count")
+
+    def test_at_the_limit_nothing_goes_out(self):
+        self.limit(chat=1000)
+        self.begin()
+        self.assertEqual(self.through(more={"max_tokens": 500})[0], 200)
+        self.assertIn("12 of 1000 are used", self.assert_kept(more={"max_tokens": 1000}))
+        self.assertEqual((self.used(), self.through(more={"max_tokens": 500})[0]), ((12, 0.0123), 200), "one that is small enough still goes")
+
+    def test_a_limit_of_money_keeps_the_next_one(self):
+        """What the first one costs is known only after it."""
+        self.limit(dollars=0.02)
+        self.begin()
+        self.assertEqual(self.through()[0], 200)
+        self.assertIn("$0.01 of $0.02 are used", self.assert_kept())
+        self.assertEqual(self.used(), (12, 0.0123))
+
+    def test_a_free_model_gives_the_dearest_answer_back(self):
+        self.begin()
+        self.through()
+        self.service.answer = 200, [text("Hello"), done(0)]
+        self.through()
+        self.assertEqual(self.used(), (24, 0.0123))
+
+    def test_one_that_was_refused_took_nothing(self):
+        self.begin()
+        self.service.answer = wrong(400, "invalid_request_error", "No")
+        self.assertEqual((self.through(more={"max_tokens": 500})[0], self.used()), (400, (0, 0)))
+
+    def test_one_that_broke_keeps_the_most(self):
+        self.begin()
+        self.service.answer = 200, [text("Good "), None]
+        with self.assertRaises(http.client.IncompleteRead):
+            self.post(more={"max_tokens": 500}).read()
+        self.said()
+        self.assertGreater(self.used()[0], 500)
+
+    def test_to_count_tokens_is_free(self):
+        self.limit(chat=0)
+        self.begin()
+        answer = self.post("/v1/messages/count_tokens")
+        answer.read()
+        self.assertEqual((answer.status, self.service.asked[0]["path"], self.used()), (200, "/api/v1/messages/count_tokens", (0, 0)))
+        self.said()
+        self.assert_kept()
+
+    def test_an_odd_most_does_not_erase_the_count(self):
+        """It is a number of whoever asks, and the count holds it until the answer is there."""
+        self.begin()
+        self.through()
+        seen = []
+        self.service.answer = 200, [lambda: seen.append(self.used()[0]), done()]
+        for count, most in enumerate((-1e9, 1e300, "many", None, True), 2):
+            with self.subTest(most=most):
+                self.assertEqual(self.through(more={"max_tokens": most})[0], 200)
+                self.assertGreater(seen[-1], 12 * (count - 1), "the request took something away while it was out")
+                self.assertEqual(self.used()[0], 12 * count)
+        self.limit(chat=1000)
+        self.assert_kept(more={"max_tokens": 1e300})
+
+
 class RouterAddressTest(AddressLine):
     """The same program, on its way to the router of the person."""
 

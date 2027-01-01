@@ -33,7 +33,9 @@ Outcome ReadAnswer(const WebReply& reply, int64_t now) {
     const Json answer = Json::parse(reply.body, nullptr, false), error = ObjectAt(answer, "error");
     if (reply.status == 200 && error.empty()) {
         Outcome outcome = ReadMessage(answer);
-        if (const double cost = NumberAt(ObjectAt(answer, "usage"), "cost"); cost > 0) outcome.cost = CostWords(cost);
+        const Json usage = ObjectAt(answer, "usage");
+        if (const double cost = NumberAt(usage, "cost"); cost > 0) outcome.cost = CostWords(cost), outcome.dollars = cost;
+        else if (usage.contains("cost")) outcome.dollars = 0; // a free model
         return outcome;
     }
     // An error of the model behind it can come with the status 200.
@@ -74,7 +76,7 @@ std::optional<Credit> ReadCredit(const WebReply& reply) {
 
 Service OpenRouter() {
     return {.id = "openrouter", .name = "OpenRouter", .kinds = {Kind::Chat}, .ready = {Kind::Chat}, .addresses = {"https://openrouter.ai/api/"}, .variables = {"OPENROUTER_API_KEY"}, .models = {{Kind::Chat, kUsualModel.data()}},
-            .isPaidByUse = true, .price = PriceOf, .begin = BeginQuestion, .read = ReadAnswer, .balance = AskBalance, .credit = ReadCredit};
+            .isPaidByUse = true, .tellsDollars = true, .price = PriceOf, .begin = BeginQuestion, .read = ReadAnswer, .balance = AskBalance, .credit = ReadCredit};
 }
 
 } // namespace next::services

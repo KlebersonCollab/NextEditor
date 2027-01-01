@@ -106,4 +106,23 @@ std::vector<HostOperation> Services::OfOwnScript() {
     };
 }
 
+std::vector<HostOperation> Services::OfCeiling() {
+    return {
+        {"services.limit", "The most that the editor may use of a service in a week, for a kind of work or for dollars, after the person pressed the button. Without \"most\" there is no limit.", R"({"service": {"type": "string"}, "kind": {"type": "string"}, "most": {"type": "number"}, "press": {"type": "string"}})", {"service", "kind"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Window),
+         [this](HostBase& host, HostCall& call) -> std::optional<Json> {
+             const Service& service = Named(call);
+             const std::string kind = call.Get<std::string>("kind", "");
+             const double most = call.Has("most") ? call.Get<double>("most", 0) : -1;
+             if (service.isOwn || (kind == kDollars ? !service.tellsDollars : std::ranges::none_of(service.ready, [&](Kind each) { return kind == WordsOf(each).id; }))) throw std::runtime_error(std::format("{} has nothing like that to limit", service.name));
+             if (call.Has("most") && most < 0) throw std::runtime_error("A limit is not below 0");
+             if (!call.take) call.take = AskForPress(host, call, "Only the person sets what may be used in a week, with the button of the page AI Services");
+             if (call.take().is_null()) return std::nullopt;
+             m_ceiling.SetLimit(service.id, kind, most);
+             m_used = m_ceiling.State(std::time(nullptr));
+             host.Log(LogLevel::Info, "services", std::format("The person {} the limit of a week of {} for {}", most < 0 ? "took away" : "set", service.id, kind));
+             return Changed(host);
+         }, true},
+    };
+}
+
 } // namespace next::services

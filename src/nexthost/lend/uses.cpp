@@ -1,8 +1,8 @@
 #include "nexthost/lend/uses.h"
+#include "nexthost/week.h"
 #include "platform/files.h"
 #include <algorithm>
 #include <cmath>
-#include <ctime>
 #include <format>
 #include <fstream>
 #include <ranges>
@@ -17,19 +17,6 @@ namespace fs = std::filesystem;
 constexpr const char *kFile = "lend.json", *kLines = "uses";
 constexpr double kMostDay = 24 * 60, kMostWeek = 7 * kMostDay;
 constexpr int kMonthsKept = 12;
-
-std::tm LocalOf(int64_t time) {
-    std::tm local = {};
-    _localtime64_s(&local, &time);
-    return local;
-}
-
-/// Midnight of this PC, `days` before this one. Not 24 hours for each, because a day can have 23 or 25.
-int64_t MidnightBefore(int64_t now, int days) {
-    std::tm day = LocalOf(now);
-    day.tm_mday -= days, day.tm_hour = day.tm_min = day.tm_sec = 0, day.tm_isdst = -1;
-    return _mktime64(&day);
-}
 
 int MonthNumber(int64_t time) {
     const std::tm local = LocalOf(time);
@@ -176,7 +163,7 @@ std::string Uses::SetOnlyAway(bool isOnlyAway) {
 // ─── What is used ───────────────────────────────────────────────────────────
 
 Minutes Uses::Used(const std::string& person, const std::string& kind, int64_t now) const {
-    const int64_t day = MidnightBefore(now, 0), week = MidnightBefore(now, (LocalOf(now).tm_wday + 6) % 7);
+    const int64_t day = MidnightBefore(now, 0), week = WeekOf(now);
     Minutes used;
     const auto count = [&](const Line& line) {
         if (line.person != person || line.kind != kind) return;
@@ -281,7 +268,7 @@ std::vector<Uses::Line> Uses::Newest(size_t most, const std::string& person) con
 }
 
 std::vector<Uses::Sum> Uses::Sums(int64_t now) const {
-    const int64_t day = MidnightBefore(now, 0), week = MidnightBefore(now, (LocalOf(now).tm_wday + 6) % 7);
+    const int64_t day = MidnightBefore(now, 0), week = WeekOf(now);
     std::map<std::string, Sum> sums;
     const auto count = [&](const Line& line) {
         Sum& sum = sums[line.person];

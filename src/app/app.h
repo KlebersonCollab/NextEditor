@@ -23,6 +23,7 @@
 #include "services_page/key_import.h"
 #include "services_page/own_script.h"
 #include "services_page/programs.h"
+#include "services_page/week_limit.h"
 #include "services_page/question.h"
 #include "settings/storage_page.h"
 #include "team_page/assets_desk.h"
@@ -345,6 +346,8 @@ public:
     ProgramAccess programAccess;
     /// Where the person names the script of theirs that makes 3D models.
     OwnScript ownScript;
+    /// Where the person says how much of a service may be used in a week.
+    WeekLimit weekLimit;
     /// What the person is asked before an AI service is paid.
     ServiceQuestion serviceQuestion;
     Plugins plugins;

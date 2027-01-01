@@ -16,6 +16,10 @@ public:
         int status = 0;
         /// In dollars, 0 when the service did not say.
         double cost = 0;
+        /// A free model says 0.
+        bool saysCost = false;
+        /// What went in, with what was kept there before, and what came out. 0 when the service did not say.
+        double tokensIn = 0, tokensOut = 0;
         std::string type, message;
     };
 

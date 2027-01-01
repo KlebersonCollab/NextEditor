@@ -19,7 +19,7 @@ namespace {
 
 constexpr float kMostWidth = 860;
 /// Columns of a row, from its left: the number, the name and how it is.
-constexpr float kNumber = 22, kName = 34, kState = 190, kRowHeight = 32;
+constexpr float kNumber = 22, kName = 34, kState = 190, kModelWidth = 210, kRowHeight = 32;
 constexpr const char* kDragged = "service";
 /// Seconds that the host may keep the page waiting for news, and before the page asks again after an error.
 constexpr int kWaitsForNews = 30;
@@ -120,7 +120,12 @@ void ServicesPage::Draw(App& app) {
         ImGui::EndDisabled();
         ImGui::Spacing();
         const Json board = m_board->now; // an answer may come while it is drawn
+        if (const std::string wrong = board.value("countProblem", ""); !wrong.empty()) Wrapped(wrong, color::kGold);
+        if (const std::string wrong = m_weekLimit.value("problem", ""); !wrong.empty()) Wrapped(wrong, color::kGold);
+        WeekLimit::DrawWhyOff();
         for (const Json& kind : board["kinds"]) DrawKind(app, kind);
+        ImGui::Spacing();
+        Wrapped("A limit counts only what this editor uses from Monday on. What others use with this key is not in it, nor what a program asks with a key of its own, such as the gate of Rulebook.", color::kMuted);
         app.programAccess.Draw(app, board.value("programs", Json::object()));
         app.ownScript.Draw(app, board.value("own", Json()));
         DrawJobs();
@@ -129,6 +134,7 @@ void ServicesPage::Draw(App& app) {
     ImGui::EndChild();
     m_import = app.keyImport.State();
     m_programs = app.programAccess.State();
+    m_weekLimit = app.weekLimit.State();
     m_ownScript = app.ownScript.State();
 }
 
@@ -201,13 +207,14 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
     Tinted(std::to_string(index + 1).c_str(), color::kFaint);
     at(Px(kName));
     ClippedText(name.c_str(), Px(kState - kName - kNumber / 2), isBuilt ? color::kText : color::kMuted);
-    const Look look = LookOf(state);
+    const bool isAtLimit = state == "ready" && WeekLimit::IsReached(m_board->now, id, kind);
+    const Look look = isAtLimit ? Look{icon::kCircleX, color::kGold, "At your limit"} : LookOf(state);
     std::string words = state == "not set up" && more.value("isOfTeam", false) ? "Nobody lends it now" : look.text;
     const bool isMarked = state == "no credit" || state == "key refused";
     if (const int64_t until = isMarked ? row.value("until", int64_t{0}) : 0; until) words += " until " + TimeText(until);
     else if (isMarked && row.contains("since")) words += " since " + TimeText(row["since"]);
-    if (state == "ready" && more.contains("credit")) words = more["credit"]; // which says that it is ready, in less room
-    if (state == "ready" && row.contains("asksFirst")) words += ", asks first";
+    if (state == "ready" && !isAtLimit && more.contains("credit")) words = more["credit"]; // which says that it is ready, in less room
+    if (state == "ready" && !isAtLimit && row.contains("asksFirst")) words += ", asks first";
     at(Px(kState));
     Tinted(Labeled(look.image, words).c_str(), look.tint);
 
@@ -238,7 +245,20 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
         if (isMarked && pressed(icon::kRotateCcw, "Try again", false)) Tell(app, "services.retry", {{"service", id}});
     }
     ImGui::SetCursorPos({from.x, from.y + height});
-    if (const auto model = more["models"].find(kind); model != more["models"].end() && !isOwn) DrawModel(app, kind, id, model->get<std::string>());
+    if (isBuilt && !isOwn) {
+        DrawModel(app, kind, id, more["models"][kind]);
+        if (more["hasKey"] || state == "ready" || WeekLimit::IsKnown(m_board->now, id)) {
+            // Beside the model when there is room, because each line counts on a page this long.
+            const bool isBeside = width >= Px(kMostWidth);
+            const float left = isBeside ? Px(kMostWidth - WeekLimit::kWidth) : Px(kState);
+            if (isBeside) ImGui::SetCursorPosY(from.y + height - (field - ImGui::GetFrameHeight()) / 2); // its buttons are higher than the field of the model
+            ImGui::SetCursorPosX(from.x + left);
+            const Json& kinds = m_board->now["kinds"];
+            const auto unit = std::ranges::find_if(kinds, [&](const Json& each) { return each["id"] == kind; });
+            app.weekLimit.Draw(app, m_board->now, id, kind, unit == kinds.end() ? "" : unit->value("unit", ""));
+            if (more.value("tellsDollars", false)) ImGui::SetCursorPosX(from.x + left), app.weekLimit.Draw(app, m_board->now, id, "dollars", WeekLimit::kDollarUnit);
+        }
+    }
     ImGui::Dummy({1, 0});
     ImGui::PopID();
 }
@@ -251,7 +271,7 @@ void ServicesPage::DrawModel(App& app, const std::string& kind, const std::strin
     ImGui::AlignTextToFramePadding();
     Muted("Model");
     ImGui::SameLine(Px(kState));
-    ImGui::SetNextItemWidth(Px(300));
+    ImGui::SetNextItemWidth(Px(kModelWidth));
     const bool isEntered = ImGui::InputText("##model", &text, ImGuiInputTextFlags_EnterReturnsTrue);
     Tooltip("The name that this service gives to it. Empty for the usual one");
     if (ImGui::IsItemActive()) m_edited = place, m_model = text;
@@ -295,7 +315,7 @@ void ServicesPage::DrawJobs() {
 std::string ServicesPage::State() const {
     // A check reads what is on the page, and nothing here has a key.
     const auto text = [](const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); };
-    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import) + ",\"programAccess\":" + text(m_programs) + ",\"ownScript\":" + text(m_ownScript);
+    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import) + ",\"programAccess\":" + text(m_programs) + ",\"ownScript\":" + text(m_ownScript) + ",\"weekLimit\":" + text(m_weekLimit);
 }
 
 } // namespace next

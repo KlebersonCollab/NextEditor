@@ -53,6 +53,7 @@ void Services::Open(HostBase& host) {
     if (host.IsHidden()) TakeStandIns(store / kStandIns);
     if (const std::string wrong = m_choices.Read(store / kChoices); !wrong.empty()) host.Log(LogLevel::Warning, kPart, wrong);
     m_keys.Open(store / kKeys);
+    m_ceiling.Open(store / kCeilingFile), m_used = m_ceiling.State(Now());
     m_keys.Look(kFirstLook);
     if (const std::string wrong = m_own.Open(store); !wrong.empty()) host.Log(LogLevel::Warning, kPart, wrong);
     m_jobs = std::make_unique<Jobs>(m_services, m_choices, Jobs::Outside{
@@ -67,7 +68,8 @@ void Services::Open(HostBase& host) {
         .whyNot = [this](const Service& service, const Work& work) { return service.isOfTeam ? m_team.WhyNot(work) : m_own.WhyNot(work); },
         .begin = [this](const Job& job) { return job.service == kTeamScript ? m_team.Begin(job) : m_own.Begin(job); },
         .look = [this](const Job& job) { return job.service == kTeamScript ? m_team.Look(job) : m_own.Look(job); },
-        .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); }});
+        .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); },
+        .ceiling = &m_ceiling});
     Resume(host);
     m_programs.Open(store, [this, &host, arrived = m_arrived](std::shared_ptr<ProgramRequest> request) {
         {
@@ -185,6 +187,8 @@ void Services::Update(HostBase& host) {
     m_programs.Update();
     AnswerPrograms();
     LookAtCredits(host);
+    // The addresses for conversations count in it too. Nobody else reads it, so without the page it can wait.
+    if (const double now = Steady(); now < m_watchedUntil && now - m_usedAt >= kKeysEvery) m_used = m_ceiling.State(Now()), m_usedAt = now;
     if (Json asks = Questions(); asks != m_asks) m_asks = std::move(asks), ++m_asksVersion;
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;
     Write(host);

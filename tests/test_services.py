@@ -40,7 +40,7 @@ from test_rulebook import zig
 from test_ssh import by_windows
 
 PLACES = ROOT / "zig-out/tests/services-probe"
-SOURCES = ["tests/services_probe.cpp", *(f"src/nexthost/services/{name}.cpp" for name in ("jobs", "choices", "catalogue", "router", "openai", "elevenlabs", "meshy", "tripo", "questions", "openrouter", "kimi", "jev", "replies", "file_kinds", "project_files", "env_files")), "src/nexthost/models/router_list.cpp",
+SOURCES = ["tests/services_probe.cpp", *(f"src/nexthost/services/{name}.cpp" for name in ("jobs", "ceiling", "choices", "catalogue", "router", "openai", "elevenlabs", "meshy", "tripo", "questions", "openrouter", "kimi", "jev", "replies", "file_kinds", "project_files", "env_files")), "src/nexthost/models/router_list.cpp",
            *(f"src/platform/{name}.cpp" for name in ("web_send", "secret_text", "secrets", "files", "json_text", "key_files"))]
 DONE = {"answer": "done"}
 
@@ -244,6 +244,130 @@ class AskTest(ProbeTest):
         self.assertEqual((job["state"], self.asked), ("failed", ["first", "first"]), "another service is no way around the limit")
         self.play({"first": [ten] * 3}, count=10, jobs=3, later=1900)
         self.assertEqual(self.said["questions"], [], "the first ones are more than an hour old")
+
+
+class CeilingTest(ProbeTest):
+    """The limit of a week, for jobs and by itself. The clock begins on Friday, 15 January 2027."""
+
+    FRIDAY, MONDAY = 1_800_000_000, "Monday, 18 January"
+
+    def play(self, answers, **scene):
+        self.file = self.place / f"{self._testMethodName}-ceiling.json"
+        if not scene.pop("goes_on", False):
+            self.file.unlink(missing_ok=True)
+        job = AnswerTest.play(self, answers, ceiling=self.file.as_posix(), **scene)
+        self.used = self.said["used"]
+        return job
+
+    def count(self, *steps, **more):
+        file = self.place / f"{self._testMethodName}-ceiling.json"
+        self.said = self.ask("count", {"ceiling": file.as_posix(), "steps": steps, **more})
+        return self.said["said"]
+
+    def test_under_the_limit_it_is_counted(self):
+        job = self.play({"first": [DONE, DONE]}, limits={"first": 2}, jobs=2)
+        self.assertEqual((job["state"], job["note"], self.asked, self.used), ("done", "", ["first", "first"], {"first": 2}))
+
+    def test_without_a_limit_it_is_counted_too(self):
+        self.play({"first": [{**DONE, "results": 3}]}, limits={}, count=3)
+        self.assertEqual(self.used, {"first": 3})
+
+    def test_at_the_limit_the_next_service_makes_it(self):
+        job = self.play({"first": [DONE], "second": [DONE]}, limits={"first": 1}, jobs=2)
+        self.assertEqual((job["state"], job["service"], self.asked, self.used), ("done", "second", ["first", "second"], {"first": 1, "second": 1}))
+        self.assertEqual(job["note"], f"First is at the limit that the person set for a week: 1 of 1 are used and this can take 1. It begins anew on {self.MONDAY}, so Second makes it")
+
+    def test_a_job_that_is_larger_than_what_is_left_takes_nothing(self):
+        job = self.play({"second": [{**DONE, "results": 3}]}, limits={"first": 2}, count=3)
+        self.assertEqual((job["service"], self.used), ("second", {"second": 3}))
+        self.assertIn("0 of 2 are used and this can take 3", job["note"])
+
+    def test_none_is_left(self):
+        refused = self.play({}, limits={"first": 0, "second": 0, "third": 0})["refused"]
+        for name in ("First", "Second", "Third"):
+            self.assertIn(f"{name} is at the limit that the person set for a week: 0 of 0 are used", refused)
+        self.assertIn(f"It begins anew on {self.MONDAY}", refused)
+        self.assertEqual((self.asked, self.used), ([], {}))
+
+    def test_one_asked_for_by_name(self):
+        refused = self.play({}, limits={"first": 0}, asked="first")["refused"]
+        self.assertIn(f"It begins anew on {self.MONDAY}. No other service was used, because this one was asked for by name", refused)
+        self.assertEqual(self.asked, [])
+
+    def test_what_was_not_made_is_given_back(self):
+        for answer in ("refused", "empty", "badKey"):
+            with self.subTest(answer=answer):
+                self.play({"first": [{"answer": answer}], "second": [DONE]}, limits={"first": 5})
+                self.assertEqual(self.used["first"], 0)
+
+    def test_of_several_only_those_that_were_made(self):
+        job = self.play({"first": [DONE, {"answer": "empty"}], "second": [{"answer": "done", "results": 5}]}, limits={"first": 3, "second": 2}, count=3)
+        self.assertEqual((job["state"], len(job["files"]), self.used), ("done", 3, {"first": 1, "second": 2}))
+
+    def test_what_may_have_been_made_counts(self):
+        self.play({"first": [{"answer": "broken", "mayBeMade": True}]}, limits={"first": 5}, count=3)
+        self.assertEqual(self.used, {"first": 3})
+
+    def test_the_host_ends_before_the_answer(self):
+        """Nobody knows what was made, so the most stays."""
+        job = self.play({"first": [DONE, {"answer": "end"}]}, limits={"first": 5}, count=3)
+        self.assertEqual((job["state"], self.used), ("failed", {"first": 3}))
+
+    def test_the_host_ends_while_it_is_made(self):
+        job = self.play({"first": [{"answer": "working", "handle": "t7"}, {"answer": "end"}, {"answer": "done", "results": 2}]}, limits={"first": 2}, count=2)
+        self.assertEqual((job["state"], self.used), ("done", {"first": 2}), "the next host counts it once")
+
+    def test_a_script_of_the_person_has_no_limit(self):
+        job = self.play({"first": [DONE]}, limits={"first": 0}, own=["first"])
+        self.assertEqual((job["state"], self.used), ("done", {}))
+
+    def test_a_new_week(self):
+        self.assertIn("2 of 2 are used", self.count(["limit", "image", 2], ["take", "image", 2], ["days", 2], ["take", "image", 1])[1], "it is Sunday")
+        self.assertEqual(self.count(["take", "image", 1], start=self.FRIDAY + 3 * 24 * 3600), [""], "it is Monday")
+        self.assertEqual((self.said["now"]["image"]["things"], self.said["weeks"], self.said["limits"]), (1, 2, {"first": {"image": 2}}))
+
+    def test_an_answer_over_midnight_counts_in_its_own_week(self):
+        self.count(["take", "image", 2], ["days", 3], ["settle", 1, 0])
+        self.assertEqual((self.said["now"], self.said["weeks"]), ({}, 1))
+
+    def test_only_eight_weeks_are_kept(self):
+        self.count(["take", "image", 1], ["days", 7], times=12)
+        self.assertEqual(self.said["weeks"], 8)
+
+    def test_two_programs_at_once(self):
+        """The host and an address for conversations, each with a process of its own and one file."""
+        self.count(["limit", "chat", 100])
+        file = self.place / "two.json"
+        file.write_text(json.dumps({"ceiling": (self.place / f"{self._testMethodName}-ceiling.json").as_posix(), "steps": [["take", "chat", 1], ["settle", 1, 0]], "times": 60}), encoding="utf-8")
+        both = [subprocess.Popen([self.probe, "count", file], stdout=subprocess.PIPE) for _ in range(2)]
+        said = [each for process in both for each in json.loads(process.communicate(timeout=60)[0])["said"]]
+        self.assertEqual(len([each for each in said if not each]), 100)
+        self.assertEqual({each.partition(":")[0] for each in said if each}, {"First is at the limit that the person set for a week"})
+        self.count()
+        self.assertEqual(self.said["now"]["chat"]["things"], 100)
+
+    def test_dollars(self):
+        """What an answer costs is known only after it, so the first one may pass the limit and the others may not."""
+        self.assertEqual(self.count(["limit", "dollars", 0.5], ["take", "chat", 9], ["settle", 9, 0.2], ["take", "chat", 9], ["settle", 9, 0.1]), ["", ""])
+        self.assertEqual(self.count(["take", "chat", 9], ["take", "chat", 9])[0], "", "0.3 and the dearest of 0.2 are 0.5")
+        self.assertEqual(self.said["said"][1], f"First is at the limit that the person set for a week: $0.50 of $0.50 are used. It begins anew on {self.MONDAY}")
+        self.assertEqual(self.count(["limit", "dollars", 0], ["take", "chat", 1])[0][:20], "First is at the limi")
+
+    def test_a_free_answer_gives_the_dearest_back(self):
+        self.count(["take", "chat", 9], ["settle", 9, 0.2], ["take", "chat", 9], ["settle", 9, 0])
+        self.assertEqual(self.said["now"]["chat"], {"things": 18, "dollars": 0.2, "dearest": 0.2})
+
+    def test_a_limit_goes_away(self):
+        self.assertEqual(self.count(["limit", "image", 0], ["limit", "image", -1], ["take", "image", 7]), [""])
+        self.assertEqual(self.count(["limit", "image", 1e13]), ["That is not a number for a limit"])
+
+    def test_a_file_that_cannot_be_read_lets_nothing_out(self):
+        for text in ("", "{", "[]", '{"limits": {}}', '{"limits": {"first": {"image": "x"}}, "weeks": {}}', '{"limits": {}, "weeks": {"1": {"first": 3}}}'):
+            with self.subTest(text=text):
+                (self.place / f"{self._testMethodName}-ceiling.json").write_text(text, encoding="utf-8")
+                said = self.count(["take", "image", 1], ["limit", "image", 3])
+                self.assertEqual([each.partition(".")[0] for each in said], ["The count of what the services used this week cannot be read"] * 2)
+                self.assertEqual(self.said["problem"], said[0])
 
 
 class RouterTest(ProbeTest):
@@ -1378,6 +1502,146 @@ class ProgramTest(ServicesTest):
             self.assertIn("Another program has the port", self.programs()["problem"])
         self.port()
         self.assertEqual(self.programs()["problem"], "")
+
+
+class WeekTest(ServicesTest):
+    """The limit of a week in the host and on the page: who sets it, and who is kept by it."""
+
+    allow, programs, port, connect, send, ask, answer_of, sent, assert_refused, play_page = (getattr(ProgramTest, name) for name in ("allow", "programs", "port", "connect", "send", "ask", "answer_of", "sent", "assert_refused", "play_page"))
+
+    def limits(self, **most):
+        """Limits that the person set before: limits(openrouter={"chat": 900})."""
+        (self.services / "ceiling.json").write_text(json.dumps({"limits": most, "weeks": {}}), encoding="utf-8")
+
+    def counts(self):
+        return json.loads((self.services / "ceiling.json").read_text(encoding="utf-8"))
+
+    def used(self, service, kind):
+        """What was counted in the week of now, without the dearest answer."""
+        board = self.page.call("services.list")
+        self.assertEqual(time.localtime(board["week"])[3:7], (0, 0, 0, 0), "a week begins at midnight of a Monday")
+        used = self.counts()["weeks"].get(str(board["week"]), {}).get(service, {}).get(kind, {})
+        return used.get("things", 0), used.get("dollars", 0)
+
+    def test_the_next_service_makes_the_picture(self):
+        self.limits(router={"image": 1})
+        self.ready()
+        said = [self.call("generate_image", prompt="a door", to=f"door-{number}.png") for number in (1, 2)]
+        self.assertEqual([each["service"] for each in said], ["Local router", "Stand-in"])
+        self.assertRegex(said[1]["note"], r"^Local router is at the limit that the person set for a week: 1 of 1 are used and this can take 1\. It begins anew on Monday, \d+ \w+, so Stand-in makes it$")
+        self.assertEqual((len(self.router.asked), self.used("router", "image"), self.used("stand-in", "image")), (1, (1, 0), (1, 0)))
+        self.refuses("No other service was used", self.call, "generate_image", prompt="a door", to="c.png", service="router")
+        self.assert_never_written(said, self.counts())
+
+    def test_a_picture_that_was_refused_is_given_back(self):
+        self.router.answers = [error(400, "Your request was rejected by the safety system")]
+        self.limits(router={"image": 3})
+        self.ready()
+        with self.assertRaises(nexteditor.EditorError):
+            self.call("generate_image", prompt="a door", to="a.png", service="router")
+        self.assertEqual((len(self.router.asked), self.used("router", "image")), (1, (0, 0)))
+
+    def test_the_answer_of_a_model_counts_its_real_tokens(self):
+        self.start(openrouter=chat("Yes.", cost=0.002))
+        self.says_yes()
+        self.call("ask_model", question="Why?")
+        self.assertEqual(self.used("openrouter", "chat"), (940, 0.002))
+
+    def test_a_limit_of_money_keeps_the_next_answer(self):
+        """What the first one costs is known only after it."""
+        self.limits(openrouter={"dollars": 0.01})
+        self.start(openrouter=chat("Yes.", cost=0.02), kimi=chat("No."))
+        self.says_yes()
+        said = [self.call("ask_model", question="Why?") for _ in range(2)]
+        self.assertEqual([each["service"] for each in said], ["OpenRouter", "Kimi"])
+        self.assertIn("OpenRouter is at the limit that the person set for a week: $0.02 of $0.01 are used", said[1]["note"])
+        self.assertEqual((self.used("openrouter", "chat"), self.used("kimi", "chat")), ((940, 0.02), (940, 0)))
+
+    def test_decisions(self):
+        self.limits(jev={"judge": 3})
+        self.start(jev=decisions)
+        self.says_yes()
+        self.assertEqual(len(self.call("judge", questions=["a?", "b?"])["answers"]), 2)
+        self.refuses("Jev is at the limit that the person set for a week: 2 of 3 are used and this can take 2", self.call, "judge", questions=["c?", "d?"])
+        self.assertEqual((len(self.fakes["jev"].asked), self.used("jev", "judge")), (1, (2, 0)))
+
+    def test_a_program_is_kept_by_it_too(self):
+        self.allow()
+        self.limits(openrouter={"chat": 10})
+        self.start(openrouter=chat("Yes."))
+        self.assert_refused(503, "OpenRouter is at the limit that the person set for a week: 0 of 10 are used", self.ask("Hello"))
+        self.assertEqual((self.head["x-should-retry"], self.sent(), self.page.call("services.asks")["asks"]), ("false", [], []), "the person is not asked for nothing")
+
+    def test_the_next_host_goes_on_with_the_count(self):
+        self.limits(router={"image": 1})
+        self.ready()
+        self.call("generate_image", prompt="a door", to="a.png")
+        self.again()
+        self.assertEqual(self.call("generate_image", prompt="a door", to="b.png")["service"], "Stand-in")
+
+    def test_a_file_that_is_broken_is_told_on_the_page(self):
+        (self.services / "ceiling.json").write_text("{", encoding="utf-8")
+        self.ready()
+        self.refuses("cannot be read", self.call, "generate_image", prompt="a door", to="a.png")
+        self.assertIn("cannot be read", self.page.call("services.list")["countProblem"])
+        self.assertEqual(self.router.asked, [])
+
+    def test_the_person_sets_it_on_the_page_and_takes_it_away(self):
+        self.start(openai=picture())
+        printed = self.play_page("see Set a limit", 'click "Set a limit"', "wait 5", "type 40", "wait 5", 'click "Keep the limit"', 'until "limits":{"image":40', "state",
+                                 'click "Change the limit"', "wait 5", "key ctrl+a", "key delete", "wait 5", "key enter", 'until "gpt-image-2.6-sunburst"},"limits":{},', "state")
+        self.assertEqual([each["weekLimit"] for each in printed if "weekLimit" in each], [{"edited": "", "problem": ""}] * 2)
+        self.assertEqual(self.counts()["limits"], {"openai": {}})
+        self.assertRegex(self.log(), "The person set the limit of a week of openai for image")
+
+    def test_the_page_says_why_no_limit_can_be_set(self):
+        """The host cannot ask a window that takes no requests. The page has the switch for it, and the press counts after it."""
+        self.start(openai=picture())
+        (self.store / "settings.json").write_text('{"remote.enabled": false}', encoding="utf-8")
+        printed = self.play_page("see Set a limit", "names", 'click "Set a limit"', "wait 5", "state", 'click "Turn it on"', "wait 5", "names",
+                                 'click "Set a limit"', "wait 5", "type 40", "wait 5", 'click "Keep the limit"', 'until "limits":{"image":40', "state")
+        names = [[item[1] for item in each["names"]] for each in printed if "names" in each]
+        self.assertEqual(["Turn it on" in each for each in names], [True, False])
+        self.assertEqual([each["weekLimit"] for each in printed if "weekLimit" in each], [{"edited": "", "problem": ""}] * 2)
+        self.assertEqual(self.counts()["limits"], {"openai": {"image": 40}})
+
+    def test_escape_leaves_the_limit_as_it_was(self):
+        self.limits(openai={"image": 2})
+        self.start(openai=picture())
+        printed = self.play_page('click "Change the limit"', "wait 5", "state", "key ctrl+a", "type 999", "wait 5", "key escape", "wait 5", "state")
+        self.assertEqual([each["weekLimit"]["edited"] for each in printed if "weekLimit" in each], ["openai image", ""])
+        self.assertEqual(self.counts()["limits"], {"openai": {"image": 2}})
+
+    def test_only_the_person_sets_it(self):
+        self.limits(openai={"image": 2})
+        self.start(openai=picture())
+        for role in (None, "assistant", "voice", "bar"):
+            self.refuses("may not ask for services.limit", self.line(role).call, "services.limit", service="openai", kind="image", press="00" * 32)
+        for more in ({}, {"press": "00" * 32}, {"most": 9, "press": "00" * 32}):
+            self.refuses("button", self.page.call, "services.limit", service="openai", kind="image", **more)
+        self.refuses("nothing like that", self.page.call, "services.limit", service="openai", kind="dollars", most=1)
+        self.refuses("nothing like that", self.page.call, "services.limit", service="openai", kind="model", most=1)
+        self.refuses("not below 0", self.page.call, "services.limit", service="openai", kind="image", most=-1)
+        self.assertEqual(self.counts()["limits"], {"openai": {"image": 2}})
+
+    def test_an_agent_does_not_press_it(self):
+        self.limits(openai={"image": 2})
+        self.start(openai=picture(), openrouter=chat("Yes."))
+        _, editor = self.window(None, "--step", "wait 20", "--step", "run tools.services", "--step", "see Change the limit", "--step", 'click "Change the limit"', "--step", "wait 1000000", "--size", "1600x1900")
+        wait_until(lambda: "Keep the limit" in json.dumps(editor.window(search="Keep the limit")), 40)
+        for button in ("Keep the limit", "Set a limit"):
+            self.refuses("AI Services", editor.window_input, steps=[f'click "{button}"'])
+        self.refuses("Only the host of the editor asks", editor.call, "service_press", press="00" * 32)
+        self.refuses("services.limit", editor.call, "services.limit", service="openai", kind="image")
+        self.assertEqual(self.counts()["limits"], {"openai": {"image": 2}})
+
+    def test_steps_with_the_settings_of_the_person_press_nothing(self):
+        """A program could start an editor with steps to give itself more."""
+        self.limits(openai={"image": 2})
+        self.start(openai=picture())
+        with self.as_the_person():
+            self.play_page('click "Change the limit"', "wait 5", "key ctrl+a", "type 999", "wait 5", 'click "Keep the limit"', "wait 60")
+        self.assertEqual(self.counts()["limits"], {"openai": {"image": 2}})
 
 
 class PaidTest(ServicesTest):

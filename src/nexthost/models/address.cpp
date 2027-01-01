@@ -1,4 +1,5 @@
 #include "nexthost/models/address.h"
+#include "nexthost/services/ceiling.h"
 #include "nexthost/local_http.h"
 #include "nexthost/models/answers.h"
 #include "nexthost/models/router_list.h"
@@ -8,8 +9,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <ctime>
 #include <format>
 #include <map>
 #include <mutex>
@@ -43,6 +46,11 @@ struct Line {
     const services::Service* service = nullptr;
 };
 
+/// Rather too many tokens than too few.
+constexpr double kBytesOfToken = 3;
+/// More than any model writes. A larger number in a request would leave no digits for what was counted before.
+constexpr double kLongestAnswer = 1e7;
+
 std::string OneLine(const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); }
 
 /// What in a body would be paid at another price than the one of its model. Empty when there is nothing.
@@ -67,7 +75,7 @@ bool IsShortWait(const WebReply& head) {
 class Address {
 public:
     explicit Address(AddressOptions options) : m_options(std::move(options)), m_openRouter{.id = "openrouter", .name = "OpenRouter", .kinds = {}, .addresses = {m_options.service}},
-                                              m_router{.id = "router", .name = "Local router", .kinds = {}, .addresses = {m_options.router}} { m_keys.Open(m_options.keys); }
+                                              m_router{.id = "router", .name = "Local router", .kinds = {}, .addresses = {m_options.router}} { m_keys.Open(m_options.keys), m_ceiling.Open(m_options.keys.parent_path() / services::kCeilingFile); }
 
     int Run() {
         m_socket = http::Listen(m_port = m_options.port);
@@ -239,6 +247,16 @@ private:
             Say({{"is", "answer"}, {"id", line.id}, {"status", 401}, {"cost", 0}, {"problem", WordsOf(service.id, 0, "no-key", "", line.model)}});
             return Refuse(socket, 401, "authentication_error", std::format("There is no key of {} in the editor", service.name), isRouter ? kNoRetry : "");
         }
+        // To count the tokens of a message costs nothing there.
+        services::Ceiling::Held held;
+        if (path == "/v1/messages") {
+            const Json asked = Json::parse(request.body, nullptr, false);
+            const double most = static_cast<double>(request.body.size()) / kBytesOfToken + (asked.contains("max_tokens") && asked["max_tokens"].is_number() ? std::clamp(asked["max_tokens"].get<double>(), 0.0, kLongestAnswer) : 0);
+            if (const std::string why = m_ceiling.Take(service.id, service.name, "chat", std::ceil(most), std::time(nullptr), held); !why.empty()) {
+                Say({{"is", "answer"}, {"id", line.id}, {"status", 429}, {"cost", 0}, {"problem", why}});
+                return Refuse(socket, 429, "rate_limit_error", why, kNoRetry);
+            }
+        }
         WebRequest out{.method = "POST", .address = service.addresses.front() + path.substr(1), .headers = {{"authorization", "Bearer {key}"}}, .body = request.body, .seconds = kSilence};
         for (const std::string_view name : kPassed)
             if (const std::string value = request.Header(std::string(name).c_str()); !value.empty() && !value.contains('{')) out.headers.emplace_back(name, value); // a brace would be the place of a key
@@ -262,6 +280,10 @@ private:
         if (isWhole && !hasHead) begin(reply);
         // Told before the end of the answer, so the window knows it before Claude Code says that it is done.
         const AnswerReader::Read read = reader.End(reply.status);
+        // One that was refused took nothing. Of one that broke, or that does not say it, the most stays.
+        const double tokens = read.tokensIn + read.tokensOut;
+        const bool isRefused = isWhole && read.status >= 400 && tokens == 0;
+        m_ceiling.Settle(held, isRefused ? services::Amount{} : services::Amount{isWhole && tokens > 0 ? tokens : held.most.things, read.saysCost ? read.cost : held.most.dollars});
         const std::string problem = !isHere ? "" : !isWhole ? WordsOf(service.id, 0, "", reply.problem, line.model) : read.status >= 400 ? WordsOf(service.id, read.status, read.type, read.message, line.model) : "";
         Say({{"is", "answer"}, {"id", line.id}, {"status", isWhole ? read.status : 0}, {"cost", isRouter ? 0 : read.cost}, {"problem", problem}});
         if (!hasHead) return Refuse(socket, 502, "api_error", problem, isRouter ? kNoRetry : "");
@@ -276,6 +298,8 @@ private:
     unsigned short m_port = 0;
     std::atomic<int> m_atWork = 0;
 
+    /// The one of the host too. It keeps others out by itself.
+    services::Ceiling m_ceiling;
     std::mutex m_saying;
     /// For what is below.
     std::mutex m_guard;
