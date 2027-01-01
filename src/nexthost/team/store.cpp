@@ -86,6 +86,13 @@ Store::Found Store::Look() {
     return Found::Whole;
 }
 
+fs::path Store::Settled() const {
+    std::error_code problem;
+    for (const fs::directory_entry& each : fs::directory_iterator(m_folder, problem))
+        if (IsId(PathText(each.path().filename())) && fs::exists(each.path() / kSecrets, problem)) return each.path();
+    return {};
+}
+
 bool Store::ReadSecrets() {
     std::error_code problem;
     const fs::path file = m_place / kSecrets;

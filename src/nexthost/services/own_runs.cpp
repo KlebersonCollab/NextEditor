@@ -1,4 +1,5 @@
 #include "nexthost/services/own_runs.h"
+#include "nexthost/services/file_kinds.h"
 #include "nexthost/services/own_keeper.h"
 #include "nexthost/services/project_files.h"
 #include "platform/files.h"
@@ -26,16 +27,28 @@ constexpr uintmax_t kMostBytes = 1ull << 30;
 /// A keeper that another host started shows itself within this.
 constexpr std::chrono::seconds kComesUp{10};
 
-/// "j12-1" as 12 and 1. Nothing for another name.
-std::optional<std::pair<long long, int>> PartsOf(std::string_view name) {
-    std::pair<long long, int> parts;
+struct Parts {
+    /// For somebody of the team.
+    bool isLent = false;
+    long long number = 0;
+    int run = 0;
+    auto operator<=>(const Parts&) const = default;
+};
+
+/// "j12-1" as 12 and 1, and "t7-1" as 7 and 1 for the team. Nothing for another name.
+std::optional<Parts> PartsOf(std::string_view name) {
+    if (!name.starts_with('j') && !name.starts_with('t')) return {};
+    Parts parts{.isLent = name.front() == 't'};
     const char* const end = name.data() + name.size();
-    if (!name.starts_with('j')) return {};
-    const auto job = std::from_chars(name.data() + 1, end, parts.first);
+    const auto job = std::from_chars(name.data() + 1, end, parts.number);
     if (job.ec != std::errc() || job.ptr == end || *job.ptr != '-') return {};
-    const auto run = std::from_chars(job.ptr + 1, end, parts.second);
+    const auto run = std::from_chars(job.ptr + 1, end, parts.run);
     return run.ec == std::errc() && run.ptr == end ? std::optional(parts) : std::nullopt;
 }
+
+std::string LentName(long long number) { return std::format("t{}-1", number); }
+
+int NumberFor(const Entry& entry, long long count) { return static_cast<int>(entry.from + count % (static_cast<long long>(entry.to) - entry.from + 1)); }
 
 /// What it said last, for a person to read.
 std::string LastWords(const Json& ended) {
@@ -78,6 +91,7 @@ std::vector<fs::path> MadeIn(const fs::path& out, const std::vector<std::string>
 bool Runs::Earlier::operator()(const std::string& one, const std::string& other) const { return PartsOf(one) < PartsOf(other); }
 
 Runs::~Runs() {
+    if (lend::TheDesk().maker == this) lend::TheDesk().maker = nullptr;
     for (auto& [name, run] : m_runs) {
         if (run.copy) run.copy->isStopped = true;
         if (run.keeper) CloseHandle(run.keeper);
@@ -86,6 +100,7 @@ Runs::~Runs() {
 
 std::string Runs::Open(const fs::path& store) {
     m_store = store;
+    lend::TheDesk().maker = this;
     std::error_code problem;
     for (const auto& each : fs::directory_iterator(store / kRuns, problem))
         if (const std::string name = PathText(each.path().filename()); PartsOf(name)) m_runs.try_emplace(name);
@@ -112,6 +127,22 @@ std::string Runs::WhyNot(const Work& work) const {
     return own::WhyNot(*m_entry, work.from.size());
 }
 
+void Runs::Prepare(const std::string& name, const Work& work, int number, double minutes) {
+    const fs::path folder = Folder(name);
+    if (!DeleteOnDisk(folder)) throw std::runtime_error("The folder of an earlier run is in use");
+    fs::create_directories(folder / kOutFolder);
+    const auto write = [&](const fs::path& file, const std::string& bytes) {
+        if (const std::string wrong = WriteWhole(file, bytes); !wrong.empty()) throw std::runtime_error("What it starts from could not be written: " + wrong);
+        return file;
+    };
+    Given given{.number = number, .out = folder / kOutFolder};
+    constexpr const char* kSides[] = {"front", "left", "back", "right"};
+    for (size_t i = 0; i < work.from.size(); ++i) given.pictures.push_back(write(folder / (kSides[i] + std::string(work.from[i].type == "image/jpeg" ? ".jpg" : "." + work.from[i].type.substr(6))), work.from[i].bytes));
+    if (work.from.empty()) given.words = write(folder / kWordsFile, work.prompt);
+    write(folder / kRun, Json{{"program", PathText(m_entry->program)}, {"folder", PathText(m_entry->folder)}, {"arguments", ArgumentsOf(*m_entry, given)}, {"gives", m_entry->gives}, {"minutes", minutes}}.dump(1, ' ', false, Json::error_handler_t::replace));
+    m_runs.insert_or_assign(name, Run{});
+}
+
 Outcome Runs::Begin(const Job& job) {
     try {
         // Read again and not kept from before, because the host may be another one since.
@@ -120,21 +151,9 @@ Outcome Runs::Begin(const Job& job) {
         if (const std::string why = WhyNot(work); !why.empty()) return No(why);
         CheckThere(*m_entry);
         const std::string name = std::format("{}-{}", job.id, job.made + 1);
-        const fs::path folder = Folder(name);
-        if (!DeleteOnDisk(folder)) throw std::runtime_error("The folder of an earlier run is in use");
-        fs::create_directories(folder / kOutFolder);
-        const auto write = [&](const fs::path& file, const std::string& bytes) {
-            if (const std::string wrong = WriteWhole(file, bytes); !wrong.empty()) throw std::runtime_error("What it starts from could not be written: " + wrong);
-            return file;
-        };
-        Given given{.out = folder / kOutFolder};
-        constexpr const char* kSides[] = {"front", "left", "back", "right"};
-        for (size_t i = 0; i < work.from.size(); ++i) given.pictures.push_back(write(folder / (kSides[i] + std::string(work.from[i].type == "image/jpeg" ? ".jpg" : "." + work.from[i].type.substr(6))), work.from[i].bytes));
-        if (work.from.empty()) given.words = write(folder / kWordsFile, job.work->prompt);
+        work.prompt = job.work->prompt;
         // Another one for each job, so that the same pictures asked for again give another model.
-        given.number = static_cast<int>(m_entry->from + (PartsOf(name)->first + job.made) % (static_cast<long long>(m_entry->to) - m_entry->from + 1));
-        write(folder / kRun, Json{{"program", PathText(m_entry->program)}, {"folder", PathText(m_entry->folder)}, {"arguments", ArgumentsOf(*m_entry, given)}, {"gives", m_entry->gives}, {"minutes", m_entry->minutes}}.dump(1, ' ', false, Json::error_handler_t::replace));
-        m_runs.insert_or_assign(name, Run{});
+        Prepare(name, work, NumberFor(*m_entry, PartsOf(name)->number + job.made), m_entry->minutes);
         return {.answer = Answer::Working, .handle = name, .progress = "Waits for the card"};
     } catch (const std::exception& wrong) {
         return No(wrong.what());
@@ -224,6 +243,7 @@ Outcome Runs::TakeEnded(const Job& job, Run& run) {
 void Runs::Tidy(const std::vector<std::unique_ptr<Job>>& jobs) {
     std::erase_if(m_runs, [&](auto& each) {
         auto& [name, run] = each;
+        if (const Parts parts = *PartsOf(name); parts.isLent && (!m_lent || m_lent->contains(parts.number))) return false;
         if (std::ranges::any_of(jobs, [&](const auto& job) { return job->state == Job::State::Working && job->service == kService && job->step == Job::Step::Look && job->handle == name; })) return false;
         run.isStopped = true;
         if (run.copy && !run.copy->isDone) return run.copy->isStopped = true, false;
@@ -236,6 +256,79 @@ void Runs::Tidy(const std::vector<std::unique_ptr<Job>>& jobs) {
         if (run.keeper) CloseHandle(run.keeper);
         return true;
     });
+}
+
+// ─── For somebody of the team ───────────────────────────────────────────────
+
+std::optional<lend::Able> Runs::AbleNow() const {
+    if (!m_entry) return {};
+    lend::Able able;
+    able.most = m_entry->minutes;
+    for (size_t pictures = 0; pictures <= kMostPictures; ++pictures)
+        if (own::WhyNot(*m_entry, pictures).empty()) able.takes.push_back(pictures);
+    return able;
+}
+
+size_t Runs::Ahead() const {
+    return static_cast<size_t>(std::ranges::count_if(m_runs, [&](const auto& each) { return IsRunning(each.first, each.second) || (!PartsOf(each.first)->isLent && !each.second.isStopped && !HasEnded(each.first)); }));
+}
+
+std::string Runs::MakeLent(long long number, const std::vector<fs::path>& pictures, const std::string& words, double most) {
+    const std::string name = LentName(number);
+    try {
+        Work work{.prompt = words};
+        for (const fs::path& file : pictures) {
+            std::string bytes = next::ReadFile(file);
+            const std::string format = FormatOf(bytes);
+            if (!Makes(Kind::Image, format)) return "One of the pictures is not in PNG, JPEG or WebP";
+            work.from.push_back({"image/" + format, std::move(bytes)});
+        }
+        if (std::string why = WhyNot(work); !why.empty()) return why;
+        CheckThere(*m_entry);
+        Prepare(name, work, NumberFor(*m_entry, number), std::min(m_entry->minutes, most));
+        if (Start(name, m_runs.at(name)).answer == Answer::Working) return {};
+    } catch (const std::exception&) {
+        // What went wrong can name a path of this PC, and this goes to another one.
+    }
+    return "The script of that PC did not start";
+}
+
+lend::LentRun Runs::LookAtLent(long long number) const {
+    using State = lend::LentRun::State;
+    const std::string name = LentName(number);
+    const auto found = m_runs.find(name);
+    if (found == m_runs.end()) return {};
+    const fs::path folder = Folder(name);
+    std::error_code problem;
+    const auto started = fs::last_write_time(folder / kStarted, problem);
+    const bool isStarted = !problem;
+    const auto until = [&](fs::file_time_type end) { return std::max(0.0, std::chrono::duration<double, std::ratio<60>>(end - started).count()); };
+    if (IsRunning(name, found->second)) return {.state = State::Runs, .minutes = isStarted ? until(fs::file_time_type::clock::now()) : 0};
+    const Json about = Json::parse(next::ReadFile(folder / kRun), nullptr, false);
+    const double most = about.is_object() ? about.value("minutes", 0.0) : 0;
+    const auto failed = [&](double minutes, const char* end, std::string why) { return lend::LentRun{.state = State::Failed, .minutes = minutes, .end = end, .why = std::move(why)}; };
+    if (!HasEnded(name)) return isStarted ? failed(most, "cut-off", "It was cut off, such as by the end of Windows on that PC") : lend::LentRun{};
+    const auto ended = fs::last_write_time(folder / kEnded, problem);
+    const double minutes = isStarted && !problem ? std::min(most, until(ended)) : most;
+    const Json how = Json::parse(next::ReadFile(folder / kEnded), nullptr, false);
+    if (!how.is_object() || !about.is_object()) return failed(minutes, "failed", "How it ended cannot be read");
+    if (how.contains("problem")) return failed(minutes, "failed", "The script of that PC did not start");
+    if (how.value("isStopped", false)) return failed(minutes, "stopped", "It was ended on that PC");
+    if (how.value("isByTime", false)) return failed(minutes, "by-time", std::format("It was ended after {} minutes, the most that one run can take", most));
+    if (const long long code = how.value("code", 1LL)) return failed(minutes, "failed", std::format("It ended with code {}", code));
+    lend::LentRun run{.state = State::Made, .minutes = minutes, .end = "made"};
+    try {
+        for (const fs::path& file : MadeIn(folder / kOutFolder, about.value("gives", std::vector<std::string>()))) {
+            std::string end = PathText(file.extension());
+            std::ranges::transform(end, end.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+            run.files.push_back({file, std::move(end), fs::file_size(file)});
+        }
+    } catch (const fs::filesystem_error&) {
+        return failed(minutes, "failed", "Its files could not be read"); // the text of this one has the path
+    } catch (const std::exception& wrong) {
+        return failed(minutes, "failed", wrong.what());
+    }
+    return run.files.empty() ? failed(minutes, "failed", "It ended well, but it made no file of the kinds that it gives") : run;
 }
 
 } // namespace next::services::own

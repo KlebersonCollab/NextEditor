@@ -103,6 +103,7 @@ Arguments Parse() {
         else if (name == L"--team-rest") arguments.host.team.rest = std::wcstod(values[i], nullptr);
         else if (name == L"--team-bin") arguments.host.team.bin = fs::absolute(value);
         else if (name == L"--team-room") arguments.host.team.room = std::wcstoull(values[i], nullptr, 10);
+        else if (name == L"--team-input") arguments.host.team.input = fs::absolute(value);
         else if (name == L"--team-dies") arguments.host.team.diesAt = text;
         else arguments.isUnderstood = false;
     }

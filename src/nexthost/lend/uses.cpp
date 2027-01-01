@@ -47,12 +47,14 @@ double Number(const Json& json, const char* name, double most) {
 double Rounded(double minutes) { return std::round(minutes * 10) / 10; }
 
 Json ToJson(const Uses::Open& open) {
-    return {{"id", open.id}, {"person", open.person}, {"name", open.name}, {"pc", open.pc}, {"kind", open.kind}, {"most", open.most}, {"asked", open.asked}, {"began", open.began}, {"more", open.more}};
+    Json json = {{"id", open.id}, {"person", open.person}, {"name", open.name}, {"pc", open.pc}, {"kind", open.kind}, {"most", open.most}, {"asked", open.asked}, {"began", open.began}, {"more", open.more}};
+    if (open.spent) json["spent"] = *open.spent;
+    return json;
 }
 
 /// Throws when a member is missing.
 Uses::Open OpenFrom(const Json& json) {
-    return {.id = json.at("id"), .person = json.at("person"), .name = json.at("name"), .pc = json.at("pc"), .kind = json.at("kind"), .most = json.at("most"), .asked = json.at("asked"), .began = json.at("began"), .more = json.at("more")};
+    return {.id = json.at("id"), .person = json.at("person"), .name = json.at("name"), .pc = json.at("pc"), .kind = json.at("kind"), .most = json.at("most"), .asked = json.at("asked"), .began = json.at("began"), .spent = json.contains("spent") ? std::optional(json["spent"].get<double>()) : std::nullopt, .more = json.at("more")};
 }
 
 /// The lines of a file, the oldest first. One that a fall cut in the middle is left out.
@@ -176,20 +178,22 @@ std::string Uses::SetOnlyAway(bool isOnlyAway) {
 Minutes Uses::Used(const std::string& person, const std::string& kind, int64_t now) const {
     const int64_t day = MidnightBefore(now, 0), week = MidnightBefore(now, (LocalOf(now).tm_wday + 6) % 7);
     Minutes used;
-    for (const Line& line : m_lines) {
-        if (line.person != person || line.kind != kind) continue;
+    const auto count = [&](const Line& line) {
+        if (line.person != person || line.kind != kind) return;
         if (line.time >= day) used.day += line.minutes;
         if (line.time >= week) used.week += line.minutes;
-    }
+    };
+    std::ranges::for_each(m_lines, count);
     for (const Open& open : m_open)
-        if (open.person == person && open.kind == kind) used.day += open.most, used.week += open.most;
+        if (open.spent) count(LineOf(open, *open.spent, ""));
+        else if (open.person == person && open.kind == kind) used.day += open.most, used.week += open.most;
     return {Rounded(used.day), Rounded(used.week)};
 }
 
 std::string Uses::WhyNot(const std::string& person, const std::string& kind, double most, int64_t now) const {
     const Minutes limit = LimitOf(person, kind), used = Used(person, kind, now);
     if (limit.day <= 0) return "It is not lent to you";
-    if (std::ranges::count(m_open, person, &Open::person) >= static_cast<std::ptrdiff_t>(kMostOpen)) return std::format("{} of your requests are there already", kMostOpen);
+    if (std::ranges::count_if(m_open, [&](const Open& open) { return open.person == person && !open.spent; }) >= static_cast<std::ptrdiff_t>(kMostOpen)) return std::format("{} of your requests are there already", kMostOpen);
     const auto left = [&](double of, double spent, const char* when) { return std::format("One run can take {} minutes, and {} of {} are left {}", most, std::max(0.0, Rounded(of - spent)), of, when); };
     if (used.week + most > limit.week) return left(limit.week, used.week, "until Monday");
     if (used.day + most > limit.day) return left(limit.day, used.day, "today");
@@ -210,12 +214,20 @@ std::string Uses::Take(Open open) {
     return wrong;
 }
 
-std::string Uses::Begin(const std::string& id, int64_t now) {
-    const auto open = std::ranges::find(m_open, id, &Open::id);
-    if (open == m_open.end()) return "It is not there any more";
+bool Uses::HasLine(std::string_view id) const { return std::ranges::contains(m_lines, id, &Line::id); }
+
+std::string Uses::WhyNotOnCard(const std::string& id, int64_t now) const {
+    const Open* open = Find(id);
+    if (!open) return "It is not there any more";
     const Minutes limit = LimitOf(open->person, open->kind), used = Used(open->person, open->kind, now);
     if (limit.day <= 0) return "It is not lent to you any more";
     if (used.day > limit.day || used.week > limit.week) return "The limit is a smaller one now";
+    return {};
+}
+
+std::string Uses::Begin(const std::string& id, int64_t now) {
+    if (std::string why = WhyNotOnCard(id, now); !why.empty()) return why;
+    const auto open = std::ranges::find(m_open, id, &Open::id);
     open->began = now;
     std::string wrong = Write();
     if (!wrong.empty()) open->began = 0;
@@ -229,10 +241,21 @@ std::string Uses::Keep(const std::string& id, Json more) {
     return Write();
 }
 
+Uses::Line Uses::LineOf(const Open& open, double minutes, const std::string& end) {
+    return {.time = open.began ? open.began : open.asked, .id = open.id, .person = open.person, .name = open.name, .pc = open.pc, .kind = open.kind, .minutes = open.began ? Rounded(minutes) : 0, .end = end};
+}
+
+std::string Uses::End(const std::string& id, double minutes, Json more) {
+    const auto open = std::ranges::find(m_open, id, &Open::id);
+    if (open == m_open.end()) return "It is not there any more";
+    open->spent = minutes, open->more = std::move(more);
+    return Write();
+}
+
 std::string Uses::Close(const std::string& id, double minutes, const std::string& end) {
     const auto open = std::ranges::find(m_open, id, &Open::id);
     if (open == m_open.end()) return {};
-    Line line{.time = open->began ? open->began : open->asked, .id = open->id, .person = open->person, .name = open->name, .pc = open->pc, .kind = open->kind, .minutes = open->began ? Rounded(minutes) : 0, .end = end};
+    Line line = LineOf(*open, open->spent.value_or(minutes), end);
     if (std::string wrong = Append(MonthOf(line.time), ToJson(line).dump(-1, ' ', false, Json::error_handler_t::replace)); !wrong.empty()) return wrong;
     Tidy(line.time);
     m_lines.push_back(std::move(line));
@@ -255,6 +278,24 @@ std::vector<Uses::Line> Uses::Newest(size_t most, const std::string& person) con
         }
     }
     return newest;
+}
+
+std::vector<Uses::Sum> Uses::Sums(int64_t now) const {
+    const int64_t day = MidnightBefore(now, 0), week = MidnightBefore(now, (LocalOf(now).tm_wday + 6) % 7);
+    std::map<std::string, Sum> sums;
+    const auto count = [&](const Line& line) {
+        Sum& sum = sums[line.person];
+        sum.person = line.person, sum.name = line.name; // the name of the last one
+        if (line.time >= day) sum.day += line.minutes;
+        if (line.time >= week) sum.week += line.minutes;
+        if (MonthNumber(line.time) == MonthNumber(now)) sum.month += line.minutes;
+    };
+    std::ranges::for_each(m_lines, count);
+    for (const Open& open : m_open)
+        if (open.spent) count(LineOf(open, *open.spent, ""));
+    std::vector<Sum> all;
+    for (Sum& sum : sums | std::views::values) all.push_back({std::move(sum.person), std::move(sum.name), Rounded(sum.day), Rounded(sum.week), Rounded(sum.month)});
+    return all;
 }
 
 } // namespace next::lend

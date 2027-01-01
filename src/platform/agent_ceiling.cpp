@@ -1,4 +1,5 @@
 #include "platform/agent_ceiling.h"
+#include "platform/last_input.h"
 #include "platform/crash_report.h"
 #include "platform/process.h"
 #include "platform/processors.h"
@@ -67,14 +68,6 @@ uint64_t AllBut(uint64_t free) {
     uint64_t all = 0;
     for (const Core& core : Cores()) all |= core.processors;
     return free ? all & ~free : 0;
-}
-
-/// Since the last input of the person, in any program. When Windows does not say it, they count as there.
-double SecondsOfRest() {
-    LASTINPUTINFO last{sizeof last, 0};
-    if (!GetLastInputInfo(&last)) return 0;
-    const DWORD rest = GetTickCount() - last.dwTime; // right also when the count of Windows began again at 0
-    return rest / 1e3;
 }
 
 SIZE_T BytesOf(double percent) {

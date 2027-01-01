@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-01T13-14-38-an-address-that-is-a-hash-is-no-right",
+  "title": "An address that is a hash is no right",
+  "content": "Cause: pieces were given to any member who knew the id of a file, as if the hash were a secret; who loses a right still knows it, and a picture of a request can be an asset of a project. Fix: each offer and download names who may have it, the absent list is a closed one in the host, and a refusal looks like a file that is not there.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T13:14:38.276Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T13:14:38.276Z",
+  "technique": "security-guards",
+  "check": "A third PC that knows the id asks for the file, before, during and after a transfer, and after the right was taken away: nobody-has-it"
+}

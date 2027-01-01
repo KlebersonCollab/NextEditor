@@ -1,4 +1,5 @@
 #pragma once
+#include "nexthost/lend/lender.h"
 #include "nexthost/part.h"
 #include "nexthost/team/link.h"
 #include "nexthost/team/meeting.h"
@@ -16,7 +17,7 @@ public:
     std::vector<HostOperation> Operations() override;
     void Open(HostBase& host) override;
     void Update(HostBase& host) override;
-    bool IsNeeded() const override { return m_isOn && m_stays && m_state == State::Member; }
+    bool IsNeeded() const override { return m_isOn && m_state == State::Member && (m_stays || m_lender.IsNeeded()); }
     void Describe(Json& status) const override;
     void Close(HostBase& host) override;
 
@@ -58,6 +59,9 @@ private:
     // team_projects.cpp
     std::vector<HostOperation> ProjectOperations();
     Json ShareProject(const HostCall& call);
+
+    // team_lending.cpp
+    std::vector<HostOperation> LendOperations();
 
     // team_lines.cpp
     /// `open`, and what this computer has to say after it by itself.
@@ -122,6 +126,7 @@ private:
     Link m_link;
     Members m_members;
     Meeting m_meeting{m_link, m_store, m_members};
+    lend::Lender m_lender{m_link, m_store, m_members};
     std::shared_ptr<Order> m_order;
     /// The order `make` without its password, for the same one again after a server that did not answer.
     Json m_make;

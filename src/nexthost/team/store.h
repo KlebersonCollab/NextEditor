@@ -67,6 +67,8 @@ public:
     bool Settle();
     bool IsSettled() const { return m_place != m_folder / kNew; }
 
+    /// The folder of the network that is on the disk, found without its key. Empty when this computer is in none.
+    std::filesystem::path Settled() const;
     /// The folder of the network. It has another name after Settle.
     const std::filesystem::path& Place() const { return m_place; }
     /// Every change of the list, the oldest first.

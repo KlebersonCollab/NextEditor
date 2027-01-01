@@ -163,6 +163,8 @@ struct TeamPrograms {
     std::filesystem::path bin = {};
     std::optional<uint64_t> room = {};
     std::string diesAt = {};
+    /// In a check: a file with the seconds since the last input of the person.
+    std::filesystem::path input = {};
 };
 
 /// What the host gives to a part.

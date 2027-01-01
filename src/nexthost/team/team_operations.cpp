@@ -245,6 +245,7 @@ std::vector<HostOperation> Team::Operations() {
          }, true},
     };
     std::ranges::move(ProjectOperations(), std::back_inserter(operations));
+    std::ranges::move(LendOperations(), std::back_inserter(operations));
     return operations;
 }
 

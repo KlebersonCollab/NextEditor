@@ -47,7 +47,9 @@ void Team::Update(HostBase& host) {
     LookAtCode(host);
     if (m_link.Update(host)) OpenLink(host);
     if (m_state != State::None) Keep(host);
-    if (m_state == State::Member) m_meeting.Update(host, m_me);
+    if (m_state == State::Member) m_meeting.Update(host, m_me), m_lender.Update(host);
+    else if (m_isOn && m_state == State::None && !m_isBroken) m_lender.HasNoNetwork();
+    else if (!m_isOn && !m_lender.IsAtRest()) m_lender.RestAt(host, m_store.Settled());
     m_store.TryAgain();
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;
 }
@@ -92,6 +94,7 @@ void Team::Begin(HostBase& host, State state, Kept kept) {
 
 void Team::Rest(std::string problem) {
     EndOrder(std::move(problem));
+    m_lender.Rest();
     m_meeting.Close();
     m_link.Stop();
     m_members.Clear(), m_me.clear(), m_make = Json(), m_door.reset(), m_problem.clear();
@@ -119,7 +122,7 @@ void Team::TakeFall() {
     if (m_state == State::Entering) return GiveUp("", kFell);
     EndOrder(kFell);
     NoteSeen();
-    m_members.AllOff(), m_meeting.HasFallen(), m_door.reset();
+    m_members.AllOff(), m_meeting.HasFallen(), m_lender.HasFallen(), m_door.reset();
     m_knocks = Json::array(), m_otherKnocks = 0; // the next one says them again
     m_waitsForList = false;
 }

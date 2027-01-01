@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,7 +12,7 @@ namespace next::lend {
 
 /// The one kind that is lent: the 3D script that the person of this PC named. Rights and lines name it, so that another kind can come.
 inline constexpr const char* kScript = "3d-script";
-/// Requests of one person that are here at once, with those whose result was not taken yet.
+/// Requests of one person that wait or run at once. Those that ended wait only until the other PC took the result.
 inline constexpr size_t kMostOpen = 4;
 
 /// Minutes of the graphics card.
@@ -23,12 +24,14 @@ struct Minutes {
 /// It knows no network and no clock. See docs/specs/team-network.md, "Hardware of others".
 class Uses {
 public:
-    /// A request from the ask until its result is gone. It counts with the most that it can take.
+    /// A request from the ask until its result is gone. Until it ends it counts with the most that it can take.
     struct Open {
         std::string id, person, name, pc, kind;
         double most = 0;
         /// When it was asked for, and when it came on the card, 0 before.
         int64_t asked = 0, began = 0;
+        /// Its minutes on the card, once it ended. They count from then on.
+        std::optional<double> spent = {};
         /// What the lender needs to go on with it after a fall. It goes with the request.
         Json more = Json::object();
     };
@@ -54,26 +57,41 @@ public:
     bool IsOnlyAway() const { return m_isOnlyAway; }
     std::string SetOnlyAway(bool isOnlyAway);
 
-    /// With all PCs of the person together, and with the most of what is open.
+    /// With all PCs of the person together, and with the most of what did not end yet.
     Minutes Used(const std::string& person, const std::string& kind, int64_t now) const;
     /// Why this person gets no run of so many minutes now, in a sentence for them.
     std::string WhyNot(const std::string& person, const std::string& kind, double most, int64_t now) const;
+    /// Why a request that is there may not come on the card any more: the limit can be another one since it was asked for.
+    std::string WhyNotOnCard(const std::string& id, int64_t now) const;
     /// Counts it from now on. When it cannot be written it does not count, and may not begin.
     std::string Take(Open open);
-    /// It comes on the card now. The limit can be another one since it was asked for, so this looks again.
+    /// It comes on the card now. It looks at the limit again.
     std::string Begin(const std::string& id, int64_t now);
     /// Keeps `more` of it.
     std::string Keep(const std::string& id, Json more);
-    /// It ended after so many minutes on the card. While the line cannot be written it stays open, with its most.
+    /// It ended after so many minutes on the card, and stays with `more` until it is closed.
+    std::string End(const std::string& id, double minutes, Json more);
+    /// Nobody needs it any more: its line is written, and it goes. The minutes are those of End when it ended before. While the line
+    /// cannot be written it stays.
     std::string Close(const std::string& id, double minutes, const std::string& end);
     const Open* Find(std::string_view id) const;
+    /// A request with this id ended, in this month or the one before.
+    bool HasLine(std::string_view id) const;
     /// In the order in which they were asked for.
     const std::vector<Open>& All() const { return m_open; }
 
     /// The newest first. Only of this person, or of all when it is empty.
     std::vector<Line> Newest(size_t most, const std::string& person) const;
+    /// What each person used, without what did not end yet.
+    struct Sum {
+        std::string person, name;
+        double day = 0, week = 0, month = 0;
+    };
+    std::vector<Sum> Sums(int64_t now) const;
 
 private:
+    /// What of it counts at which time: at the moment it came on the card.
+    static Line LineOf(const Open& open, double minutes, const std::string& end);
     std::filesystem::path MonthOf(int64_t time) const;
     /// Takes away the months that are too old.
     void Tidy(int64_t now) const;

@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-01T13-22-12-an-agent-that-has-to-wait-for-a-commit-uses-up-its-budget",
+  "title": "An agent that has to wait for a commit uses up its budget",
+  "content": "Cause: to save minutes the agent was started while the tests and the commit still ran, with the order not to touch src; the commit came 20 minutes later and the agent wrote whole files blind in zig-out and handed over uncompiled. Fix: start who writes only when git log shows the commit. Reading ahead is worth it only for a commit that is surely there within 5 minutes.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T13:22:12.702Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T13:22:12.702Z",
+  "technique": "coordination",
+  "check": "Before Agent for work in src: git status is clean and no snap.sh runs"
+}
