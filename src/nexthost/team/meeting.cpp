@@ -3,6 +3,7 @@
 #include "platform/files.h"
 #include <algorithm>
 #include <charconv>
+#include <ranges>
 
 namespace next::team {
 namespace {
@@ -155,7 +156,7 @@ void Meeting::FindRemoved() {
 bool Meeting::Work(const std::string& id, Queue& queue, double until) {
     while (!queue.batch && !queue.save.valid()) {
         if (queue.get && queue.get->IsPutting()) {
-            if (const std::optional<Get::Took> took = queue.get->EndPut()) queue.steps.push_front({.from = {}, .connection = 0, .message = {}, .change = {.kind = Change::Kind::kTook, .path = took->path, .id = took->id, .time = took->time}});
+            for (Took& took : queue.get->EndPut() | std::views::reverse) queue.steps.push_front({.from = {}, .connection = 0, .message = {}, .change = {.kind = took.isNewest ? Change::Kind::kNewest : Change::Kind::kTook, .path = std::move(took.path), .id = std::move(took.id), .size = took.size, .time = took.time}});
             if (queue.get->IsPutting()) return false;
         }
         if (std::exchange(queue.looksForRemoved, false)) {
@@ -182,7 +183,7 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
     queue.steps.pop_front();
     if (!taken.from.empty()) return TakeMessage(id, queue, taken);
     if (taken.change.kind == Change::Kind::kPut) {
-        if (queue.get) queue.get->Put(taken.change.path, std::ranges::none_of(queue.steps, [&](const Step& other) { return other.from.empty() && other.change.path == taken.change.path; }));
+        if (queue.get) queue.get->Put(taken.change.path, [&](const std::string& path) { return std::ranges::none_of(queue.steps, [&](const Step& other) { return other.from.empty() && other.change.path == path; }); });
         return;
     }
     queue.isDirty = true;
@@ -193,7 +194,7 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
         if (made.record) queue.unsign.push_back(std::move(*made.record));
         if (!made.problem.empty()) queue.problem = taken.change.path + ": " + made.problem;
     }
-    if (taken.change.kind == Change::Kind::kTook && queue.get) queue.get->AtStep("took");
+    if ((taken.change.kind == Change::Kind::kTook || taken.change.kind == Change::Kind::kNewest) && queue.get) queue.get->AtStep("took");
 }
 
 std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& queue, const Change& change) {
@@ -595,6 +596,17 @@ std::string Meeting::Want(const std::string& id, const std::vector<std::string>&
     Queue& queue = m_queues.at(id);
     if (!queue.get) return m_projects.Find(id)->folder.empty() ? "You have no copy of this project" : "The project is not ready yet. Try again in a moment";
     queue.get->Want(paths);
+    return "";
+}
+
+std::string Meeting::Do(const std::string& id, std::vector<Deed> deeds, Json& changed) {
+    Queue& queue = m_queues.at(id);
+    if (!queue.get) return m_projects.Find(id)->folder.empty() ? "You have no copy of this project" : "The project is not ready yet. Try again in a moment";
+    changed = Json::array();
+    for (Deed& deed : deeds) {
+        const std::string path = deed.path;
+        if (const std::string why = queue.get->Do(std::move(deed)); !why.empty()) changed.push_back({{"path", path}, {"why", why}});
+    }
     return "";
 }
 

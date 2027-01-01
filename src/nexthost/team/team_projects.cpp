@@ -28,7 +28,21 @@ std::vector<HostOperation> Team::ProjectOperations() {
     const auto checkShared = [this](const HostCall& call) {
         if (!m_meeting.Has(TextOf(call, "id"))) throw std::runtime_error("This project is not shared here");
     };
+    // Each of `files` has the fields of its line in team.assets, as the page showed it: path, here, and the ids of the versions
+    const auto deed = [&](const char* name, const char* help, Deed::Kind kind) {
+        return Pressed(name, help, R"({"press": {"type": "string"}, "id": {"type": "string"}, "files": {"type": "array"}})", {"press", "id", "files"}, checkShared, [this, kind](HostBase& host, const HostCall& call) {
+            std::vector<Deed> deeds;
+            for (const Json& file : call.Get<Json>("files", Json::array())) deeds.push_back(ReadDeed(kind, file));
+            Json changed;
+            if (const std::string problem = m_meeting.Do(TextOf(call, "id"), std::move(deeds), changed); !problem.empty()) throw std::runtime_error(problem);
+            host.Wake();
+            return Json{{"changed", std::move(changed)}};
+        });
+    };
     return {
+        deed("team.mine-counts", "Both changed these assets of a shared project, and the ones here are the newest now. Each of `files` is as its line showed it: `path`, `here` and the ids of its `versions`, with an empty one for a deletion. Answers with those that `changed` since then, each with its path and why; nothing is done to them.", Deed::Kind::kMineCounts),
+        deed("team.keep", "Somebody deleted these assets, and the ones here are assets again for all. `files` and the answer are those of team.mine-counts.", Deed::Kind::kKeep),
+        deed("team.delete", "Deletes these assets for all. Those that are here go to the Recycle Bin. `files` and the answer are those of team.mine-counts.", Deed::Kind::kDelete),
         {"team.projects", "The projects that this PC shares with the team.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return m_meeting.List(); }, true},
         {"team.assets", "500 assets of a shared project from the number `from` on, by their paths. The first call has no `list`, and the next ones have the number that it gave.", R"({"id": {"type": "string"}, "list": {"type": "integer"}, "from": {"type": "integer"}})", {"id"}, RemoteEffect::Reads, kForWindows,
          [this, checkShared](HostBase&, HostCall& call) -> std::optional<Json> {

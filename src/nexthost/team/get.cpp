@@ -110,6 +110,19 @@ void Get::Want(const std::vector<std::string>& paths) {
     m_sweep.clear(), m_swept = 0;
 }
 
+std::string Get::Do(Deed deed) {
+    if (!m_given.project.state.Has(deed.path)) return "nobody knows it";
+    if (m_items.contains(deed.path)) return "something is done with it already";
+    if (std::string why = WhyNot(deed, LineOf(deed.path), m_given.project.state.MayChange()); !why.empty()) return why;
+    if (m_items.empty() && m_words.empty()) m_done = m_both = m_failed = 0, m_have = m_of = 0, m_placed.clear();
+    m_problem.clear();
+    Item& item = m_items[deed.path];
+    item.version = *WantedBy(deed), m_of += item.version.size;
+    m_new.push_back(deed.path);
+    item.deed = std::move(deed);
+    return "";
+}
+
 void Get::Stop(const std::vector<std::string>& paths) {
     std::erase_if(m_words, [&](const std::string& word) { return IsNamed(paths, word); });
     m_sweep.clear(), m_swept = 0;
@@ -120,15 +133,30 @@ void Get::Stop(const std::vector<std::string>& paths) {
     Keep();
 }
 
+State::Line Get::LineOf(const std::string& path) const {
+    return m_given.project.state.LineOf(path, m_given.project.Rules([](const std::string&) { return true; }));
+}
+
+std::optional<Record> Get::WantedBy(const Deed& deed) const {
+    const State::Line line = LineOf(deed.path);
+    if (!WhyNot(deed, line, m_given.project.state.MayChange()).empty()) return {};
+    if (deed.Fetches()) return *std::ranges::find(line.versions, deed.take, &Record::id);
+    return Record{.path = deed.path, .id = deed.kind == Deed::Kind::kRenameToo ? line.versions.front().id : ""};
+}
+
 std::optional<Record> Get::Wanted(const std::string& path, bool counts) {
-    const State::Line line = m_given.project.state.LineOf(path, m_given.project.Rules([](const std::string&) { return true; }));
+    if (const auto item = m_items.find(path); item != m_items.end() && item->second.deed) return WantedBy(*item->second.deed);
+    const State::Line line = LineOf(path);
     if (line.what == State::What::kBoth && counts) ++m_both;
     if ((line.what != State::What::kNotHere && line.what != State::What::kBehind) || !line.refused.empty() || line.versions.empty()) return {};
     return line.versions.front();
 }
 
 void Get::Sweep(double until) {
-    if (m_words.empty()) return;
+    if (m_words.empty()) {
+        if (!m_new.empty() || m_isFirst) EndSweep(); // the first time also for what a kill left of a deed
+        return;
+    }
     if (m_sweep.empty()) m_sweep = m_given.project.state.Paths(), m_swept = 0;
     for (; m_swept < m_sweep.size(); ++m_swept) {
         if (SteadySeconds() > until) return void(m_hasMore = true);
@@ -152,11 +180,15 @@ void Get::EndSweep() {
     std::error_code why;
     const uint64_t room = m_given.programs.room ? *m_given.programs.room : fs::space(m_given.project.folder, why).available;
     const bool hasRoom = why || room >= needs; // a disk that does not say it says so when it is full
+    bool isLeftOut = false;
     for (const std::string& path : std::exchange(m_new, {})) {
-        if (hasRoom) m_waiting.push_back(path);
-        else Drop(path);
+        const auto item = m_items.find(path);
+        if (item == m_items.end()) continue; // stopped meanwhile
+        if (!item->second.Fetches()) m_deeds.push_back(path);
+        else if (hasRoom) m_waiting.push_back(path);
+        else Drop(path), isLeftOut = true;
     }
-    if (!hasRoom) m_problem = std::format("The disk needs {:.1f} GB more, and 5 GB of it stay free", static_cast<double>(needs - room) / (1 << 30));
+    if (isLeftOut) m_problem = std::format("The disk needs {:.1f} GB more, and 5 GB of it stay free", static_cast<double>(needs - room) / (1 << 30));
     if (std::exchange(m_isFirst, false)) CleanParts();
     m_triesAt = 0;
     Keep();
@@ -177,7 +209,8 @@ void Get::Keep() {
     std::error_code ignored;
     if (m_items.empty() && m_words.empty()) return void(fs::remove(file, ignored));
     Json wanted = Json::object();
-    for (const auto& [path, item] : m_items) wanted[path] = item.version.id;
+    for (const auto& [path, item] : m_items)
+        if (!item.deed) wanted[path] = item.version.id; // after a start nobody knows what the person saw
     for (const std::string& word : m_words)
         if (!word.empty() && !word.ends_with('/')) wanted.emplace(word, "");
     if (const std::string problem = WriteWhole(file, wanted.dump()); !problem.empty()) m_problem = problem;
@@ -190,7 +223,7 @@ void Get::Drop(const std::string& path) {
     std::error_code ignored;
     if (!item.old.empty()) fs::remove(item.old, ignored);
     if (item.now == Now::kFetches) StopFetch(path, item);
-    else if (item.now != Now::kStops && item.now != Now::kWaits) fs::remove(PartOf(item.version.id), ignored), m_fetched.erase(item.version.id);
+    else if (item.Fetches() && item.now != Now::kStops && item.now != Now::kWaits) fs::remove(PartOf(item.version.id), ignored), m_fetched.erase(item.version.id);
     m_of -= std::min(m_of, item.version.size);
     m_items.erase(found), m_active.erase(path);
     if (m_items.empty()) Keep();
@@ -209,6 +242,11 @@ void Get::Fail(const std::string& path, const std::string& why) {
     Drop(path);
 }
 
+void Get::GiveUp(const std::string& path, const Item& item) {
+    if (item.deed) Fail(path, "it changed meanwhile");
+    else Drop(path);
+}
+
 void Get::Again(Item& item, double seconds, std::string why) {
     if (item.place) item.place->Let();
     item.now = Now::kWhole, item.againAt = SteadySeconds() + seconds, item.why = std::move(why);
@@ -221,10 +259,24 @@ std::vector<std::string> Get::Update(double until, bool sees) {
     std::vector<std::string> ready;
     if (!sees && m_isFirst) return ready; // or what is there already would come again
     Sweep(until);
-    size_t atOnce = 0;
+    size_t atOnce = 0, held = 0;
     for (const std::string& path : std::set(m_active)) {
         if (Item& item = m_items.at(path); Go(path, item)) ready.push_back(path);
-        if (const auto item = m_items.find(path); item != m_items.end() && !item->second.isOpen) ++atOnce;
+        const auto item = m_items.find(path);
+        if (item == m_items.end() || item->second.isOpen) continue;
+        if (item->second.Fetches()) ++atOnce;
+        else if (item->second.place) ++held;
+    }
+    while (!m_deeds.empty() && held < kMostAtOnce) {
+        if (SteadySeconds() > until) return m_hasMore = true, ready;
+        const std::string path = std::move(m_deeds.front());
+        m_deeds.pop_front();
+        const auto found = m_items.find(path);
+        if (found == m_items.end() || found->second.Fetches() || found->second.now != Now::kWaits) continue; // stopped meanwhile
+        Item& item = found->second;
+        item.now = Now::kWhole, m_active.insert(path);
+        if (const std::string at = item.deed->At(); !at.empty()) item.place = std::make_unique<Place>(m_given.project.folder, at), ++held;
+        if (Go(path, item)) ready.push_back(path);
     }
     const double now = SteadySeconds();
     if (now < m_triesAt) return ready;
@@ -243,8 +295,8 @@ std::vector<std::string> Get::Update(double until, bool sees) {
 
 bool Get::Fetch(const std::string& path, Item& item) {
     const std::optional<Record> version = Wanted(path, true);
-    if (!version) return Drop(path), false;
-    m_of += version->size, m_of -= std::min(m_of, item.version.size);
+    if (!version) return GiveUp(path, item), false;
+    m_of +=version->size, m_of -= std::min(m_of, item.version.size);
     item.version = *version;
     if (item.againAt > SteadySeconds() || m_fetched.contains(version->id) || m_given.isTaken(version->id)) return false;
     const std::vector<std::string> from = m_given.from(*version);
@@ -269,7 +321,7 @@ bool Get::Go(const std::string& path, Item& item) {
     const bool isHeld = item.now == Now::kHolds && item.hold.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     if (item.now == Now::kHolds && !isHeld) return false;
     const std::optional<Record> version = Wanted(path, true);
-    if (!version) return Drop(path), false; // it is here by another way, or changed here too
+    if (!version) return GiveUp(path, item), false;
     if (version->id != item.version.id) {   // a newer one came meanwhile
         if (item.now == Now::kFetches) return StopFetch(path, item), false;
         if (item.hold.valid()) item.hold.get();
@@ -285,7 +337,10 @@ bool Get::Go(const std::string& path, Item& item) {
         if (!std::ranges::includes(item.asked, on)) m_given.link.Say({{"do", "fetch"}, {"file", version->id}, {"size", version->size}, {"part", PathText(PartOf(version->id))}, {"from", from}});
         item.asked = on; // who comes back is asked again
     }
-    if (item.now == Now::kWhole && SteadySeconds() >= item.againAt) Hold(item);
+    if (item.now == Now::kWhole && SteadySeconds() >= item.againAt) {
+        if (!item.place) return item.now = Now::kReady, true; // a deed without a file
+        Hold(item);
+    }
     if (item.now == Now::kHashed) return item.now = Now::kReady, true;
     if (!isHeld) return false;
     const Held held = item.hold.get();
@@ -354,7 +409,7 @@ bool Get::TakeLine(const Json& line) {
         std::error_code ignored;
         if (!now.old.empty()) fs::remove(std::exchange(now.old, {}), ignored);
         now.have = now.version.size, now.now = Now::kWhole, now.againAt = 0;
-        now.place = std::make_unique<Place>(m_given.project.folder, path);
+        now.place = std::make_unique<Place>(m_given.project.folder, now.deed ? now.deed->At() : path);
     } else if (const std::string why = line.value("why", ""); why == "nobody-has-it" || why == "nobody-gives" || why == "stopped" || why == "in-use") {
         now.now = Now::kWaits, now.why = why, now.againAt = SteadySeconds() + kBetweenTries;
         m_fetched.erase(fetched), m_active.erase(path), m_waiting.push_back(path);
@@ -373,21 +428,22 @@ void Get::HasFallen() {
         Item& item = m_items.at(path);
         if (item.now == Now::kHashes) Again(item, 0, ""); // the answer never comes
         if (item.now == Now::kFetches || item.now == Now::kStops) item.now = Now::kWaits, m_active.erase(path), m_waiting.push_front(path);
-        else m_fetched[item.version.id] = path;
+        else if (item.Fetches()) m_fetched[item.version.id] = path;
     }
 }
 
 // ─── The turn in the queue ──────────────────────────────────────────────────
 
-void Get::Put(const std::string& path, bool isQuiet) {
+void Get::Put(const std::string& path, const std::function<bool(const std::string& path)>& isQuiet) {
     const auto found = m_items.find(path);
     if (found == m_items.end() || found->second.now != Now::kReady) return; // stopped meanwhile
     Item& item = found->second;
     const State& state = m_given.project.state;
     const std::optional<Record> version = Wanted(path, false);
+    const std::string at = item.deed ? item.deed->At() : path;
     m_isThere = item.held == item.version.id;
     // The look at the folder is some seconds behind: what it does not know yet is a change of here, and stays
-    if (!isQuiet || !version || version->id != item.version.id || (!m_isThere && state.HereAt(path) != item.held)) return Again(item, kBetweenLooks, "it was changed here just now");
+    if (!isQuiet(path) || !isQuiet(at) || !version || version->id != item.version.id || (!m_isThere && state.HereAt(at) != item.held)) return Again(item, kBetweenLooks, "it was changed here just now");
     m_putting = path, item.now = Now::kPuts;
     if (m_isThere) return;
     m_put = std::async(std::launch::async, [this, place = item.place.get(), part = PartOf(item.version.id), isMine = state.IsMadeHere(path)] {
@@ -412,18 +468,19 @@ std::string Get::PutNow(Place& place, const fs::path& part, bool isMine) const {
     return problem;
 }
 
-std::optional<Get::Took> Get::EndPut() {
+std::vector<Took> Get::EndPut() {
     if (m_putting.empty() || (m_put.valid() && m_put.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return {};
     const std::string problem = m_put.valid() ? m_put.get() : "", path = std::exchange(m_putting, {});
     Item& item = m_items.at(path);
     if (!problem.empty()) {
-        if (++item.tries >= kMostTries) return Fail(path, problem), std::nullopt;
-        return Again(item, kBetweenLooks, problem), std::nullopt;
+        if (++item.tries >= kMostTries) return Fail(path, problem), std::vector<Took>();
+        return Again(item, kBetweenLooks, problem), std::vector<Took>();
     }
     AtStep("put");
-    const Took took = {.path = path, .id = item.version.id, .time = item.version.time};
+    const State& state = m_given.project.state;
+    std::vector<Took> took = item.deed ? AfterDeed(*item.deed, LineOf(path), state.SizeHere(path), next::Now()) : std::vector<Took>{{.path = path, .id = item.version.id, .size = item.version.size, .time = item.version.time}};
     const uint64_t size = item.version.size;
-    m_placed[took.id] = path;
+    if (item.Fetches()) m_placed[item.version.id] = item.deed ? item.deed->At() : path;
     item.place.reset();
     Drop(path);
     ++m_done, m_have += size, m_of += size;

@@ -1,5 +1,6 @@
 #pragma once
 #include "nexthost/part.h"
+#include "nexthost/team/deeds.h"
 #include "nexthost/team/link.h"
 #include "nexthost/team/projects.h"
 #include "nexthost/team/replace.h"
@@ -14,6 +15,9 @@ namespace next::team {
 
 /// The assets of one project that the person wants from the others, from the press until each is in its place. The connection program brings
 /// them into `.next-team/`, 4 at once. Only the thread of the host calls it, and it never waits there but in Close.
+///
+/// The deeds of the person go the same way, also those that bring nothing: each is done only while its line is as it was shown. After a kill
+/// they are pressed again.
 ///
 /// It reads the state and never changes it: the queue of the project gives each file its turn (Put), and then notes it as taken.
 class Get {
@@ -33,10 +37,6 @@ public:
         /// Any thread calls it.
         std::function<void()> wake;
     };
-    struct Took {
-        std::string path, id;
-        int64_t time = 0;
-    };
 
     explicit Get(Given given);
     ~Get() { Close(); }
@@ -47,6 +47,8 @@ public:
     bool IsClean();
     /// What of these is not here or behind: a path, a folder with a / at its end, or "" for all.
     void Want(const std::vector<std::string>& paths);
+    /// Gives why it cannot be done, and nothing of it is then. Empty when it began.
+    std::string Do(Deed deed);
     /// The same words. What came so far is deleted.
     void Stop(const std::vector<std::string>& paths);
     /// The paths whose turn in the queue has to come. `sees` when the first look at the folder is done.
@@ -59,11 +61,12 @@ public:
     void HasFallen();
     bool Fetches(const std::string& id) const { return m_fetched.contains(id); }
 
-    /// It is at the front of the queue. Nothing of the project may change until IsPutting is false again. `isQuiet` when nothing else of this path waits there.
-    void Put(const std::string& path, bool isQuiet);
+    /// It is at the front of the queue. Nothing of the project may change until IsPutting is false again. `isQuiet` says if nothing else of a path
+    /// waits there.
+    void Put(const std::string& path, const std::function<bool(const std::string& path)>& isQuiet);
     bool IsPutting() const { return !m_putting.empty(); }
-    /// What is in its place now. Nothing while it still works, or when it was not done.
-    std::optional<Took> EndPut();
+    /// What the state has to hear now, in this order. Nothing while it still works, or when it was not done.
+    std::vector<Took> EndPut();
 
     /// For the page: all of it, and one asset (null when it is not wanted).
     Json About() const;
@@ -79,7 +82,10 @@ private:
     };
     struct Item {
         Now now = Now::kWaits;
+        /// Of a deed that brings nothing only the id that has to be there, and no size.
         Record version;
+        /// None when the newest version is wanted, whichever that is.
+        std::optional<Deed> deed;
         /// Who was asked for it.
         std::set<std::string> asked;
         /// The .part of the version before, whose pieces may be the same.
@@ -93,9 +99,14 @@ private:
         std::string why;
         double againAt = 0;
         int tries = 0;
+
+        bool Fetches() const { return !deed || deed->Fetches(); }
     };
 
+    State::Line LineOf(const std::string& path) const;
+    /// The version that has to come, or nothing when the line is not for that any more.
     std::optional<Record> Wanted(const std::string& path, bool counts);
+    std::optional<Record> WantedBy(const Deed& deed) const;
     void Sweep(double until);
     void EndSweep();
     void CleanParts() const;
@@ -108,6 +119,8 @@ private:
     void Drop(const std::string& path);
     void StopFetch(const std::string& path, Item& item);
     void Fail(const std::string& path, const std::string& why);
+    /// Its line changed: who pressed a button of it hears that, and what only had to come is here or changed by another way.
+    void GiveUp(const std::string& path, const Item& item);
     void Keep();
     void Close();
     std::filesystem::path PartOf(const std::string& id) const { return m_parts / (id + ".part"); }
@@ -121,6 +134,8 @@ private:
     /// Those that do not wait for their turn to be fetched.
     std::set<std::string> m_active;
     std::deque<std::string> m_waiting;
+    /// The deeds that bring nothing, so they do not wait for what comes.
+    std::deque<std::string> m_deeds;
     double m_triesAt = 0;
     /// By the id: the path of each download that the program has.
     std::map<std::string, std::string> m_fetched;

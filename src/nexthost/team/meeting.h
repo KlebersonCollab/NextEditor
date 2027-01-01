@@ -71,6 +71,8 @@ public:
     void Changed(const std::string& id, std::vector<Change> changes);
     /// Brings these assets from the others, or stops that: a path, a folder with a / at its end, or "" for all.
     std::string Want(const std::string& id, const std::vector<std::string>& paths);
+    /// Does these to the assets that are still as they were shown. `changed` gets the others, each with its path and why, and nothing of them is done.
+    std::string Do(const std::string& id, std::vector<Deed> deeds, Json& changed);
     std::string StopGet(const std::string& id, const std::vector<std::string>& paths);
     /// The shared projects for the page.
     Json List() const;

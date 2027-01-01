@@ -518,6 +518,11 @@ std::string State::HereAt(const std::string& path) const {
     return item && item->second.mine.isHere && item->second.mine.untold.empty() ? item->second.mine.id : "";
 }
 
+uint64_t State::SizeHere(const std::string& path) const {
+    const Item* const item = FindItem(path);
+    return item && item->second.mine.isHere ? item->second.mine.size : 0;
+}
+
 bool State::IsMadeHere(const std::string& path) const {
     const Item* const item = FindItem(path);
     return item && item->second.mine.life.has_value();

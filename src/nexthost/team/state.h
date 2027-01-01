@@ -79,6 +79,7 @@ public:
 
     /// Without it a change stays a difference of this copy.
     void SetMayChange(bool mayChange) { m_mayChange = mayChange; }
+    bool MayChange() const { return m_mayChange; }
 
     /// A file of the rules has this content now, also when it is found for the first time.
     Made Changed(const std::string& path, const std::string& id, uint64_t size, int64_t time);
@@ -126,6 +127,7 @@ public:
 
     /// The paths that have a line, sorted. They stay as long as the state.
     std::vector<const std::string*> Paths() const;
+    bool Has(const std::string& path) const { return FindItem(path); }
     /// The line of one of them as it is now. A path that has none any more says deleted.
     Line LineOf(const std::string& path, const PathRules& rules) const;
     size_t Count() const { return m_count; }
@@ -133,6 +135,7 @@ public:
     std::vector<std::string> Here() const;
     /// The id of the file that is there with this path, empty when none is or when it may not be told.
     std::string HereAt(const std::string& path) const;
+    uint64_t SizeHere(const std::string& path) const;
     /// If this PC made the version that is there, so that nobody else may have it.
     bool IsMadeHere(const std::string& path) const;
 
