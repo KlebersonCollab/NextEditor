@@ -159,15 +159,16 @@ class CloneTest(ProjectsTest):
 
     def test_stop_ends_a_clone(self):
         """The stand-in never answers, as a line that hangs."""
-        (self.place / "ssh.sh").write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8", newline="\n")
+        (self.place / "ssh.sh").write_text(f"#!/bin/sh\n: > '{(self.place / 'asked').as_posix()}'\nexec sleep 60\n", encoding="utf-8", newline="\n")
         def stop():
-            return (f"place {self.mine}", 'click "Clone..."', 'until "Cloning into', OPEN, 'click "Stop"', 'until "isBusy":false', "wait 30", OPEN)
+            return (f"place {self.mine}", 'click "Clone..."', 'until "Cloning into', "wait 60", OPEN, 'click "Stop"', 'until "isBusy":false', "wait 30", OPEN)
 
         offer = [project(id="cd" * 20, git="git@example.com:models.git", parts=[])]
         said = " ".join(self.page(*stop(), offered=offer))
         self.assertIn("The clone was stopped. What came of it is still there", said)
         self.assertNotIn("Cloning into", said)
-        self.assertTrue((self.mine / "Invented models/.git").is_dir())
+        # git makes its folder before it asks the other side. A stop that came sooner leaves nothing.
+        self.assertEqual((self.mine / "Invented models/.git").is_dir() or not (self.place / "asked").exists(), True)
         self.mine = self.place / "again"  # the page is free: the next press does its work
         self.mine.mkdir()
         self.assertIn("No folder is picked yet.", self.page(*stop(), 'click "Share another folder..."', "wait 5", OPEN, offered=offer))
