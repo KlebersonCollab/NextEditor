@@ -53,15 +53,19 @@ void Services::Open(HostBase& host) {
     if (const std::string wrong = m_choices.Read(store / kChoices); !wrong.empty()) host.Log(LogLevel::Warning, kPart, wrong);
     m_keys.Open(store / kKeys);
     m_keys.Look(kFirstLook);
+    if (const std::string wrong = m_own.Open(store); !wrong.empty()) host.Log(LogLevel::Warning, kPart, wrong);
     m_jobs = std::make_unique<Jobs>(m_services, m_choices, Jobs::Outside{
         .steady = Steady,
         .now = Now,
-        .hasKey = [this](const Service& service) { return m_keys.Has(service.id); },
+        .hasKey = [this](const Service& service) { return IsSetUp(service); },
         .send = [this, &host](const Service& service, WebRequest request, std::function<void(Outcome)> done) { Send(host, service, std::move(request), std::move(done)); },
         .keep = [this, &host] { Write(host); },
         .picture = [](const Job& job, const std::string& from) { return ReadPicture(job.project, from); },
         .texts = [](const Job& job) { return ReadTexts(job.project, job.from, kMostText); },
         .save = [](const Job& job, const std::string& bytes) { return SaveMade(job.project, job.work->kind, job.to, static_cast<int>(job.files.size()) + 1, bytes); },
+        .whyNot = [this](const Work& work) { return m_own.WhyNot(work); },
+        .begin = [this](const Job& job) { return m_own.Begin(job); },
+        .look = [this](const Job& job) { return m_own.Look(job); },
         .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); }});
     Resume(host);
     m_programs.Open(store, [this, &host, arrived = m_arrived](std::shared_ptr<ProgramRequest> request) {
@@ -182,6 +186,7 @@ void Services::Update(HostBase& host) {
     if (Json asks = Questions(); asks != m_asks) m_asks = std::move(asks), ++m_asksVersion;
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;
     Write(host);
+    m_own.Tidy(m_jobs->All()); // after it is on the disk that they are not needed any more
 }
 
 void Services::Write(HostBase& host) {

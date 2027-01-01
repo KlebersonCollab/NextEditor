@@ -45,6 +45,8 @@ private:
     Json m_import;
     /// The same of the address for programs.
     Json m_programs;
+    /// The same of the 3D script of the person.
+    Json m_ownScript;
 };
 
 } // namespace next

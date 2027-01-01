@@ -23,6 +23,10 @@ struct CopyWork {
 /// Returns what went wrong, empty when nothing did.
 std::string CopyOnDisk(const std::filesystem::path& from, const std::filesystem::path& to, CopyWork& work);
 
+/// Takes a file or a folder away for good, and of a link only the link. Not with `std::filesystem::remove_all`: with this compiler it goes
+/// through a junction and empties the folder behind it. Returns false when something stayed, such as a file that somebody has open.
+bool DeleteOnDisk(const std::filesystem::path& path);
+
 /// A name beside it that nothing has: "main copy.txt", then "main copy 2.txt".
 std::filesystem::path FreeName(const std::filesystem::path& file);
 /// `path` is this folder, or somewhere inside of it.

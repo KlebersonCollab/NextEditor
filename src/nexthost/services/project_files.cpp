@@ -125,4 +125,35 @@ std::string SaveMade(const fs::path& project, Kind kind, const std::string& to, 
     throw std::runtime_error("there are too many files with this name");
 }
 
+std::string TakeMade(const fs::path& project, const std::string& to, int number, const fs::path& made, const std::string& mark, const std::atomic<bool>& isStopped) {
+    std::string end = PathText(made.extension());
+    std::ranges::transform(end, end.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+    const std::string own = to.substr(0, to.rfind('.')) + end;
+    const fs::path part = Inside(project, own + "." + mark + ".part");
+    std::error_code problem;
+    fs::create_directories(part.parent_path(), problem);
+    try {
+        std::ifstream from(made, std::ios::binary);
+        std::ofstream into(part, std::ios::binary | std::ios::trunc);
+        std::string block(1 << 20, '\0');
+        for (bool isFirst = true; from.read(block.data(), static_cast<std::streamsize>(block.size())), from.gcount() > 0; isFirst = false) {
+            if (isStopped) throw std::runtime_error("nobody wants it any more");
+            const std::string_view bytes(block.data(), static_cast<size_t>(from.gcount()));
+            if (isFirst && end == ".glb" && FormatOf(bytes) != "glb") throw std::runtime_error(std::format("{} is not a 3D model in GLB", PathText(made.filename())));
+            into.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        into.close();
+        if (!from.eof() || !into || fs::file_size(part) != fs::file_size(made)) throw std::runtime_error("the disk did not take all of it");
+        for (; number < kMostNumbers; ++number) {
+            const std::string name = Numbered(own, number);
+            if (MoveFileExW(part.c_str(), Inside(project, name).c_str(), 0)) return PathText(PathFrom(name).lexically_normal());
+            if (const DWORD why = GetLastError(); why != ERROR_FILE_EXISTS && why != ERROR_ALREADY_EXISTS) throw std::runtime_error(std::format("Windows error {}", why));
+        }
+        throw std::runtime_error("there are too many files with this name");
+    } catch (const std::exception&) {
+        fs::remove(part, problem);
+        throw;
+    }
+}
+
 } // namespace next::services

@@ -15,6 +15,8 @@ struct ShellKind {
     std::filesystem::path program;
     std::vector<std::string> arguments;
     FolderFrom folder = FolderFrom::Process;
+    /// A terminal in the container of this file. Its program is known when the container runs.
+    std::filesystem::path devcontainer = {};
 };
 
 /// What this computer has now, looked for again in each call: a program can go away while the editor is open. The names are

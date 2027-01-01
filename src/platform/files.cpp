@@ -29,6 +29,15 @@ bool IsText(std::string_view bytes) {
 
 bool IsUtf8(std::string_view bytes) { return bytes.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0) > 0; }
 
+std::string InUtf8(std::string text) {
+    if (IsUtf8(text)) return text;
+    std::wstring wide(text.size(), L'\0');
+    wide.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_OEMCP, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
+    text.resize(wide.size() * 3);
+    text.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(), static_cast<int>(text.size()), nullptr, nullptr)));
+    return text;
+}
+
 std::string Decoded(std::string_view text) {
     std::string plain;
     for (size_t i = 0; i < text.size(); ++i) {

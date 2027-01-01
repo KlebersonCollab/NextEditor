@@ -2,6 +2,7 @@
 #include "nexthost/part.h"
 #include "nexthost/services/choices.h"
 #include "nexthost/services/jobs.h"
+#include "nexthost/services/own_runs.h"
 #include "nexthost/services/keys.h"
 #include "nexthost/services/programs.h"
 #include <functional>
@@ -40,6 +41,10 @@ private:
     std::vector<HostOperation> OfImport();
     /// The switch of the person for the programs of the developer.
     std::vector<HostOperation> OfPrograms();
+    /// What the person says of their 3D script.
+    std::vector<HostOperation> OfOwnScript();
+    /// If it has what it needs to be asked: a key, and for the script of the person what they wrote of it.
+    bool IsSetUp(const Service& service) const { return service.isOwn ? m_own.Current().has_value() : m_keys.Has(service.id); }
     /// The service that a program named, empty for the order of the person. Throws what it can write as the model.
     std::string ServiceFor(const std::string& model) const;
     /// Makes a job of what a program asks, or says no to it at once.
@@ -60,7 +65,8 @@ private:
     void CheckRoom() const;
     /// The jobs of a project, with those that ended a short time ago.
     Json JobsOf(const std::string& folder) const;
-    Json Standings() const;
+    /// For a session without what it cannot use and the person never set up, which would only cost it words.
+    Json Standings(bool isForSession) const;
     /// All that the page shows. Never a key.
     Json Board() const;
     /// What the person is asked now, for every window. The words are of the editor: of the model there is only the name of the file.
@@ -86,6 +92,7 @@ private:
     std::vector<Service> m_services = KnownServices();
     Choices m_choices;
     KeyBook m_keys;
+    own::Runs m_own;
     /// When the file of the keys was looked at, in steady seconds, and what was wrong with it then.
     double m_lookedAt = 0;
     std::string m_keysProblem;

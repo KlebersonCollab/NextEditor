@@ -16,6 +16,7 @@ const char* NameOf(Standing standing) {
     case Standing::Off: return "off";
     case Standing::NoKey: return "no key";
     case Standing::KeyRefused: return "key refused";
+    case Standing::NotSetUp: return "not set up";
     case Standing::Empty: break;
     }
     return "no credit";
@@ -137,6 +138,7 @@ void Choices::TakeMark(const std::string& service) {
 Standing Choices::Of(const Service& service, Kind kind, bool hasKey, int64_t now) const {
     if (!service.Can(kind)) return Standing::NotBuilt;
     if (!IsOn(service.id)) return Standing::Off;
+    if (!hasKey && service.isOwn) return Standing::NotSetUp;
     if (!hasKey && service.WantsKey(kind)) return Standing::NoKey;
     const std::optional<Mark> mark = MarkOf(service.id, now);
     return !mark || (mark->answer == Answer::Empty && service.IsOfPlan(kind)) ? Standing::Ready : mark->answer == Answer::BadKey ? Standing::KeyRefused : Standing::Empty;

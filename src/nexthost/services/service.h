@@ -101,12 +101,16 @@ struct Outcome {
     /// Broken: what went on there ended without a result, so there is nothing more to look at.
     bool isOver = false;
     std::string handle = {};
+    /// Working: how far it is, for the person and for the session.
+    std::string progress = {};
     /// As the service tells it, such as "30 credits".
     std::string cost = {};
     struct Result {
         std::string bytes = {};
         /// Where to get it, when the answer did not have it.
         std::string address = {};
+        /// Its name from the folder of the project, when it is there already.
+        std::string file = {};
     };
     std::vector<Result> results = {};
     /// The answer to a question. Of decisions: a list in JSON, one for each question.
@@ -140,6 +144,8 @@ struct Service {
     std::vector<std::string> addresses = {};
     /// The names that programs give to its key, for the import from .env files.
     std::vector<const char*> variables = {};
+    /// The script of the person on this computer, with no address and no key. See own_runs.h.
+    bool isOwn = false;
     /// It works without a key too.
     bool isKeyOptional = false;
     /// The kinds that want the key also then.

@@ -6,6 +6,8 @@
 namespace next {
 
 class App;
+class ContainerWork;
+enum class ContainerDeed;
 
 // The panel Terminal: shells where the person types, one or more, and what the scripts of the editor print.
 
@@ -22,6 +24,13 @@ void NewTerminal(App& app);
 void SplitTerminal(App& app);
 /// The shells that this computer has, as entries of the menu that is open now. A click opens a terminal with that one.
 void DrawShellEntries(App& app);
+/// Does this with the container of that file of the open project, in a terminal that shows each line of it. Opening and making it anew
+/// leave a terminal in the container, the others close it at their end.
+void WorkOnContainer(App& app, ContainerDeed deed, const std::filesystem::path& file, const std::string& name);
+/// The file of the container that the shell in front is in, empty when it is in none.
+std::filesystem::path ContainerInFront();
+/// The name of a terminal whose container waits for an answer of the person, and what waits. Null when none does.
+std::pair<std::string, ContainerWork*> AskingContainer();
 /// There is a shell in front, so the three below have something to do.
 bool HasTerminal();
 /// Ends the shell in front with what runs in it. After the last one the panel closes, as in VS Code.
@@ -38,6 +47,7 @@ Json KeepTerminals();
 void EndTerminals(bool goOn);
 /// The programs of these terminals of a session are for another window, which is still there or took them first.
 bool HasOtherWindow(const Json& terminals);
+/// A terminal in a container comes back only when its keeper still has it, and never starts one.
 /// Opens the shells of a session again. One whose program went on in a keeper has it again. Each of the others is a new one in its folder,
 /// with the lines of before above the first prompt.
 void RestoreTerminals(App& app, const Json& kept);

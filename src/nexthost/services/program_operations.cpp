@@ -83,4 +83,27 @@ std::vector<HostOperation> Services::OfPrograms() {
     };
 }
 
+std::vector<HostOperation> Services::OfOwnScript() {
+    return {
+        {"services.own", "Names the script of the person that makes 3D models on this computer, after they pressed the button. Without an entry it is turned off, and what it makes ends.", R"({"press": {"type": "string"}, "entry": {"type": "object"}})", {"press"}, RemoteEffect::Changes, static_cast<HostRoles>(HostRole::Window),
+         [this](HostBase& host, HostCall& call) -> std::optional<Json> {
+             std::optional<own::Entry> entry;
+             if (call.Has("entry")) {
+                 entry = own::EntryFrom(call.Get<Json>("entry", {}));
+                 if (entry->minutes < 1) throw std::runtime_error("The minutes go from 1 to 600");
+                 own::CheckThere(*entry);
+             }
+             if (!call.take) call.take = AskForPress(host, call, "Only the person names a program that runs by itself, with the button of the page AI Services");
+             if (call.take().is_null()) return std::nullopt;
+             const bool isOn = entry.has_value();
+             m_own.Set(std::move(entry));
+             if (!isOn)
+                 for (const auto& job : m_jobs->All())
+                     if (job->state == Job::State::Working && job->service == own::kService) m_jobs->Drop(job->id, "The person turned Our 3D off");
+             host.Log(LogLevel::Info, "services", isOn ? "The person named their 3D script" : "The person turned their 3D script off");
+             return Changed(host);
+         }, true},
+    };
+}
+
 } // namespace next::services

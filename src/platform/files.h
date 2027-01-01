@@ -11,6 +11,8 @@ std::string ReadFile(const std::filesystem::path& file);
 bool IsText(std::string_view bytes);
 /// Every letter of it is whole UTF-8.
 bool IsUtf8(std::string_view bytes);
+/// Cmd and other old programs write in the letters of the console of this computer, and not in UTF-8.
+std::string InUtf8(std::string text);
 /// The text of an address, with "%20" as the letter that it means.
 std::string Decoded(std::string_view text);
 /// Bytes that are in the order in which Windows sorts the texts for the person: a, á, B. Large and small letters come together.

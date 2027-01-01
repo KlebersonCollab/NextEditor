@@ -1,6 +1,7 @@
 #pragma once
 #include "nexthost/services/service.h"
 #include "platform/key_files.h"
+#include <atomic>
 #include <filesystem>
 #include <string>
 
@@ -22,5 +23,8 @@ std::vector<Work::File> ReadTexts(const std::filesystem::path& project, const st
 /// Writes the next file of a job and returns its name from the project. The end of the name follows what it is, and a file
 /// that came in the meantime is not written over.
 std::string SaveMade(const std::filesystem::path& project, Kind kind, const std::string& to, int number, const std::string& bytes);
+/// The same for a file of the script of the person, without its bytes in memory: a copy with `mark` in its name, which gets its own
+/// name when it is whole. Throws when it cannot, and when `isStopped`.
+std::string TakeMade(const std::filesystem::path& project, const std::string& to, int number, const std::filesystem::path& made, const std::string& mark, const std::atomic<bool>& isStopped);
 
 } // namespace next::services

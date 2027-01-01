@@ -65,6 +65,8 @@ public:
     std::size_t Waiting() const;
     /// Complete lines that arrived since the last call. Never waits.
     std::vector<std::string> ReadLines();
+    /// The same for a program that ended: all that it left, also a last line without an end.
+    std::vector<std::string> ReadLastLines();
     bool IsRunning() const;
     /// Exit code of a program that ended, 0 while it runs.
     unsigned long ExitCode() const;
@@ -113,7 +115,7 @@ bool OpenProgram(const std::filesystem::path& program, const std::vector<std::st
 /// program starts again, with the same arguments, as if the desktop had opened it. Returns if it did, and then this one ends.
 bool StartApart();
 /// Starts a program that goes on when this one ends, also when this one was opened by an agent or in a terminal of an editor, as
-/// StartApart does. Returns its process, to close with CloseHandle, and null when it did not start.
+/// StartApart does. One that writes to a console has none to be seen. Returns its process, to close with CloseHandle, and null when it did not start.
 void* OpenApart(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& folder);
 /// This program, to start itself as a child.
 std::filesystem::path OwnProgram();

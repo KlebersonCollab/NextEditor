@@ -69,6 +69,7 @@ Json ToJson(const std::vector<Service>& services, const Job& job) {
     }
     Json json = {{"job", job.id}, {"state", StateOf(job)}, {"files", job.files}, {"service", service ? service->name : job.service}, {"seconds", (job.ended ? job.ended : Now()) - job.began}};
     std::string note = job.note;
+    if (!job.progress.empty()) note += (note.empty() ? "" : ". ") + job.progress;
     if (job.question) note = std::format("{}, so the editor asks the person first. Without an answer in 10 minutes it is a no. Only they can answer. Go on with other work, and ask with job, id {}, only when you need it{}", job.question->why, job.id, isAnswer ? ". You can also decide it yourself" : "");
     else if (job.state == Job::State::Working) note += (note.empty() ? "" : ". ") + std::format("Ask with job, id {}. It goes on when you end", job.id);
     if (!note.empty()) json["note"] = note;
@@ -166,18 +167,19 @@ std::optional<Json> Services::WaitForJob(HostCall& call) const {
 Json Services::JobsOf(const std::string& folder) const {
     Json all = Json::array();
     for (const auto& job : m_jobs->All())
-        if (!job->isOfProgram && !folder.empty() && IsSameProject(job->project, PathFrom(folder))) all.push_back({{"job", job->id}, {"state", StateOf(*job)}, {"to", job->to}, {"files", job->files}, {"note", job->state == Job::State::Failed ? job->problem : job->note}});
+        if (!job->isOfProgram && !folder.empty() && IsSameProject(job->project, PathFrom(folder))) all.push_back({{"job", job->id}, {"state", StateOf(*job)}, {"to", job->to}, {"files", job->files}, {"note", job->state == Job::State::Failed ? job->problem : job->progress.empty() ? job->note : job->progress}});
     return {{"jobs", std::move(all)}};
 }
 
-Json Services::Standings() const {
+Json Services::Standings(bool isForSession) const {
     Json all = Json::object();
     const int64_t now = Now();
     for (const KindWords& words : Kinds()) {
         Json& list = all[words.id] = Json::array();
         for (const std::string& id : m_choices.Order(m_services, words.kind)) {
             const Service& service = *Find(m_services, id);
-            const Standing standing = m_choices.Of(service, words.kind, m_keys.Has(id), now);
+            const Standing standing = m_choices.Of(service, words.kind, IsSetUp(service), now);
+            if (isForSession && standing == Standing::NotSetUp) continue;
             Json each = {{"service", id}, {"name", service.name}, {"state", NameOf(standing)}};
             if (const std::optional<Mark> mark = m_choices.MarkOf(id, now); mark && standing != Standing::Ready) each["since"] = mark->since, each["until"] = mark->until;
             if (service.AsksFirst()) each["asksFirst"] = true;
@@ -241,7 +243,7 @@ std::vector<HostOperation> Services::Tools() {
          R"({"id": {"type": "string"}, "seconds": {"type": "number", "description": "How long to wait, 60 by default and at most"}})", {}, RemoteEffect::Reads, kPaying,
          [this](HostBase&, HostCall& call) { return WaitForJob(call); }},
         {"services", "The AI services of the person for each kind of work, in their order, and how each one is: ready, no credit, no key, off or not here yet. Never a key.", "{}", {}, RemoteEffect::Reads, kSessions,
-         [this](HostBase&, HostCall&) -> std::optional<Json> { return Standings(); }},
+         [this](HostBase&, HostCall&) -> std::optional<Json> { return Standings(true); }},
     };
 }
 
@@ -251,16 +253,16 @@ Json Services::Board() const {
     Json kinds = Json::array(), jobs = Json::array(), more = Json::object();
     for (const KindWords& words : Kinds()) kinds.push_back({{"id", words.id}, {"title", words.title}});
     for (const Service& service : m_services) {
-        Json& each = more[service.id] = {{"isOn", m_choices.IsOn(service.id)}, {"isBuilt", service.begin != nullptr}, {"hasKey", m_keys.Has(service.id)}, {"isKeyOptional", service.isKeyOptional}, {"models", Json::object()}};
+        Json& each = more[service.id] = {{"isOn", m_choices.IsOn(service.id)}, {"isBuilt", service.begin || service.isOwn}, {"isOwn", service.isOwn}, {"hasKey", IsSetUp(service)}, {"isKeyOptional", service.isKeyOptional}, {"models", Json::object()}};
         if (const auto left = m_left.find(service.id); left != m_left.end() && left->second.credit && m_keys.Has(service.id)) each["credit"] = left->second.credit->words;
         for (const Kind kind : service.ready) each["models"][WordsOf(kind).id] = m_choices.ModelOf(service, kind);
     }
     for (const auto& job : m_jobs->All()) {
         const Service* service = Find(m_services, job->service);
         jobs.push_back({{"id", job->id}, {"state", StateOf(*job)}, {"service", service ? service->name : ""}, {"to", job->isOfProgram ? "1 answer for a program" : IsAnswer(job->work->kind) ? Jobs::ThingsOf(*job) : job->to}, {"project", PathText(job->project.filename())}, {"began", job->began}, {"ended", job->ended},
-                        {"words", job->question ? job->question->why : job->state == Job::State::Failed ? job->problem : job->note}});
+                        {"words", job->question ? job->question->why : job->state == Job::State::Failed ? job->problem : job->progress.empty() ? job->note : job->progress}});
     }
-    return {{"kinds", std::move(kinds)}, {"order", Standings()}, {"services", std::move(more)}, {"jobs", std::move(jobs)}, {"programs", m_programs.State()}};
+    return {{"kinds", std::move(kinds)}, {"order", Standings(false)}, {"services", std::move(more)}, {"jobs", std::move(jobs)}, {"programs", m_programs.State()}, {"own", m_own.Current() ? own::ToJson(*m_own.Current()) : Json()}};
 }
 
 Json Services::Questions() const {
@@ -354,6 +356,7 @@ std::vector<HostOperation> Services::Operations() {
     std::ranges::move(OfPage(), std::back_inserter(all));
     std::ranges::move(OfImport(), std::back_inserter(all));
     std::ranges::move(OfPrograms(), std::back_inserter(all));
+    std::ranges::move(OfOwnScript(), std::back_inserter(all));
     return all;
 }
 

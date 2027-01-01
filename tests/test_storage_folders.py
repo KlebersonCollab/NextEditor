@@ -485,6 +485,19 @@ class MoveTest(FoldersTest):
         remove(self.others / "moved")
         self.assertEqual(seen(self.others), before)
 
+    def test_a_deleted_folder_leaves_what_is_behind_a_link(self):
+        """A plain remove_all goes through a junction and empties the folder behind it."""
+        folder, before = self.fill(), seen(self.others)
+        junction(folder / "deep/link", self.others)
+        deep = long(folder / ("x" * 120) / ("y" * 120) / ("z" * 40))
+        deep.mkdir(parents=True)
+        (deep / "far.txt").write_text("far", encoding="utf-8")
+        gone = subprocess.run([self.probe, self.project, self.temporary, self.builds, "", "delete", folder], timeout=120)
+        self.assertEqual((gone.returncode, folder.exists(), seen(self.others)), (0, False, before))
+        junction(folder, self.others)
+        gone = subprocess.run([self.probe, self.project, self.temporary, self.builds, "", "delete", folder], timeout=120)
+        self.assertEqual((gone.returncode, os.path.lexists(folder), seen(self.others)), (0, False, before))
+
 
 if __name__ == "__main__":
     unittest.main()

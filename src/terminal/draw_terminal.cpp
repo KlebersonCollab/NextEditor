@@ -3,12 +3,14 @@
 #include "app/commands.h"
 #include "app/panels.h"
 #include "code/script_run.h"
+#include "machines/container.h"
 #include "platform/files.h"
 #include "platform/host.h"
 #include "platform/later.h"
 #include "platform/process.h"
 #include "remote/keepers.h"
 #include "settings/settings.h"
+#include "terminal/container_place.h"
 #include "terminal/shell_console.h"
 #include "terminal/shell_kinds.h"
 #include "terminal/sign_fonts.h"
@@ -19,12 +21,15 @@
 #include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 #include <list>
+#include <map>
 #include <optional>
+#include <thread>
 
 namespace next {
 namespace {
@@ -44,6 +49,8 @@ constexpr double kLongestRedraw = 2;
 /// A folder that does not answer for so long is not waited for.
 constexpr double kLongestLook = 3;
 constexpr int kWheelRows = 3;
+/// Closing waits at most so long for docker.
+constexpr auto kLongestAnswer = std::chrono::seconds(2);
 constexpr float kPasteWidth = 560;
 /// What the question before a paste shows of it.
 constexpr int kPasteLines = 5;
@@ -65,6 +72,22 @@ struct Before {
     std::string keeper;
     /// Says what happened when that keeper is gone.
     std::string gone;
+    /// Where it was in a container.
+    ContainerPlace inside;
+};
+
+/// What a shell in a container has besides.
+struct InContainer {
+    /// Makes the container, or does something with it. The terminal comes after it, in this same shell.
+    std::optional<ContainerWork> work;
+    ContainerDeed deed = ContainerDeed::Open;
+    /// Shows what the commands of the file still do in a container whose terminal is open.
+    bool isRest = false;
+    ContainerPlace place;
+    /// A shell of the session before says where it is, and that file can have been written by others. Nothing is stopped there before
+    /// Docker said that the container is of this project.
+    bool isOurs = false;
+    Later<bool> asking;
 };
 
 struct Shell {
@@ -75,6 +98,7 @@ struct Shell {
     /// The one of its program, until the person gives it another.
     std::string name;
     ShellKind kind;
+    InContainer box;
     /// Why it ended or did not start. The shell stays, so that the person can read it.
     std::string problem;
     /// The last folder that it was known to be in.
@@ -147,6 +171,8 @@ struct Terminals {
     /// Lines that the person wants to paste in a shell that would run them at once, until the answer.
     std::string paste;
     int pastesTo = 0;
+    /// Containers that this window was in, by their number, with what stops at its end.
+    std::map<std::string, ContainerPlace> containers;
 };
 
 Terminals& All() {
@@ -183,7 +209,9 @@ void StartShell(const App& app, Shell& shell, const fs::path& folder) {
     shell.folder = folder;
     if (shell.screen.IsResizing()) shell.screen.FinishResize(); // nothing draws it again before the program starts
     const auto& shared = app.chat.shared;
-    SayStarted(shell, shell.console.Start(PlaceOfKeepers(shared.store, shared.keepersOwner, shared.keepersIdle), {shell.kind.program, shell.kind.arguments, folder}, shell.columns, shell.rows));
+    // Docker writes an advert under a terminal that ends, without this.
+    const std::wstring variables = shell.box.place.container.empty() ? std::wstring() : VariablesWith({L"DOCKER_CLI_HINTS"}, {L"DOCKER_CLI_HINTS=false"});
+    SayStarted(shell, shell.console.Start(PlaceOfKeepers(shared.store, shared.keepersOwner, shared.keepersIdle), {shell.kind.program, shell.kind.arguments, folder, variables}, shell.columns, shell.rows));
 }
 
 /// Starts it in its folder of before, or in the usual one when that is gone or does not answer.
@@ -206,6 +234,11 @@ void StartAfter(const App& app, Shell& shell, const Before& before) {
         // The new shell begins with an empty screen, so the lines go above it.
         shell.screen.Write(text + "\x1b[0m" + std::string(static_cast<size_t>(shell.rows), '\n') + "\x1b[H");
     }
+    if (!before.inside.container.empty()) { // a container starts only when the person opens a terminal in it
+        shell.folder = before.folder, shell.problem = "What ran in the container has ended. Open it again from the menu of a new terminal";
+        if (!shell.refusing.empty()) shell.problem.clear(), shell.box.asking.Drop(), shell.box.place = {}, shell.notice = "What ran here still runs, and only the editor that started it, at another place on the disk, can have it again";
+        return;
+    }
     shell.notice = before.gone;
     if (before.folder.empty()) return StartShell(app, shell, StartFolder(app));
     shell.folder = before.folder, shell.lookingSince = ImGui::GetTime();
@@ -213,6 +246,14 @@ void StartAfter(const App& app, Shell& shell, const Before& before) {
         std::error_code problem;
         return fs::is_directory(folder, problem);
     });
+}
+
+/// Begins what makes the container, in a shell that has no program yet.
+void StartWork(const App& app, Shell& shell, ContainerDeed deed) {
+    // The first terminal of a window runs postAttachCommand.
+    const bool isFirst = std::ranges::none_of(All().shells, [&](const Shell& each) { return each.id != shell.id && each.kind.devcontainer == shell.kind.devcontainer && each.problem.empty(); });
+    shell.folder = app.folder, shell.box.deed = deed;
+    shell.box.work.emplace().Start(deed, {FindDocker(), app.chat.shared.store, app.folder, shell.kind.devcontainer}, isFirst);
 }
 
 /// The new one is on the right of `beside`, or alone.
@@ -226,6 +267,9 @@ void Open(const App& app, const ShellKind& kind, const Shell* beside = nullptr, 
     all.wantsFocus = true;
     shell.name = kind.name;
     shell.kind = kind;
+    shell.box.place = before.inside;
+    if (!before.inside.container.empty()) shell.box.asking.Start([place = before.inside, project = app.folder] { return IsOfProject(place, project); });
+    else if (!kind.devcontainer.empty()) return StartWork(app, shell, ContainerDeed::Open);
     if (before.keeper.empty() || !shell.console.Attach(before.keeper)) return StartAfter(app, shell, before);
     shell.folder = before.folder, shell.comesBack = before;
 }
@@ -234,6 +278,8 @@ void CloseShell(int id) {
     Terminals& all = All();
     const auto found = std::ranges::find(all.shells, id, &Shell::id);
     if (found == all.shells.end()) return;
+    if (found->box.work) found->box.work->Stop();
+    if (found->box.isOurs) EndRuns(found->box.place, {found->box.place.run}, false); // the end of docker exec leaves it there
     const int group = found->group;
     const auto next = all.shells.erase(found);
     if (TerminalHasKeys() && !all.shells.empty()) all.wantsFocus = true; // the person goes on typing in the one that stays
@@ -290,11 +336,68 @@ void TakeKept(Shell& shell, KeptTerminal& console) {
     if (shell.comesBack && console.HasAllBefore()) shell.comesBack.reset(), shell.isFitted = shell.wantsSize = true;
 }
 
+/// Says that the container of these shells is not there any more. Returns them, to be closed.
+std::vector<int> LeaveContainer(const fs::path& file, const std::string& unless) {
+    std::vector<int> left;
+    for (Shell& shell : All().shells) {
+        if (shell.kind.devcontainer != file || shell.box.place.container.empty() || shell.box.place.container == unless) continue;
+        All().containers.erase(shell.box.place.container);
+        shell.box.isOurs = false, left.push_back(shell.id);
+    }
+    return left;
+}
+
+/// The container runs, so the terminal opens in it. What its commands still say goes on in a shell beside it in the list.
+void EnterContainer(App& app, Shell& shell, const ReadyContainer& ready) {
+    ContainerWork work = *std::exchange(shell.box.work, {});
+    Terminals& all = All();
+    ContainerPlace& place = shell.box.place;
+    place = {ready.context, ready.run.container, NewRun(), ready.stopsWithWindow};
+    shell.box.isOurs = true, all.containers[place.container] = place;
+    shell.kind.program = FindDocker(), shell.kind.arguments = TerminalArguments(ready, place.run);
+    shell.notice = ready.notice;
+    // Its terminal begins with an empty screen, so what the work said goes above it.
+    shell.screen.Write("\x1b[0m" + std::string(static_cast<size_t>(shell.rows), '\n') + "\x1b[H");
+    StartShell(app, shell, fs::path(shell.folder));
+    if (work.IsOver() && work.Problem().empty()) return;
+    const auto at = std::ranges::find(all.shells, shell.id, &Shell::id);
+    Shell& rest = *all.shells.emplace(std::next(at), all.columns, all.rows, static_cast<size_t>(GetSettings().Number("terminal.kept-lines")));
+    rest.id = rest.group = ++all.last;
+    rest.name = shell.name + ", its commands";
+    rest.kind = {rest.name, {}, {}, FolderFrom::Nobody, shell.kind.devcontainer};
+    rest.folder = shell.folder, rest.box.work = std::move(work), rest.box.isRest = true;
+}
+
+/// Shows what the work says until a terminal can open. Returns the shells that close now.
+std::vector<int> FollowWork(App& app, Shell& shell) {
+    ContainerWork& work = *shell.box.work;
+    const bool isOver = work.IsOver(); // asked before reading, so that the last lines are not lost
+    Take(shell, work.TakeText());
+    if (const std::optional<ReadyContainer> ready = work.TakeReady()) {
+        EnterContainer(app, shell, *ready);
+        return LeaveContainer(shell.kind.devcontainer, ready->run.container);
+    }
+    if (!isOver) return {};
+    shell.problem = work.Problem();
+    shell.box.work.reset();
+    if (!shell.problem.empty()) return {};
+    std::vector<int> closes{shell.id};
+    if (shell.box.isRest || shell.box.deed == ContainerDeed::Open || shell.box.deed == ContainerDeed::Rebuild) return closes; // the person said No
+    for (const int id : LeaveContainer(shell.kind.devcontainer, "")) closes.push_back(id);
+    app.Notify(LogLevel::Info, "Container", std::format("{} {}", shell.kind.name, shell.box.deed == ContainerDeed::Stop ? "stopped" : "was taken away"));
+    return closes;
+}
+
 void ReadShells(App& app) {
     Terminals& all = All();
     std::vector<int> ended;
     for (Shell& shell : all.shells) {
+        if (const std::optional<bool> isOurs = shell.box.asking.Take(); isOurs && *isOurs) shell.box.isOurs = true, all.containers.try_emplace(shell.box.place.container, shell.box.place);
         if (!shell.problem.empty()) continue;
+        if (shell.box.work) {
+            for (const int id : FollowWork(app, shell)) ended.push_back(id);
+            continue;
+        }
         if (shell.looking.IsWorking()) {
             StartWhenKnown(app, shell);
             continue;
@@ -853,6 +956,7 @@ void DrawList(App& app, bool hasList) {
             NameItem("Name of the terminal");
             ImGui::Separator();
             if (MenuEntry("Kill Terminal", icon::kTrash2)) ended = shell.id;
+            app.containers.DrawDeedEntries(app, shell.kind.devcontainer);
             ImGui::EndPopup();
         } else if (shell.name.empty()) shell.name = shell.kind.name;
         ImGui::PopID();
@@ -884,7 +988,9 @@ void NewTerminal(App& app) {
 
 void SplitTerminal(App& app) {
     app.ShowBottom(BottomTab::Terminal);
-    if (const Shell* shell = Shown()) Open(app, ShellKind(shell->kind), shell);
+    const Shell* shell = Shown();
+    if (shell && !shell->kind.devcontainer.empty() && !app.containers.MayStart(app)) return;
+    if (shell) Open(app, ShellKind(shell->kind), shell);
     else Open(app, UsualShell());
 }
 
@@ -892,6 +998,29 @@ void DrawShellEntries(App& app) {
     if (ImGui::IsWindowAppearing()) All().kinds = FindShells();
     for (const ShellKind& kind : All().kinds)
         if (MenuEntry(kind.name.c_str(), icon::kSquareTerminal)) app.ShowBottom(BottomTab::Terminal), Open(app, kind);
+    app.containers.DrawEntries(app);
+}
+
+void WorkOnContainer(App& app, ContainerDeed deed, const fs::path& file, const std::string& name) {
+    app.ShowBottom(BottomTab::Terminal);
+    Terminals& all = All();
+    Shell& shell = all.shells.emplace_back(all.columns, all.rows, static_cast<size_t>(GetSettings().Number("terminal.kept-lines")));
+    shell.id = shell.group = all.shown = ++all.last;
+    shell.kind = {std::format("Container ({})", name), {}, {}, FolderFrom::Nobody, file};
+    shell.name = shell.kind.name;
+    all.wantsFocus = true;
+    StartWork(app, shell, deed);
+}
+
+fs::path ContainerInFront() {
+    const Shell* shell = Shown();
+    return shell ? shell->kind.devcontainer : fs::path();
+}
+
+std::pair<std::string, ContainerWork*> AskingContainer() {
+    for (Shell& shell : All().shells)
+        if (shell.box.work && shell.box.work->Question()) return {std::format("{} {}", shell.id, shell.name), &*shell.box.work};
+    return {"", nullptr};
 }
 
 void KillTerminal(App& app) {
@@ -920,7 +1049,7 @@ Json KeepTerminals() {
     size_t shown = 0;
     bool isKept = false;
     for (Shell& shell : All().shells) {
-        if (!shell.problem.empty()) continue;
+        if (!shell.problem.empty() || shell.box.work) continue; // a container that is not ready starts again only when the person says so
         if (!shell.comesBack) FollowFolder(shell);
         if (shell.id == All().shown) shown = list.size();
         Json lines = Json::array();
@@ -934,6 +1063,7 @@ Json KeepTerminals() {
         if (shell.comesBack) lines = shell.comesBack->lines;
         list.push_back({{"shell", shell.kind.name}, {"name", shell.name}, {"group", shell.group}, {"share", shell.share}, {"folder", PathText(shell.folder)}, {"lines", std::move(lines)}});
         if (const std::string keeper = shell.console.Keeper(); !keeper.empty()) list.back()["keeper"] = keeper, isKept = true;
+        if (const ContainerPlace& place = shell.box.place; !place.container.empty()) list.back()["container"] = {{"file", PathText(shell.kind.devcontainer)}, {"context", place.context}, {"id", place.container}, {"run", place.run}, {"stops", place.stops}};
     }
     Json kept = {{"list", std::move(list)}, {"shown", shown}};
     if (isKept) kept["window"] = OwnId(), kept["born"] = OwnBirth();
@@ -941,8 +1071,30 @@ Json KeepTerminals() {
 }
 
 void EndTerminals(bool goOn) {
-    for (Shell& shell : All().shells)
-        if (KeptTerminal* kept = shell.console.Kept()) goOn ? kept->Leave() : kept->Kill();
+    // A window that closes right after it opened still hears from docker whose container it is, or that one would run on.
+    const auto until = std::chrono::steady_clock::now() + kLongestAnswer;
+    for (Shell& shell : All().shells) {
+        while (shell.box.asking.IsWorking()) {
+            if (const std::optional<bool> isOurs = shell.box.asking.Take()) shell.box.isOurs = *isOurs;
+            else if (std::chrono::steady_clock::now() > until) break;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    std::map<std::string, std::vector<std::string>> ends; // of each container, what ends in it
+    for (const auto& [container, place] : All().containers) ends[container];
+    std::vector<std::string> stay;
+    for (Shell& shell : All().shells) {
+        KeptTerminal* kept = shell.console.Kept();
+        if (kept) goOn ? kept->Leave() : kept->Kill();
+        const ContainerPlace& place = shell.box.place;
+        if (goOn && kept && shell.problem.empty()) stay.push_back(place.container);
+        else if (shell.box.isOurs) ends[place.container].push_back(place.run), All().containers.try_emplace(place.container, place);
+    }
+    for (const auto& [container, runs] : ends) {
+        const ContainerPlace& place = All().containers.at(container);
+        const bool stops = place.stops && !std::ranges::contains(stay, container);
+        if (stops || !runs.empty()) EndRuns(place, runs, stops);
+    }
 }
 
 bool HasOtherWindow(const Json& terminals) {
@@ -953,23 +1105,35 @@ bool HasOtherWindow(const Json& terminals) {
 
 void RestoreTerminals(App& app, const Json& kept) {
     const std::vector<ShellKind> kinds = FindShells();
-    std::vector<int> opened;
-    int last = 0; // group of the one before
+    const size_t wanted = kept.at("shown").get<size_t>();
+    int shown = 0, last = 0; // group of the one before
+    size_t at = 0;
     // A second window with the same folder leaves the programs to the first, which is still there.
     const bool isOfAnother = HasOtherWindow(kept);
     for (const Json& each : kept.at("list")) {
+        const bool isShown = at++ == wanted;
         const int group = each.value("group", 0);
-        const Shell* beside = group && group == last && !opened.empty() ? Shown() : nullptr;
-        last = group;
+        const Shell* beside = group && group == last ? Shown() : nullptr;
         const auto kind = std::ranges::find(kinds, each.at("shell").get<std::string>(), &ShellKind::name);
-        Before before{.lines = each.at("lines").get<std::vector<std::string>>(), .folder = PathFrom(each.value("folder", "")).make_preferred(), .keeper = isOfAnother ? "" : each.value("keeper", ""), .gone = ""};
+        Before before{.lines = each.at("lines").get<std::vector<std::string>>(), .folder = PathFrom(each.value("folder", "")).make_preferred(), .keeper = isOfAnother ? "" : each.value("keeper", ""), .gone = "", .inside = {}};
         if (!before.keeper.empty()) before.gone = KeptProcess::WasAlone(app.chat.shared.store, before.keeper) ? "No window was open for too long, so what ran here was ended. This is a new terminal" : "What ran here ended with the program that kept it. This is a new terminal";
-        Open(app, kind != kinds.end() ? *kind : UsualShell(), beside, before);
+        ShellKind opens = kind != kinds.end() ? *kind : UsualShell();
+        if (const auto inside = each.find("container"); inside != each.end()) {
+            before.inside = {inside->value("context", ""), inside->value("id", ""), inside->value("run", ""), inside->value("stops", false)};
+            if (isOfAnother || !IsWellFormed(before.inside)) continue;
+            // A file that is not of this project is not opened again by Split.
+            const fs::path file = PathFrom(inside->value("file", "")).make_preferred();
+            const std::vector<fs::path> files = FindDevcontainers(app.folder);
+            const auto own = std::ranges::find_if(files, [&](const fs::path& other) { return PathText(other) == PathText(file); });
+            opens = {each.at("shell").get<std::string>(), {}, {}, FolderFrom::Nobody, own == files.end() ? fs::path() : *own};
+        }
+        Open(app, opens, beside, before);
         Shown()->share = std::clamp(each.value("share", 1.0f), 0.01f, 100.0f);
         if (const std::string name = each.value("name", ""); !name.empty() && name != each.at("shell").get<std::string>()) Shown()->name = name;
-        opened.push_back(All().shown);
+        last = group; // not of one that was left out
+        if (isShown) shown = All().shown;
     }
-    if (const size_t shown = kept.at("shown").get<size_t>(); shown < opened.size()) All().shown = opened[shown];
+    if (shown) All().shown = shown;
     All().wantsFocus = false;
 }
 

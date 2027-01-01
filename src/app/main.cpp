@@ -499,6 +499,10 @@ void RunWindow(Host& host, const Arguments& arguments, const fs::path& store, ne
     app.chat.Open(app, AgentPlaces(arguments, store, entry)); // before the session, whose tabs of the agent are its conversations
     if (!store.empty()) app.board.Open(store / "boards" / sessions.File().filename(), IsDrivenAsPerson(arguments, store)); // a step never answers for the person
     app.storagePage.isDriven = IsDrivenAsPerson(arguments, store); // nor moves or cleans a folder
+    app.containers.isDriven = app.storagePage.isDriven;            // nor lets a container reach this PC
+    app.ownScript.isDriven = app.storagePage.isDriven;             // nor names a program that runs by itself
+    app.keyImport.isDriven = app.storagePage.isDriven;             // nor brings the keys of .env files
+    app.programAccess.isDriven = app.storagePage.isDriven;         // nor lets programs ask for models
     app.supervisor.steps.Open(app.chat.Folder(), store, store.empty() ? fs::path() : store / "steps" / sessions.File().filename());
     sessions.Restore(app);
     for (const fs::path& file : files) app.OpenText(app.Relative(file));

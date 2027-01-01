@@ -2,6 +2,7 @@
 #include "nexthost/models/address.h"
 #include "nexthost/places.h"
 #include "nexthost/server.h"
+#include "nexthost/services/own_keeper.h"
 #include "platform/crash_report.h"
 #include "platform/files.h"
 #include "platform/process.h"
@@ -24,6 +25,7 @@
 ///   --keep <name>          keeps one program for the windows instead (nexthost/keep/keeper.h), for --idle seconds without one
 ///
 /// For checks:
+///   --run <folder>         keeps one run of the 3D script of the person instead (nexthost/services/own_keeper.h)
 ///   --owner <process>      ends with this process, and takes the windows that nobody sees
 ///   --hidden               nothing that it starts shows itself
 ///   --idle <seconds>       how long it stays when nothing needs it
@@ -46,7 +48,7 @@ struct Arguments {
     next::HostServer::Options host;
     std::vector<std::string> forced;
     std::string crashReport, keeps;
-    fs::path log, breaksAt;
+    fs::path log, breaksAt, runs;
     std::string openRouter = next::models::kOpenRouter;
     std::optional<std::string> router;
     int modelsPort = -1;
@@ -77,6 +79,7 @@ Arguments Parse() {
         else if (name == L"--owner") arguments.host.owner = std::wcstoul(values[i], nullptr, 10);
         else if (name == L"--idle") arguments.host.idle = std::wcstod(values[i], nullptr);
         else if (name == L"--keep") arguments.keeps = text;
+        else if (name == L"--run") arguments.runs = fs::absolute(value);
         else if (name == L"--set") arguments.forced.push_back(text);
         else if (name == L"--crash-report") arguments.crashReport = text;
         else if (name == L"--log") arguments.log = value;
@@ -108,6 +111,7 @@ bool PrepareSettings(const Arguments& arguments) {
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     Arguments arguments = Parse();
     if (!arguments.crashReport.empty()) return next::WriteCrashReport(arguments.crashReport, arguments.log, {}, {});
+    if (arguments.isUnderstood && !arguments.runs.empty()) return next::services::own::RunKeeper(arguments.runs);
     const wchar_t* data = _wgetenv(L"APPDATA");
     const fs::path ofPerson = data ? fs::path(data) / "NextEditor" : fs::path();
     next::HostServer::Options& host = arguments.host;

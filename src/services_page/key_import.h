@@ -25,6 +25,8 @@ public:
     bool TakePress(const std::string& number);
     /// What is on the screen, for a check. Null while it is closed.
     Json State() const;
+    /// Steps stand for the person and their accounts are at stake, so nothing is pressed.
+    bool isDriven = false;
 
 private:
     /// What the host said. The page may be closed by then.

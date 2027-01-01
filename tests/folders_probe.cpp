@@ -2,6 +2,7 @@
 //   probe <project> <temporary> <builds> <more, with commas> list
 //   probe <project> <temporary> <builds> <more, with commas> move|clean|back <kind>:<name> [<step> <what happens there>]
 #include "platform/files.h"
+#include "platform/move_files.h"
 #include "platform/process.h"
 #include "storage/folders.h"
 #include <array>
@@ -39,6 +40,7 @@ int wmain(int count, wchar_t** words) {
     const auto text = [&](int i) { return i < count ? PathText(words[i]) : std::string(); };
     StorageScope scope{words[1], words[2], words[3], {}};
     for (const auto part : text(4) | std::views::split(',')) scope.more.emplace_back(part.begin(), part.end());
+    if (text(5) == "delete") return DeleteOnDisk(words[6]) ? 0 : 1;
     StorageWork work;
     std::vector<StorageRow> rows = FindStorage(scope, work.copy.isStopped);
     nlohmann::json said = nlohmann::json::array();

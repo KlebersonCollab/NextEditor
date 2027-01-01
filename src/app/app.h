@@ -21,9 +21,11 @@
 #include "rulebook/rulebook.h"
 #include "services_page/key_box.h"
 #include "services_page/key_import.h"
+#include "services_page/own_script.h"
 #include "services_page/programs.h"
 #include "services_page/question.h"
 #include "settings/storage_page.h"
+#include "terminal/container_menu.h"
 #include "storage/places.h"
 #include "ui/register_offer.h"
 #include "update/release.h"
@@ -339,6 +341,8 @@ public:
     KeyImport keyImport;
     /// Where the person lets the programs of a project ask the AI services.
     ProgramAccess programAccess;
+    /// Where the person names the script of theirs that makes 3D models.
+    OwnScript ownScript;
     /// What the person is asked before an AI service is paid.
     ServiceQuestion serviceQuestion;
     Plugins plugins;
@@ -362,6 +366,8 @@ public:
     Updates updates;
     /// The folders of caches of a project, in Settings.
     StoragePage storagePage;
+    /// The container of the project, in the menus and the questions.
+    ContainerMenu containers;
     /// Newer releases on GitHub, for an editor that is one.
     Releases releases;
     /// Programs that know a language and find errors in the open files.

@@ -125,6 +125,7 @@ std::optional<Json> Run(App& app, RemoteCall& call) {
     if (!call.frames) {
         if (id == "app.upgrade") throw std::runtime_error("Only the person upgrades the editor, with the button Upgrade or the command in the palette");
         if (id == "git.push-all") throw std::runtime_error("The person runs this command. Use the tool push_all, which has its own permission");
+        if (id.starts_with("container.")) throw std::runtime_error("Only the person starts, stops or changes the container of a project. They have this command in the palette");
         if (id == "agent.trust") throw std::runtime_error("Only the person says which folder they trust. They have this command in the palette");
         call.notes["log"] = app.NextMessage();
         const auto has = [&](const Plugin& plugin) { return std::ranges::contains(plugin.commands, id, &PluginCommand::id); };

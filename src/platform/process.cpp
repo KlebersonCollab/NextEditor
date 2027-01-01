@@ -401,6 +401,15 @@ std::vector<std::string> ChildProcess::ReadLines() {
     return lines;
 }
 
+std::vector<std::string> ChildProcess::ReadLastLines() {
+    std::vector<std::string> lines;
+    // A full pipe and not more, because something that the program left running can write for hours.
+    for (std::size_t read = 0; read <= kPipeSize; read += kMaxReadPerFrame)
+        for (std::string& line : ReadLines()) lines.push_back(std::move(line));
+    if (m_state && !m_state->pending.empty()) lines.push_back(std::exchange(m_state->pending, {}));
+    return lines;
+}
+
 bool ChildProcess::IsRunning() const { return m_state && m_state->process && WaitForSingleObject(m_state->process, 0) == WAIT_TIMEOUT; }
 
 unsigned long ChildProcess::ExitCode() const {
@@ -482,7 +491,7 @@ bool CreateFromDesktop(const std::filesystem::path& program, std::wstring comman
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
     InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
     UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof parent, nullptr, nullptr);
-    const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, folder.empty() ? nullptr : folder.c_str(),
+    const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, folder.empty() ? nullptr : folder.c_str(),
                                         &startup.StartupInfo, &information);
     DeleteProcThreadAttributeList(startup.lpAttributeList);
     CloseHandle(parent);
@@ -511,7 +520,7 @@ void* OpenApart(const std::filesystem::path& program, const std::vector<std::str
     if (IsInJob() && CreateFromDesktop(program, command, folder, information)) return information.hProcess;
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.empty() ? nullptr : folder.c_str(), &startup, &information)) return nullptr;
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, folder.empty() ? nullptr : folder.c_str(), &startup, &information)) return nullptr;
     CloseHandle(information.hThread);
     return information.hProcess;
 }

@@ -19,7 +19,7 @@ constexpr double kFirstRest = 10, kMostRest = 120; // seconds
 /// Before the only other try of a service that did not answer.
 constexpr double kAfterBroken = 2;
 /// Between two looks at something that goes on at a service, how many in a row may fail, and how long it may take.
-constexpr double kLookEvery = 5, kMostLook = 30;
+constexpr double kLookEvery = 5, kMostLook = 30, kLookAtOwn = 1;
 constexpr int kMostSilent = 12;
 constexpr int64_t kLongestWork = 2 * 3600;
 /// Jobs that ended stay for whoever asks.
@@ -50,6 +50,7 @@ std::string Words(const Service& service, Standing standing, int64_t until, int6
     case Standing::Off: return std::format("{} is off", service.name);
     case Standing::NoKey: return std::format("{} has no key", service.name);
     case Standing::KeyRefused: return std::format("{} did not take its key", service.name);
+    case Standing::NotSetUp: return std::format("{} is not set up", service.name);
     case Standing::Empty: break;
     }
     return std::format("{} has no credit{}{}", service.name, when.empty() ? "" : " ", when);
@@ -71,6 +72,7 @@ std::string Jobs::WhyNot(const Job& job, const Service& service) const {
     const std::optional<Mark> mark = m_choices.MarkOf(service.id, now);
     // Nobody knows when some credits come back, so the next one who asks finds out.
     if (standing != Standing::Ready && (standing != Standing::Empty || mark->until)) return Words(service, standing, mark ? mark->until : 0, now);
+    if (service.isOwn) return m_outside.whyNot ? m_outside.whyNot(*job.work) : Words(service, Standing::NotSetUp, 0, now);
     if (const size_t pictures = job.work->from.size(); pictures > service.mostPictures) return std::format("{} does not take {} pictures to start from", service.name, pictures);
     return {};
 }
@@ -139,14 +141,15 @@ std::string Jobs::PriceOf(const Job& job) const {
 
 std::string Jobs::WhyAsk(const Job& job) const {
     const Service& service = *services::Find(m_services, job.service);
-    if (std::ranges::contains(job.allowed, job.service)) return {};
+    if (service.isOwn || std::ranges::contains(job.allowed, job.service)) return {};
     if (service.isPaidByUse) return std::format("{} is paid by use: each request costs money", service.name);
     if (service.AsksFirst()) return std::format("{} takes credit that was bought before", service.name);
     const KindWords& words = WordsOf(job.work->kind);
     if (!words.mostInHour || job.wasSent || !job.allowed.empty()) return {};
     int made = 0;
+    const auto costs = [&](const Job& each) { const Service* by = services::Find(m_services, each.service); return !by || !by->isOwn; };
     for (const auto& each : m_jobs)
-        if (each->wasSent && each->work->kind == job.work->kind && each->began > m_outside.now() - kHour && IsSameProject(each->project, job.project)) made += each->count;
+        if (each->wasSent && costs(*each) && each->work->kind == job.work->kind && each->began > m_outside.now() - kHour && IsSameProject(each->project, job.project)) made += each->count;
     return made + job.count > words.mostInHour ? std::format("This project had {} {} made in the last hour", made, made == 1 ? words.one : words.many) : "";
 }
 
@@ -202,6 +205,12 @@ Work Jobs::WorkFor(const Job& job, const Service& service) const {
 
 void Jobs::Send(Job& job) {
     const Service& service = *services::Find(m_services, job.service);
+    if (service.isOwn) {
+        const bool isLook = job.step == Job::Step::Look;
+        if (!isLook) m_outside.keep(); // so that its number is never given again
+        job.wasSent = true;
+        return Take(job, isLook ? m_outside.look(job) : m_outside.begin(job));
+    }
     if (job.step != Job::Step::Look) job.step = service.upload && job.uploaded.size() < job.work->from.size() ? Job::Step::Upload : Job::Step::Begin;
     WebRequest request;
     switch (job.step) {
@@ -222,16 +231,23 @@ void Jobs::Again(Job& job, double seconds) { job.at = m_outside.steady() + secon
 void Jobs::Take(Job& job, Outcome outcome) {
     const Service& service = *services::Find(m_services, job.service);
     const bool isLook = job.step == Job::Step::Look;
+    job.progress = std::move(outcome.progress);
+    if (service.isOwn && outcome.answer != Answer::Done && outcome.answer != Answer::Working) {
+        // Never on to another service: the next one gets the pictures and costs money, and nobody asked for that.
+        for (Outcome::Result& result : outcome.results) job.files.push_back(std::move(result.file));
+        return Fail(job, WithReason(std::format("{} did not make it, and no other service was asked", service.name), outcome.reason));
+    }
     switch (outcome.answer) {
     case Answer::Done:
         if (job.step != Job::Step::Upload) return Keep(job, outcome);
         job.uploaded.push_back(std::move(outcome.handle));
         return Again(job, 0);
     case Answer::Working:
-        if (!service.look) return Fail(job, std::format("{} did not say how to go on", service.name));
-        if (m_outside.now() - job.began > kLongestWork) return Fail(job, std::format("{} took too long", service.name));
+        if (!service.look && !service.isOwn) return Fail(job, std::format("{} did not say how to go on", service.name));
+        if (!service.isOwn && m_outside.now() - job.began > kLongestWork) return Fail(job, std::format("{} took too long", service.name));
         if (!outcome.handle.empty()) job.handle = std::move(outcome.handle);
         job.step = Job::Step::Look, job.silent = 0;
+        if (service.isOwn) return Again(job, kLookAtOwn);
         return Again(job, outcome.until ? std::clamp(static_cast<double>(outcome.until - m_outside.now()), 1.0, kMostLook) : kLookEvery);
     case Answer::Slow: {
         const double rest = outcome.until ? static_cast<double>(std::max<int64_t>(1, outcome.until - m_outside.now())) : kFirstRest * std::pow(2, job.slow);
@@ -283,14 +299,17 @@ void Jobs::Keep(Job& job, const Outcome& outcome) {
         if (job.isOfProgram) return;
         return m_outside.tell("job.ended", ThingsOf(job), service, &job);
     }
-    try {
+    if (service.isOwn) {
+        for (const Outcome::Result& result : outcome.results) job.files.push_back(result.file);
+        if (++job.made < job.count) return job.handle.clear(), job.step = Job::Step::Begin, Again(job, 0);
+    } else try {
         for (const Outcome::Result& result : outcome.results)
             if (static_cast<int>(job.files.size()) < job.count) job.files.push_back(m_outside.save(job, result.bytes));
     } catch (const std::exception& wrong) {
         return Fail(job, std::format("{} made it, but the file could not be written: {}", service.name, wrong.what()));
     }
     // The ones that are missing, when a service makes one at a time.
-    if (static_cast<int>(job.files.size()) < job.count) return job.step = Job::Step::Begin, job.slow = job.broken = 0, job.waited = 0, Again(job, 0);
+    if (!service.isOwn && static_cast<int>(job.files.size()) < job.count) return job.step = Job::Step::Begin, job.slow = job.broken = 0, job.waited = 0, Again(job, 0);
     job.state = Job::State::Done, job.ended = m_outside.now(), job.problem.clear(), job.cost = outcome.cost;
     m_outside.tell("job.ended", Joined(job.files, ", "), service, &job);
 }
@@ -321,6 +340,7 @@ Json Jobs::Kept() const {
                                            {"to", job->to}, {"session", job->session}, {"asked", job->asked}, {"service", job->service}, {"files", job->files}, {"note", job->note}, {"problem", job->problem}, {"cost", job->cost}, {"began", job->began}, {"ended", job->ended}, {"sent", job->wasSent}});
         if (job->state != Job::State::Working) continue; // what was asked for is not kept longer than it is needed
         each["prompt"] = job->work->prompt, each["size"] = job->work->size, each["format"] = job->work->format, each["voice"] = job->work->voice, each["seconds"] = job->work->seconds, each["from"] = job->from;
+        each["made"] = job->made;
         if (job->work->kind == Kind::Judge) each["questions"] = job->work->questions, each["options"] = job->work->options, each["levels"] = job->work->levels;
         each["mayBeMade"] = job->isSending && job->step == Job::Step::Begin;
         if (job->step == Job::Step::Look) each["handle"] = job->handle;
@@ -335,7 +355,7 @@ void Jobs::Resume(const Json& kept) {
         if (kind == Kinds().end()) continue; // of a newer editor
         const std::string state = each.at("state");
         const auto files = [&](const char* name) { return each.value(name, std::vector<std::string>()); };
-        Job made{.id = each.at("id"), .work = std::make_shared<const Work>(Work{.kind = kind->kind}), .from = files("from"), .count = each.at("count"), .project = PathFrom(each.at("project").get<std::string>()), .to = each.at("to"), .session = each.at("session"), .asked = each.at("asked"),
+        Job made{.id = each.at("id"), .work = std::make_shared<const Work>(Work{.kind = kind->kind}), .from = files("from"), .count = each.at("count"), .made = each.value("made", 0), .project = PathFrom(each.at("project").get<std::string>()), .to = each.at("to"), .session = each.at("session"), .asked = each.at("asked"),
                  .state = state == "working" ? Job::State::Working : state == "done" ? Job::State::Done : Job::State::Failed, .service = each.at("service"), .files = files("files"), .note = each.at("note"), .problem = each.at("problem"), .cost = each.value("cost", ""),
                  .began = each.at("began"), .ended = each.at("ended"), .handle = each.value("handle", ""), .wasSent = each.value("sent", false)};
         for (const Json& left : each.value("left", Json::array())) made.left.push_back({left.at("service"), left.at("why")});
@@ -345,8 +365,9 @@ void Jobs::Resume(const Json& kept) {
         Work work{.kind = kind->kind, .prompt = each.at("prompt"), .size = each.at("size"), .format = each.at("format"), .voice = each.value("voice", ""), .seconds = each.value("seconds", 0.0), .questions = files("questions"), .options = files("options"), .levels = files("levels")};
         const Service* service = services::Find(m_services, job.service);
         if (!service || !service->Can(kind->kind)) Fail(job, "The editor ended while it was being made, and its service is not here any more");
+        else if (service->isOwn && job.handle.empty() && !m_outside.hasKey(*service)) Fail(job, std::format("The person turned {} off", service->name));
         else if (each.value("mayBeMade", false)) Fail(job, std::format("The editor ended while {} was making it. It may have been made and counted there, so it was not asked for again", service->name));
-        else if (!job.handle.empty() && service->look) job.step = Job::Step::Look;
+        else if (!job.handle.empty() && (service->look || service->isOwn)) job.step = Job::Step::Look;
         else try {
             if (IsAnswer(kind->kind)) work.files = m_outside.texts(job);
             else for (const std::string& from : job.from) work.from.push_back(m_outside.picture(job, from));

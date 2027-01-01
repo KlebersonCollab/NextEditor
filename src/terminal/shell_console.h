@@ -17,6 +17,8 @@ public:
         std::filesystem::path file;
         std::vector<std::string> arguments;
         std::filesystem::path folder;
+        /// As VariablesWith makes them. Empty: those of the editor.
+        std::wstring variables = {};
     };
 
     /// Returns what went wrong, empty when nothing did. With a place it goes in a keeper there, and what goes wrong with that comes later,

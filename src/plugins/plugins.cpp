@@ -3,6 +3,7 @@
 #include "app/commands.h"
 #include "platform/files.h"
 #include "platform/host.h"
+#include "platform/move_files.h"
 #include "platform/programs.h"
 #include "settings/settings.h"
 #include "ui/icons.h"
@@ -166,7 +167,7 @@ bool Plugins::Add(App& app, const PluginPackage& package, PluginPlace place, boo
     // The new files are complete before the old ones leave.
     const std::filesystem::path target = app.Resolve(folder), arriving = target.parent_path() / (".arriving-" + package.id);
     std::error_code failure;
-    std::filesystem::remove_all(arriving, failure);
+    DeleteOnDisk(arriving);
     std::string problem = WritePlugin(arriving, package);
     Plugin* old = Find(package.id);
     const bool isOn = !isUpdate || !old || old->enabled;
@@ -175,7 +176,7 @@ bool Plugins::Add(App& app, const PluginPackage& package, PluginPlace place, boo
     if (problem.empty()) std::filesystem::rename(arriving, target, failure), problem = failure ? failure.message() : "";
     if (problem.empty()) problem = WritePluginSource(target, package.source);
     if (!problem.empty()) {
-        std::filesystem::remove_all(arriving, failure);
+        DeleteOnDisk(arriving);
         app.Notify(LogLevel::Error, "Plugins", std::format("{} was not written: {}", folder, problem));
         return false;
     }

@@ -3,10 +3,12 @@ that no value of a key is ever written. No real service and no real key take par
 
 Build first (zig build), then: python scripts/test.py services
 """
+import _winapi
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
+import os
 import re
 import secrets
 import shutil
@@ -16,6 +18,7 @@ import textwrap
 import threading
 import time
 import unittest
+from unittest import mock
 
 from editor import ROOT, command, nexteditor, wait_until
 from fake_services import (
@@ -536,6 +539,21 @@ class ServicesTest(HostTest):
 
     def trust(self, *folders):
         (self.store / "assistant.json").write_text(json.dumps({"trusted": [folder.as_posix() for folder in folders]}), encoding="utf-8")
+
+    def page_options(self):
+        """Accounts of the test: with those of the person no step presses what is about keys and programs."""
+        home = self.store / "home"
+        home.mkdir(exist_ok=True)
+        return ("--accounts", str(home))
+
+    def as_the_person(self):
+        """Steps with the settings of the editor of the person: their folder in APPDATA leads to the store of the test."""
+        data = self.store.parent / "AppData"
+        data.mkdir()
+        self.addCleanup(os.rmdir, data)
+        _winapi.CreateJunction(str(self.store), str(data / "NextEditor"))
+        self.addCleanup(os.rmdir, data / "NextEditor")
+        return mock.patch.dict(os.environ, APPDATA=str(data))
 
     def sealed(self, key):
         return by_windows("CryptProtectData", key.encode()).hex()
@@ -1124,7 +1142,7 @@ class ProgramTest(ServicesTest):
 
     def play_page(self, *steps):
         """The states that the page printed, in a window that is tall enough for all of it."""
-        return self.play_remembering("run tools.services", 'until "programs":{', "wait 5", *steps, extra=(*ON, "--size", "1600x1900"))
+        return self.play_remembering("run tools.services", 'until "programs":{', "wait 5", *steps, extra=(*ON, "--size", "1600x1900", *self.page_options()))
 
     def test_a_press_in_the_page_gives_a_token(self):
         """The token goes to the clipboard and nowhere else. A field for a key takes it from there, and so the test gets it."""
@@ -1160,6 +1178,13 @@ class ProgramTest(ServicesTest):
         printed = self.play_page('click "Let this project ask"', "wait 30", "state", 'click "Turn it on"', "wait 5", 'click "Let this project ask"', 'until has to trust this folder', "state")
         self.assertEqual([each["programAccess"]["isCopied"] for each in printed if "programAccess" in each], [False, False])
         self.assertEqual(printed[0]["programAccess"]["problem"], "")
+        self.assertEqual(self.programs()["projects"], [])
+
+    def test_steps_with_the_settings_of_the_person_press_nothing(self):
+        """A program could start an editor with steps to get a token for itself."""
+        self.start(openrouter=chat("Yes."))
+        with self.as_the_person():
+            self.play_page('click "Let this project ask"', "wait 60")
         self.assertEqual(self.programs()["projects"], [])
 
     def test_an_agent_does_not_press_for_a_token(self):
@@ -1568,6 +1593,14 @@ class PageTest(ServicesTest):
         states = [each["keyImport"] for each in printed if "keyImport" in each]
         self.assertEqual((states[0]["found"], len(states[1]["found"]["keys"]), states[1]["problem"]), (None, 4, ""))
 
+    def test_steps_with_the_settings_of_the_person_press_nothing(self):
+        """A program could start an editor with steps to bring the keys of a folder that it wrote."""
+        self.write_env()
+        with self.as_the_person():
+            printed = self.play_page(self.LOOK[0], "wait 5", 'click "Look for keys"', "wait 60", "state")
+        state = next(each["keyImport"] for each in printed if "keyImport" in each)
+        self.assertEqual((state["found"], state["isWaiting"], self.kept_keys()), (None, False, {}))
+
     def test_no_program_brings_keys_from_env_files(self):
         before = self.write_env()
         editor = self.open_page("see Bring keys from .env files")
@@ -1670,7 +1703,7 @@ class PageTest(ServicesTest):
     def play_page(self, *steps):
         """The states that the page printed, from a window that ends. Its command line has the key, so it is gone before the look."""
         self.start_host()
-        return self.play_remembering("run tools.services", "see Add a key", *steps, extra=ON)
+        return self.play_remembering("run tools.services", "see Add a key", *steps, extra=(*ON, *self.page_options()))
 
     def test_an_agent_is_kept_out_while_a_key_is_typed(self):
         editor = self.open_page("see Add a key", "wait 30", 'click "Add a key"', "wait 5", f"type {self.key[:9]}")

@@ -61,7 +61,7 @@ bool ProgramAccess::TakePress(const std::string& number) {
 Json ProgramAccess::State() const { return {{"isWaiting", m_said->isWaiting}, {"isCopied", m_said->isCopied}, {"problem", m_said->problem}}; }
 
 void ProgramAccess::GiveToken(App& app, const std::string& folder) {
-    if (IsAgentInput()) return;
+    if (IsAgentInput() || isDriven) return;
     m_said = std::make_shared<Said>();
     const auto token = std::make_shared<Wiped>();
     std::string sealed;
@@ -78,7 +78,7 @@ void ProgramAccess::GiveToken(App& app, const std::string& folder) {
 }
 
 void ProgramAccess::TakeBack(App& app, const std::string& folder) {
-    if (IsAgentInput()) return;
+    if (IsAgentInput() || isDriven) return;
     m_said = std::make_shared<Said>();
     m_said->isWaiting = true;
     app.link.Ask("services.programs", {{"folder", folder}}, [said = m_said](const Json&, const std::string& problem) { said->isWaiting = false, said->problem = problem; });
@@ -109,7 +109,7 @@ void ProgramAccess::Draw(App& app, const Json& known) {
     Wrapped("A program of yours can ask a model too, without a key in it. It asks NextEditor, at an address on this computer and with a token of its project. You are asked before anything is paid, as with a session.", color::kMuted);
     if (!m_said->problem.empty()) Wrapped(m_said->problem, color::kGold);
     if (!problem.empty()) Wrapped(problem, color::kGold);
-    ImGui::BeginDisabled(IsAgentInput());
+    ImGui::BeginDisabled(IsAgentInput() || isDriven);
     const bool canAsk = GetSettings().On("remote.enabled");
     if (!canAsk && !folder.empty()) {
         Wrapped("A new token needs the setting \"Let other programs control the editor\". With it off, NextEditor cannot make sure that it was you who pressed the button. You can turn it off again afterwards.", color::kGold);

@@ -11,7 +11,7 @@ A session in any project asks for an image, a 3D model, a voice, a sound or the 
 | Kind | Tool | Order to begin with |
 |------|------|---------------------|
 | `image` | `generate_image` | GPT, then Higgsfield |
-| `model-3d` | `generate_3d` | Meshy, then Rodin through Higgsfield, then Tripo, then Hitem3D |
+| `model-3d` | `generate_3d` | `Our 3D`, [a script of the person](remote-machines.md#the-own-3d-script) when they named one, which has no key and no model and costs nothing. Then Meshy, Rodin through Higgsfield, Tripo and Hitem3D |
 | `speech` | `generate_speech` | ElevenLabs |
 | `sound` | `generate_sound` | ElevenLabs |
 | `chat` | `ask_model` | The local router, only with its key, then OpenRouter, then Kimi |

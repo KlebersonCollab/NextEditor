@@ -742,6 +742,7 @@ void DrawWorkbench(App& app) {
     app.ssh.DrawQuestion(app);
     app.serviceQuestion.Draw(app);
     app.storagePage.DrawQuestion(app);
+    app.containers.DrawQuestion(app);
     app.serviceKey.Draw(app);
     DrawCrashNotice(app);
     DrawGuardNotice(app);

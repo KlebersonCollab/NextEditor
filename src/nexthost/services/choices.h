@@ -17,8 +17,8 @@ struct Mark {
     int64_t until = 0;
 };
 
-enum class Standing { Ready, NotBuilt, Off, NoKey, KeyRefused, Empty };
-/// "ready", "not here yet", "off", "no key", "key refused" or "no credit".
+enum class Standing { Ready, NotBuilt, Off, NoKey, KeyRefused, Empty, NotSetUp };
+/// "ready", "not here yet", "off", "no key", "key refused", "no credit" or "not set up".
 const char* NameOf(Standing standing);
 
 /// What the person chose for the whole computer, and what the host learned of each service. In services/state.json, which never has

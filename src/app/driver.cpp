@@ -117,6 +117,7 @@ std::string StateOf(App& app) {
     if (const std::string agent = app.chat.State(app); !agent.empty()) text += "," + agent;
     if (IsInFront(app, BottomTab::Terminal)) text += "," + ShellState();
     if (const std::string storage = app.storagePage.State(); !storage.empty()) text += "," + storage;
+    if (const std::string containers = app.containers.State(); !containers.empty()) text += "," + containers;
     text += ",\"servers\":" + app.servers.State() + ",\"rename\":" + app.servers.rename.State();
     if (const std::string own = editor ? editor->State() : ""; !own.empty()) text += "," + own;
     return text + "}";

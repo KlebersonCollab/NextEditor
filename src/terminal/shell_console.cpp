@@ -8,7 +8,7 @@ std::string ShellConsole::Start(const std::optional<KeeperPlace>& place, Program
     m_program = std::move(program), m_columns = columns, m_rows = rows;
     if (!place) return StartWithout();
     m_kept.emplace();
-    m_problem = m_kept->Start(*place, m_program.file, m_program.arguments, m_program.folder, columns, rows);
+    m_problem = m_kept->Start(*place, m_program.file, m_program.arguments, m_program.folder, columns, rows, m_program.variables);
     return "";
 }
 
@@ -26,7 +26,7 @@ std::string ShellConsole::Refusal() const {
 
 std::string ShellConsole::StartWithout() {
     m_kept.reset();
-    const std::string problem = m_own.Start(m_program.file, m_program.arguments, m_program.folder, m_columns, m_rows);
+    const std::string problem = m_own.Start(m_program.file, m_program.arguments, m_program.folder, m_columns, m_rows, m_program.variables);
     if (problem.empty()) m_own.Write(std::exchange(m_typed, {}));
     return problem;
 }

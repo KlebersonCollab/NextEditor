@@ -918,11 +918,13 @@ void Assistant::AskTrust(App& app, const OtherWindow& other, const std::string& 
     }
 }
 
-void Assistant::AskTrust() {
+bool Assistant::IsFolderTrusted() const { return IsTrusted(m_folder); }
+
+void Assistant::AskTrust(const std::string& why) {
     if (IsAgentInput() || IsTrusted()) return;
     const std::string folder = KeyOf(m_folder);
     std::erase_if(m_trustQuestions, [&](const TrustQuestion& each) { return each.folder == folder; });
-    m_trustQuestions.insert(m_trustQuestions.begin(), {folder, "The conversations of this window and those of other windows send messages to each other only between folders that you trust."});
+    m_trustQuestions.insert(m_trustQuestions.begin(), {folder, why});
 }
 
 std::vector<std::string> Assistant::Works() const {

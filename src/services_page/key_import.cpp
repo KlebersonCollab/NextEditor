@@ -58,7 +58,7 @@ Json KeyImport::State() const {
 }
 
 void KeyImport::Look(App& app) {
-    if (IsAgentInput()) return;
+    if (IsAgentInput() || isDriven) return;
     m_said = std::make_shared<Said>();
     m_ticked.clear();
     m_looked = m_folder;
@@ -70,7 +70,7 @@ void KeyImport::Look(App& app) {
 }
 
 void KeyImport::Bring(App& app) {
-    if (IsAgentInput()) return;
+    if (IsAgentInput() || isDriven) return;
     Json keys = Json::array();
     for (const auto& [service, index] : m_ticked) {
         const Json& find = m_said->found["keys"][index];
@@ -101,7 +101,7 @@ void KeyImport::Draw(App& app) {
     ImGui::PopFont();
     Wrapped("The editor looks for .env files in the folder that you choose and three levels below it. You see the names of what it finds, never a key, and only what you tick comes. The files are read and never changed.", color::kMuted);
     ImGui::Spacing();
-    ImGui::BeginDisabled(IsAgentInput());
+    ImGui::BeginDisabled(IsAgentInput() || isDriven);
     const bool canAsk = GetSettings().On("remote.enabled"), isShut = m_said->isWaiting || !canAsk;
     if (!canAsk) {
         Wrapped("First turn on the setting \"Let other programs control the editor\". A program of the editor reads the files, and with the setting off it cannot ask this window if it was you who pressed the button. You can turn it off again when the keys are here.", color::kGold);

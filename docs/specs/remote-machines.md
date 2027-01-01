@@ -1,6 +1,6 @@
 # Run it somewhere else: containers and other computers
 
-Built so far, and not in the window yet: `src/machines/` reads `devcontainer.json` with the label of the image, finds what reaches out, and makes the arguments of `docker` (`tests/test_container.py`). Nothing starts a container. All of it is a part of the [host](nexthost.md), and other computers are reached by the [network of the team](team-network.md). What is marked with (?) was not tried or confirmed.
+Built so far is step 1: a terminal in the container of a project, on this PC. **Container (name)** is in the menu of a new terminal when the project has a `devcontainer.json`. The palette has **Container: New Terminal in the Container**, **Rebuild...**, **Stop...**, **Take Away...** and **Use an Image...**, and the right click on the tab of such a terminal has the three deeds too (a tab is there from the second terminal on). `src/machines/` reads the file, asks and runs `docker`; `src/terminal/container_menu.*` has the menu and the questions; `src/terminal/container_place.*` ends what ran. The tests (`tests/test_container.py`, `tests/test_container_window.py`) use a stand-in for Docker. Not there yet: ports, the card, **Run on**, agents in a container, Features, Docker Compose and every other PC. All of it is a part of the [host](nexthost.md), and other computers are reached by the [network of the team](team-network.md). What is marked with (?) was not tried or confirmed.
 
 ## Goal
 
@@ -56,7 +56,7 @@ A command runs in another place while the project stays on this PC: a build, tes
 
 A container has the label `nexteditor.project`, the number of the folder that [storage](storage.md) uses. Only containers with it are touched.
 
-**A terminal** is `docker exec -it` in a keeper: one more `ShellKind`. So it survives a restart of the editor as the others do. The end of `docker exec` does not end what runs inside, so each run gets a variable `NEXT_RUN=<id>`, and Stop ends every process that has it, first gently and after 5 s for sure. That needs no list of children, and finds those that left their group.
+**A terminal** is `docker exec -it` in a keeper: one more `ShellKind`. So it survives a restart or a fall of the editor as the others do. When its keeper is gone too, the lines of before stay with a red line that says so, and nothing starts until the person opens it again. The file of the session names the container, and others can write that file: what has other letters than a name of Docker reaches no `docker`, and a container without the label of this project is only looked at, never stopped. The end of `docker exec` does not end what runs inside, so each run gets a variable `NEXT_RUN=<id>`, and Stop ends every process that has it, first gently and after 5 s for sure. That needs no list of children, and finds those that left their group.
 
 **Ports.** `nextbox` runs by `docker exec -i` and carries connections over its input and output. The editor listens on `127.0.0.1` here, on the same number or on the next free one. So a server that listens only inside works too, a new port needs no rebuild, and nothing is open to the house, as [`-p` would do](https://docs.docker.com/engine/network/drivers/bridge/). It sees new ports in `/proc/net/tcp`: `Port 5173 is open in the container.` **Open**.
 
@@ -141,22 +141,33 @@ The output, always. Files, only those that the project names in **Bring back**, 
 
 ## The own 3D script
 
-The person names it once, on the page of the PC with the card, also when that is this one:
+Built for this PC. Tests: `tests/test_own_script.py`. Still a plan: the same on another PC, as `Our 3D on STUDIO-02`.
+
+The person names it once, in the box **Your own 3D script** of the page AI Services. The host keeps it in `host/services/own-script.json`. The one here is invented:
 
 ```json
-{"name": "Direct3D-V3", "kind": "model-3d", "folder": "D:/Assets3D",
- "program": "D:/Assets3D/Tools/local3d/venv/Scripts/python.exe",
- "arguments": ["Pipeline/generation/local3d/local3d.py", "{front}", "--left", "{left}", "--back", "{back}", "--right", "{right}", "--models", "direct", "--again", "{number}", "--out", "{out}"],
- "takes": ["front", "left", "back", "right"], "needs": ["front"], "numbers": {"number": [0, 99]}, "gives": [".glb"], "card-gb": 24, "minutes": 60}
+{"name": "Our generator", "program": "D:/Tools/python/python.exe", "folder": "D:/Tools/generator",
+ "arguments": ["make_model.py", "{front}", "--left", "{left}", "--back", "{back}", "--right", "{right}", "--again", "{number}", "--out", "{out}"],
+ "gives": [".glb"], "number": [0, 99], "minutes": 60}
 ```
 
-This is the one of the owner, in Assets3D (read on 2026-12-31): image to 3D with Direct3D-V3 1.1, through ComfyUI without a window. It takes one to four pictures of one object and **no words**, and gives one `.glb` with the form only. A name without a picture drops its option too. By its README a creature takes about 22 minutes and a prop 2 to 7, it used 16 to 21 GB of a card of 24 GB, a smaller card was not tried, and a PC needs about 51 GB of disk for it. It has a guard of its own for the card. Who has only words makes a picture first, and a person approves it.
+What it takes follows from the places in its arguments, each one a whole argument or a part of one:
 
-- It is a service in the order of [AI services](ai-services.md): `Our 3D`, or `Our 3D on STUDIO-02`. `generate_3d` of an agent and the button of the person use it as they use Meshy. It costs no money, so nothing asks before it.
-- **Only the person at that PC** writes this entry, never a message, an agent or another member. It is outside of every project.
-- **Nobody else gives an argument.** Words go in a file whose path is ours, pictures too, after a look at their kind and size (16 MB each), and numbers inside of their limits. `program` is a whole path to an `.exe`. A `.bat` is refused, because `cmd` reads its arguments a second time.
-- It writes only into `{out}`, a new folder. What is there of the kinds in `gives` is the result, 512 MB at most. After `minutes` it is ended.
-- It is in a keeper, waits for the card, and `job(id)` tells how it is.
+| Place | What comes there |
+|---|---|
+| `{front}`, `{left}`, `{back}`, `{right}` | Files with the pictures, in this order. Without a picture the argument goes away, and the option right before it too |
+| `{words-file}` | A file with the words. A script without it takes only pictures, and then who has only words makes a picture first, which a person approves |
+| `{number}` | Another number for each model, inside of the two limits, so the same pictures asked for again give another model. It follows the number of the job, and nobody can name it: one more parameter of `generate_3d` would cost tokens in each conversation |
+| `{out}` | A new folder. What is there of the kinds in `gives` is the result: 1 GB and 50 files at most, and nothing behind a link. The rest goes away with the folder |
+
+- It is the service `Our 3D` in the order of [AI services](ai-services.md). `generate_3d` uses it as it uses Meshy. It costs no money, so nothing asks before it. Who saved an order before finds it at the end.
+- **Only the person at that PC** names it, changes it or turns it off: the host asks the window if its button was pressed, as for the token of a program. No tool, mod, setting or conversation does it, and the box does nothing while an agent has the mouse, or when a program drives the window with the settings of the person.
+- **Nobody else gives an argument.** Words and pictures go in files whose paths are ours, pictures after a look at their kind and size (16 MB each). `program` is a whole path to an `.exe`. A `.bat` is refused, because `cmd` reads its arguments a second time.
+- **`{out}` is no fence.** The script runs as the person does, and can read and write all that they can. The page says so.
+- **One at a time**, in the order of the jobs. `job(id)` says `Waits for the card, 1 before it` or `On the card for 3 of at most 60 minutes`.
+- Each run has a keeper of its own, `nexthost --run <folder>`. It goes on when the host ends or is updated, and the next host finds it. All that the script started ends with it: at its end, after `minutes`, when it is turned off, and when the keeper itself is ended. A run that the end of Windows cut off fails, and does not begin again by itself.
+- **A run that fails goes to no other service**, which would get the pictures and cost money. The job has the last words of the script.
+- Turned off, what works and what waits ends, and its jobs say why.
 
 ## Agents
 
@@ -177,7 +188,7 @@ This is the one of the owner, in Assets3D (read on 2026-12-31): image to 3D with
 | The tool, 844 letters as JSON | About 210 written once, then about 10 of new input for each step (5% for reading). A guess of 4 letters for a token |
 | One answer | At most about 750. The same command in Bash may give 3,000, by `agent.longest-output` |
 | A build of 10 minutes | Three calls, as `job` waits up to 4 minutes for a run (60 s today). The conversation is read three times |
-| The end of a run that a person started, the page, copies, ports, free memory | 0. Nothing is written to a conversation and none is woken. The own 3D script adds nothing to `generate_3d` |
+| The end of a run that a person started, the page, copies, ports, free memory | 0. Nothing is written to a conversation and none is woken. The own 3D script adds nothing to `generate_3d`, and an agent that waits for it waits as for Meshy |
 
 The text of the tool has the names of the places and not how they are. Otherwise a PC that goes to sleep would change it, and the whole conversation would be paid for again. A new place is in the next conversation. How a place is comes in the answer: `STUDIO-02 is off since 18:40`.
 
@@ -274,7 +285,7 @@ Each is the work of one agent. `tests/fake_docker.cpp` is a program with the nam
 
 | # | Step | Files | Done when |
 |---|------|-------|-----------|
-| 1 | **Container and terminal** | `src/machines/{devcontainer,docker,container}.*`, `shell_kinds.*`, `tests/fake_docker.cpp`, `tests/test_container.py` | A terminal opens in the container of a project, lives through a restart of the editor, and Rebuild loses no volume. 30 files `devcontainer.json` are read as the reference says. **Each line that reaches out is asked about, also from the label of an image**, and an agent cannot answer. By hand once with the true Docker |
+| 1 | **Container and terminal** (built; the true Docker was tried below the window, not yet in it) | `src/machines/{devcontainer,docker,container}.*`, `src/terminal/container_{menu,place}.*`, `shell_kinds.*`, `tests/fake_docker.cpp`, `tests/test_container.py`, `tests/test_container_window.py` | A terminal opens in the container of a project, lives through a restart of the editor, and Rebuild loses no volume. 30 files `devcontainer.json` are read as the reference says. **Each line that reaches out is asked about, also from the label of an image**, and an agent cannot answer. By hand once with the true Docker |
 | 2 | **nextbox: ports, stop, card** (1) | `src/nextbox/`, `build.zig`, `src/machines/ports.*` | A server that listens only inside opens here, 100 connections at once. Stop ends a tree of 3 programs, one of which left its group. `nextbox` has under 1 MB |
 | 3 | **Runs and agents, in the container** (2) | `src/nexthost/machines/{machines,runs}.*`, `run_on` in it, `src/machines_page/`, `tests/test_run_on.py` | Every rule of deny and ask that holds in Bash holds here. Without a place the tool is not in the list. An answer is never over 3,000 letters |
 | 4 | **The own script, on this PC** | `src/nexthost/services/own_script.*`, the page AI Services | `generate_3d` makes a file with a stand-in script. Words such as `" & del` arrive as they are. Two requests take turns at the card, and one that hangs ends |

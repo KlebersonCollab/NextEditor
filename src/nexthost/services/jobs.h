@@ -18,6 +18,8 @@ struct Job {
     /// The files of the project behind its pictures or its texts, to read them again after the end of the host.
     std::vector<std::string> from = {};
     int count = 1;
+    /// Runs of the script of the person that ended, of `count`. One can give several files.
+    int made = 0;
     /// Folder of the project, and the first file from there.
     std::filesystem::path project = {};
     std::string to = {};
@@ -34,6 +36,8 @@ struct Job {
     std::vector<std::string> files = {};
     /// What the session tells the person, such as why it was not the first service.
     std::string note = {};
+    /// How far it is, when that is known. Only in memory.
+    std::string progress = {};
     std::string problem = {};
     /// As the service tells it.
     std::string cost = {};
@@ -94,8 +98,11 @@ public:
         std::function<std::vector<Work::File>(const Job& job)> texts;
         /// Writes a file of the project that is not there yet, and gives its name from there. Throws when it cannot.
         std::function<std::string(const Job& job, const std::string& bytes)> save;
+        /// The script of the person, in the place of `send`. None of them waits for it. Why it cannot make this, its begin and a look.
+        std::function<std::string(const Work& work)> whyNot = {};
+        std::function<Outcome(const Job& job)> begin = {}, look = {};
         /// Tells whoever listens: the kind of the event, a text for the person and the job, null for a service.
-        std::function<void(const char* kind, const std::string& text, const Service& service, const Job* job)> tell;
+        std::function<void(const char* kind, const std::string& text, const Service& service, const Job* job)> tell = {};
     };
 
     Jobs(const std::vector<Service>& services, Choices& choices, Outside outside) : m_services(services), m_choices(choices), m_outside(std::move(outside)) {}

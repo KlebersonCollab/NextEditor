@@ -15,16 +15,6 @@ namespace {
 constexpr std::size_t kErrorsKept = 2048;
 constexpr DWORD kEndAfterOutput = 2000; // milliseconds that a program without output has to end by itself
 
-/// Cmd and other old programs write in the letters of the console of this computer, and not in UTF-8.
-std::string InUtf8(std::string text) {
-    if (IsUtf8(text)) return text;
-    std::wstring wide(text.size(), L'\0');
-    wide.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_OEMCP, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
-    text.resize(wide.size() * 3);
-    text.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), text.data(), static_cast<int>(text.size()), nullptr, nullptr)));
-    return text;
-}
-
 /// The last line with something in it.
 std::string LastLine(std::string_view text) {
     const std::size_t end = text.find_last_not_of(" \t\r\n");
@@ -70,11 +60,12 @@ struct PipedProgram::State {
             const Part part = std::move(parts.front());
             parts.pop_front();
             lock.unlock();
-            const std::string text = part.make();
+            std::string text = part.make();
             DWORD written = 0;
             bool isTaken = true;
             for (std::size_t at = 0; isTaken && at < text.size(); at += written)
                 isTaken = WriteFile(input, text.data() + at, static_cast<DWORD>(std::min<std::size_t>(text.size() - at, 1 << 20)), &written, nullptr) != FALSE;
+            SecureZeroMemory(text.data(), text.size()); // it can have a key in it
             lock.lock();
             unsent -= std::min(unsent, part.size);
             if (!isTaken) break;

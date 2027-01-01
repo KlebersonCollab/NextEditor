@@ -37,6 +37,7 @@ Look LookOf(const std::string& state) {
     if (state == "no credit") return {icon::kCircle, color::kGold, "No credit"};
     if (state == "key refused") return {icon::kTriangleAlert, color::kRed, "Key refused"};
     if (state == "no key") return {icon::kKey, color::kGold, "No key yet"};
+    if (state == "not set up") return {icon::kPower, color::kFaint, "Name it below"};
     if (state == "off") return {icon::kPower, color::kFaint, "Off"};
     return {icon::kMinus, color::kFaint, "Not here yet"};
 }
@@ -121,12 +122,14 @@ void ServicesPage::Draw(App& app) {
         const Json board = m_board->now; // an answer may come while it is drawn
         for (const Json& kind : board["kinds"]) DrawKind(app, kind);
         app.programAccess.Draw(app, board.value("programs", Json::object()));
+        app.ownScript.Draw(app, board.value("own", Json()));
         DrawJobs();
     }
     ImGui::EndChild();
     ImGui::EndChild();
     m_import = app.keyImport.State();
     m_programs = app.programAccess.State();
+    m_ownScript = app.ownScript.State();
 }
 
 void ServicesPage::DrawOpenRouter(App& app) {
@@ -193,7 +196,7 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
         ImGui::EndDragDropTarget();
     }
     const auto at = [&](float x) { ImGui::SetCursorPos({from.x + x, from.y + middle}); };
-    const bool isBuilt = more["models"].contains(kind); // for this kind of work
+    const bool isBuilt = more["models"].contains(kind), isOwn = more.value("isOwn", false); // for this kind of work, and with no key and no model to name
     at(Px(metric::kMargin));
     Tinted(std::to_string(index + 1).c_str(), color::kFaint);
     at(Px(kName));
@@ -220,7 +223,7 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
     }
     place(button, button);
     if (IconButton("up", icon::kArrowUp, "Ask this one earlier", false, index > 0)) move(index, index - 1);
-    if (isBuilt) {
+    if (isBuilt && !isOwn) {
         const auto pressed = [&](const char* image, const char* label, bool isMain) {
             const float across = ImGui::CalcTextSize(Labeled(image, label).c_str()).x + 2 * Px(metric::kMargin);
             return place(across, field), TextButton(image, label, isMain, across);
@@ -235,7 +238,7 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
         if (isMarked && pressed(icon::kRotateCcw, "Try again", false)) Tell(app, "services.retry", {{"service", id}});
     }
     ImGui::SetCursorPos({from.x, from.y + height});
-    if (const auto model = more["models"].find(kind); model != more["models"].end()) DrawModel(app, kind, id, model->get<std::string>());
+    if (const auto model = more["models"].find(kind); model != more["models"].end() && !isOwn) DrawModel(app, kind, id, model->get<std::string>());
     ImGui::Dummy({1, 0});
     ImGui::PopID();
 }
@@ -292,7 +295,7 @@ void ServicesPage::DrawJobs() {
 std::string ServicesPage::State() const {
     // A check reads what is on the page, and nothing here has a key.
     const auto text = [](const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); };
-    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import) + ",\"programAccess\":" + text(m_programs);
+    return "\"aiServices\":" + text(m_board->now) + ",\"aiServicesProblem\":" + Quoted(m_board->problem) + ",\"keyImport\":" + text(m_import) + ",\"programAccess\":" + text(m_programs) + ",\"ownScript\":" + text(m_ownScript);
 }
 
 } // namespace next

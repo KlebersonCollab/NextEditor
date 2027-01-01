@@ -14,8 +14,12 @@ namespace fs = std::filesystem;
 constexpr const char* kStay = "trap \"exit 0\" 15\n{}exec \"$@\"\nwhile sleep 1 & wait $!; do :; done";
 
 /// All that a run started has its variable, also what left its group. Process 1 is the container itself. A shell for a person
-/// does not end by TERM, so HUP comes first.
-constexpr const char* kStop = R"sh(all() { for p in /proc/[0-9]*; do n=${p#/proc/}; [ "$n" = 1 ] || { tr '\0' '\n' < $p/environ | grep -q "^NEXT_RUN=$1" && echo $n; } 2>/dev/null; done; }
+/// does not end by TERM, so HUP comes first. The root of a container may not read the variables of a process of another user, so each user
+/// looks at its own: by chroot, which takes numbers, or by su where chroot is the one of busybox. The container gives no more rights for it.
+constexpr const char* kStop = R"sh(look='for p in /proc/[0-9]*; do n=${p#/proc/}; [ "$n" = 1 ] || { tr "\0" "\n" < $p/environ | grep -q "^NEXT_RUN=$r" && echo $n; } 2>/dev/null; done; :'
+owners() { for p in /proc/[0-9]*; do while read -r k v w; do case $k in Uid:) u=$v;; Gid:) echo "$u:$v"; break;; esac; done < $p/status; done 2>/dev/null | sort -u; }
+all() { for o in $(owners); do t="r='$1'; $look"
+if [ "$o" = 0:0 ]; then sh -c "$t"; else chroot --userspec="+${o%:*}:+${o#*:}" / /bin/sh -c "$t" || su -s /bin/sh -c "$t" "$(grep "^[^:]*:[^:]*:${o%:*}:" /etc/passwd | head -n 1 | cut -d: -f1)"; fi 2>/dev/null; done; }
 stops=$1; shift
 of() { for r in "$@"; do all "$r\$"; done; }
 p=$(of "$@"); [ -z "$p" ] || { kill -HUP $p; kill -TERM $p; } 2>/dev/null
@@ -97,7 +101,8 @@ Arguments CreateArguments(const ContainerPlan& plan, const std::string& image, c
 
 Arguments ExecArguments(const ContainerRun& run, const Arguments& program) {
     Arguments all{"exec"};
-    if (run.hasTerminal) Add(all, {"--interactive", "--tty", "--env", "TERM=xterm-256color", "--env", "COLORTERM=truecolor"});
+    // Docker leaves the terminal by Ctrl+P Ctrl+Q, so it holds every Ctrl+P back until the next key. Nobody types these four.
+    if (run.hasTerminal) Add(all, {"--interactive", "--tty", "--detach-keys", "ctrl-^,ctrl-@,ctrl-^,ctrl-@", "--env", "TERM=xterm-256color", "--env", "COLORTERM=truecolor"});
     for (const auto& [name, value] : run.variables) Add(all, {"--env", std::format("{}={}", name, value)});
     if (!run.run.empty()) Add(all, {"--env", std::format("{}={}", kRunVariable, run.run)});
     if (!run.user.empty()) Add(all, {"--user", run.user});

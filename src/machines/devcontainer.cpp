@@ -24,6 +24,12 @@ constexpr std::string_view kHarmlessRunWithValue[] = {"--name", "-h", "--hostnam
 constexpr std::string_view kHarmlessBuild[] = {"--no-cache", "--pull", "-q", "--quiet"};
 constexpr std::string_view kHarmlessBuildWithValue[] = {"--progress", "--platform", "--label", "--target", "--build-arg"};
 
+/// A text for a shell, a list of arguments, or an object with some of both.
+bool IsCommand(const Json& json, bool mayHaveParts) {
+    if (json.is_object()) return mayHaveParts && std::ranges::all_of(json, [](const Json& each) { return IsCommand(each, false); });
+    return json.is_string() || (json.is_array() && !json.empty());
+}
+
 std::string TextOf(const Json& json) { return json.is_string() ? json.get<std::string>() : json.dump(); }
 
 std::vector<std::string> Parts(const std::string& text, char between) {
@@ -74,6 +80,7 @@ public:
         for (const char* name : kLife) {
             if (!all.contains(name) || all[name].is_null() || all[name].empty()) continue;
             const Json command = Changed(all[name]);
+            if (!IsCommand(command, true)) throw std::runtime_error(std::string(name) + " is no command");
             if (name == kLife[0] && (m_isOfImage || !Allows("runs here, not in the container", std::string(name) + ": " + all[name].dump(), command.dump()))) continue; // an image has none, by the reference
             m_plan.commands.push_back({name, command});
         }

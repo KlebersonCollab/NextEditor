@@ -227,8 +227,11 @@ public:
     /// After a refusal: asks the person about each folder that such a message needs and that they do not trust yet, once until they
     /// decide. `why` says what happened. Nothing to ask is nothing on the screen.
     void AskTrust(App& app, const OtherWindow& other, const std::string& why);
-    /// The person asks for the question about the folder of this window. From an agent it does nothing.
-    void AskTrust();
+    /// The person asks for the question about the folder of this window, or did something that needs the answer: `why` says what. From an
+    /// agent it does nothing.
+    void AskTrust(const std::string& why = "The conversations of this window and those of other windows send messages to each other only between folders that you trust.");
+    /// The person trusts the folder of this window.
+    bool IsFolderTrusted() const;
     /// The question, over the window. Only the person answers it.
     void DrawTrust(App& app);
     /// The person trusts the folder of this window, as far as this window knows.

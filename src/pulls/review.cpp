@@ -1,6 +1,7 @@
 #include "pulls/review.h"
 #include "app/app.h"
 #include "platform/host.h"
+#include "platform/move_files.h"
 #include "platform/zip.h"
 #include "pulls/changes.h"
 #include <algorithm>
@@ -218,10 +219,8 @@ ReviewPlace::~ReviewPlace() {
     // A program that was ended holds its folder for a moment. What still stays goes with the next SweepReviews.
     std::thread([folder = m_folder, turn = std::move(m_turn)] {
         constexpr int kMostTries = 40;
-        std::error_code problem;
         for (int i = 0; i < kMostTries; ++i) {
-            fs::remove_all(folder, problem);
-            if (!fs::exists(folder, problem)) return;
+            if (DeleteOnDisk(folder)) return;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }).detach();

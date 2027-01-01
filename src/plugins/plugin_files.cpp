@@ -1,6 +1,7 @@
 #include "plugins/plugin_files.h"
 #include "platform/files.h"
 #include "platform/json_text.h"
+#include "platform/move_files.h"
 #include <algorithm>
 #include <cctype>
 #include <format>
@@ -66,7 +67,7 @@ std::string WritePlugin(const fs::path& folder, const PluginPackage& package) {
     std::string problem;
     for (const auto& [name, text] : package.files)
         if (problem = WriteWhole(folder / PathFrom(name), text); !problem.empty()) break;
-    if (std::error_code ignored; !problem.empty()) fs::remove_all(folder, ignored);
+    if (!problem.empty()) DeleteOnDisk(folder);
     return problem;
 }
 

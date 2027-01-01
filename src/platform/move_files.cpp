@@ -2,6 +2,7 @@
 #include <format>
 #include <memory>
 #include <system_error>
+#include <vector>
 #include <windows.h>
 
 namespace next {
@@ -22,6 +23,9 @@ std::wstring Wide(const fs::path& path) {
     return text;
 }
 
+// A folder that is only in the cloud has a mark of a link too, and is none.
+bool IsLink(const WIN32_FIND_DATAW& item) { return (item.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(item.dwReserved0); }
+
 std::string CopyInside(const fs::path& from, const fs::path& to, CopyWork& work);
 
 std::string CopyFolder(const fs::path& from, const fs::path& to, CopyWork& work) {
@@ -33,8 +37,7 @@ std::string CopyFolder(const fs::path& from, const fs::path& to, CopyWork& work)
     do {
         const std::wstring_view name = item.cFileName;
         if (name == L"." || name == L"..") continue;
-        // A folder that is only in the cloud has such a mark too, and is no link.
-        if ((item.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && (item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && IsReparseTagNameSurrogate(item.dwReserved0)) {
+        if (IsLink(item) && (item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
             ++work.links;
             continue;
         }
@@ -68,6 +71,23 @@ std::string MoveOnDisk(const fs::path& from, const fs::path& to, bool* isOtherDi
     const DWORD code = GetLastError();
     if (isOtherDisk) *isOtherDisk = code == ERROR_NOT_SAME_DEVICE;
     return Problem(code);
+}
+
+bool DeleteOnDisk(const fs::path& path) {
+    const std::wstring place = Wide(path);
+    WIN32_FIND_DATAW item;
+    const HANDLE found = FindFirstFileExW(place.c_str(), FindExInfoBasic, &item, FindExSearchNameMatch, nullptr, 0);
+    if (found == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    FindClose(found);
+    if (item.dwFileAttributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(place.c_str(), item.dwFileAttributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY));
+    if (!(item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(place.c_str());
+    if (!IsLink(item)) {
+        std::vector<fs::path> inside;
+        std::error_code problem;
+        for (auto each = fs::directory_iterator(place, problem); !problem && each != fs::directory_iterator(); each.increment(problem)) inside.push_back(each->path());
+        for (const fs::path& each : inside) DeleteOnDisk(each);
+    }
+    return RemoveDirectoryW(place.c_str());
 }
 
 std::string CopyOnDisk(const fs::path& from, const fs::path& to, CopyWork& work) {
