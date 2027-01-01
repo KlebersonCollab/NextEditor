@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 constexpr const char* kList = "projects.json";
 constexpr const char* kNotOpen = "the list of the shared projects is not read yet";
 constexpr const char* kNotShared = "this project is not shared";
-constexpr size_t kMostProjects = 200, kMostPeople = 500, kMostAddress = 500;
+constexpr size_t kMostProjects = 200, kMostPeople = 500, kMostAddress = 500, kMostParts = 50, kMostInPart = 240;
 constexpr std::pair<Right, const char*> kRights[] = {{Right::kNone, "none"}, {Right::kGets, "gets"}, {Right::kChanges, "changes"}};
 
 /// It is the name of a folder too, and comes from another PC.
@@ -63,7 +63,9 @@ Right Shared::Of(const std::string& person) const {
 Json SharedJson(const Shared& shared) {
     Json people = Json::object();
     for (const auto& [person, right] : shared.people) people[person] = NameOf(right);
-    return {{"id", shared.id}, {"name", shared.name}, {"git", shared.git}, {"all", NameOf(shared.all)}, {"people", std::move(people)}};
+    Json json = {{"id", shared.id}, {"name", shared.name}, {"git", shared.git}, {"all", NameOf(shared.all)}, {"people", std::move(people)}};
+    if (!shared.parts.empty()) json["parts"] = shared.parts;
+    return json;
 }
 
 std::optional<Shared> ReadShared(const Json& json, std::string& problem) {
@@ -83,6 +85,15 @@ std::optional<Shared> ReadShared(const Json& json, std::string& problem) {
         if (!right || person.empty() || person.size() > 64) return no("the rights of the project are not right");
         shared.people[person] = *right;
     }
+    const Json parts = json.value("parts", Json::array());
+    const auto isPart = [](const Json& part) {
+        if (!part.is_string()) return false;
+        const auto& text = part.get_ref<const std::string&>();
+        return text.size() <= kMostInPart && text.find_first_not_of("!/ ") != std::string::npos && !text.starts_with('#') && !text.contains("..") && std::ranges::none_of(text, [](char letter) { return static_cast<unsigned char>(letter) < ' ' || letter == ':'; });
+    };
+    if (!parts.is_array() || parts.size() > kMostParts || !std::ranges::all_of(parts, isPart)) return no("the parts of the folder are not right");
+    shared.parts = parts.get<std::vector<std::string>>();
+    if (!parts.empty() && std::ranges::all_of(shared.parts, [](const std::string& part) { return part.starts_with('!'); })) return no("no part of the folder is shared");
     return shared;
 }
 
@@ -90,7 +101,19 @@ std::unique_ptr<Projects::Project> Projects::Make(Shared shared) {
     const std::string id = shared.id;
     const auto mayChange = [this, id](const Record& record, const std::string& bytes) { return RightOf(id, m_means.personOf(record.by.pc)) == Right::kChanges && m_means.isSigned(record.by.pc, bytes, record.sign); };
     State state(id, m_pc, {m_means.sign, mayChange, m_means.random});
-    return std::make_unique<Project>(Project{.shared = std::move(shared), .folder = {}, .kinds = {}, .state = std::move(state)});
+    auto project = std::make_unique<Project>(Project{.shared = {}, .folder = {}, .kinds = {}, .state = std::move(state)});
+    SetShared(*project, std::move(shared));
+    return project;
+}
+
+void Projects::SetShared(Project& project, Shared shared) {
+    project.rules = shared.parts.empty() ? nullptr : std::make_shared<const AssetRules>(AssetRules::Of(shared.parts));
+    project.shared = std::move(shared);
+}
+
+PathRules Projects::Project::Rules(std::function<bool(const std::string& path)> isAsset) const {
+    if (rules) isAsset = [of = rules](const std::string& path) { return of->IsAsset(path); };
+    return {folder, std::move(isAsset), kinds};
 }
 
 std::string Projects::Open(fs::path place, uint32_t pc) {
@@ -145,10 +168,10 @@ std::string Projects::Share(const Shared& shared) {
     if (!known && m_projects.size() >= kMostProjects) return "the team has too many projects";
     const std::string id = good->id;
     std::optional<Shared> before;
-    if (known) before = std::exchange(known->shared, std::move(*good));
+    if (known) before = known->shared, SetShared(*known, std::move(*good));
     else m_projects[id] = Make(std::move(*good));
     problem = Write();
-    if (!problem.empty() && known) known->shared = std::move(*before);
+    if (!problem.empty() && known) SetShared(*known, std::move(*before));
     else if (!problem.empty()) m_projects.erase(id);
     LookAtRights();
     return problem;

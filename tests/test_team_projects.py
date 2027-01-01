@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from tools import find_zig
 
 TEAM = "src/nexthost/team"
-SOURCES = ["tests/team_projects_probe.cpp", f"{TEAM}/projects.cpp", f"{TEAM}/state.cpp", f"{TEAM}/records.cpp", f"{TEAM}/members.cpp", "src/platform/files.cpp", "src/platform/key_files.cpp"]
+SOURCES = ["tests/team_projects_probe.cpp", f"{TEAM}/projects.cpp", f"{TEAM}/state.cpp", f"{TEAM}/records.cpp", f"{TEAM}/rules.cpp", f"{TEAM}/members.cpp", "src/platform/files.cpp", "src/platform/key_files.cpp"]
 FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++23", "-O1", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-Isrc", "-isystem", "thirdparty/nlohmann"]
 LIBRARIES = ["-luser32", "-lshell32", "-lole32", "-ladvapi32", "-lbcrypt"]
 BUILT = FOLDERS / f"team-projects-{os.getpid()}"
@@ -143,6 +143,7 @@ class Projects(unittest.TestCase):
 
     def test_what_is_refused(self):
         wrong = [5, {}, {"id": "../" + GAME[3:]}, {"id": GAME.upper()}, {"id": "a1"}, {"name": ""}, {"name": 5}, {"all": "owner"}, {"people": []}, {"people": {"ana": "all"}}, {"people": {"": "gets"}}]
+        wrong += [{"parts": parts} for parts in ("*", [5], [""], ["/"], ["!"], ["!*.tmp"], ["../other/"], ["C:/x/"], ["a\nb"], ["# all"], ["x"] * 51, ["x" * 241])]
         wrong += [{"git": git} for git in ("http://a.b/c", "file:///c:/x", "--upload-pack=x", "https://token@host/a/b", "https://a:b@host/a/b", "ssh://u:p@host/x", "ssh://-oProxyCommand=x/y", "git@-oProxyCommand=x:a/b", "https://a/b c", "ext::sh -c x", "C:/x")]
         wrong = [each if each == 5 or each == {} else shared() | each for each in wrong]
         said = self.ask(*(["share", each] for each in wrong), ["all"])

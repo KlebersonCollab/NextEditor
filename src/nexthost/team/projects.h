@@ -1,4 +1,5 @@
 #pragma once
+#include "nexthost/team/rules.h"
 #include "nexthost/team/state.h"
 #include <memory>
 
@@ -16,6 +17,8 @@ struct Shared {
     /// What everybody of the team may do, and who may do more.
     Right all = Right::kNone;
     std::map<std::string, Right> people = {};
+    /// The parts of its folder that are shared, as AssetRules::Of reads them: `*` for a folder without git. Empty when .gitignore says it.
+    std::vector<std::string> parts = {};
 
     /// `person` is empty for who is not in the team.
     Right Of(const std::string& person) const;
@@ -40,6 +43,8 @@ public:
     };
     struct Project {
         Shared shared;
+        /// Those of its parts, and null when it has none.
+        std::shared_ptr<const AssetRules> rules = nullptr;
         /// Where the files are on this PC, empty when the person has no copy.
         std::filesystem::path folder;
         /// The kinds that run by themselves and that the person allowed here, such as ".py".
@@ -48,7 +53,8 @@ public:
         bool isWhole = true;
         State state;
 
-        PathRules Rules(std::function<bool(const std::string& path)> isAsset) const { return {folder, std::move(isAsset), kinds}; }
+        /// `isAsset` counts only when .gitignore says what is an asset.
+        PathRules Rules(std::function<bool(const std::string& path)> isAsset) const;
     };
 
     explicit Projects(Means means) : m_means(std::move(means)) {}
@@ -87,6 +93,7 @@ public:
 
 private:
     std::unique_ptr<Project> Make(Shared shared);
+    static void SetShared(Project& project, Shared shared);
     std::filesystem::path FileOf(const std::string& id) const { return m_place / id / "state.lines"; }
     std::string Write() const;
     std::string Read();

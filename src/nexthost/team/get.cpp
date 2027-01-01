@@ -148,7 +148,7 @@ void Get::Stop(const std::vector<std::string>& paths) {
 }
 
 State::Line Get::LineOf(const std::string& path) const {
-    return m_given.project.state.LineOf(path, m_given.project.Rules([](const std::string&) { return true; }));
+    return m_given.project.state.LineOf(path, m_given.project.Rules([this](const std::string& asset) { return !m_rules || m_rules->IsAsset(asset); }));
 }
 
 std::optional<Record> Get::WantedBy(const Deed& deed) const {
@@ -268,7 +268,8 @@ void Get::Again(Item& item, double seconds, std::string why) {
 
 // ─── From the other PC to its place ─────────────────────────────────────────
 
-std::vector<std::string> Get::Update(double until, bool sees) {
+std::vector<std::string> Get::Update(double until, bool sees, std::shared_ptr<const AssetRules> rules) {
+    if (rules) m_rules = std::move(rules);
     m_hasMore = false;
     std::vector<std::string> ready;
     if (!sees && m_isFirst) return ready; // or what is there already would come again

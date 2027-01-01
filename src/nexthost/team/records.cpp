@@ -239,7 +239,7 @@ bool GoesThroughLink(const std::filesystem::path& project, const std::string& pa
 std::string RefusedHere(const std::string& path, const PathRules& rules) {
     if (std::string why = WrongPath(path); !why.empty()) return why;
     if (Letters(PathText(rules.project)) + 1 + Letters(path) > kMostLetters) return "the path is too long with the folder of the project";
-    if (!rules.isAsset || !rules.isAsset(path)) return ".gitignore does not name it as an asset";
+    if (!rules.isAsset || !rules.isAsset(path)) return "it is not in what the project shares";
     if (const std::string kind = KindThatRuns(path); !kind.empty() && !rules.allowedKinds.contains(kind)) return kind + " runs by itself and is not allowed here";
     return "";
 }

@@ -343,7 +343,7 @@ class Refused(unittest.TestCase):
         kinds = [".exe", ".dll", ".bat", ".cmd", ".ps1", ".lnk", ".js", ".vbs", ".py", ".scr", ".msi", ".com", ".hta", ".reg", ".jar"]
         said = self.ask([*(f"a/b.png{kind.upper()}" for kind in kinds), ".js", "a.py/b.png", "readme.txt", "é" * 235, "é" * 236], allowed=[])["paths"]
         self.assertEqual([each[0] for each in said], [""] * len(said))
-        self.assertEqual([each[1] for each in said], [*(NOT_ALLOWED.format(kind) for kind in [*kinds, ".js"]), "", ".gitignore does not name it as an asset", "", "the path is too long with the folder of the project"])
+        self.assertEqual([each[1] for each in said], [*(NOT_ALLOWED.format(kind) for kind in [*kinds, ".js"]), "", "it is not in what the project shares", "", "the path is too long with the folder of the project"])
         self.assertEqual([each[1] for each in self.ask(["a.PY", "a.exe"], allowed=[".py"])["paths"]], ["", NOT_ALLOWED.format(".exe")])
 
     def test_links(self):

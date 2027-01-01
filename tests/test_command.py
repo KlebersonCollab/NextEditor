@@ -10,7 +10,7 @@ import winreg
 
 from editor import PROGRAM, FolderTest, wait_until
 
-KEY = "Software\\NextEditorTest"
+KEY = f"Software\\NextEditor checks\\{os.getpid()} command"  # of this process: the classes run side by side
 VARIABLES = KEY + "\\Environment"
 COMMANDS = PROGRAM.parent / "bin"
 

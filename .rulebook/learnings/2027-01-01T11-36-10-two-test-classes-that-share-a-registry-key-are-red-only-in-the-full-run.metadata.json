@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-01T11-36-10-two-test-classes-that-share-a-registry-key-are-red-only-in-the-full-run",
+  "title": "Two test classes that share a registry key are red only in the full run",
+  "content": "The suite runs classes side by side in processes; PathTest and OfferTest wrote the same key. Fix: put os.getpid() in the key, as test_assistant does.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T11:36:10.178Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T11:36:10.178Z",
+  "technique": "testing",
+  "check": "grep tests for fixed HKCU keys: each has os.getpid()"
+}

@@ -198,7 +198,7 @@ Two PCs that meet compare 256 digests, one for each group of paths. One side beg
 
 **Who has what:** before a record is told, and for all that is here when the connection program starts, the host says `offer` to it. After the records each PC says with `have` which current versions are whole there, and again for each path that changes. `all` only counts between equal states; a PC with another one answers `asks-have` once, and gets each one by its mark. A PC that shares the project later than the other, or can hear the other only since the list changed, answers the same, because what was told before that is lost. A line of `team.assets` has `pcs`, how many connected PCs have its first version, and when none does `only`, the PC and since when it is off. When no PC ever said that it has it, `only` is the one that made it. It costs 12 letters for each asset at a meeting, and no tokens.
 
-**Not there yet:** getting a file and putting it in its place. Who may share a project and change its rights, and how that is signed, is for step 9. The state is written whole each time, 36 MB with 100 thousand assets, so several changes have to be written together.
+Who may share a project and change its rights is under [projects](#projects-and-the-catalogue). **Not there yet:** the state is written whole each time, 36 MB with 100 thousand assets, so several changes have to be written together.
 
 - A PC whose state alone was put back can make the version of another PC look old there. That PC made its version itself, so the press puts it in the Recycle Bin and nothing is lost.
 
@@ -279,18 +279,24 @@ These look at nothing but the path, so all PCs say the same. **The record is kep
 - is longer than 240 letters with the folder of the project;
 - goes through a link or a junction: each folder is opened without following it;
 - differs from another asset only by large and small letters;
-- is not named by the lines for assets in `.gitignore` of this PC, so nobody can offer what the project does not call an asset;
+- is not in the parts that the project shares, or, without parts, not named by the lines for assets in `.gitignore` of this PC, so nobody can offer what the project does not call an asset;
 - is a kind that Windows or an engine runs by itself (`.exe`, `.dll`, `.bat`, `.cmd`, `.ps1`, `.lnk`, `.js`, `.vbs`, `.py`, `.scr`, `.msi` and about 30 more, in `records.cpp`), until the person of this PC allows that kind for the project.
 
 These differ from PC to PC. Refusing the record for them would leave two states unequal for ever, and each meeting would send it again.
 
 ## Projects and the catalogue
 
-The **catalogue** is the one of the project Assets3D (the owner, 2026-12-31): its folder of finished models is shared as any project, and a member downloads one model or a folder of it without the rest. How it is laid out is read in step 9.
+The **catalogue** is the one of the project Assets3D (the owner, 2026-12-31): its finished models are shared as parts of the project, and a member downloads one model or a folder of it without the rest.
+
+The host part is built (`catalogue.*`, `rules.*`, `Meeting::Share` and `TakeProject`). The page is not: who gets a project, its parts, **Clone...** and the choice of a folder have no buttons yet.
 
 - **Share the assets of this project** asks who gets them: all, or persons. Each one **gets** or **gets and changes**. **Stop sharing** is for the PC where it is pressed: it sends nothing of the project any more, its files stay, and the others keep sharing.
 - **The project itself comes by git**, with the login of each person. When a member opens a clone of a shared project, the editor knows it by its first commit and shows its assets under **Not here**. The page lists the shared projects with their address in git and **Clone...**, only for `https://` or ssh.
 - **A folder without git**, such as finished models, is shared whole, and a member picks a folder of their own for it. Then all that is in it is an asset.
+- **Parts of the folder:** who shares can say which parts are shared, each as a line of `.gitignore`: `Creatures/**/Final/` is every folder `Final` below `Creatures`, and `!*.blend` leaves something out, also below such a folder. `*` is all, for a folder without git. They are the same for everybody, and `.gitignore` says nothing then. Without parts it says what is an asset, as in [In the project](#in-the-project). Why: the catalogue ignores its models in the other lines of its `.gitignore`, so the part for assets cannot name them, and a list of folders would forget each new model. What is not in the parts is not read when it lies outside of the folder that they begin in. **Other parts later wait for a press on each PC**: until then the ones before count there, or somebody of the team could open the whole folder of another one from afar.
+- **How the others hear of it:** who shares signs the name, address, parts and rights. Each PC keeps that in `catalogue.json` and gives it on, so it also comes while that PC is off. Who shared it first and the owners of the network may change it, and the last change counts. When two shared it without knowing of each other, the one of an owner counts.
+- **Who has no right does not see it:** nothing of the project is sent there. When a right is taken away, that PC stops sharing it and its files stay. So an owner too changes only what is shared with them. **Not held:** who had a right once still gets the name and the rights when they change, or their PC would not know that it is over.
+- **A folder of their own** has to be empty, or the person says that what is in it may go to the team. A whole disk, or a folder with all files of the user in it, is refused. A project without parts needs a clone.
 - A clone is a folder that is not trusted, as any other one: its mods, tasks and servers do not start before the person says so.
 
 ## AI services of others

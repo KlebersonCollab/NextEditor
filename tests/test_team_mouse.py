@@ -175,7 +175,7 @@ class MouseTest(HostTest):
             self.picture("3a-question", person)
             person.do('click "Share"', *ANSWERED, 'until "isRead":true')
         bia.groups(missing=4)
-        rui.until("assets", lambda assets: assets["lines"][:1] == ["Nothing to do"])
+        rui.until("assets", lambda assets: "Nothing to do" in assets["lines"])
         self.picture("3b-not-on-this-pc", rui, bia)
         self.assertEqual(bia.hashes(), {})
         self.assertTrue(bia.says("Not on this PC: 4, "))

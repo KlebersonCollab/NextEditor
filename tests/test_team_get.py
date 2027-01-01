@@ -7,7 +7,7 @@ import time
 import unittest
 
 from editor import wait_until
-from test_team_look import REST, LookTest
+from test_team_look import REST, RULES, LookTest
 from test_team_projects_host import PROJECT, assets, content, project
 
 
@@ -140,6 +140,22 @@ class Comes(GetTest):
         self.until(rui, {})
         self.has(rui, "art/c.png", 1)
         self.assertIn(content("c1"), self.offers(bia))
+
+    def test_what_is_no_asset_here(self):
+        """The .gitignore of another one names code as an asset. All brings it to nobody whose own does not."""
+        rui, bia = self.both()
+        (self.game(rui) / ".gitignore").write_text(RULES.replace("*.png\n", "*.png\n*.cpp\n"), encoding="utf-8")
+        (self.game(rui) / "src").mkdir()
+        (self.game(rui) / "src/x.cpp").write_text("x1", encoding="utf-8")
+        self.write(rui, d="d1")
+        wait_until(lambda: {"src/x.cpp", "d.png"} <= set(assets(bia)), 15, "she never heard of both")
+        self.has(bia, "d.png", 1)
+        for paths in ([""], ["src/x.cpp"]):
+            self.get(bia, *paths)
+            self.ends(bia, done=1 if paths == [""] else 0)
+        self.assertEqual(self.text(bia, "d.png"), "d1")
+        self.assertFalse((self.game(bia) / "src").exists())
+        self.assertNotIn(content("x1"), [order["file"] for order in bia.got("fetch")])
 
     def test_gone_before_it_was_looked_at(self):
         rui, bia = self.both()

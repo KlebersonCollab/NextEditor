@@ -194,7 +194,7 @@ void Team::TakeWord(HostBase& host, const std::string& pc, const Json& word) {
         TakeCodeOf(host, pc, word);
     } else if (say == "asks-code") {
         SayCode(pc);
-    } else if (say == "state" || say == "taken") {
+    } else if (say == "state" || say == "taken" || say == "project" || say == "asks-projects") {
         m_meeting.TakeWord(pc, word);
     }
 }

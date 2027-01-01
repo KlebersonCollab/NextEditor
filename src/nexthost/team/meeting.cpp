@@ -10,7 +10,8 @@ namespace {
 
 constexpr size_t kMostInBatch = 500, kMostWaiting = 3000, kMostGives = 20'000, kInPage = 500;
 constexpr int kMostOpen = 16, kMostFromOne = 64;
-constexpr size_t kMostSeen = 5000, kMostHashing = 64, kMostLists = 16;
+constexpr size_t kMostSeen = 5000, kMostHashing = 64, kMostLists = 16, kMostHeard = 1000;
+constexpr const char* kNotReady = "The network is not ready yet. Try again in a moment";
 constexpr double kBetweenTries = 5, kBetweenSaves = 1, kListStays = 60;
 /// The two halves of a renamed file come together. The new one is hashed first, which can take long, so the old one is remembered for longer.
 constexpr double kRenamedWithin = 60, kGoneStays = 3600;
@@ -41,6 +42,24 @@ std::string OrderOf(const std::string& project, const std::string& pc, Json mess
     return Json{{"do", "send"}, {"to", pc}, {"line", std::move(message)}}.dump();
 }
 
+/// The number of this PC in the list, 0 when it has none.
+uint32_t MyNumber(const Members& members, const std::string& me) {
+    if (const Members::Person* const person = members.Me())
+        for (const Members::Pc& pc : person->pcs)
+            if (pc.id == me) return pc.number;
+    return 0;
+}
+
+/// Everything of the person would be in it.
+std::string WrongFolder(const std::filesystem::path& folder) {
+    std::error_code problem;
+    if (!folder.is_absolute() || !std::filesystem::is_directory(folder, problem)) return "the folder is not there";
+    const std::string whole = FoldedPath(PathText(folder.lexically_normal())) + "/";
+    const wchar_t* const home = _wgetenv(L"USERPROFILE");
+    if (!folder.has_relative_path() || (home && (FoldedPath(PathText(std::filesystem::path(home).lexically_normal())) + "/").starts_with(whole))) return "the folder is a whole disk, or has all the files of your user in it. Pick one inside";
+    return "";
+}
+
 template<typename Each> void Append(std::vector<Each>& to, std::vector<Each> more) {
     if (to.empty()) to = std::move(more);
     else std::ranges::move(more, std::back_inserter(to));
@@ -56,7 +75,7 @@ Meeting::Meeting(Link& link, const Store& store, const Members& members)
                                                                         },
                                                             .sign = [](const std::string&) { return std::string(State::kSignedLater); },
                                                             .isSigned = [this](uint32_t, const std::string& bytes, const std::string& sign) { return m_good.contains(bytes + sign); },
-                                                            .random = Random}) {}
+                                                            .random = Random}), m_catalogue(members) {}
 
 // ─── The start and the end ──────────────────────────────────────────────────
 
@@ -66,11 +85,18 @@ void Meeting::TryOpen(const std::string& me) {
     const auto pc = std::ranges::find(person->pcs, me, &Members::Pc::id);
     if (pc == person->pcs.end() || !pc->number) return;
     m_problem = m_projects.Open(m_store.Place() / "projects", pc->number);
+    if (m_problem.empty()) m_problem = m_catalogue.Open(m_store.Place() / "catalogue.json");
     if (!m_problem.empty()) return void(m_triesAgainAt = SteadySeconds() + kBetweenTries);
     m_isOpen = true, m_me = me;
     for (const auto& [id, project] : m_projects.All()) {
         Queue& queue = m_queues[id];
         queue.unsign = project->state.Unsigned(), queue.isDirty = !queue.unsign.empty();
+    }
+    std::vector<Shared> here;
+    for (const auto& [id, project] : m_projects.All()) here.push_back(project->shared);
+    for (const Shared& shared : here) { // one that was shared before there was a catalogue is not in it
+        if (m_catalogue.Find(shared.id)) Follow(shared.id);
+        else if (std::string problem = m_catalogue.Say(shared, pc->number); !problem.empty()) m_problem = std::move(problem);
     }
     FindRemoved();
     for (const auto& [other, peer] : m_peers)
@@ -82,6 +108,7 @@ void Meeting::Update(HostBase& host, const std::string& me) {
     if (!m_isOpen) TryOpen(me);
     if (!m_isOpen) return;
     const double until = SteadySeconds() + kLongestPass;
+    WorkCatalogue();
     bool hasMore = Withdraw(until);
     for (auto& [id, queue] : m_queues) {
         hasMore |= TakeGet(host, id, queue, until);
@@ -100,7 +127,8 @@ void Meeting::Close() {
         EndSave(queue), queue.get.reset();
         if (queue.isDirty &&queue.unsign.empty() && queue.asked.empty()) m_projects.Save(id);
     }
-    m_projects.Close();
+    m_projects.Close(), m_catalogue.Close();
+    m_heard.clear(), m_askedSaid = {}, m_saidBatch = 0;
     m_queues.clear(), m_peers.clear(), m_has.clear(), m_toWithdraw.clear(), m_removed.clear(), m_problem.clear(), m_lists.clear();
     m_isOpen = false, m_triesAgainAt = 0;
 }
@@ -116,6 +144,7 @@ void Meeting::HasFallen() {
         queue.offersAll = true;
     }
     m_toWithdraw.clear(); // a new program offers nothing
+    m_heard.clear(), m_saidBatch = 0;
 }
 
 void Meeting::ListChanged() {
@@ -124,6 +153,9 @@ void Meeting::ListChanged() {
     if (!m_isOpen) return;
     m_projects.LookAtRights();
     FindRemoved();
+    if (m_members.IsAnyOwner())
+        for (const auto& [id, said] : std::map(m_catalogue.All()))
+            if (const uint32_t me = MyNumber(m_members, m_me); me && m_catalogue.IsOrphan(said)) m_catalogue.Say(said.shared, me);
     // Each of the two begins: what came from a PC that was not in the list of one yet was refused there
     for (const auto& [pc, peer] : m_peers)
         if (peer.isOn) Meet(pc);
@@ -254,7 +286,7 @@ bool Meeting::TakeGet(HostBase& host, const std::string& id, Queue& queue, doubl
                                                      .isTaken = [this, id](const std::string& file) { return std::ranges::any_of(m_queues, [&](const auto& other) { return other.first != id && other.second.get && other.second.get->Fetches(file); }); },
                                                      .wake = [&host] { host.Wake(); }});
     if (!queue.get) return false;
-    for (std::string& path : queue.get->Update(until, queue.look && !queue.look->About()["isBusy"].get<bool>() && queue.steps.empty())) queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = {.kind = Change::Kind::kPut, .path = std::move(path)}});
+    for (std::string& path : queue.get->Update(until, queue.look && !queue.look->About()["isBusy"].get<bool>() && queue.steps.empty(), queue.look ? queue.look->Rules() : nullptr)) queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = {.kind = Change::Kind::kPut, .path = std::move(path)}});
     return queue.get->HasMore();
 }
 
@@ -266,7 +298,7 @@ void Meeting::TakeFetched(const Json& line) {
 bool Meeting::TakeLook(HostBase& host, const std::string& id, Queue& queue) {
     const Projects::Project& project = *m_projects.Find(id);
     if (!queue.look && queue.get && queue.get->IsClean())
-        queue.look = std::make_unique<Look>(Look::Given{.folder = project.folder, .kinds = project.kinds, .file = m_projects.LookOf(id), .here = project.state.Here(), .rest = host.Team().rest, .wake = [&host] { host.Wake(); }});
+        queue.look = std::make_unique<Look>(Look::Given{.folder = project.folder, .kinds = project.kinds, .rules = project.rules, .file = m_projects.LookOf(id), .here = project.state.Here(), .rest = host.Team().rest, .wake = [&host] { host.Wake(); }});
     if (!queue.look) return false;
     std::vector<Look::Seen> seen = queue.look->Take(kMostSeen);
     if (const double now = SteadySeconds(); !seen.empty()) {
@@ -333,6 +365,7 @@ void Meeting::AskCheck(const std::string& id, Queue& queue, const Json& records)
 }
 
 void Meeting::TakeBatch(const Json& line) {
+    if (m_saidBatch && line.at("batch") == m_saidBatch) return TakeProjectBatch(line);
     const auto found = std::ranges::find_if(m_queues, [batch = line.at("batch").get<uint64_t>()](const auto& each) { return each.second.batch == batch; });
     if (found == m_queues.end()) return; // the project is not shared any more
     auto& [id, queue] = *found;
@@ -471,6 +504,8 @@ bool Meeting::MayHear(const std::string& id, const std::string& pc) const {
 void Meeting::Meet(const std::string& pc) {
     Peer& peer = m_peers.at(pc);
     peer.hasBegun = true, peer.knowsHave.clear();
+    for (const auto& [id, said] : m_catalogue.All()) SayProjectTo(said, pc);
+    m_link.Say({{"do", "send"}, {"to", pc}, {"line", {{"say", "asks-projects"}}}});
     for (const auto& [id, project] : m_projects.All()) Say(id, pc, project->state.Digests());
 }
 
@@ -533,6 +568,7 @@ void Meeting::SayTaken(const std::string& pc, int connection) {
 void Meeting::TakeWord(const std::string& pc, const Json& word) {
     const auto found = m_peers.find(pc);
     if (found == m_peers.end() || !found->second.isOn) return;
+    if (word.at("say") == "project" || word.at("say") == "asks-projects") return TakeProjectWord(pc, word);
     Peer& peer = found->second;
     if (word.at("say") == "taken") {
         peer.open = std::max(0, peer.open - 1);
@@ -547,12 +583,104 @@ void Meeting::TakeWord(const std::string& pc, const Json& word) {
     queue->second.steps.push_back({.from = pc, .connection = peer.connection, .message = word, .change = {}});
 }
 
+// ─── The catalogue ──────────────────────────────────────────────────────────
+
+void Meeting::WorkCatalogue() {
+    if (m_saidBatch) return;
+    for (const auto& [id, said] : m_catalogue.All()) {
+        if (!said.sign.empty()) continue;
+        m_askedSaid = said, m_saidBatch = ++m_lastBatch;
+        return m_link.Say({{"do", "sign-records"}, {"batch", m_saidBatch}, {"records", {HexOf(SaidBytes(said))}}});
+    }
+    for (; !m_heard.empty(); m_heard.pop_front()) {
+        const Said& said = m_heard.front().second;
+        if (!m_catalogue.IsNewer(said)) continue;
+        m_saidBatch = ++m_lastBatch;
+        return m_link.Say({{"do", "check-records"}, {"batch", m_saidBatch}, {"records", {{{"key", m_members.WithNumber(said.by).second->id}, {"bytes", HexOf(SaidBytes(said))}, {"sign", said.sign}}}}});
+    }
+}
+
+void Meeting::TakeProjectBatch(const Json& line) {
+    m_saidBatch = 0;
+    std::string id, from;
+    if (line.at("is") == "signed-records") {
+        if (!m_catalogue.SetSign(m_askedSaid, line.at("signs").at(0))) return;
+        id = m_askedSaid.shared.id;
+    } else {
+        Said said = std::move(m_heard.front().second);
+        from = std::move(m_heard.front().first), id = said.shared.id;
+        m_heard.pop_front();
+        if (!line.at("good").at(0).get<bool>() || !m_catalogue.IsNewer(said)) return;
+        if (const std::string problem = m_catalogue.Take(std::move(said)); !problem.empty()) return void(m_problem = problem);
+        Follow(id);
+    }
+    SayProject(*m_catalogue.Find(id), from);
+}
+
+void Meeting::SayProject(const Said& said, const std::string& butNot) {
+    for (const auto& [pc, peer] : m_peers)
+        if (pc != butNot) SayProjectTo(said, pc);
+}
+
+void Meeting::SayProjectTo(const Said& said, const std::string& pc) {
+    const auto peer = m_peers.find(pc);
+    const Members::Person* const person = m_members.PersonOf(pc);
+    if (said.sign.empty() || peer == m_peers.end() || !peer->second.isOn || !person || !Catalogue::MayHear(said, person->id)) return;
+    m_link.Say({{"do", "send"}, {"to", pc}, {"line", {{"say", "project"}, {"project", SaidJson(said)}}}});
+}
+
+void Meeting::TakeProjectWord(const std::string& pc, const Json& word) {
+    if (!m_isOpen) return; // it asks for them when it is
+    if (word.at("say") == "asks-projects") {
+        for (const auto& [id, said] : m_catalogue.All()) SayProjectTo(said, pc);
+        return;
+    }
+    std::optional<Said> said = ReadSaid(word.value("project", Json()));
+    if (said && m_heard.size() < kMostHeard && m_catalogue.IsNewer(*said)) m_heard.emplace_back(pc, std::move(*said));
+}
+
 // ─── What the page asks ─────────────────────────────────────────────────────
 
-std::string Meeting::Share(const Shared& shared, const std::filesystem::path& folder) {
-    if (!m_isOpen) return m_problem.empty() ? "The network is not ready yet. Try again in a moment" : m_problem;
+std::string Meeting::Share(Shared shared, const std::filesystem::path& folder) {
+    if (!m_isOpen) return m_problem.empty() ? kNotReady : m_problem;
+    const Members::Person* const me = m_members.Me();
+    const Said* const known = m_catalogue.Find(shared.id);
+    if (!me) return kNotReady;
+    if (folder.empty() && !known) return "pick its folder";
+    if (const std::string why = folder.empty() ? "" : WrongFolder(folder); !why.empty()) return why;
+    if (!known || known->maker == me->id) shared.people[me->id] = Right::kChanges;
+    if (!m_catalogue.MayChange(shared.id)) {
+        // The same again is the folder here alone
+        const auto isSame = [&](const Members::Person& person) { return known->shared.Of(person.id) == shared.Of(person.id); };
+        if (known->shared.parts != shared.parts || !std::ranges::all_of(m_members.People(), isSame)) return "only who shared it first, or an owner of the network, changes what is shared and who gets it";
+        return folder.empty() ? "" : SetHere(known->shared, folder);
+    }
+    if (!folder.empty())
+        if (std::string problem = SetHere(shared, folder); !problem.empty()) return problem;
+    if (known && SharedJson(known->shared) == SharedJson(shared)) return "";
+    const std::string id = shared.id;
+    std::string problem = m_catalogue.Say(std::move(shared), MyNumber(m_members, m_me));
+    if (problem.empty()) Follow(id);
+    return problem;
+}
+
+std::string Meeting::TakeProject(const std::string& id, const std::filesystem::path& folder, bool withFiles) {
+    if (!m_isOpen) return m_problem.empty() ? kNotReady : m_problem;
+    const Members::Person* const me = m_members.Me();
+    const Said* const said = m_catalogue.Find(id);
+    if (!me || !said || said->shared.Of(me->id) == Right::kNone) return "nobody shares this project with you";
+    if (std::string why = WrongFolder(folder); !why.empty()) return why;
+    std::error_code problem;
+    if (said->shared.parts.empty() && !std::filesystem::exists(folder / ".git", problem)) return "this project comes by git, so its folder has to be a clone of it";
+    if (!withFiles && !std::filesystem::is_empty(folder, problem)) return "the folder is not empty, and what is in it could go to the team";
+    if (problem) return "the folder cannot be read";
+    return SetHere(said->shared, folder);
+}
+
+std::string Meeting::SetHere(const Shared& shared, const std::filesystem::path& folder) {
     const bool isNew = !Has(shared.id);
     if (!isNew) EndSave(m_queues.at(shared.id)); // with another folder the state changes
+    const std::vector<std::string> parts = isNew ? shared.parts : m_projects.Find(shared.id)->shared.parts;
     if (std::string problem = m_projects.Share(shared); !problem.empty()) return problem;
     const std::filesystem::path before = m_projects.Find(shared.id)->folder;
     if (std::string problem = m_projects.SetFolder(shared.id, folder); !problem.empty()) {
@@ -565,10 +693,39 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
         std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); });
         queue.gone.clear(), queue.came.clear(), queue.look.reset(), queue.get.reset(), queue.offersAll = true;
         for (auto& [pc, peer] : m_peers) peer.knowsHave.erase(shared.id);
+    } else if (parts != shared.parts) {
+        PartsChanged(shared.id, queue);
     }
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());
     AskHave(shared.id);
     return "";
+}
+
+void Meeting::Follow(const std::string& id) {
+    const Said* const said = m_catalogue.Find(id);
+    const Projects::Project* const project = m_projects.Find(id);
+    const Members::Person* const me = m_members.Me();
+    if (!said || !project || !me) return;
+    Shared shared = said->shared;
+    // Another one could share all of the folder here, with what is private in it, so other parts wait for a press (team.have)
+    if (const Members::Person* const by = m_members.WithNumber(said->by).first; !by || by->id != me->id) shared.parts = project->shared.parts;
+    if (SharedJson(shared) == SharedJson(project->shared)) return;
+    const std::string name = project->shared.name;
+    // Without the right nothing of it is told here any more, and the files stay
+    const std::string problem = shared.Of(me->id) == Right::kNone ? Unshare(id) : SetHere(shared, project->folder);
+    if (!problem.empty()) m_problem = name + ": " + problem;
+}
+
+void Meeting::PartsChanged(const std::string& id, Queue& queue) {
+    const Projects::Project& project = *m_projects.Find(id);
+    const AssetRules rules = project.rules ? *project.rules : AssetRules(ReadFile(project.folder / ".gitignore"));
+    for (const std::string& path : project.state.Here()) {
+        if (rules.IsAsset(path)) continue;
+        m_toWithdraw.emplace_back(project.state.HereAt(path), PathText(project.folder / PathFrom(path)));
+        queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = {.kind = Change::Kind::kLost, .path = path}});
+    }
+    for (auto& [other, others] : m_queues) others.offersAll = true;
+    queue.look.reset();
 }
 
 std::string Meeting::Unshare(const std::string& id) {
@@ -632,13 +789,26 @@ std::string Meeting::StopGet(const std::string& id, const std::vector<std::strin
 }
 
 Json Meeting::List() const {
-    Json projects = Json::array();
+    Json projects = Json::array(), offered = Json::array();
+    const Members::Person* const me = m_members.Me();
+    const auto about = [&](const Shared& shared) {
+        Json json = SharedJson(shared);
+        const Said* const said = m_catalogue.Find(shared.id);
+        const Members::Person* const maker = said ? m_members.Find(said->maker) : nullptr;
+        json["parts"] = shared.parts, json["by"] = maker ? maker->name : "", json["mayChange"] = m_catalogue.MayChange(shared.id);
+        return json;
+    };
+    for (const auto& [id, said] : m_catalogue.All())
+        if (me && !Has(id) && said.shared.Of(me->id) != Right::kNone) offered.push_back(about(said.shared));
     for (const auto& [id, project] : m_projects.All()) {
         const Queue& queue = m_queues.at(id);
         const bool isBusy = queue.batch || queue.isDirty || !queue.steps.empty() || !queue.unsign.empty() || !queue.words.empty() || queue.offersAll || !queue.toOffer.empty() || !queue.toHave.empty();
-        projects.push_back({{"id", id}, {"name", project->shared.name}, {"git", project->shared.git}, {"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}, {"get", queue.get ? queue.get->About() : Json()}});
+        projects.push_back(about(project->shared));
+        const Said* const said = m_catalogue.Find(id);
+        projects.back()["newParts"] = said && said->shared.parts != project->shared.parts ? Json(said->shared.parts) : Json();
+        projects.back().update({{"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}, {"get", queue.get ? queue.get->About() : Json()}});
     }
-    return {{"projects", std::move(projects)}, {"problem", m_problem}};
+    return {{"projects", std::move(projects)}, {"offered", std::move(offered)}, {"problem", m_problem}};
 }
 
 Json Meeting::Assets(const std::string& id, long long list, size_t from) {

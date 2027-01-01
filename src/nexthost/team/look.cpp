@@ -235,6 +235,7 @@ bool Look::IsThere() {
 }
 
 void Look::ReadRules() {
+    if (m_given.rules) return void(m_rules = m_given.rules);
     std::error_code problem;
     const fs::path file = m_given.folder / ".gitignore";
     const std::string text = ReadFile(file);
@@ -305,7 +306,7 @@ void Look::Visit(const std::string& start, AssetRules::Named named, double at) {
             if (isFolder && path.starts_with('.')) continue;
             if (!folder.empty()) path = folder + "/" + path;
             const AssetRules::Named each = m_rules->Look(of, path, isFolder);
-            if (isFolder && !each.byOthers && path.size() < 3 * kMostLetters) folders.emplace_back(std::move(path), each);
+            if (isFolder && !each.byOthers && m_rules->MayHold(path) && path.size() < 3 * kMostLetters) folders.emplace_back(std::move(path), each);
             if (!isFolder && each.IsAsset()) LookAtFile(path, Whole(found.nFileSizeHigh, found.nFileSizeLow), Whole(found.ftLastWriteTime.dwHighDateTime, found.ftLastWriteTime.dwLowDateTime), at);
         }
         const DWORD problem = GetLastError();
@@ -432,7 +433,7 @@ void Look::LookAtTouched() {
             else if (!folder.contains("/.")) LookAtFile(path, size, time, touch.first);
             break;
         case Is::kFolder:
-            if (const AssetRules::Named named = NamedOf(path); touch.isOther && !named.byOthers && !path.starts_with('.') && !path.contains("/.")) Visit(path, named, touch.first);
+            if (const AssetRules::Named named = NamedOf(path); touch.isOther && !named.byOthers && m_rules->MayHold(path) && !path.starts_with('.') && !path.contains("/.")) Visit(path, named, touch.first);
             break;
         case Is::kUnknown: Touched(path, now, touch.isOther), m_touched[path].first = touch.first; break; // it may have gone then
         case Is::kLink: break;

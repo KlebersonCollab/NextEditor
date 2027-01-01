@@ -81,7 +81,7 @@ std::string WrongPath(const std::string& path);
 struct PathRules {
     /// The folder of the project.
     std::filesystem::path project;
-    /// If the lines for assets in .gitignore name it.
+    /// If the lines for assets in .gitignore name it, or it is in the parts that the project shares.
     std::function<bool(const std::string& path)> isAsset;
     /// The kinds that the person allowed here, such as ".py".
     std::set<std::string> allowedKinds;

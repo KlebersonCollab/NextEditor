@@ -51,8 +51,8 @@ public:
     std::string Do(Deed deed);
     /// The same words. What came so far is deleted.
     void Stop(const std::vector<std::string>& paths);
-    /// The paths whose turn in the queue has to come. `sees` when the first look at the folder is done.
-    std::vector<std::string> Update(double until, bool sees);
+    /// The paths whose turn in the queue has to come. `sees` when the first look at the folder is done. `rules` are those of that look, or null.
+    std::vector<std::string> Update(double until, bool sees, std::shared_ptr<const AssetRules> rules);
     bool HasMore() const { return m_hasMore; }
 
     /// "whole", "piece-count" and "failed" of a download. False when it is not from here.
@@ -150,6 +150,8 @@ private:
     std::vector<std::string> m_new;       // wanted since the press
     std::map<std::string, std::string> m_before; // of get.json: the path and the version that came then
     bool m_isFirst = true, m_hasMore = false;
+    /// What is an asset here. Another one could say that code is, and nothing comes before the first look has read it.
+    std::shared_ptr<const AssetRules> m_rules;
 
     std::future<std::string> m_cleaning, m_put;
     std::string m_putting;

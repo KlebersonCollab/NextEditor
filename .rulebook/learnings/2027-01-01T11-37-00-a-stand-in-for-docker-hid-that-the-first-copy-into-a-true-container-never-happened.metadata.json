@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-01T11-37-00-a-stand-in-for-docker-hid-that-the-first-copy-into-a-true-container-never-happened",
+  "title": "A stand-in for docker hid that the first copy into a true container never happened",
+  "content": "Cause: the true docker writes the error of exec on stdout, the fake wrote it on stderr, so the editor took it for an answer. Fix: read both, and run the whole story once on the true Docker before calling it done; afterwards compare the count of containers and volumes with the one before.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-01T11:37:00.726Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-01T11:37:00.726Z",
+  "technique": "native-editor",
+  "check": "A feature that drives a foreign program has one run from end to end on the true program, with its log named in the state file"
+}

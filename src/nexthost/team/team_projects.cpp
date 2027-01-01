@@ -14,8 +14,8 @@ std::string TextOf(const HostCall& call, const char* name) { return call.Get<std
 Json Team::ShareProject(const HostCall& call) {
     std::string id = TextOf(call, "id"), problem;
     if (id.empty() && !AddRandomHex(20, id)) throw std::runtime_error("Windows gave no number for this project"); // a folder without git
-    const std::optional<Shared> shared = ReadShared({{"id", id}, {"name", TextOf(call, "name")}, {"git", TextOf(call, "git")}, {"all", call.Get<std::string>("all", "changes")}, {"people", call.Get<Json>("people", Json::object())}}, problem);
-    if (shared) problem = m_meeting.Share(*shared, PathFrom(TextOf(call, "folder")));
+    std::optional<Shared> shared = ReadShared({{"id", id}, {"name", TextOf(call, "name")}, {"git", TextOf(call, "git")}, {"all", call.Get<std::string>("all", "changes")}, {"people", call.Get<Json>("people", Json::object())}, {"parts", call.Get<Json>("parts", Json::array())}}, problem);
+    if (shared) problem = m_meeting.Share(std::move(*shared), PathFrom(TextOf(call, "folder")));
     if (!problem.empty()) throw std::runtime_error("The project is not shared: " + problem);
     return {{"id", id}};
 }
@@ -47,7 +47,7 @@ std::vector<HostOperation> Team::ProjectOperations() {
         deed("team.take", "Both changed these assets: the version `take` of each comes in the place of the one here, which goes to the Recycle Bin. The rest of `files` and the answer are those of team.mine-counts.", Deed::Kind::kTake),
         deed("team.take-both", "Both changed these assets: the version `take` of each comes beside the one here, with the name of who made it, and the one here is the newest. The rest of `files` and the answer are those of team.mine-counts.", Deed::Kind::kTakeBoth),
         deed("team.rename-too", "Somebody renamed these assets, and the files here get their new names from the one in `from`. The rest of `files` and the answer are those of team.mine-counts.", Deed::Kind::kRenameToo),
-        {"team.projects", "The projects that this PC shares with the team.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return m_meeting.List(); }, true},
+        {"team.projects", "The projects that this PC shares with the team, and in `offered` those of others that have no folder here.", "{}", {}, RemoteEffect::Reads, kForWindows, [this](HostBase&, HostCall&) -> std::optional<Json> { return m_meeting.List(); }, true},
         {"team.assets", "500 assets of a shared project from the number `from` on, by their paths. The first call has no `list`, and the next ones have the number that it gave.", R"({"id": {"type": "string"}, "list": {"type": "integer"}, "from": {"type": "integer"}})", {"id"}, RemoteEffect::Reads, kForWindows,
          [this, checkShared](HostBase&, HostCall& call) -> std::optional<Json> {
              checkShared(call);
@@ -55,7 +55,13 @@ std::vector<HostOperation> Team::ProjectOperations() {
              if (assets.is_null()) throw std::runtime_error("This list is not there any more. Ask for it from its start");
              return assets;
          }, true},
-        Pressed("team.share", "Shares a folder of this PC with the team, or changes its name and rights. The id is the first commit of its git. Without one it gets a new one, which the others have to give.", R"({"press": {"type": "string"}, "folder": {"type": "string"}, "name": {"type": "string"}, "id": {"type": "string"}, "git": {"type": "string"}, "all": {"type": "string"}, "people": {"type": "object"}})", {"press", "folder", "name"}, checkMember, [this](HostBase&, const HostCall& call) { return ShareProject(call); }),
+        Pressed("team.share", "Shares a folder of this PC with the team, or changes its name and rights. The id is the first commit of its git, and a new one without it. `all` and each of `people` is none, gets or changes. `parts` are the parts of the folder that are shared, each as a line of .gitignore, with a ! before what is left out: `*` is all, and without them the part for assets in .gitignore says it. An empty folder leaves it where it is.", R"({"press": {"type": "string"}, "folder": {"type": "string"}, "name": {"type": "string"}, "id": {"type": "string"}, "git": {"type": "string"}, "all": {"type": "string"}, "people": {"type": "object"}, "parts": {"type": "array"}})", {"press", "folder", "name"}, checkMember, [this](HostBase&, const HostCall& call) { return ShareProject(call); }),
+        Pressed("team.have", "A project that somebody shares gets this folder here, which brings nothing yet. One without `parts` needs a clone. A folder that is not empty needs `withFiles`, as what is in it can go to the team.", R"({"press": {"type": "string"}, "id": {"type": "string"}, "folder": {"type": "string"}, "withFiles": {"type": "boolean"}})", {"press", "id", "folder"}, checkMember,
+            [this](HostBase& host, const HostCall& call) {
+                if (const std::string problem = m_meeting.TakeProject(TextOf(call, "id"), PathFrom(TextOf(call, "folder")), call.Get<bool>("withFiles", false)); !problem.empty()) throw std::runtime_error("The project is not here: " + problem);
+                host.Wake();
+                return Json::object();
+            }),
         Pressed("team.unshare", "This PC shares the project no more. The files stay where they are.", R"({"press": {"type": "string"}, "id": {"type": "string"}})", {"press", "id"}, checkShared,
             [this](HostBase&, const HostCall& call) {
                 if (const std::string problem = m_meeting.Unshare(TextOf(call, "id")); !problem.empty()) throw std::runtime_error("The project is still shared: " + problem);

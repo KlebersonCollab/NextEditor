@@ -75,6 +75,28 @@ AssetRules::AssetRules(std::string_view gitignore) {
     m_isThere &= !isForAssets && !hasBroken;
 }
 
+AssetRules AssetRules::Of(const std::vector<std::string>& parts) {
+    std::string without, with;
+    for (const std::string& part : parts) part.starts_with('!') ? without += part.substr(1) + "\n" : with += part + "\n";
+    AssetRules rules(without + std::string(kBegin) + "\n" + with + std::string(kEnd) + "\n");
+    for (const std::string& part : parts) {
+        if (part.starts_with('!')) continue;
+        const size_t start = part.starts_with('/'), name = part.find_last_not_of('/');
+        const size_t end = part.rfind('/', std::min(part.find_first_of("*?[\\"), name));
+        if (end == kNone || end <= start) return rules.m_within.clear(), rules;
+        std::string folder = part.substr(start, end + 1 - start);
+        std::ranges::transform(folder, folder.begin(), Small);
+        rules.m_within.push_back(std::move(folder));
+    }
+    return rules;
+}
+
+bool AssetRules::MayHold(std::string_view folder) const {
+    std::string small = std::string(folder) + "/";
+    std::ranges::transform(small, small.begin(), Small);
+    return m_within.empty() || std::ranges::any_of(m_within, [&](const std::string& within) { return small.starts_with(within) || within.starts_with(small); });
+}
+
 bool AssetRules::Read(std::string_view text, Line& line) {
     if (text.empty() || text.starts_with('#')) return false;
     if (text.starts_with('!')) line.brings = true, text.remove_prefix(1);

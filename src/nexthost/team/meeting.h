@@ -1,4 +1,5 @@
 #pragma once
+#include "nexthost/team/catalogue.h"
 #include "nexthost/team/get.h"
 #include "nexthost/team/link.h"
 #include "nexthost/team/look.h"
@@ -55,7 +56,7 @@ public:
     void ListChanged();
     void SetOn(const std::string& pc);
     void SetOff(const std::string& pc);
-    /// The words "state" and "taken" of another PC. They can be anything.
+    /// The words "state", "taken" and "project" of another PC. They can be anything.
     void TakeWord(const std::string& pc, const Json& word);
     /// "signed-records" and "checked-records".
     void TakeBatch(const Json& line);
@@ -65,7 +66,10 @@ public:
     void TakeFetched(const Json& line);
 
     // What these give as text is what went wrong, empty when nothing did.
-    std::string Share(const Shared& shared, const std::filesystem::path& folder);
+    /// Shares a folder from now on, or says another name, parts and rights of a project. Without a folder it stays where it is.
+    std::string Share(Shared shared, const std::filesystem::path& folder);
+    /// A project that somebody shares gets this folder here. `withFiles`: what is in it already may go to the team.
+    std::string TakeProject(const std::string& id, const std::filesystem::path& folder, bool withFiles);
     std::string Unshare(const std::string& id);
     bool Has(const std::string& id) const { return m_projects.Find(id) != nullptr; }
     void Changed(const std::string& id, std::vector<Change> changes);
@@ -148,6 +152,18 @@ private:
     };
 
     void TryOpen(const std::string& me);
+    /// The project is in this folder, and is as the catalogue says.
+    std::string SetHere(const Shared& shared, const std::filesystem::path& folder);
+    /// What the catalogue says of a project counts for the one here too.
+    void Follow(const std::string& id);
+    /// Other parts of the folder are shared now: what is not in them is not given any more.
+    void PartsChanged(const std::string& id, Queue& queue);
+    /// Has the next one of the catalogue signed or checked, one at a time.
+    void WorkCatalogue();
+    void TakeProjectBatch(const Json& line);
+    void SayProject(const Said& said, const std::string& butNot);
+    void SayProjectTo(const Said& said, const std::string& pc);
+    void TakeProjectWord(const std::string& pc, const Json& word);
     /// True when there is more to do at once.
     bool Work(const std::string& id, Queue& queue, double until);
     void TakeStep(const std::string& id, Queue& queue);
@@ -195,6 +211,12 @@ private:
     const Store& m_store;
     const Members& m_members;
     Projects m_projects;
+    Catalogue m_catalogue;
+    /// What others said of projects, each with the PC that it came from, until its signature was checked.
+    std::deque<std::pair<std::string, Said>> m_heard;
+    /// What the program signs or checks of the catalogue now, and the number of that, 0 when it has nothing.
+    Said m_askedSaid;
+    uint64_t m_saidBatch = 0;
     bool m_isOpen = false;
     double m_triesAgainAt = 0;
     std::string m_me, m_problem;

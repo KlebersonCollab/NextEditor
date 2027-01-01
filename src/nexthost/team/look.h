@@ -19,6 +19,8 @@ public:
         std::filesystem::path folder;
         /// The kinds that run by themselves and are allowed here.
         std::set<std::string> kinds;
+        /// The rules of a project that shares some parts of its folder. Null when .gitignore says what is an asset.
+        std::shared_ptr<const AssetRules> rules;
         /// Where it keeps the size, time and id of each file, so that the next start hashes only what is another one.
         std::filesystem::path file;
         /// The assets that are in the folder as far as the state knows. What of it is gone is said after the first look.
