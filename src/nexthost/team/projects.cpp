@@ -212,11 +212,9 @@ void Projects::LookAtRights() {
     for (const auto& [id, project] : m_projects) project->state.SetMayChange(project->shared.Of(me) == Right::kChanges);
 }
 
-std::vector<Record> Projects::SignAgain(const std::string& id, const std::vector<uint32_t>& pcs) {
-    std::vector<Record> made;
-    if (Project* const project = Find(id))
-        for (const uint32_t pc : pcs) std::ranges::move(project->state.SignAgain(pc), std::back_inserter(made));
-    return made;
+std::vector<Record> Projects::SignAgain(const std::string& id, const std::set<uint32_t>& removed) {
+    Project* const project = Find(id);
+    return project ? project->state.SignAgain(removed) : std::vector<Record>();
 }
 
 Projects::Project* Projects::Find(const std::string& id) {

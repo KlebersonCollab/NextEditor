@@ -125,7 +125,7 @@ void Meeting::FindRemoved() {
         const std::string what = change.value("change", ""), key = change.value("key", ""), person = change.value("person", ""), by = change.value("by", "");
         const auto takeOut = [&](const auto& isOut) {
             for (const auto& [pc, known] : pcs)
-                if (by == m_me && isOut(pc, known.second)) m_removed.push_back(known.first);
+                if (isOut(pc, known.second)) m_removed.insert(known.first);
             std::erase_if(pcs, [&](const auto& each) { return isOut(each.first, each.second.second); });
         };
         if (what == "make" || what == "add") pcs[key] = {change.value("number", 0u), person};
@@ -136,15 +136,15 @@ void Meeting::FindRemoved() {
             if (const auto known = pcs.find(by); known != pcs.end()) owner = known->second.second;
         }
     }
+    for (auto& [id, queue] : m_queues) queue.looksForRemoved = true;
 }
 
 // ─── The queue of a project ─────────────────────────────────────────────────
 
 bool Meeting::Work(const std::string& id, Queue& queue, double until) {
     while (!queue.batch && !queue.save.valid()) {
-        for (const uint32_t pc : m_removed) {
-            if (!queue.signedAgain.insert(pc).second) continue;
-            Append(queue.unsign, m_projects.SignAgain(id, {pc}));
+        if (std::exchange(queue.looksForRemoved, false)) {
+            Append(queue.unsign, m_projects.SignAgain(id, m_removed));
             queue.isDirty |= !queue.unsign.empty();
         }
         // Many changes of here are signed at once, and a message waits until all are
@@ -374,6 +374,7 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
         return problem;
     }
     Queue& queue = m_queues[shared.id];
+    queue.looksForRemoved = true; // this PC may have the right to change it only now
     if (m_projects.Find(shared.id)->folder != before) std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); }); // they are of the other folder
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());
     return "";

@@ -183,7 +183,7 @@ std::optional<Record> ReadRecord(const Json& json, std::string& problem) {
     }
     const auto versions = ReadVersions(json["versions"]);
     const auto writer = WriterFrom(*by);
-    if (!versions || !writer || versions->Of(*writer) == 0) return wrong("its versions are wrong");
+    if (!versions || !writer) return wrong("its versions are wrong");
     const auto time = NumberFrom(json["time"], kLastSecond);
     if (!time) return wrong("its time is wrong");
     if (json.contains("from")) {

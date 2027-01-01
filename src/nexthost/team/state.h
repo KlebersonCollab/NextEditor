@@ -97,8 +97,9 @@ public:
     Made Took(const Record& version, int64_t time);
     /// What is here counts above all that is known: Mine counts, Keep it, Get both, and Take back the version of somebody.
     Made MakeNewest(const std::string& path, const std::string& id, uint64_t size, int64_t time);
-    /// Somebody was taken out, and a PC that is new would refuse what they signed. This PC signs those versions. A path with two versions waits for the person.
-    std::vector<Record> SignAgain(uint32_t pc);
+    /// The PCs that were ever taken out of the team. Who is new would refuse what they signed, so this PC signs those versions, and nothing else
+    /// of them changes: a change that was made on top of one is newer than it, whoever signed it. Of two that did so at once, one stays.
+    std::vector<Record> SignAgain(std::set<uint32_t> removed);
     /// What Means::sign gives when the signature comes later. Until SetSign, nothing of this state may be told.
     static constexpr const char* kSignedLater = "-";
     /// False when the record is no current version any more, so that nobody has to hear of it.
@@ -181,6 +182,8 @@ private:
     Made Issue(Record record);
     Made Make(const std::string& path, const std::string& id, uint64_t size, const Versions& base, int64_t time, const std::string& from = {});
     Made Change(const std::string& path, const std::string& id, uint64_t size, int64_t time, const std::string& from);
+    /// Which of two records of the same version stays: the same one on every PC that knows who was taken out.
+    bool IsBefore(const Head& one, const Head& other) const;
     std::optional<Writer> CountedTwice(const Entry& entry, const Record& record) const;
     static void JoinEqual(Entry& entry);
     /// If the team knows what the file here is or was made from. Otherwise it is a change that nobody has.
@@ -193,6 +196,7 @@ private:
     uint32_t m_pc;
     Means m_means;
     bool m_mayChange = true;
+    std::set<uint32_t> m_removed;
     /// The last one is that of now.
     std::vector<uint32_t> m_lives;
     std::array<Group, 256> m_groups;

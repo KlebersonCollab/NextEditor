@@ -139,15 +139,22 @@ void State::JoinEqual(Entry& entry) {
         if (head.record.id == entry.mine.id) entry.mine.versions.Join(head.record.versions);
 }
 
+bool State::IsBefore(const Head& one, const Head& other) const {
+    const auto place = [&](const Head& head) { return std::tuple(m_removed.contains(head.record.by.pc), head.mark.first, head.mark.second); };
+    return place(one) < place(other);
+}
+
 State::Merged State::Merge(const Record& record, bool isOurs, std::string& problem, std::vector<Record>* made) {
     const std::string bytes = SignedBytes(m_project, record);
     const auto hash = Hash(bytes);
-    const Mark mark{hash[0], hash[1]};
+    const Head now{record, {hash[0], hash[1]}};
     int ofThisPc = 0;
     if (const Entry* const known = Find(record.path)) {
         for (const Head& head : known->heads) {
-            // A PC that counted twice made the same content at another time: both are kept, or two states would differ in which one they have
-            if (head.mark == mark || (head.record.versions.Covers(record.versions) && head.record.versions != record.versions)) return Merged::kKnown;
+            if (head.mark == now.mark) return Merged::kKnown;
+            // The same version twice: two signed again what somebody left behind, or a PC that counted twice made the same content at another time
+            const bool isSame = head.record.versions == record.versions;
+            if (isSame ? head.record.id == record.id && IsBefore(head, now) : head.record.versions.Covers(record.versions)) return Merged::kKnown;
             ofThisPc += head.record.by.pc == record.by.pc && !record.versions.Covers(head.record.versions);
         }
     }
@@ -160,12 +167,12 @@ State::Merged State::Merge(const Record& record, bool isOurs, std::string& probl
 
     uint64_t& digest = m_digests[GroupOf(record.path)];
     std::erase_if(entry->heads, [&](const Head& head) {
-        const bool isOlder = record.versions.Covers(head.record.versions) && head.record.versions != record.versions;
+        const bool isOlder = record.versions.Covers(head.record.versions) && (head.record.versions != record.versions || head.record.id == record.id);
         if (isOlder) digest -= head.mark.first;
         return isOlder;
     });
-    entry->heads.push_back({record, mark});
-    digest += mark.first;
+    entry->heads.push_back(now);
+    digest += now.mark.first;
 
     Mine& mine = entry->mine;
     if (twice) {
@@ -302,14 +309,20 @@ State::Made State::MakeNewest(const std::string& path, const std::string& id, ui
     return Make(path, id, size, all, time);
 }
 
-std::vector<Record> State::SignAgain(uint32_t pc) {
+std::vector<Record> State::SignAgain(std::set<uint32_t> removed) {
+    m_removed = std::move(removed);
     std::vector<Record> made;
-    if (pc == m_pc) return made;
-    for (Group& group : m_groups)
-        for (auto& [path, entry] : group) {
-            // with a version of this PC beside it the new record would say that it is newer than that one
-            if (entry.heads.size() != 1 || entry.heads[0].record.by.pc != pc) continue;
-            if (Made one = Issue(Record(entry.heads[0].record)); one.record) made.push_back(std::move(*one.record));
+    if (m_removed.empty() || m_removed.contains(m_pc) || !m_mayChange) return made;
+    for (const Group& group : m_groups)
+        for (const auto& [path, entry] : group) {
+            std::vector<Record> theirs;
+            for (const Head& head : entry.heads)
+                if (m_removed.contains(head.record.by.pc)) theirs.push_back(head.record);
+            for (Record& record : theirs) {
+                record.by = Me(), record.sign = m_means.sign(SignedBytes(m_project, record));
+                std::string problem;
+                if (!record.sign.empty() && Merge(record, true, problem, nullptr) == Merged::kNew) made.push_back(std::move(record));
+            }
         }
     return made;
 }

@@ -308,6 +308,16 @@ class Falls(ProjectTest):
         wait_until(lambda: len(records(rui)) == before + 3, 10, "he did not get all")
         self.assertEqual({record["by"].split(".")[0] for record in records(rui)[before:]}, {"1"})
 
+    def test_somebody_else_took_her_out(self):
+        rui, bia = self.two()
+        self.files(bia, c="c1")
+        self.until(rui, {"c.png": "not-here"})
+        rui.tell(change={"change": "add", "key": HIS, "person": "1f01f01f01f0", "name": "Ivo", "pc": "IVO", "by": rui.id})
+        self.board(rui, lambda board: len(board["people"]) == 3)
+        rui.tell(change={"change": "remove", "key": bia.id, "by": HIS})
+        wait_until(lambda: assets(rui)["c.png"]["versions"][0]["by"] == "Rui", 10, "her version is not his now")
+        self.assertEqual(seen(rui), {"c.png": "not-here"})
+
 
 if __name__ == "__main__":
     unittest.main()

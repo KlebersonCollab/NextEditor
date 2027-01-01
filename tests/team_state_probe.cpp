@@ -32,8 +32,11 @@ std::string IdOf(const std::string& content) { return std::format("{0:016x}{1:01
 /// In place of nextlink: what only the PC of this number could sign.
 std::string SignOf(uint32_t pc, const std::string& bytes) { return std::format("pc{}-{:016x}", pc, Number(bytes)); }
 
-State MakeState(uint32_t pc, std::shared_ptr<Random> random) {
-    return {kProject, pc, {[pc](const std::string& bytes) { return SignOf(pc, bytes); }, [](const Record& record, const std::string& bytes) { return record.sign == SignOf(record.by.pc, bytes); },
+using Removed = std::shared_ptr<std::set<uint32_t>>;
+
+/// It refuses what those signed that it knows to be taken out.
+State MakeState(uint32_t pc, std::shared_ptr<Random> random, Removed removed = std::make_shared<std::set<uint32_t>>()) {
+    return {kProject, pc, {[pc](const std::string& bytes) { return SignOf(pc, bytes); }, [removed](const Record& record, const std::string& bytes) { return !removed->contains(record.by.pc) && record.sign == SignOf(record.by.pc, bytes); },
                            [random] { return static_cast<uint32_t>((*random)()); }}};
 }
 
@@ -107,6 +110,8 @@ class Team {
         std::string backup = {};
         std::map<std::string, File> backupFiles = {};
         size_t backupAt = 0;
+        /// Who was taken out, as far as it heard.
+        Removed removed = std::make_shared<std::set<uint32_t>>();
     };
 
 public:
@@ -115,19 +120,23 @@ public:
     Team(uint64_t seed, uint64_t clocks) : m_random(std::make_shared<Random>(seed)) {
         Random clock(clocks);
         for (uint32_t i = 0; i < 5; ++i) {
-            m_pcs.push_back({std::make_unique<State>(MakeState(i + 1, m_random)), {}, {}, static_cast<int64_t>(clock() % 4'000'000'000)});
+            m_pcs.push_back({nullptr, {}, {}, static_cast<int64_t>(clock() % 4'000'000'000)});
+            Begin(i);
         }
     }
 
     /// Empty when all holds.
-    std::string Run(Trouble trouble) {
-        m_trouble = trouble;
+    std::string Run(Trouble trouble, bool takesOut) {
+        m_trouble = trouble, m_takesOut = takesOut;
         for (int i = 0; i < 60 && m_changes.size() < 240; ++i) Step(), Show(i);
+        for (size_t at = 0; at < m_pcs.size(); ++at) Hear(at);
         for (int round = 0; round < 3; ++round)
             for (size_t one = 0; one < m_pcs.size(); ++one)
-                for (size_t other = one + 1; other < m_pcs.size(); ++other) MeetWhole(one, other), Show(100 + round);
+                for (size_t other = one + 1; other < m_pcs.size(); ++other)
+                    if (!IsOut(one) && !IsOut(other)) MeetWhole(one, other), Show(100 + round);
         return Check();
     }
+    size_t TakenOut() const { return m_out.size(); }
     /// Says on the error output what each step changed at this path, to see how a red seed came about.
     void Trace(const std::string& path) { m_trace = path; }
     size_t Changes() const { return m_changes.size(); }
@@ -140,6 +149,40 @@ public:
 
 private:
     size_t Any(size_t count) { return (*m_random)() % count; }
+    bool IsOut(size_t at) const { return m_out.contains(static_cast<uint32_t>(at + 1)); }
+    size_t PartnerOf(size_t at) {
+        size_t other = (at + 1 + Any(4)) % 5;
+        while (other == at || IsOut(other)) other = (other + 1) % 5;
+        return other;
+    }
+
+    void Begin(size_t at) { m_pcs[at].state = std::make_unique<State>(MakeState(static_cast<uint32_t>(at + 1), m_random, m_pcs[at].removed)); }
+
+    void SignAgain(size_t at) {
+        Pc& pc = m_pcs[at];
+        const std::vector<Record> before = HeadsOf(*pc.state);
+        for (const Record& each : pc.state->SignAgain(*pc.removed)) {
+            const auto same = std::ranges::find_if(before, [&](const Record& one) { return one.path == each.path && one.id == each.id && one.versions == each.versions; });
+            if (same == before.end()) m_problem = "who signed it again changed it: " + RecordJson(each).dump();
+            Keep(each, same == before.end() ? Past() : PastOf(*same), false);
+            Send(at, each);
+        }
+    }
+
+    void Hear(size_t at) {
+        if (IsOut(at) || *m_pcs[at].removed == m_out) return;
+        *m_pcs[at].removed = m_out;
+        SignAgain(at);
+    }
+
+    /// What it has is at one of the others, and what it says later counts only for who did not hear of it.
+    void TakeOut(size_t who, size_t by) {
+        Hear(who), Hear(by); // two that meet have the same list first
+        MeetWhole(who, by);
+        m_out.insert(static_cast<uint32_t>(who + 1));
+        for (Pc& each : m_pcs) each.backup.clear(); // one of before could be without what nobody else has
+        Hear(by);
+    }
 
     void Show(int step) {
         for (size_t at = 0; !m_trace.empty() && at < m_pcs.size(); ++at) {
@@ -169,7 +212,7 @@ private:
     }
 
     void Learn(size_t at, const State::Received& received) {
-        if (!received.refused.empty()) m_problem = "refused: " + received.refused[0];
+        if (!received.refused.empty() && m_pcs[at].removed->empty()) m_problem = "refused: " + received.refused[0];
         for (const Record& each : received.news) {
             const auto file = m_pcs[at].files.find(each.path);
             if (file != m_pcs[at].files.end() && file->second.id == each.id) file->second.past |= PastOf(each);
@@ -195,6 +238,7 @@ private:
 
     void Step() {
         const size_t at = Any(m_pcs.size()), what = Any(100);
+        if (IsOut(at)) return;
         Pc& pc = m_pcs[at];
         const std::string path = std::format("art/{}.png", Any(4));
         const int64_t now = pc.clock += static_cast<int64_t>(Any(100));
@@ -236,23 +280,22 @@ private:
         } else if (what < 59 && isHere) {
             pc.state->Lost(path), known->second.isHere = false;
         } else if (what < 61) {
-            const std::vector<Record> before = HeadsOf(*pc.state);
-            for (const Record& each : pc.state->SignAgain(static_cast<uint32_t>(Any(5) + 1))) {
-                Keep(each, PastOf(*std::ranges::find(before, each.path, &Record::path)), false);
-                if (const auto file = pc.files.find(each.path); file != pc.files.end()) Absorb(pc, each.path, file->second);
-                Send(at, each);
-            }
+            if (const size_t who = Any(5); !m_takesOut) return;
+            else if (who > 0 && who != at && !IsOut(who) && m_out.size() < 2) TakeOut(who, at); // the first one stays, as Check reads it
+            else Hear(at);
         } else if (what < 64) {
             const std::string text = pc.state->Text();
-            pc.state = std::make_unique<State>(MakeState(static_cast<uint32_t>(at + 1), m_random));
+            Begin(at);
             if (!pc.state->Read(text) || pc.state->Text() != text) m_problem = "the state is not what was saved";
+            SignAgain(at);
         } else if (what < 67 && m_trouble == Trouble::kGoesBack) {
             if (pc.backup.empty() || Any(3) == 0) {
                 pc.backup = pc.state->Text(), pc.backupFiles = pc.files, pc.backupAt = m_changes.size();
                 return;
             }
-            pc.state = std::make_unique<State>(MakeState(static_cast<uint32_t>(at + 1), m_random));
+            Begin(at);
             if (!pc.state->Read(pc.backup)) m_problem = "the backup is not whole";
+            SignAgain(at);
             if (Any(2)) pc.files = pc.backupFiles; // otherwise only the state was put back
             for (size_t i = pc.backupAt; i < m_changes.size(); ++i)
                 if (m_changes[i].by.pc == at + 1) m_left.set(i);
@@ -261,14 +304,17 @@ private:
                 else pc.state->Lost(name);
             }
         } else if (what < 66 && m_trouble == Trouble::kLosesStates) {
-            MeetWhole(at, (at + 1 + Any(4)) % 5);
-            pc.state = std::make_unique<State>(MakeState(static_cast<uint32_t>(at + 1), m_random));
+            const size_t partner = PartnerOf(at);
+            Hear(at), Hear(partner);
+            MeetWhole(at, partner);
+            Begin(at);
+            SignAgain(at);
             for (auto& [name, file] : pc.files) {
                 if (file.isHere) Made(at, name, file, pc.state->Changed(name, file.id, 5, now), file.past);
                 else file = {};
             }
         } else if (what < 70) {
-            MeetWhole(at, (at + 1 + Any(4)) % 5, 30);
+            MeetWhole(at, PartnerOf(at), 30);
         } else if (!pc.inbox.empty()) {
             const auto message = pc.inbox.begin() + static_cast<std::ptrdiff_t>(Any(pc.inbox.size()));
             const Json taken = *message;
@@ -285,9 +331,11 @@ private:
             return all;
         };
         const std::string first = text(*m_pcs[0].state);
-        for (const Pc& pc : m_pcs)
-            if (text(*pc.state) != first || pc.state->Digests() != m_pcs[0].state->Digests()) return "two states are not equal: " + text(*pc.state) + " and " + first;
+        for (size_t at = 0; at < m_pcs.size(); ++at)
+            if (const State& state = *m_pcs[at].state; !IsOut(at) && (text(state) != first || state.Digests() != m_pcs[0].state->Digests())) return "two states are not equal: " + text(state) + " and " + first;
         const std::vector<Record> heads = HeadsOf(*m_pcs[0].state);
+        for (const Record& head : heads)
+            if (m_out.contains(head.by.pc)) return "a new PC would refuse " + RecordJson(head).dump();
         std::map<std::string, Past> known;
         for (const Record& head : heads) known[head.path] |= PastOf(head);
         // A PC that was put back made a content that the team has from another change: that one stands for both, and what the same PC changed
@@ -305,13 +353,16 @@ private:
             for (const Record& head : heads)
                 if (head.path == m_changes[i].path && PastOf(head)[i] != head.versions.Covers(m_changes[i].versions)) return "a conflict that is none: " + RecordJson(m_changes[i]).dump() + RecordJson(head).dump();
         }
-        for (const Pc& pc : m_pcs)
+        for (size_t at = 0; at < m_pcs.size(); ++at) {
+            if (IsOut(at)) continue;
+            const Pc& pc = m_pcs[at];
             for (const State::Line& line : LinesOf(*pc.state, AllAllowed())) {
                 m_conflicts += line.what == What::kBoth;
                 const auto file = pc.files.find(line.path);
                 if (line.here != (file != pc.files.end() && file->second.isHere ? file->second.id : "")) return "another file is here: " + line.path;
                 if (line.what == What::kBehind && (file->second.past & ~known[line.path] & ~m_left).any()) return "it says behind and would lose a change: " + line.path;
             }
+        }
         return "";
     }
 
@@ -323,26 +374,32 @@ private:
     std::array<std::string, 5> m_shown;
     size_t m_contents = 0, m_conflicts = 0;
     Trouble m_trouble = Trouble::kNone;
+    bool m_takesOut = false;
+    /// The numbers of those that were taken out.
+    std::set<uint32_t> m_out;
     /// Changes that a PC made after its backup and does not have any more. What another PC has of them is an old version when it makes more.
     Past m_left;
 };
 
 Json Simulate(const Json& asked) {
     const uint64_t seed = asked["seed"], runs = asked["runs"];
-    size_t changes = 0, conflicts = 0;
+    size_t changes = 0, conflicts = 0, takenOut = 0;
     for (uint64_t i = 0; i < runs; ++i) {
         const uint64_t kind = (seed + i) % 4; // of the seed alone, so that one run can be done again
+        const bool takesOut = (seed + i) / 4 % 2 == 1;
         const auto trouble = kind == 3 ? Team::Trouble::kLosesStates : kind == 1 ? Team::Trouble::kGoesBack : Team::Trouble::kNone;
         Team team(seed + i, seed + i);
         team.Trace(asked.value("trace", ""));
-        const std::string problem = team.Run(trouble);
+        const std::string problem = team.Run(trouble, takesOut);
         if (!problem.empty()) return {{"problem", problem}, {"seed", seed + i}, {"run", i}};
-        changes += team.Changes(), conflicts += team.Conflicts();
-        if (i % 10) continue;
+        changes += team.Changes(), conflicts += team.Conflicts(), takenOut += team.TakenOut();
+        // Where one version can be there twice, the time in its bytes has a part in which one stays. What a PC then sends is more or less, and the
+        // random steps after it are others
+        if (i % 10 || takesOut || trouble == Team::Trouble::kGoesBack) continue;
         Team other(seed + i, ~seed - i); // the same with other clocks
-        if (const std::string problem = other.Run(trouble); !problem.empty() || other.Result() != team.Result()) return {{"problem", "the clock changed the result " + problem}, {"seed", seed + i}};
+        if (const std::string problem = other.Run(trouble, takesOut); !problem.empty() || other.Result() != team.Result()) return {{"problem", "the clock changed the result " + problem}, {"seed", seed + i}};
     }
-    return {{"problem", ""}, {"changes", changes}, {"conflicts", conflicts}};
+    return {{"problem", ""}, {"changes", changes}, {"conflicts", conflicts}, {"taken out", takenOut}};
 }
 
 double Since(std::chrono::steady_clock::time_point start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
@@ -450,7 +507,11 @@ Json Tell(const Json& asked) {
         else if (what == "renamed") seen.push_back(state.Renamed(path, more, 5, time).size());
         else if (what == "took") made = state.Took(version(more), time);
         else if (what == "newest") made = state.MakeNewest(path, IdOf(more), 5, time);
-        else if (what == "sign again") seen.push_back(state.SignAgain(step[2].get<std::string>()[0] - 'A' + 1).size());
+        else if (what == "sign again") {
+            std::set<uint32_t> removed;
+            for (const char each : path) removed.insert(static_cast<uint32_t>(each - 'A' + 1));
+            seen.push_back(state.SignAgain(removed).size());
+        }
         else if (what == "another folder") state.LeaveFolder();
         else if (what == "may not change") state.SetMayChange(false);
         else if (what == "save") saved[who] = state.Text();

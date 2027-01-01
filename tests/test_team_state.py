@@ -83,6 +83,7 @@ class Team(unittest.TestCase):
         self.assertEqual([part["problem"] for part in said], [""] * PARTS, said)
         self.assertGreater(sum(part["changes"] for part in said), RUNS * 15)
         self.assertGreater(sum(part["conflicts"] for part in said), RUNS)
+        self.assertGreater(sum(part["taken out"] for part in said), RUNS / 10)
 
     def test_seeds_that_were_red(self):
         for seed in SEEDS_OF_BEFORE:
@@ -157,10 +158,22 @@ class Stories(unittest.TestCase):
         self.assertEqual(said, [{D: ["only here", ["A"]]}, {"problem": "this person may not change the project"}, 1, {D: ["same", ["A"]]}])
 
     def test_somebody_was_taken_out(self):
-        said = story(["A", "changed", D, "1"], ["A", "meet", "B"], ["B", "sign again", "A"], ["B", "see"], ["B", "meet", "A"], ["A", "see"])
-        self.assertEqual(said, [1, {D: ["not here", ["B"]]}, {D: ["same", ["B"]]}])
-        said = story(["A", "changed", D, "1"], ["B", "changed", D, "2"], ["A", "meet", "B"], ["B", "sign again", "A"], ["B", "see"])
-        self.assertEqual(said, [0, {D: ["both", ["B", "A"]]}])
+        said = story(["A", "changed", D, "1"], ["A", "meet", "B"], ["B", "sign again", "A"], ["B", "see"], ["C", "sign again", "A"], ["B", "meet", "C"], ["C", "see"])
+        self.assertEqual(said, [1, {D: ["not here", ["B"]]}, 0, {D: ["not here", ["B"]]}])
+        # with a version of B beside it both stay, and the person chooses
+        said = story(["A", "changed", D, "1"], ["B", "changed", D, "2"], ["A", "meet", "B"], ["B", "sign again", "A"], ["B", "see"], ["B", "sign again", "A"])
+        self.assertEqual(said, [1, {D: ["both", ["B", "B"]]}, 0])
+        # who only gets cannot sign it, and keeps it
+        self.assertEqual(story(["A", "changed", D, "1"], ["A", "meet", "B"], ["B", "may not change"], ["B", "sign again", "A"], ["B", "see"]), [0, {D: ["not here", ["A"]]}])
+
+    def test_several_sign_again_what_somebody_left(self):
+        start = (["A", "changed", D, "1"], *(["A", "meet", each] for each in "BCD"), ["C", "took", D, "1"])
+        said = story(*start, ["B", "sign again", "A"], ["C", "sign again", "A"], ["B", "meet", "C"], ["B", "heads", D], ["C", "heads", D], ["B", "see"], ["C", "see"])
+        self.assertEqual(said[:4], [1, 1, 1, 1])
+        self.assertEqual((said[4][D][0], said[5][D][0], said[4][D][1]), ("not here", "same", said[5][D][1]))
+        # D was off: C changed it on top of what B signed, and that is newer than what D signs now
+        late = (*start, ["B", "sign again", "A"], ["C", "sign again", "A"], ["B", "meet", "C"], ["C", "changed", D, "2"], ["D", "sign again", "A"], ["D", "meet", "C"], ["D", "heads", D], ["D", "see"], ["C", "see"])
+        self.assertEqual(story(*late), [1, 1, 1, 1,{D: ["not here", ["C"]]}, {D: ["same", ["C"]]}])
 
     def test_large_and_small_letters(self):
         said = story(["A", "changed", "Art/Ä.png", "1"], ["B", "changed", "art/ä.png", "2"], ["A", "meet", "B"], ["A", "see"], ["B", "see"])
@@ -173,8 +186,8 @@ class Stories(unittest.TestCase):
         for steps in (RESTORED, RESTORED_FURTHER, RESTORED_BUILT_ON):
             said = story(*steps)
             self.assertEqual([said[0], *(line[D][0] for line in said[1:])], [True, "both", "both"])
-        # the same content again is no conflict: both records stay, so that the two states are equal
-        self.assertEqual(story(*RESTORED_SAME, ["B", "see"]), [True, [True, [D, D]], {D: ["not here", ["A"]]}])
+        # the same content again is no conflict: the same one of the two records stays at both
+        self.assertEqual(story(*RESTORED_SAME, ["B", "see"]), [True, [True, [D]], {D: ["not here", ["A"]]}])
         # seed 300003001137: it made "3" and deleted it, and the team has its deletion of before. Without the deletion "3" stays
         start = (["A", "save"], ["A", "changed", D, "1"], ["A", "changed", D, "2"], ["A", "deleted", D], ["A", "meet", "B"], ["A", "restore"], ["A", "changed", D, "3"])
         end = (["A", "meet", "B"], ["A", "meet", "B"], ["A", "see"], ["B", "see"])
@@ -296,10 +309,11 @@ class Refused(unittest.TestCase):
 
     def test_fields(self):
         good = {"path": D, "id": "ab" * 32, "size": 5, "versions": {"3.5": 7 * SCALE, "5.1": 2 * SCALE + 1}, "by": "3.5", "time": 9, "from": "a.png", "sign": "x"}
-        self.assertEqual(self.ask(records=[good, {key: value for key, value in good.items() if key not in ("id", "size", "from")}])["records"], ["", ""])
+        signed_again = {"versions": {"5.1": SCALE}}  # who signs did not change it
+        self.assertEqual(self.ask(records=[good, {key: value for key, value in good.items() if key not in ("id", "size", "from")}, good | signed_again])["records"], ["", "", ""])
         wrong = [{"path": 5}, {"path": "../a"}, {"id": "ab"}, {"id": "AB" * 32}, {"id": None}, {"size": -1}, {"size": 1.5}, {"size": 2**43}, {"size": "5"}, {"versions": {}}, {"versions": []}, {"versions": {"3.5": 0}}, {"versions": {"3.5": SCALE - 1}}]
         wrong += [{"versions": {"3.5": SCALE, key: SCALE}} for key in ("3", "03.5", "3.", ".5", "3.5 ", "+3.5", "-3.5", "4294967296.1", "a.b")]
-        wrong += [{"versions": {"5.1": SCALE}}, {"versions": {"3.5": 2**53}}, {"versions": {"3.5": SCALE} | {f"4.{i}": SCALE for i in range(256)}}, {"by": "3"}, {"by": 3}, {"time": -1}, {"time": 1e9}, {"time": 2**60}]
+        wrong += [{"versions": {"3.5": 2**53}}, {"versions": {"3.5": SCALE} | {f"4.{i}": SCALE for i in range(256)}}, {"by": "3"}, {"by": 3}, {"time": -1}, {"time": 1e9}, {"time": 2**60}]
         wrong += [{"from": D}, {"from": "/a"}, {"from": 1}, {"sign": ""}, {"sign": "a b"}, {"sign": "é"}, {"sign": "x" * 513}, {"sign": None}]
         for change, why in zip(wrong, self.ask(records=[good | each for each in wrong])["records"], strict=True):
             self.assertTrue(why, change)
@@ -328,7 +342,9 @@ ABSORBS = "if (head.record.id == entry.mine.id) entry.mine.versions.Join(head.re
 PARTS_OF_STATE = {
     "the same content of two is known to both": (ABSORBS, "(void)head;"),
     "the choice against an own change is told": ("if (isAgainstOurs && m_mayChange)", "if (isAgainstOurs && !m_mayChange)"),
-    "signs again only where there is one version": ("entry.heads.size() != 1 || ", "entry.heads.empty() || "),
+    "who signs again counts nothing": ("record.by = Me(), record.sign = m_means", "record.by = Me(), record.versions.Set(Me(), NextCount(record.versions.Of(Me()), record.id)), record.sign = m_means"),
+    "everywhere the same one of two stays": ("return place(one) < place(other);", "return true;"),
+    "who was taken out comes last": ("std::tuple(m_removed.contains(head.record.by.pc), ", "std::tuple("),
     "an older version goes": ("if (isOlder) digest -= head.mark.first;\n        return isOlder;", "return isOlder && false;"),
     "the digest forgets an older one": ("if (isOlder) digest -= head.mark.first;", ""),
     "the newest counts above all": ("all.Join(head.record.versions);", "(void)head;"),
@@ -367,7 +383,7 @@ class Guards(unittest.TestCase):
             return story(*RESTORED_FURTHER, probe=probe, name="counted")[1][D][0] != "both"
 
         def same_counts():
-            probe = self.without("same counts", STATE, "(head.record.versions.Covers(record.versions) && head.record.versions != record.versions)", "head.record.versions.Covers(record.versions)")
+            probe = self.without("same counts", STATE, "isSame ? head.record.id == record.id && IsBefore(head, now) : ", "")
             return not story(*RESTORED_SAME, probe=probe, name="same")[1][0]
 
         def made_by_two():

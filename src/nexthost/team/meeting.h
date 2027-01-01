@@ -75,8 +75,8 @@ private:
         /// What the program checks now: the bytes of each record and the signature behind them.
         std::vector<std::string> checks;
         std::vector<Word> words;
-        /// PCs that were taken out and whose versions were looked at already.
-        std::set<uint32_t> signedAgain;
+        /// Versions of who was taken out may be there, to be signed again.
+        bool looksForRemoved = true;
         bool isDirty = false;
         /// The state is written on another thread, and does not change until that is done.
         std::atomic<bool> isWritten = false;
@@ -118,7 +118,7 @@ private:
     /// To all but one, when it is on the disk.
     void TellLater(const std::string& id, Queue& queue, const std::vector<Record>& records, const std::string& butNot);
     void Give(const std::string& id, const std::string& pc, const std::vector<State::Give>& gives);
-    /// From the changes of the list: the numbers of the PCs that this one took out.
+    /// From the changes of the list: the numbers of all PCs that were taken out. Who did it may have none of their versions, or be off.
     void FindRemoved();
     bool MayHear(const std::string& id, const std::string& pc) const;
     /// Null when this PC is not connected, or may not hear of the project.
@@ -145,7 +145,7 @@ private:
     int m_lastConnection = 0;
     /// Those of `checks` that are good, while their message is taken.
     std::unordered_set<std::string> m_good;
-    std::vector<uint32_t> m_removed;
+    std::set<uint32_t> m_removed;
     Lines m_list;
     long long m_lastList = 0;
 };

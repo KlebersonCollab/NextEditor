@@ -339,6 +339,25 @@ class Shared(NetTest, ProjectTest):
         self.rests(rui, ivo, eva)
         self.assertEqual(project(eva)["refused"], 0, project(eva)["why"])
 
+    def test_who_was_off_has_what_she_left(self):
+        rui, bia, ivo = self.sharing("Rui", "Bia", "Ivo")
+        rui.end()
+        self.files(bia, c="c1")
+        self.until(ivo, {"c.png": "not-here"})
+        self.rests(ivo)
+        for pc in (bia, ivo):  # so that he cannot get it from her before he takes her out
+            pc.end()
+        rui.start()
+        self.board(rui, lambda board: len(board["people"]) == 3)
+        self.remove(rui, "Bia")
+        ivo.start()
+        self.all_on(rui, ivo)
+        self.until(rui, {"c.png": "not-here"})
+        self.assertEqual(assets(rui)["c.png"]["versions"][0]["by"], "Ivo")
+        for pc in (rui, ivo):
+            wait_until(lambda pc=pc: "Bia" not in self.makers(pc), 15, f"{pc.name} still has what she signed")
+        self.rests(rui, ivo)
+
     def makers(self, pc):
         return {version["by"] for each in assets(pc).values() for version in each["versions"]}
 

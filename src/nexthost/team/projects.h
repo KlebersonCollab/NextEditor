@@ -74,9 +74,9 @@ public:
 
     /// After each change of the list of people.
     void LookAtRights();
-    /// The PC that took somebody out, or took their right to change this project, signs their current versions, or a new PC would refuse them.
-    /// The caller saves, and then tells them to all.
-    std::vector<Record> SignAgain(const std::string& id, const std::vector<uint32_t>& pcs);
+    /// Each PC that may change the project signs the current versions of all that were taken out, or a new PC would refuse them. The caller
+    /// saves, and then tells them to all.
+    std::vector<Record> SignAgain(const std::string& id, const std::set<uint32_t>& removed);
 
     Project* Find(const std::string& id);
     const Project* Find(const std::string& id) const;
