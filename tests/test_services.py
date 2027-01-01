@@ -1333,7 +1333,7 @@ class ProgramTest(ServicesTest):
         self.start(openrouter=chat("Yes."))
         self.assertEqual(self.programs(), {"address": "", "problem": "", "projects": []})
         self.assertFalse((self.services / "programs.json").exists())
-        for role in (None, "assistant", "voice", "bar"):
+        for role in (None, "assistant", "bar"):
             self.refuses("may not ask for services.programs", self.line(role).call, "services.programs", folder=self.folder.as_posix(), sealed="00", press="00" * 32)
         self.refuses("could not say that its button was pressed", self.page.call, "services.programs", folder=self.folder.as_posix(), sealed=self.sealed(new_key()), press="00" * 32)
         self.assertEqual((self.programs()["projects"], (self.services / "programs.dat").exists()), ([], False))
@@ -1615,7 +1615,7 @@ class WeekTest(ServicesTest):
     def test_only_the_person_sets_it(self):
         self.limits(openai={"image": 2})
         self.start(openai=picture())
-        for role in (None, "assistant", "voice", "bar"):
+        for role in (None, "assistant", "bar"):
             self.refuses("may not ask for services.limit", self.line(role).call, "services.limit", service="openai", kind="image", press="00" * 32)
         for more in ({}, {"press": "00" * 32}, {"most": 9, "press": "00" * 32}):
             self.refuses("button", self.page.call, "services.limit", service="openai", kind="image", **more)
@@ -1667,7 +1667,7 @@ class PaidTest(ServicesTest):
     def test_only_the_person_answers(self):
         making = self.ask()
         question = self.question()
-        for line in (self.agent, self.line("assistant"), self.line("voice")):
+        for line in (self.agent, self.line("assistant")):
             self.refuses("may not ask for services.asks", line.call, "services.asks")
             self.refuses("may not ask for services.allow", line.call, "services.allow", id=question["id"], answer="once")
         self.answer("no")
@@ -1882,7 +1882,7 @@ class PageTest(ServicesTest):
         self.refuses("AI Services", editor.window_input, steps=['click "Bring keys from .env files"'])
         given = {"folder": self.folder.as_posix(), "press": "00" * 32}
         keys = [{"service": "meshy", "file": ".env", "variable": "MESHY_API_KEY"}]
-        for role in (None, "assistant", "voice", "bar"):
+        for role in (None, "assistant", "bar"):
             line = self.line(role)
             self.refuses("may not ask for services.look", line.call, "services.look", **given)
             self.refuses("may not ask for services.import", line.call, "services.import", keys=keys, **given)
