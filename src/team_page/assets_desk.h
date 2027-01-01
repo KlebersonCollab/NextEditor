@@ -4,8 +4,10 @@
 #include "team_page/asset_list.h"
 #include "team_page/press_guard.h"
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,8 +55,21 @@ public:
     /// Brings these assets and folders, or stops that. An empty path is all of them.
     void Get(App& app, std::vector<std::string> paths) { Press(app, "team.get", std::move(paths)); }
     void StopGet(App& app, std::vector<std::string> paths) { Press(app, "team.stop-get", std::move(paths)); }
+    /// Does `operation` with one asset as its line shows it. `take` is the version that the person chose, for those that bring one.
+    void Do(App& app, const char* operation, const AssetLine& line, const std::string& take = "");
+    /// Asks once more, and deletes it for all after that.
+    void AskDelete(App& app, const AssetLine& line);
+    /// Assets to which the last press did nothing, and why.
+    const std::map<std::string, std::string>& Untouched() const { return m_untouched; }
     /// What is under the mouse may be pressed.
     PressGuard guard;
+    /// The menu of a line. It is for the line as it was when the person opened it.
+    struct Menu {
+        AssetLine line;
+        double openedAt = 0;
+        bool isNew = true;
+    };
+    std::optional<Menu> menu;
 
     /// What the view shows, which of it has no place, and the hint of the line under the mouse, for a check.
     std::vector<std::string> shown, cut;
@@ -82,6 +97,8 @@ private:
     bool IsSeen() const;
     void Forget();
     void Press(App& app, const char* operation, std::vector<std::string> paths);
+    /// What to do with the answer to a press: the list here is old after it, and it can name assets to which nothing was done.
+    std::function<void(const Json& answer)> AfterPress();
     void AskProjects(App& app);
     void AskPage(App& app, const Json& list);
     void Follow(App& app);
@@ -95,6 +112,7 @@ private:
     std::shared_ptr<ProjectOrigin> m_origin;
     std::vector<AssetRow> m_rows;
     std::map<std::string, bool> m_isOpen;
+    std::map<std::string, std::string> m_untouched;
     size_t m_rowsVersion = 0;
     /// What the project was when the list was read.
     std::string m_readOf;

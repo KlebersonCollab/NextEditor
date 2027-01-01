@@ -4,6 +4,8 @@
 #include "platform/host.h"
 #include "platform/process.h"
 #include "settings/settings.h"
+#include "team_page/asset_words.h"
+#include "ui/icons.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <imgui.h>
@@ -17,6 +19,16 @@ constexpr double kSeen = 1, kUnseen = 10;
 constexpr double kListSeen = 3, kListUnseen = 30, kTimesItsOwn = 10;
 /// A list that another window ended begins again after this, and then after twice as long.
 constexpr double kFirstWait = 1, kLongestWait = 30;
+
+/// An asset as its line showed it, by which the host sees if it is still so.
+Json AsShown(const AssetLine& line, const std::string& take) {
+    Json versions = Json::array();
+    for (const AssetVersion& version : line.versions) versions.push_back(version.id);
+    Json shown{{"path", line.path}, {"here", line.here}, {"versions", std::move(versions)}};
+    if (!take.empty()) shown["take"] = take;
+    if (!line.from.empty()) shown["from"] = line.from;
+    return shown;
+}
 
 std::string FirstWord(const std::string& text) { return text.substr(0, text.find_first_of("\r\n")); }
 
@@ -64,7 +76,7 @@ bool AssetsDesk::IsHere(const App& app) {
 void AssetsDesk::Forget() {
     m_known = std::make_shared<Known>();
     m_reading.reset(), m_arranging.Drop(), m_list.reset(), m_looking.Drop(), m_origin.reset();
-    m_rows.clear(), m_readOf.clear(), m_listProblem.clear(), ++m_rowsVersion;
+    m_rows.clear(), m_readOf.clear(), m_listProblem.clear(), m_untouched.clear(), menu.reset(), ++m_rowsVersion;
     m_readAt = m_took = m_wait = 0;
 }
 
@@ -82,8 +94,26 @@ void AssetsDesk::Fold(const AssetRow& row) {
 
 void AssetsDesk::Press(App& app, const char* operation, std::vector<std::string> paths) {
     if (!Project().is_object() || paths.empty()) return;
-    // What is here is old after it, and a list that is on its way may be too
-    app.team.Press(app, operation, {{"id", Project()["id"]}, {"paths", std::move(paths)}}, [this](const Json&) { m_readAt = 0, m_took = 0, m_known->at = kLongAgo, m_readOf.clear(); });
+    if (app.team.Press(app, operation, {{"id", Project()["id"]}, {"paths", std::move(paths)}}, AfterPress())) m_untouched.clear();
+}
+
+std::function<void(const Json&)> AssetsDesk::AfterPress() {
+    return [this](const Json& answer) {
+        m_readAt = 0, m_took = 0, m_known->at = kLongAgo, m_readOf.clear(); // a list that is on its way may be old too
+        for (const Json& each : answer.is_object() ? answer.value("changed", Json::array()) : Json::array()) m_untouched[each.value("path", "")] = each.value("why", "");
+    };
+}
+
+void AssetsDesk::Do(App& app, const char* operation, const AssetLine& line, const std::string& take) {
+    if (Project().is_object() && app.team.Press(app, operation, {{"id", Project()["id"]}, {"files", Json::array({AsShown(line, take)})}}, AfterPress())) m_untouched.clear();
+}
+
+void AssetsDesk::AskDelete(App& app, const AssetLine& line) {
+    if (!Project().is_object()) return;
+    m_untouched.clear();
+    app.team.Ask({"Delete " + NameOf(line.path) + " for the whole team?",
+                  (line.here.empty() ? "It is not on this PC." : "The one here goes to the Recycle Bin.") + std::string(" On each other PC it stays until the person there deletes it too, and nobody can download it any more."),
+                  icon::kTrash2, "Delete for all", "team.delete", {{"id", Project()["id"]}, {"files", Json::array({AsShown(line, "")})}}, AfterPress()});
 }
 
 void AssetsDesk::AskProjects(App& app) {

@@ -200,6 +200,48 @@ class GetTest(TeamAssetsViewTest):
         self.assertEqual(self.orders(), [])
 
 
+def shown(path, *ids, **more):
+    """An asset as a press gives it back to the host."""
+    return {"path": path, "here": "0" * 64, "versions": [each * 64 for each in ids], **more}
+
+
+class DeedsTest(TeamAssetsViewTest):
+    DEEDS = [asset("art/door.fbx", "both", version(RUI, of="0"), version()), asset("art/map.png", "both", version(RUI, of="0"), version(), version(CAIO, of="2")),
+             asset("art/old.png", "deleted", {**version(), "id": "", "size": 0}), asset("art/new name.png", "renamed", **{"from": "art/old name.png"})]
+
+    def test_each_button_sends_what_its_line_shows(self):
+        door, gone, renamed = [shown("art/door.fbx", "0", "1")], [{**shown("art/old.png"), "versions": [""]}], [shown("art/new name.png", "1", **{"from": "art/old name.png"})]
+        self.share([self.DEEDS[0], *self.DEEDS[2:]])
+        buttons = ("Get Bia's", "Get both", "Mine counts", "Delete here too", "Keep it", "Rename here too")
+        said = last(self.view(*(step for button in buttons for step in (f'click "{button}"', *ANSWERED, "wait 20")), until='"isRead":true'), "assets")
+        taken = [{**door[0], "take": "1" * 64}]
+        self.assertEqual(self.orders(), [(operation, {"id": PROJECT, "files": files}) for operation, files in (
+            ("take", taken), ("take-both", taken), ("mine-counts", door), ("delete-too", gone), ("keep", gone), ("rename-too", renamed))])
+        self.assertEqual(said["cut"], [])
+
+    def test_what_has_no_place_is_in_the_menu(self):
+        self.share([self.DEEDS[1]])
+        self.view('click "More for map.png"', "wait 5", OPEN, "wait 5", 'click "Get Caio\'s beside mine"', *ANSWERED, until='"isRead":true')
+        self.assertEqual(self.orders(), [("take-both", {"id": PROJECT, "files": [shown("art/map.png", "0", "1", "2", take="2" * 64)]})])
+
+    def test_delete_for_all_is_in_the_menu_and_asks(self):
+        self.share([asset("cover.png"), asset("gone.png", "not-here")])
+        menu = ("wait 5", OPEN, "wait 5", 'click "Delete for all..."', "wait 5", OPEN, "wait 5")
+        self.view('right "cover.png"', *menu, 'click "No"', "wait 5", 'right "gone.png"', *menu, 'click "Delete for all"', *ANSWERED, until='"isRead":true')
+        self.assertEqual(self.orders(), [("delete", {"id": PROJECT, "files": [{**shown("gone.png", "1"), "here": ""}]})])
+
+    def test_it_changed_meanwhile_is_said_at_the_line(self):
+        self.share(self.DEEDS[:1])
+        self.answers(**{"team_mine-counts": {"result": {"changed": [{"path": "art/door.fbx", "why": "it changed meanwhile"}]}}})
+        self.assertIn("door.fbx: It changed meanwhile", self.lines('click "Mine counts"', *ANSWERED, "wait 20", until='"isRead":true'))
+
+    def test_steps_with_the_things_of_the_person_press_nothing(self):
+        self.share(self.DEEDS)
+        self.give(member())
+        self.play_remembering("run side.assets", "see Mine counts", OPEN, "wait 5", 'click "Mine counts"', "wait 30", 'click "Keep it"', "wait 60", extra=self.options()[:-2])
+        self.assertEqual(self.orders(), [])
+
+
 class ShareTest(TeamAssetsViewTest):
     def git(self, *words):
         return subprocess.run(["git", "-C", str(self.folder), "-c", "user.name=Rui", "-c", "user.email=rui@example.com", *words], check=True, capture_output=True, text=True).stdout.strip()

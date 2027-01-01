@@ -44,6 +44,12 @@ struct AssetLine {
     bool IsMineOne() const;
     /// It comes with a download: nothing that is here has to be given up for it.
     bool CanGet() const { return (group == AssetGroup::Behind || group == AssetGroup::NotHere) && refused.empty() && now.empty(); }
+    /// The person has to say what becomes of it.
+    bool IsUndecided() const { return (group == AssetGroup::Both || group == AssetGroup::Deleted || group == AssetGroup::Renamed) && refused.empty() && now.empty(); }
+    /// The host deletes it for all. What cannot be here can only go when nothing is here.
+    bool CanDelete() const { return (group == AssetGroup::Behind || group == AssetGroup::NotHere || group == AssetGroup::Both) && (refused.empty() || here.empty()) && now.empty(); }
+    /// Another number when something else is there to decide.
+    size_t Number() const;
 };
 
 struct AssetSum {

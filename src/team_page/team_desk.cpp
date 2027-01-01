@@ -141,7 +141,7 @@ void TeamDesk::DrawQuestion(App& app) {
     if (!isYes && !isNo) return;
     const TeamQuestion answered = *m_question;
     m_question.reset();
-    if (!isNo) Press(app, answered.operation, answered.parameters);
+    if (!isNo) Press(app, answered.operation, answered.parameters, answered.then);
 }
 
 } // namespace next

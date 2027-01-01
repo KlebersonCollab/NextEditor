@@ -3,12 +3,14 @@
 #include "platform/files.h"
 #include "platform/host.h"
 #include "settings/settings.h"
+#include "team_page/asset_deeds.h"
+#include "team_page/asset_words.h"
 #include "ui/file_icons.h"
 #include "ui/icons.h"
 #include "ui/item_names.h"
 #include "ui/widgets.h"
 #include <algorithm>
-#include <ctime>
+#include <cctype>
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -20,44 +22,19 @@ namespace {
 constexpr float kLineHeight = 38, kNameTop = 3, kDetailTop = 20, kPartTop = 36;
 constexpr const char* kTitles[kAssetGroups] = {"Newer in the team", "Not on this PC", "Changed by both", "Deleted in the team", "Renamed in the team", "Changed only here"};
 
-std::string SizeText(int64_t size) {
-    constexpr const char* kUnits[] = {"B", "KB", "MB", "GB", "TB"};
-    double shown = static_cast<double>(size);
-    size_t unit = 0;
-    while (shown >= 1000 && unit + 1 < std::size(kUnits)) shown /= 1024, ++unit;
-    return unit == 0 || shown >= 100 ? std::format("{:.0f} {}", shown, kUnits[unit]) : std::format("{:.1f} {}", shown, kUnits[unit]);
+/// A line on which the person has to decide is higher by its buttons, and one to which nothing was done by the reason.
+constexpr float kDeedsHeight = metric::kField + 2, kUntouchedHeight = 16;
+
+/// Why the last press did nothing to it, as a sentence. Empty when it did, or was for something else.
+std::string WhyUntouched(const App& app, const AssetLine& line) {
+    const auto found = app.assets.Untouched().find(line.path);
+    std::string why = found == app.assets.Untouched().end() ? "" : found->second;
+    if (!why.empty()) why[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why[0])));
+    return why;
 }
 
-std::string TimeText(int64_t time, const char* form) {
-    const std::time_t then = time;
-    std::tm day{};
-    localtime_s(&day, &then);
-    char text[32] = {};
-    std::strftime(text, sizeof text, form, &day);
-    return text;
-}
-
-std::string WholeTime(int64_t time) { return TimeText(time, "%Y-%m-%d %H:%M"); }
-
-/// "today 05:36", "yesterday", "28 Dec", and with its year when that would be read as another one.
-std::string ShortTime(int64_t time) {
-    constexpr int64_t kLongAgo = 300 * 86400LL;
-    const std::time_t now = std::time(nullptr);
-    std::tm before{};
-    localtime_s(&before, &now);
-    --before.tm_mday, before.tm_hour = 12, before.tm_isdst = -1; // noon, so that a change of the clock moves no day
-    const auto isOn = [&](int64_t day) { return TimeText(time, "%Y-%m-%d") == TimeText(day, "%Y-%m-%d"); };
-    if (isOn(now)) return TimeText(time, "today %H:%M");
-    if (isOn(std::mktime(&before))) return "yesterday";
-    return TimeText(time, now - time > kLongAgo ? "%#d %b %Y" : "%#d %b");
-}
-
-/// The first name, and the whole one when somebody else of the team has the same.
-std::string ShortName(const App& app, const std::string& name) {
-    const auto first = [](const std::string& whole) { return whole.substr(0, whole.find(' ')); };
-    for (const Json& person : app.team.Board().value("people", Json::array()))
-        if (const std::string other = person.value("name", ""); other != name && first(other) == first(name)) return name;
-    return first(name);
+float HeightOf(const App& app, const AssetLine& line) {
+    return Px(kLineHeight + (line.IsUndecided() ? kDeedsHeight : 0) + (app.assets.Untouched().contains(line.path) ? kUntouchedHeight : 0));
 }
 
 /// A text of the view, which the state for a check has too.
@@ -66,53 +43,6 @@ void Line(App& app, const std::string& text, ImU32 tint) {
     ImGui::PushStyleColor(ImGuiCol_Text, tint);
     ImGui::TextWrapped("%s", text.c_str());
     ImGui::PopStyleColor();
-}
-
-std::string NameOf(const std::string& path) { return path.substr(path.rfind('/') + 1); } // npos + 1 is 0
-std::string CountText(int64_t count, const char* one, const char* more) { return std::format("{} {}", count, count == 1 ? one : more); }
-
-/// What the person has to know first, in so few words that the view has place for all of it. The rest is in HintOf.
-std::string DetailOf(const App& app, const AssetLine& line) {
-    if (!line.refused.empty()) return line.refused;
-    if (line.pcs == 0 && !line.onlyPc.empty()) return "Only on " + line.onlyPc + (line.since ? ", off since " + ShortTime(line.since) : ", off");
-    std::vector<const AssetVersion*> news;
-    for (const AssetVersion& version : line.versions)
-        if (version.id != line.here || line.versions.size() == 1) news.push_back(&version); // one's own is no news
-    std::string text;
-    const auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
-    for (const AssetVersion* version : news) add(ShortName(app, version->by));
-    if (!line.from.empty()) return add("was " + (NameOf(line.from) == NameOf(line.path) ? line.from : NameOf(line.from))), text;
-    if (news.size() == 1) {
-        if (!news[0]->id.empty()) add(SizeText(news[0]->size));
-        add(ShortTime(news[0]->time));
-        if (!news[0]->id.empty() && line.pcs > 0) add(CountText(line.pcs, "PC", "PCs"));
-    }
-    return text;
-}
-
-/// How far its download is, or why it waits.
-std::string GetText(const AssetLine& line) {
-    if (line.now == "open") return "Waits: open in " + (line.why.empty() ? "a program" : line.why);
-    if (line.now == "puts") return "Goes to its place";
-    if (line.now == "comes") return SizeText(line.have) + " of " + SizeText(line.of);
-    if (line.why == "nobody-has-it") return "Waits for a PC that has it";
-    if (line.why == "nobody-gives") return "Waits: nobody gives it now";
-    if (line.why == "stopped") return "Waits: the other PC stopped";
-    if (line.why == "in-use") return "Waits: in use on the other PC";
-    return line.why.empty() ? "Waits for its turn" : "Waits: " + line.why;
-}
-
-/// All that is known of it.
-std::string HintOf(const AssetLine& line) {
-    std::string text = line.path;
-    if (!line.now.empty()) text += "\n" + GetText(line);
-    if (!line.refused.empty()) text += "\n" + line.refused;
-    if (!line.from.empty()) text += "\nIt is " + line.from + " here";
-    for (const AssetVersion& version : line.versions)
-        text += "\n" + version.by + " on " + version.pc + (version.id.empty() ? " deleted it" : ", " + SizeText(version.size)) + ", " + WholeTime(version.time) + (!version.id.empty() && version.id == line.here ? ", the one that is here" : "");
-    if (line.pcs > 0) text += "\n" + CountText(line.pcs, "connected PC has it", "connected PCs have it");
-    else if (!line.onlyPc.empty()) text += "\nOnly on " + line.onlyPc + (line.since ? ", off since " + WholeTime(line.since) : ", which is off");
-    return text;
 }
 
 /// Where a row is, and what its buttons at the right end are for. They are there while the mouse is over the row.
@@ -139,8 +69,7 @@ bool MayPress(const App& app) { return app.team.MayPress() && !app.team.IsWaitin
 size_t NumberOf(const std::string& path, const AssetSum& sum) { return std::hash<std::string>{}(std::format("{}\n{} {} {}", path, sum.toGet, sum.getting, sum.sizeToGet)); }
 
 /// Says what the person pressed: 1 to bring it, -1 to stop it, 0 for nothing.
-int DrawButtons(App& app, const RowPlace& row, const std::string& name, const std::string& sum, size_t number) {
-    const bool isOn = app.assets.guard.MayPress(row.from, row.to, number) && MayPress(app);
+int DrawButtons(const RowPlace& row, const std::string& name, const std::string& sum, bool isOn) {
     if (!row.isOver) return 0;
     int pressed = 0;
     ImGui::SetCursorScreenPos({row.End() + Px(metric::kGap), row.from.y});
@@ -184,25 +113,32 @@ void DrawFold(App& app, const AssetRow& row) {
     if (!isGroup) draw->AddText({x, y}, color::kMuted, row.isOpen ? icon::kFolderOpen : icon::kFolder), x += Px(metric::kTwistie);
     PushText(isGroup ? GetFonts().bold : nullptr, metric::kText);
     const ImVec2 size = ImGui::CalcTextSize(name.c_str());
+    if (x + size.x > end) app.assets.cut.push_back(name);
     ImGui::RenderTextEllipsis(draw, {x, y}, {end, y + size.y}, end, name.c_str(), nullptr, &size);
     ImGui::PopFont();
     if (!hasButtons) draw->AddText({sumAt, y}, color::kFaint, sum.c_str());
-    const int pressed = DrawButtons(app, place, isGroup ? "these" : name,std::format(": {}, {}", row.sum.toGet, SizeText(row.sum.sizeToGet)), NumberOf(AssetFoldKey(row.group, row.path), row.sum));
+    const bool isOn = app.assets.guard.MayPress(place.from, place.to, NumberOf(AssetFoldKey(row.group, row.path), row.sum)) && MayPress(app);
+    const int pressed = DrawButtons(place, isGroup ? "these" : name, std::format(": {}, {}", row.sum.toGet, SizeText(row.sum.sizeToGet)), isOn);
     if (pressed > 0) app.assets.Get(app, app.assets.List()->Cover(row.group, row.path));
     else if (pressed < 0) app.assets.StopGet(app, app.assets.List()->Cover(row.group, row.path));
     else if (isPressed) app.assets.Fold(row);
 }
 
 void DrawLine(App& app, const AssetRow& row, const AssetLine& line) {
-    const float width = ImGui::GetContentRegionAvail().x, height = Px(kLineHeight);
+    const float width = ImGui::GetContentRegionAvail().x, height = HeightOf(app, line);
     const bool isGetting = !line.now.empty(), isWarning = isGetting ? line.now == "open" || line.why.starts_with("nobody") : !line.refused.empty() || (line.pcs == 0 && !line.onlyPc.empty());
     const std::string name = NameOf(line.path), detail = isGetting ? GetText(line) : DetailOf(app, line);
     ImGui::Dummy({width, height});
     app.assets.shown.push_back(name + ": " + detail);
     NameItem(line.path);
     const RowPlace place = BeginRow(line.CanGet(), isGetting);
-    if (ImGui::IsItemHovered() && !place.IsOverButtons()) app.assets.hint = HintOf(line), Tooltip(app.assets.hint.c_str());
     const ImVec2 from = place.from;
+    const std::string why = WhyUntouched(app, line);
+    const float deedsTop = from.y + Px(kLineHeight + (why.empty() ? 0 : kUntouchedHeight));
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) OpenDeedMenu(app, line);
+        if (!place.IsOverButtons() && ImGui::GetIO().MousePos.y < deedsTop) app.assets.hint = HintOf(line), Tooltip(app.assets.hint.c_str());
+    }
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const FileIcon image = IconOf(line.path);
     float x = from.x + Px(metric::kIndent) * static_cast<float>(row.depth + 1) + Px(metric::kSectionText);
@@ -219,28 +155,40 @@ void DrawLine(App& app, const AssetRow& row, const AssetLine& line) {
     text(name, kNameTop, place.End(), color::kText); // the button is beside the name, over the second line
     PushText(nullptr, metric::kTinyText);
     text(detail, kDetailTop, whole, isWarning ? color::kGold : isGetting ? color::kAccent : color::kMuted);
+    if (!why.empty()) app.assets.shown.push_back(name + ": " + why), text(why, kLineHeight, whole, color::kGold);
     ImGui::PopFont();
     if (isGetting && line.have > 0) DrawPart({x, from.y + Px(kPartTop)}, whole - x, line.have, line.of);
-    std::string number = line.path + "\n" + line.here;
-    for (const AssetVersion& version : line.versions) number += "\n" + version.id;
-    const int pressed = DrawButtons(app, place, name, "", NumberOf(number, {.toGet = line.CanGet(), .getting = isGetting}));
+    const bool isOn = app.assets.guard.MayPress(place.from, place.to, line.Number()) && MayPress(app);
+    if (line.IsUndecided()) {
+        const float left = x - Px(metric::kTwistie + metric::kSectionText); // before the image of the file, as a narrow view has little place
+        ImGui::SetCursorScreenPos({left, deedsTop});
+        DrawDeeds(app, line, whole - left, isOn);
+    }
+    const int pressed = DrawButtons(place, name, "", isOn);
     if (pressed > 0) app.assets.Get(app, {line.path});
     else if (pressed < 0) app.assets.StopGet(app, {line.path});
 }
 
-/// The rows, of which only those that can be seen are drawn: they have two heights.
+/// What a press did nothing to, when it has no line on which that can be said.
+void DrawUntouched(App& app) {
+    for (const auto& [path, why] : app.assets.Untouched())
+        if (std::ranges::none_of(app.assets.Rows(), [&](const AssetRow& row) { return row.kind == AssetRow::Kind::Line && app.assets.List()->lines[row.line].path == path; }))
+            Line(app, std::format("Nothing was done to {}: {}.", NameOf(path), why), color::kGold);
+}
+
+/// The rows, of which only those that can be seen are drawn: they have more than one height.
 void DrawRows(App& app) {
     const AssetList& list = *app.assets.List();
     const std::vector<AssetRow> rows = app.assets.Rows(); // a click makes other ones
     ImGui::BeginChild("##rows", {0, 0});
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-    const float top = ImGui::GetScrollY(), bottom = top + ImGui::GetWindowHeight(), start = ImGui::GetCursorPosY();
+    const float top = ImGui::GetScrollY(), bottom = top + ImGui::GetWindowHeight(), start = ImGui::GetCursorPosY(), left = ImGui::GetCursorPosX();
     float y = start;
     for (size_t i = 0; i < rows.size(); ++i) {
         const bool isLine = rows[i].kind == AssetRow::Kind::Line;
-        const float height = Px(isLine ? kLineHeight : metric::kRow);
+        const float height = isLine ? HeightOf(app, list.lines[rows[i].line]) : Px(metric::kRow);
         if (y + height >= top && y <= bottom) {
-            ImGui::SetCursorPosY(y);
+            ImGui::SetCursorPos({left, y}); // the buttons of the row before leave it at their right
             // By its name: a button that is held down stays with its asset when the list changes
             ImGui::PushID(isLine ? list.lines[rows[i].line].path.c_str() : AssetFoldKey(rows[i].group, rows[i].path).c_str());
             if (isLine) DrawLine(app, rows[i], list.lines[rows[i].line]);
@@ -249,9 +197,10 @@ void DrawRows(App& app) {
         }
         y += height;
     }
-    ImGui::SetCursorPosY(y);
+    ImGui::SetCursorPos({left, y});
     ImGui::Dummy({0, Px(metric::kMargin)});
     ImGui::PopStyleVar();
+    DrawDeedMenu(app);
     ImGui::EndChild();
 }
 
@@ -319,7 +268,7 @@ void DrawShared(App& app, const Json& project) {
     if (isLooking) Line(app, std::format("Looking at the files: {}", look.value("files", 0LL)), color::kBlue);
     if (const size_t refused = project.value("refused", size_t{0})) Line(app, std::format("{} cannot be shared. {}", refused, project.value("why", "")), color::kGold);
     const AssetList* list = app.assets.List();
-    if (list) DrawGetAll(app, *list, project.value("get", Json()));
+    if (list) DrawUntouched(app), DrawGetAll(app, *list, project.value("get", Json()));
     if (!list) {
         if (!isLooking) Line(app, "Reading the list...", color::kMuted);
     } else if (!app.assets.Rows().empty()) {

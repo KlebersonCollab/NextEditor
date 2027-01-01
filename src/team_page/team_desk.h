@@ -21,6 +21,8 @@ struct TeamQuestion {
     const char* yes = "";
     const char* operation = "";
     Json parameters = Json::object();
+    /// Gets the answer of the host when it is no error.
+    std::function<void(const Json& answer)> then = {};
 };
 
 /// The network of the team in this window: what the host says of it, for the page and the bar, and what the person presses. Each press

@@ -49,6 +49,12 @@ AssetSum SumOf(const std::vector<AssetLine>& lines, const Places& places, Range 
 
 bool AssetLine::IsMineOne() const { return !here.empty() && std::ranges::contains(versions, here, &AssetVersion::id); }
 
+size_t AssetLine::Number() const {
+    std::string all = path + "\n" + here + "\n" + from + "\n" + std::string(kNames[static_cast<size_t>(group)]) + (now.empty() ? "" : " comes") + (refused.empty() ? "" : " refused");
+    for (const AssetVersion& version : versions) all += "\n" + version.id;
+    return std::hash<std::string>{}(all);
+}
+
 bool ReadAssetLine(const Json& json, AssetLine& line) {
     const auto group = std::ranges::find(kNames, json.value("what", ""));
     if (group == std::end(kNames)) return false;
