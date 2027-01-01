@@ -433,13 +433,13 @@ uint64_t State::Total() const {
 }
 
 /// "all" says that every current version is here, with a number that is only the same for equal states. Then come those that are and that are not.
-std::vector<Json> State::Have() const {
+std::vector<Json> State::Have(bool mayCount) const {
     std::string yes, no;
     for (const Group& group : m_groups)
         for (const auto& [path, entry] : group)
             for (const Head& head : entry.heads)
                 if (!head.record.IsDeleted()) (entry.mine.isHere && entry.mine.untold.empty() && entry.mine.id == head.record.id ? yes : no) += std::format("{:012x}", Short(head.mark.first));
-    const bool isMost = yes.size() > no.size();
+    const bool isMost = mayCount && yes.size() > no.size();
     const std::string& marks = isMost ? no : yes;
     std::vector<Json> messages = {{{"have", {{isMost ? "all" : "none", std::format("{:016x}", Total())}}}}};
     for (size_t at = 0; at < marks.size(); at += kMostMessage) messages.push_back({{"have", {{isMost ? "no" : "yes", marks.substr(at, kMostMessage)}}}});

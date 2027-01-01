@@ -115,8 +115,9 @@ public:
     Json NextMessage(std::deque<Give>& gives) const;
     Received Receive(const Json& message);
 
-    /// Which current versions are whole here, as messages: after a meeting, or only those of these paths.
-    std::vector<Json> Have() const;
+    /// Which current versions are whole here, as messages: after a meeting, or only those of these paths. When `mayCount` is false they name each
+    /// one that is here, for a PC whose state is not equal yet.
+    std::vector<Json> Have(bool mayCount = true) const;
     Json Have(const std::vector<std::string>& paths) const;
     /// Takes such a message of another PC into what is known of it. False when the two states are not equal yet, so a meeting has to come first.
     bool ReadHave(const Json& message, std::unordered_set<uint64_t>& has) const;

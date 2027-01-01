@@ -106,10 +106,19 @@ private:
         std::multimap<std::string, std::pair<std::string, double>> gone;
         /// None when the person has no copy.
         std::unique_ptr<Look> look;
+        /// Paths whose file the program may give to others, before anybody hears that it is here. At the start, and when it fell, all.
+        bool offersAll = true;
+        std::deque<std::string> toOffer;
+        /// Paths of which the others hear if their current version is here.
+        std::vector<std::string> toHave;
     };
     struct Peer {
         int connection = 0;
         bool isOn = false, meetsAgain = false;
+        /// One of the two begins. What the other one says before it heard that can come too early, and is lost then.
+        bool hasBegun = false;
+        /// The projects of which it knows what is here, and those of which it asks for each one, as its state was not equal.
+        std::set<std::string> knowsHave = {}, asksHave = {};
         /// Orders for the program that wait, and how many messages the other one has not taken yet.
         std::deque<std::string> out;
         /// The records that go after them, by the project. They become messages only when one may go.
@@ -138,6 +147,16 @@ private:
     /// Asks who signed these records, whose message stays at the front of the queue until the answer.
     void AskCheck(const std::string& id, Queue& queue, const Json& records);
     void SaveAndTell(HostBase& host, const std::string& id, Queue& queue);
+    /// Says to the program which files it may not give any more. True when there is more.
+    bool Withdraw(double until);
+    /// Says to it which files it may give. True when there is more.
+    bool Offer(const std::string& id, Queue& queue, double until);
+    /// Says to the others which current versions are here. Only after the records of these, and after Offer: who asks sooner gets nothing.
+    void TellHave(const std::string& id, Queue& queue);
+    /// Another PC says what it has, or asks for that.
+    void TakeHave(const std::string& id, const std::string& pc, const Json& message);
+    /// The other PCs that have this version, those that are connected first. What a PC said stays known while it is off.
+    std::vector<std::string> WhoHas(const std::string& id, const Record& version) const;
     /// Waits for what another thread writes, before somebody changes the state or takes it away.
     static void EndSave(Queue& queue);
     /// To all but one, when it is on the disk.
@@ -152,7 +171,7 @@ private:
     /// The next order for the program, empty when nothing waits.
     std::string NextOrder(const std::string& pc, Peer& peer);
     /// It has all when it took what is on its way, and then the two meet again.
-    static void DropAll(Peer& peer) { peer.out.clear(), peer.gives.clear(), peer.meetsAgain = true; }
+    static void DropAll(Peer& peer) { peer.out.clear(), peer.gives.clear(), peer.knowsHave.clear(), peer.meetsAgain = true; }
     void SayTaken(const std::string& pc, int connection);
     void Pump(const std::string& pc, Peer& peer);
     void Meet(const std::string& pc);
@@ -166,6 +185,10 @@ private:
     std::string m_me, m_problem;
     std::map<std::string, Queue> m_queues;
     std::map<std::string, Peer> m_peers;
+    /// By the PC and the project: the marks of the versions that it has.
+    std::map<std::string, std::map<std::string, std::unordered_set<uint64_t>>> m_has;
+    /// The ids and paths of a project that is not shared any more.
+    std::deque<std::pair<std::string, std::string>> m_toWithdraw;
     uint64_t m_lastBatch = 0;
     int m_lastConnection = 0;
     /// Those of `checks` that are good, while their message is taken.

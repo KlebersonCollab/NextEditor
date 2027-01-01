@@ -394,6 +394,8 @@ class Looked(NetTest, ProjectTest):
         self.assertNotEqual(changed["id"], before["a.png"]["here"])
         self.assertEqual((renamed["id"], renamed["size"], found["größe.png"]["from"]), (before["large.png"]["here"], len(large), "large.png"))
         self.assertEqual([project(pc)["refused"] for pc in (rui, bia)], [0, 0])
+        wait_until(lambda: [assets(bia)[path]["pcs"] for path in ("a.png", "größe.png")] == [1, 1], 10, "she does not know that he has them")
+        self.assertEqual(assets(rui)["a.png"]["pcs"], 0)
 
 
 if __name__ == "__main__":

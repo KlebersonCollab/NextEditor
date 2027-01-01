@@ -81,11 +81,12 @@ void Meeting::Update(HostBase& host, const std::string& me) {
     if (!m_isOpen) TryOpen(me);
     if (!m_isOpen) return;
     const double until = SteadySeconds() + kLongestPass;
-    bool hasMore = false;
+    bool hasMore = Withdraw(until);
     for (auto& [id, queue] : m_queues) {
         hasMore |= TakeLook(host, id, queue);
         SaveAndTell(host, id, queue);
         hasMore |= Work(id, queue, until);
+        hasMore |= Offer(id, queue, until);
         SaveAndTell(host, id, queue);
     }
     if (hasMore) host.Wake();
@@ -98,7 +99,7 @@ void Meeting::Close() {
         if (queue.isDirty && queue.unsign.empty() && queue.asked.empty()) m_projects.Save(id);
     }
     m_projects.Close();
-    m_queues.clear(), m_peers.clear(), m_removed.clear(), m_problem.clear(), m_list = {};
+    m_queues.clear(), m_peers.clear(), m_has.clear(), m_toWithdraw.clear(), m_removed.clear(), m_problem.clear(), m_list = {};
     m_isOpen = false, m_triesAgainAt = 0;
 }
 
@@ -109,11 +110,14 @@ void Meeting::HasFallen() {
         queue.batch = 0, queue.checks.clear();
         Append(queue.unsign, std::exchange(queue.asked, {}));
         if (queue.look) queue.look->HasFallen();
+        queue.offersAll = true;
     }
+    m_toWithdraw.clear(); // a new program offers nothing
 }
 
 void Meeting::ListChanged() {
-    std::erase_if(m_peers, [&](const auto& each) { return !m_members.PersonOf(each.first); });
+    const auto hasLeft = [&](const auto& each) { return !m_members.PersonOf(each.first); };
+    std::erase_if(m_peers, hasLeft), std::erase_if(m_has, hasLeft);
     if (!m_isOpen) return;
     m_projects.LookAtRights();
     FindRemoved();
@@ -172,7 +176,10 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
     queue.steps.pop_front();
     if (!taken.from.empty()) return TakeMessage(id, queue, taken);
     queue.isDirty = true;
+    const auto hasAnother = [&](const std::string& path) { queue.toOffer.push_back(path), queue.toHave.push_back(path); };
+    hasAnother(taken.change.path);
     for (State::Made& made : TakeChange(*m_projects.Find(id), queue, taken.change)) {
+        if (made.record && made.record->path != taken.change.path) hasAnother(made.record->path); // the other half of a renamed one
         if (made.record) queue.unsign.push_back(std::move(*made.record));
         if (!made.problem.empty()) queue.problem = taken.change.path + ": " + made.problem;
     }
@@ -229,7 +236,11 @@ void Meeting::TakeHash(const std::string& path, const std::string& id) {
 void Meeting::TakeMessage(const std::string& id, Queue& queue, const Step& step) {
     if (const auto peer = m_peers.find(step.from); peer != m_peers.end()) peer->second.in = std::max(0, peer->second.in - 1);
     if (MayHear(id, step.from)) {
-        State::Received received = m_projects.Find(id)->state.Receive(step.message);
+        TakeHave(id, step.from, step.message);
+        State& state = m_projects.Find(id)->state;
+        State::Received received = state.Receive(step.message);
+        for (const Record& record : received.news) // the same file was here before its record came
+            if (!record.IsDeleted() && state.HereAt(record.path) == record.id) queue.toOffer.push_back(record.path), queue.toHave.push_back(record.path);
         queue.isDirty |= !received.news.empty() || !received.made.empty();
         queue.refused += received.refused.size();
         if (!received.refused.empty()) queue.why = received.refused.front();
@@ -324,10 +335,71 @@ void Meeting::SaveAndTell(HostBase& host, const std::string& id, Queue& queue) {
         });
         return;
     }
+    if (queue.offersAll || !queue.toOffer.empty()) return;
     for (const Word& word : std::exchange(queue.words, {})) {
         for (const auto& [pc, peer] : m_peers)
             if (word.to.empty() ? pc != word.butNot : pc == word.to && peer.connection == word.connection) Give(id, pc, word.gives);
     }
+    TellHave(id, queue);
+}
+
+// ─── Who has which file ─────────────────────────────────────────────────────
+
+bool Meeting::Withdraw(double until) {
+    for (; !m_toWithdraw.empty(); m_toWithdraw.pop_front()) {
+        if (SteadySeconds() > until) return true;
+        m_link.Say({{"do", "withdraw"}, {"file", m_toWithdraw.front().first}, {"path", m_toWithdraw.front().second}});
+    }
+    return false;
+}
+
+bool Meeting::Offer(const std::string& id, Queue& queue, double until) {
+    if (!m_toWithdraw.empty()) return false; // it goes first, as this project may have the same content
+    const Projects::Project& project = *m_projects.Find(id);
+    if (std::exchange(queue.offersAll, false)) {
+        std::vector<std::string> here = project.state.Here();
+        queue.toOffer.assign(std::make_move_iterator(here.begin()), std::make_move_iterator(here.end()));
+    }
+    const PathRules rules = project.Rules([](const std::string&) { return true; });
+    for (; !queue.toOffer.empty(); queue.toOffer.pop_front()) {
+        if (SteadySeconds() > until) return true;
+        const std::string& path = queue.toOffer.front();
+        const std::string here = project.state.HereAt(path);
+        if (here.empty() || project.folder.empty()) continue;
+        const State::Line line = project.state.LineOf(path, rules);
+        if (line.refused.empty() && std::ranges::contains(line.versions, here, &Record::id)) m_link.Say({{"do", "offer"}, {"file", here}, {"path", PathText(project.folder / PathFrom(path))}});
+    }
+    return false;
+}
+
+void Meeting::TellHave(const std::string& id, Queue& queue) {
+    const State& state = m_projects.Find(id)->state;
+    const std::vector<std::string> paths = std::exchange(queue.toHave, {});
+    for (size_t i = 0; i < paths.size(); i += kMostInBatch) {
+        const Json message = state.Have(std::vector(paths.begin() + static_cast<std::ptrdiff_t>(i), paths.begin() + static_cast<std::ptrdiff_t>(std::min(paths.size(), i + kMostInBatch))));
+        for (const auto& [pc, peer] : m_peers)
+            if (peer.knowsHave.contains(id)) Say(id, pc, message);
+    }
+    for (auto& [pc, peer] : m_peers) {
+        if (!peer.hasBegun || peer.meetsAgain || peer.knowsHave.contains(id) || !Hearing(id, pc)) continue;
+        peer.knowsHave.insert(id);
+        for (const Json& message : state.Have(!peer.asksHave.erase(id))) Say(id, pc, message);
+    }
+}
+
+void Meeting::TakeHave(const std::string& id, const std::string& pc, const Json& message) {
+    const auto peer = m_peers.find(pc);
+    if (peer != m_peers.end() && message.contains("asks-have")) peer->second.asksHave.insert(id), peer->second.knowsHave.erase(id);
+    if (message.contains("have") && !m_projects.Find(id)->state.ReadHave(message, m_has[pc][id])) Say(id, pc, {{"asks-have", true}});
+}
+
+std::vector<std::string> Meeting::WhoHas(const std::string& id, const Record& version) const {
+    const uint64_t mark = m_projects.Find(id)->state.MarkOf(version);
+    std::vector<std::string> pcs;
+    for (const auto& [pc, projects] : m_has)
+        if (const auto has = projects.find(id); has != projects.end() && has->second.contains(mark) && MayHear(id, pc)) pcs.push_back(pc);
+    std::ranges::stable_partition(pcs, [&](const std::string& pc) { return m_peers.contains(pc) && m_peers.at(pc).isOn; });
+    return pcs;
 }
 
 // ─── The other PCs ──────────────────────────────────────────────────────────
@@ -338,11 +410,13 @@ bool Meeting::MayHear(const std::string& id, const std::string& pc) const {
 }
 
 void Meeting::Meet(const std::string& pc) {
+    Peer& peer = m_peers.at(pc);
+    peer.hasBegun = true, peer.knowsHave.clear();
     for (const auto& [id, project] : m_projects.All()) Say(id, pc, project->state.Digests());
 }
 
 void Meeting::SetOn(const std::string& pc) {
-    m_peers[pc] = {.connection = ++m_lastConnection, .isOn = true, .meetsAgain = false, .out = {}, .gives = {}, .open = 0, .in = 0};
+    m_peers[pc] = {.connection = ++m_lastConnection, .isOn = true, .meetsAgain = false, .hasBegun = false, .out = {}, .gives = {}, .open = 0, .in = 0};
     if (m_isOpen && m_me < pc) Meet(pc); // one of the two begins
 }
 
@@ -405,6 +479,7 @@ void Meeting::TakeWord(const std::string& pc, const Json& word) {
         peer.open = std::max(0, peer.open - 1);
         return Pump(pc, peer);
     }
+    peer.hasBegun = true;
     const Json project = word.value("project", Json());
     const auto queue = project.is_string() ? m_queues.find(project.get<std::string>()) : m_queues.end();
     if (queue == m_queues.end()) return SayTaken(pc, peer.connection); // it is not shared here
@@ -429,7 +504,8 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
     queue.looksForRemoved = true; // this PC may have the right to change it only now
     if (m_projects.Find(shared.id)->folder != before) { // all these are of the other folder
         std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); });
-        queue.gone.clear(), queue.look.reset();
+        queue.gone.clear(), queue.look.reset(), queue.offersAll = true;
+        for (auto& [pc, peer] : m_peers) peer.knowsHave.erase(shared.id);
     }
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());
     return "";
@@ -442,8 +518,15 @@ std::string Meeting::Unshare(const std::string& id) {
     queue->second.look.reset(); // when the project stays after all, it begins again
     std::error_code ignored;
     std::filesystem::remove(m_projects.LookOf(id), ignored);
+    const Projects::Project& project = *m_projects.Find(id);
+    std::vector<std::pair<std::string, std::string>> offered;
+    for (const std::string& path : project.state.Here()) offered.emplace_back(project.state.HereAt(path), PathText(project.folder / PathFrom(path)));
     if (std::string problem = m_projects.Remove(id); !problem.empty()) return problem;
-    for (auto& [pc, peer] : m_peers) peer.gives.erase(id);
+    for (auto& each : offered)
+        if (!each.first.empty()) m_toWithdraw.push_back(std::move(each));
+    for (auto& [other, others] : m_queues) others.offersAll = true;
+    for (auto& [pc, peer] : m_peers) peer.gives.erase(id), peer.knowsHave.erase(id), peer.asksHave.erase(id);
+    for (auto& [pc, projects] : m_has) projects.erase(id);
     for (const Step& step : queue->second.steps) {
         if (step.from.empty()) continue;
         if (const auto peer = m_peers.find(step.from); peer != m_peers.end()) --peer->second.in;
@@ -463,7 +546,7 @@ Json Meeting::List() const {
     Json projects = Json::array();
     for (const auto& [id, project] : m_projects.All()) {
         const Queue& queue = m_queues.at(id);
-        const bool isBusy = queue.batch || queue.isDirty || !queue.steps.empty() || !queue.unsign.empty() || !queue.words.empty();
+        const bool isBusy = queue.batch || queue.isDirty || !queue.steps.empty() || !queue.unsign.empty() || !queue.words.empty() || queue.offersAll || !queue.toOffer.empty() || !queue.toHave.empty();
         projects.push_back({{"id", id}, {"name", project->shared.name}, {"git", project->shared.git}, {"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}});
     }
     return {{"projects", std::move(projects)}, {"problem", m_problem}};
@@ -489,6 +572,19 @@ Json Meeting::Assets(const std::string& id, long long list, size_t from) {
             versions.push_back({{"id", record.id}, {"size", record.size}, {"time", record.time}, {"by", person ? person->name : ""}, {"pc", pc ? pc->name : ""}});
         }
         assets.push_back({{"path", line.path}, {"what", NameOf(line.what)}, {"versions", std::move(versions)}, {"here", line.here}, {"from", line.from}, {"refused", line.refused}});
+        if (line.versions.empty() || line.versions[0].IsDeleted()) continue;
+        // Of the first version. When none of these PCs is connected, the one that was seen last, or who made it when none ever said that it has it
+        std::vector<std::string> has = WhoHas(id, line.versions[0]);
+        const auto isOn = [&](const std::string& pc) { return m_peers.contains(pc) && m_peers.at(pc).isOn; };
+        const auto off = std::ranges::find_if_not(has, isOn);
+        assets.back()["pcs"] = off - has.begin();
+        if (off != has.begin()) continue;
+        const auto seen = [&](const std::string& pc) { return m_store.kept.seen.contains(pc) ? m_store.kept.seen.at(pc) : int64_t{0}; };
+        if (const Members::Pc* const by = m_members.WithNumber(line.versions[0].by.pc).second; has.empty() && by && by->id != m_me && !isOn(by->id)) has.push_back(by->id);
+        if (has.empty()) continue;
+        const std::string& last = *std::ranges::max_element(has, {}, seen);
+        for (const Members::Pc& pc : m_members.PersonOf(last)->pcs)
+            if (pc.id == last) assets.back()["only"] = {{"pc", pc.name}, {"since", seen(last)}};
     }
     return {{"list", m_list.number}, {"count", count}, {"assets", std::move(assets)}};
 }
