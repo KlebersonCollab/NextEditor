@@ -222,7 +222,7 @@ A terminal (`PseudoConsole` in the keeper, `KeptTerminal` in the window, with it
 - Without a window a terminal takes input until the end, because a shell has no answer to end after. It is ended after twice `keep.hours`, and leaves the same mark.
 - The program and its children end with the keeper. No ceiling holds them, as in the terminals of today. At most 64 MB of input wait for a program that does not read, and more is refused.
 
-The terminals of the panel, with `keep.programs` on (`ShellConsole`, `src/terminal/draw_terminal.cpp`):
+The terminals of the panel, with `keep.programs` on (`ShellConsole`, `src/terminal/shells.cpp`):
 
 - The session of the folder names the keeper of each terminal, with the process and the start of the window. A restart and a new build let go of them (`EndTerminals`), but only when the file was written. The person closes the terminal or the window: its program ends.
 - The next window begins with an empty screen of the size of then, reads what the keeper has, gives no answers to it, and then tells the size, always, so that a program of the whole screen draws itself again. Until that, the session keeps the lines of before.
