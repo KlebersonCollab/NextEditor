@@ -11,11 +11,20 @@ A session in any project asks for an image, a 3D model, a voice, a sound or the 
 | Kind | Tool | Order to begin with |
 |------|------|---------------------|
 | `image` | `generate_image` | GPT, then Higgsfield |
-| `model-3d` | `generate_3d` | `Our 3D`, [a script of the person](remote-machines.md#the-own-3d-script) when they named one, which has no key and no model and costs nothing. Then Meshy, Rodin through Higgsfield, Tripo and Hitem3D |
+| `model-3d` | `generate_3d` | `Our 3D`, [a script of the person](remote-machines.md#the-own-3d-script) when they named one, which has no key and no model and costs nothing. Then `Our 3D of the team`, [the script that somebody of the team lends](#our-3d-of-the-team). Then Meshy, Rodin through Higgsfield, Tripo and Hitem3D |
 | `speech` | `generate_speech` | ElevenLabs |
 | `sound` | `generate_sound` | ElevenLabs |
 | `chat` | `ask_model` | The local router, only with its key, then OpenRouter, then Kimi |
 | `judge` | `judge` | Jev |
+
+### Our 3D of the team
+Built in the services, with a stand-in for the part that asks the other PCs (`lend::Borrower` in `src/nexthost/lend/desk.h`). That part is not built, so nobody lends yet. Tests: `tests/test_team_script.py`.
+
+- One service, `team-script`, for all the PCs that lend. It comes right behind `Our 3D`, also in an order that the person saved before there was one, because at the end it would be asked after those that cost money. An order that has it stays as it is.
+- It costs no money, so nothing asks before it. When it cannot, such as at the limit of the lender, the next service makes it, which asks the person as always, and the note of the job has the reason.
+- After a run that failed no other service is asked, as with the own script. The same after a restart of the host: a job of one of these two never moves to another service, also when it had not begun.
+- It is asked once for each run, by a name that stays after the end of the host. Its files come into the project in the same way as those of the own script.
+- **Tokens:** while nobody lends, a session reads nothing of it: it is not in `services`, not in the reasons of an error, and no tool has another text. While somebody lends, `services` has one entry more, and a result has the note "Made by Our 3D on STUDIO-02". How far it is wakes nobody.
 
 The person changes the order by dragging, and turns each line on or off, for the whole computer. A project can have its own order in its settings, with names of services and never with keys.
 

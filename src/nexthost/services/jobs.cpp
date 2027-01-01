@@ -1,4 +1,5 @@
 #include "nexthost/services/jobs.h"
+#include "nexthost/lend/desk.h"
 #include "nexthost/services/project_files.h"
 #include "platform/files.h"
 #include <algorithm>
@@ -70,9 +71,11 @@ std::string Jobs::WhyNot(const Job& job, const Service& service) const {
     const int64_t now = m_outside.now();
     const Standing standing = m_choices.Of(service, job.work->kind, m_outside.hasKey(service), now);
     const std::optional<Mark> mark = m_choices.MarkOf(service.id, now);
+    // Who lends knows better than "not set up", such as that the PC is off.
+    if (service.isOwn && m_outside.whyNot && (standing == Standing::Ready || (standing == Standing::NotSetUp && service.isOfTeam))) return m_outside.whyNot(service, *job.work);
     // Nobody knows when some credits come back, so the next one who asks finds out.
     if (standing != Standing::Ready && (standing != Standing::Empty || mark->until)) return Words(service, standing, mark ? mark->until : 0, now);
-    if (service.isOwn) return m_outside.whyNot ? m_outside.whyNot(*job.work) : Words(service, Standing::NotSetUp, 0, now);
+    if (service.isOwn) return Words(service, Standing::NotSetUp, 0, now);
     if (const size_t pictures = job.work->from.size(); pictures > service.mostPictures) return std::format("{} does not take {} pictures to start from", service.name, pictures);
     return {};
 }
@@ -84,11 +87,12 @@ Job& Jobs::Add(Job job) {
         if (const std::string why = WhyNot(job, *service); !why.empty()) throw std::runtime_error(why + ". No other service was used, because this one was asked for by name");
     } else {
         std::vector<std::string> reasons;
-        for (const std::string& id : m_choices.Order(m_services, job.work->kind)) {
-            reasons.push_back(WhyNot(job, *services::Find(m_services, id)));
-            if (reasons.back().empty()) break;
-        }
-        if (reasons.empty() || !reasons.back().empty()) throw std::runtime_error("No service can make it now: " + Joined(reasons, "; ") + ". The person sets them in the page AI Services");
+        const bool isPossible = std::ranges::any_of(m_choices.Order(m_services, job.work->kind), [&](const std::string& id) {
+            const std::string why = WhyNot(job, *services::Find(m_services, id));
+            if (!why.empty() && why != lend::kNobodyLends) reasons.push_back(why); // who has no team reads nothing of it
+            return why.empty();
+        });
+        if (!isPossible) throw std::runtime_error("No service can make it now: " + Joined(reasons, "; ") + ". The person sets them in the page AI Services");
     }
     job.id = "j" + std::to_string(m_choices.NextJob());
     job.began = m_outside.now();
@@ -113,8 +117,8 @@ void Jobs::GoOn(Job& job) {
             job.service = id;
             break;
         }
-        // What was never set up is nothing that the person has to hear about each time.
-        if (const Standing standing = m_choices.Of(service, job.work->kind, m_outside.hasKey(service), m_outside.now()); standing == Standing::Empty || standing == Standing::KeyRefused) reasons.push_back(why);
+        // What was never set up is nothing that the person has to hear about each time. That the limit of a lender is reached is.
+        if (const Standing standing = m_choices.Of(service, job.work->kind, m_outside.hasKey(service), m_outside.now()); standing == Standing::Empty || standing == Standing::KeyRefused || (standing == Standing::Ready && service.isOfTeam)) reasons.push_back(why);
     }
     if (job.service.empty()) return Fail(job, reasons.empty() ? "No service is left to make it" : Joined(reasons, "; "));
     if (!reasons.empty()) job.note = std::format("{}, so {} makes it", Joined(reasons, " and "), services::Find(m_services, job.service)->name);
@@ -301,6 +305,7 @@ void Jobs::Keep(Job& job, const Outcome& outcome) {
     }
     if (service.isOwn) {
         for (const Outcome::Result& result : outcome.results) job.files.push_back(result.file);
+        if (!job.note.contains(outcome.note)) job.note += (job.note.empty() ? "" : ". ") + outcome.note;
         if (++job.made < job.count) return job.handle.clear(), job.step = Job::Step::Begin, Again(job, 0);
     } else try {
         for (const Outcome::Result& result : outcome.results)
@@ -365,7 +370,7 @@ void Jobs::Resume(const Json& kept) {
         Work work{.kind = kind->kind, .prompt = each.at("prompt"), .size = each.at("size"), .format = each.at("format"), .voice = each.value("voice", ""), .seconds = each.value("seconds", 0.0), .questions = files("questions"), .options = files("options"), .levels = files("levels")};
         const Service* service = services::Find(m_services, job.service);
         if (!service || !service->Can(kind->kind)) Fail(job, "The editor ended while it was being made, and its service is not here any more");
-        else if (service->isOwn && job.handle.empty() && !m_outside.hasKey(*service)) Fail(job, std::format("The person turned {} off", service->name));
+        else if (service->isOwn && !service->isOfTeam && job.handle.empty() && !m_outside.hasKey(*service)) Fail(job, std::format("The person turned {} off", service->name));
         else if (each.value("mayBeMade", false)) Fail(job, std::format("The editor ended while {} was making it. It may have been made and counted there, so it was not asked for again", service->name));
         else if (!job.handle.empty() && (service->look || service->isOwn)) job.step = Job::Step::Look;
         else try {
@@ -375,7 +380,7 @@ void Jobs::Resume(const Json& kept) {
             Fail(job, wrong.what());
         }
         job.work = std::make_shared<const Work>(std::move(work));
-        if (job.state == Job::State::Working && job.step == Job::Step::Begin) GoOn(job);
+        if (job.state == Job::State::Working && job.step == Job::Step::Begin && !service->isOwn) GoOn(job); // the script says itself if it cannot
     }
 }
 

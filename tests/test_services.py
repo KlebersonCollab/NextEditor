@@ -184,6 +184,14 @@ class AnswerTest(ProbeTest):
         job = self.play({each: [{"answer": "empty"}] for each in ("first", "second", "third")})
         self.assertEqual((job["state"], job["problem"]), ("failed", "First has no credit; Second has no credit; Third has no credit"))
 
+    def test_the_own_script_keeps_its_job_after_a_restart(self):
+        """What it cannot make any more goes to no service that costs money: nobody asked for that."""
+        job = self.play({"first": [{"answer": "end"}, {"answer": "refused", "reason": "It takes no pictures now"}], "second": [DONE]}, own=["first"], paid=["second"], whyNotAfter="It takes no pictures now", person=[["once", 0]])
+        self.assertEqual((job["state"], job["service"], self.asked, self.said["questions"]), ("failed", "first", ["first", "first"], []))
+        self.assertIn("no other service was asked: It takes no pictures now", job["problem"])
+        job = self.play({"first": [{"answer": "end"}, {"answer": "working", "handle": "j1-1"}, DONE]}, own=["first"])
+        self.assertEqual((job["state"], [each[1] for each in self.said["asked"]]), ("done", ["begin", "begin", "look j1-1"]))
+
 
 class AskTest(ProbeTest):
     """What the person is asked before something is paid. The service "first" is paid by use."""
@@ -529,6 +537,8 @@ class SendTest(ProbeTest):
 class ServicesTest(HostTest):
     """The services in a host, with a stand-in for the router and one for a second service."""
 
+    stands = {}  # more of stand-ins.json, for start
+
     def setUp(self):
         super().setUp()
         self.router, self.other, self.key = FakeService(self), FakeService(self), new_key()
@@ -576,7 +586,7 @@ class ServicesTest(HostTest):
         self.fakes = {name: FakeService(self) for name in services}
         for name, answer in services.items():
             self.fakes[name].answers = [answer(self.fakes[name]) if answer in (meshy, tripo) else answer]
-        (self.services / "stand-ins.json").write_text(json.dumps({name: fake.address for name, fake in self.fakes.items()}), encoding="utf-8")
+        (self.services / "stand-ins.json").write_text(json.dumps({**self.stands, **{name: fake.address for name, fake in self.fakes.items()}}), encoding="utf-8")
         self.agent, self.page = self.host(), self.line("window")
         self.own_keys = {name: new_key() for name in services}
         for name, key in self.own_keys.items():

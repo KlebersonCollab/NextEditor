@@ -162,7 +162,7 @@ What it takes follows from the places in its arguments, each one a whole argumen
 | `{number}` | Another number for each model, inside of the two limits, so the same pictures asked for again give another model. It follows the number of the job, and nobody can name it: one more parameter of `generate_3d` would cost tokens in each conversation |
 | `{out}` | A new folder. What is there of the kinds in `gives` is the result: 1 GB and 50 files at most, and nothing behind a link. The rest goes away with the folder |
 
-- It is the service `Our 3D` in the order of [AI services](ai-services.md). `generate_3d` uses it as it uses Meshy. It costs no money, so nothing asks before it. Who saved an order before finds it at the end.
+- It is the service `Our 3D` in the order of [AI services](ai-services.md). `generate_3d` uses it as it uses Meshy. It costs no money, so nothing asks before it. Who saved an order before finds it at the end. The one that [somebody of the team lends](ai-services.md#our-3d-of-the-team) comes right behind it.
 - **Only the person at that PC** names it, changes it or turns it off: the host asks the window if its button was pressed, as for the token of a program. No tool, mod, setting or conversation does it, and the box does nothing while an agent has the mouse, or when a program drives the window with the settings of the person.
 - **Nobody else gives an argument.** Words and pictures go in files whose paths are ours, pictures after a look at their kind and size (16 MB each). `program` is a whole path to an `.exe`. A `.bat` is refused, because `cmd` reads its arguments a second time.
 - **`{out}` is no fence.** The script runs as the person does, and can read and write all that they can. The page says so.

@@ -30,7 +30,8 @@ public:
     /// Writes the file when something changed. Returns what went wrong.
     std::string Write();
 
-    /// The services of a kind in the order of the person, with those that they never saw at the end.
+    /// The services of a kind in the order of the person, with those that they never saw at the end. Only the script of
+    /// the team comes behind the own one then, because at the end it would be asked after those that cost money.
     std::vector<std::string> Order(const std::vector<Service>& services, Kind kind) const;
     /// Throws when a name is not of a service of this kind.
     void SetOrder(const std::vector<Service>& services, Kind kind, const std::vector<std::string>& order);

@@ -1,8 +1,8 @@
 #pragma once
 #include "nexthost/lend/desk.h"
+#include "nexthost/services/bring.h"
 #include "nexthost/services/jobs.h"
 #include "nexthost/services/own_script.h"
-#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -40,17 +40,10 @@ public:
     void KeepLent(std::set<long long> wanted) override { m_lent = std::move(wanted); }
 
 private:
-    /// Files on their way to the project, on a thread of their own, because they can be a gigabyte.
-    struct Copy {
-        std::atomic<bool> isDone = false, isStopped = false;
-        /// From the folder of the project. To read when it is done.
-        std::vector<std::string> files;
-        std::string problem;
-    };
     struct Run {
         /// The keeper that this host started. Null for one of a host before.
         void* keeper = nullptr;
-        std::shared_ptr<Copy> copy = {};
+        std::shared_ptr<Bringing> copy = {};
         bool isStopped = false;
     };
 

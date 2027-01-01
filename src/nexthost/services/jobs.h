@@ -98,8 +98,9 @@ public:
         std::function<std::vector<Work::File>(const Job& job)> texts;
         /// Writes a file of the project that is not there yet, and gives its name from there. Throws when it cannot.
         std::function<std::string(const Job& job, const std::string& bytes)> save;
-        /// The script of the person, in the place of `send`. None of them waits for it. Why it cannot make this, its begin and a look.
-        std::function<std::string(const Work& work)> whyNot = {};
+        /// The script of the person, or the one of the team, in the place of `send`. None of them waits for it. Why it cannot make this,
+        /// its begin and a look.
+        std::function<std::string(const Service& service, const Work& work)> whyNot = {};
         std::function<Outcome(const Job& job)> begin = {}, look = {};
         /// Tells whoever listens: the kind of the event, a text for the person and the job, null for a service.
         std::function<void(const char* kind, const std::string& text, const Service& service, const Job* job)> tell = {};
@@ -113,7 +114,7 @@ public:
     /// The jobs for a file, with what it takes to go on with them.
     Json Kept() const;
     /// Goes on with the jobs of a host that ended, from what Kept gave. What was being asked for at that moment may have been made and
-    /// paid, so it fails and is not asked for again.
+    /// paid, so it fails and is not asked for again. One of the script of the person stays there, and never goes to a service that costs.
     void Resume(const Json& kept);
     const Job* Find(std::string_view id) const;
 

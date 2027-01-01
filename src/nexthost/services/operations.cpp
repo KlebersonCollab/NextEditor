@@ -253,7 +253,7 @@ Json Services::Board() const {
     Json kinds = Json::array(), jobs = Json::array(), more = Json::object();
     for (const KindWords& words : Kinds()) kinds.push_back({{"id", words.id}, {"title", words.title}});
     for (const Service& service : m_services) {
-        Json& each = more[service.id] = {{"isOn", m_choices.IsOn(service.id)}, {"isBuilt", service.begin || service.isOwn}, {"isOwn", service.isOwn}, {"hasKey", IsSetUp(service)}, {"isKeyOptional", service.isKeyOptional}, {"models", Json::object()}};
+        Json& each = more[service.id] = {{"isOn", m_choices.IsOn(service.id)}, {"isBuilt", service.begin || service.isOwn}, {"isOwn", service.isOwn}, {"isOfTeam", service.isOfTeam}, {"hasKey", IsSetUp(service)}, {"isKeyOptional", service.isKeyOptional}, {"models", Json::object()}};
         if (const auto left = m_left.find(service.id); left != m_left.end() && left->second.credit && m_keys.Has(service.id)) each["credit"] = left->second.credit->words;
         for (const Kind kind : service.ready) each["models"][WordsOf(kind).id] = m_choices.ModelOf(service, kind);
     }

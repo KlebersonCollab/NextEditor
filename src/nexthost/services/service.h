@@ -103,6 +103,8 @@ struct Outcome {
     std::string handle = {};
     /// Working: how far it is, for the person and for the session.
     std::string progress = {};
+    /// Done: what the person should know of it, such as who made it.
+    std::string note = {};
     /// As the service tells it, such as "30 credits".
     std::string cost = {};
     struct Result {
@@ -146,6 +148,8 @@ struct Service {
     std::vector<const char*> variables = {};
     /// The script of the person on this computer, with no address and no key. See own_runs.h.
     bool isOwn = false;
+    /// With isOwn: the one that somebody of the team lends. See team_script.h.
+    bool isOfTeam = false;
     /// It works without a key too.
     bool isKeyOptional = false;
     /// The kinds that want the key also then.

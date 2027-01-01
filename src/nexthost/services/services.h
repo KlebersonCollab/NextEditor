@@ -5,6 +5,7 @@
 #include "nexthost/services/own_runs.h"
 #include "nexthost/services/keys.h"
 #include "nexthost/services/programs.h"
+#include "nexthost/services/team_script.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -43,8 +44,9 @@ private:
     std::vector<HostOperation> OfPrograms();
     /// What the person says of their 3D script.
     std::vector<HostOperation> OfOwnScript();
-    /// If it has what it needs to be asked: a key, and for the script of the person what they wrote of it.
-    bool IsSetUp(const Service& service) const { return service.isOwn ? m_own.Current().has_value() : m_keys.Has(service.id); }
+    /// If it has what it needs to be asked: a key, and for the script of the person what they wrote of it, and for the
+    /// one of the team a PC that lends it.
+    bool IsSetUp(const Service& service) const { return service.isOfTeam ? m_team.IsLent() : service.isOwn ? m_own.Current().has_value() : m_keys.Has(service.id); }
     /// The service that a program named, empty for the order of the person. Throws what it can write as the model.
     std::string ServiceFor(const std::string& model) const;
     /// Makes a job of what a program asks, or says no to it at once.
@@ -93,6 +95,7 @@ private:
     Choices m_choices;
     KeyBook m_keys;
     own::Runs m_own;
+    TeamScript m_team;
     /// When the file of the keys was looked at, in steady seconds, and what was wrong with it then.
     double m_lookedAt = 0;
     std::string m_keysProblem;

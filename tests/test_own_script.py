@@ -353,7 +353,7 @@ class PageTest(RunTestBase):
         self.assertEqual(self.kept(), {"name": "Stand-in", "program": typed["Program"], "folder": typed["Starts in the folder"], "arguments": arguments, "gives": [".glb"], "number": [0, 9], "minutes": 5})
         # It has no key to type, and the others have.
         board = state["aiServices"]
-        with_key = [row for kind, rows in board["order"].items() for row in rows if kind in board["services"][row["service"]]["models"] and row["service"] != "own-script"]
+        with_key = [row for kind, rows in board["order"].items() for row in rows if kind in board["services"][row["service"]]["models"] and not board["services"][row["service"]]["isOwn"]]
         keys = [each for each in names["names"] if each[1] in ("Type the key", "Change the key", "Add a key")]
         self.assertEqual(len(keys), len(with_key), names)
         self.assertEqual(self.call("generate_3d", to="door.glb", **{"from": ["door.png"]})["files"], ["door.glb"])

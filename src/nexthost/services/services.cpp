@@ -20,6 +20,7 @@ constexpr double kKeysEvery = 1;
 constexpr unsigned long kFirstLook = 500; // milliseconds that the start waits for who is writing it
 constexpr const char *kPart = "services", *kChoices = "state.json", *kKeys = "keys.dat", *kJobs = "jobs.json", *kStandIns = "stand-ins.json";
 constexpr const char *kStandIn = "stand-in", *kStandInName = "Stand-in";
+constexpr const char* kLends = "lends"; // in the file of the stand-ins: the folder that stands for a team
 
 int64_t Now() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 double Steady() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -63,9 +64,9 @@ void Services::Open(HostBase& host) {
         .picture = [](const Job& job, const std::string& from) { return ReadPicture(job.project, from); },
         .texts = [](const Job& job) { return ReadTexts(job.project, job.from, kMostText); },
         .save = [](const Job& job, const std::string& bytes) { return SaveMade(job.project, job.work->kind, job.to, static_cast<int>(job.files.size()) + 1, bytes); },
-        .whyNot = [this](const Work& work) { return m_own.WhyNot(work); },
-        .begin = [this](const Job& job) { return m_own.Begin(job); },
-        .look = [this](const Job& job) { return m_own.Look(job); },
+        .whyNot = [this](const Service& service, const Work& work) { return service.isOfTeam ? m_team.WhyNot(work) : m_own.WhyNot(work); },
+        .begin = [this](const Job& job) { return job.service == kTeamScript ? m_team.Begin(job) : m_own.Begin(job); },
+        .look = [this](const Job& job) { return job.service == kTeamScript ? m_team.Look(job) : m_own.Look(job); },
         .tell = [this, &host](const char* kind, const std::string& text, const Service& service, const Job* job) { Tell(host, kind, text, service, job); }});
     Resume(host);
     m_programs.Open(store, [this, &host, arrived = m_arrived](std::shared_ptr<ProgramRequest> request) {
@@ -86,6 +87,7 @@ void Services::TakeStandIns(const std::filesystem::path& file) {
         another.id = kStandIn, another.name = kStandInName;
         m_services.push_back(std::move(another));
     }
+    if (addresses.is_object() && addresses.contains(kLends)) m_team.StandIn(StandInBorrower(PathFrom(addresses[kLends].get<std::string>())));
     for (Service& service : m_services) {
         const std::string address = addresses.is_object() ? addresses.value(service.id, "") : "";
         if (IsOwnComputer(address)) service.addresses = {address};
@@ -187,6 +189,7 @@ void Services::Update(HostBase& host) {
     if (Json board = Board(); board != m_board) m_board = std::move(board), ++m_version;
     Write(host);
     m_own.Tidy(m_jobs->All()); // after it is on the disk that they are not needed any more
+    m_team.Tidy(m_jobs->All());
 }
 
 void Services::Write(HostBase& host) {

@@ -81,8 +81,13 @@ std::vector<std::string> Choices::Order(const std::vector<Service>& services, Ki
         if (service && std::ranges::contains(service->kinds, kind) && !std::ranges::contains(order, id)) order.push_back(id);
     };
     if (const auto chosen = m_order.find(words.id); chosen != m_order.end()) std::ranges::for_each(chosen->second, add);
+    const size_t seen = order.size();
     std::ranges::for_each(words.order, add);
     for (const Service& service : services) add(service.id);
+    if (!seen) return order;
+    const auto team = std::find_if(order.begin() + static_cast<std::ptrdiff_t>(seen), order.end(), [&](const std::string& id) { return Find(services, id)->isOfTeam; });
+    const auto own = std::ranges::find_if(order, [&](const std::string& id) { return Find(services, id)->isOwn && !Find(services, id)->isOfTeam; });
+    if (team != order.end() && own < team) std::rotate(own + 1, team, team + 1);
     return order;
 }
 

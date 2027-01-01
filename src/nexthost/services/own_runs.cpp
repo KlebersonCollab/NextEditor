@@ -12,7 +12,6 @@
 #include <chrono>
 #include <format>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 #include <windows.h>
 
@@ -21,7 +20,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr const char *kEntry = "own-script.json", *kRuns = "own", *kStarted = "started", *kSaved = "saved.json", *kWordsFile = "words.txt";
+constexpr const char *kEntry = "own-script.json", *kRuns = "own", *kStarted = "started", *kWordsFile = "words.txt";
 constexpr size_t kLargestPicture = 16 << 20, kLongestWords = 500, kMostFiles = 50;
 constexpr uintmax_t kMostBytes = 1ull << 30;
 /// A keeper that another host started shows itself within this.
@@ -207,32 +206,9 @@ Outcome Runs::TakeEnded(const Job& job, Run& run) {
     if (ended.contains("problem")) return No(ended.value("problem", ""));
     if (ended.value("isByTime", false)) return No(std::format("It was ended after {} minutes, with all that it had started{}", about.value("minutes", 0.0), LastWords(ended)));
     if (const long long code = ended.value("code", 1LL)) return No(std::format("It ended with code {}{}", code, LastWords(ended)));
-    if (!run.copy) {
-        run.copy = std::make_shared<Copy>();
-        std::thread([copy = run.copy, folder, gives = about.value("gives", std::vector<std::string>()), project = job.project, to = job.to, number = job.made + 1, mark = job.handle] {
-            try {
-                // What a host before this one brought already is not brought again.
-                Json saved = Json::parse(next::ReadFile(folder / kSaved), nullptr, false);
-                if (!saved.is_object()) saved = Json::object();
-                for (const fs::path& file : MadeIn(folder / kOutFolder, gives)) {
-                    const std::string from = PathText(file.lexically_relative(folder));
-                    if (!saved.contains(from)) {
-                        saved[from] = TakeMade(project, to, number, file, mark, copy->isStopped);
-                        WriteWhole(folder / kSaved, saved.dump());
-                    }
-                    copy->files.push_back(saved[from]);
-                }
-            } catch (const std::exception& wrong) {
-                copy->problem = wrong.what();
-            }
-            copy->isDone = true;
-        }).detach();
-    }
-    if (!run.copy->isDone) return {.answer = Answer::Working, .progress = "Its files are on their way to the project"};
-    Outcome outcome{.answer = Answer::Done};
-    for (const std::string& file : run.copy->files) outcome.results.push_back({.file = file});
-    if (!run.copy->problem.empty()) outcome.answer = Answer::Refused, outcome.reason = run.copy->problem;
-    else if (outcome.results.empty()) {
+    if (!run.copy) run.copy = Bring(job, job.handle, folder, [folder, gives = about.value("gives", std::vector<std::string>())] { return MadeIn(folder / kOutFolder, gives); });
+    Outcome outcome = OutcomeOf(*run.copy);
+    if (outcome.answer == Answer::Done && outcome.results.empty()) {
         std::string ends;
         for (const std::string& end : about.value("gives", std::vector<std::string>())) ends += (ends.empty() ? "" : " or ") + end;
         outcome.answer = Answer::Refused, outcome.reason = std::format("It ended well, but there is no {} in the folder {{out}}{}", ends, LastWords(ended));

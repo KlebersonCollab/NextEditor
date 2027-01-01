@@ -202,7 +202,7 @@ void ServicesPage::DrawService(App& app, const std::string& kind, const Json& se
     at(Px(kName));
     ClippedText(name.c_str(), Px(kState - kName - kNumber / 2), isBuilt ? color::kText : color::kMuted);
     const Look look = LookOf(state);
-    std::string words = look.text;
+    std::string words = state == "not set up" && more.value("isOfTeam", false) ? "Nobody lends it now" : look.text;
     const bool isMarked = state == "no credit" || state == "key refused";
     if (const int64_t until = isMarked ? row.value("until", int64_t{0}) : 0; until) words += " until " + TimeText(until);
     else if (isMarked && row.contains("since")) words += " since " + TimeText(row["since"]);

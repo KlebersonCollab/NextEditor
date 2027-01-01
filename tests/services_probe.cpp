@@ -59,32 +59,39 @@ Json Play(const Json& scene) {
     for (const Json& id : scene.value("off", Json::array())) choices.Turn(id, false);
     if (scene.contains("order")) choices.SetOrder(services, Kind::Image, scene["order"].get<std::vector<std::string>>());
     const auto isIn = [&](const char* list, const Service& service) { return std::ranges::contains(scene.value(list, Json::array()), Json(service.id)); };
-    for (Service& service : services) service.isPaidByUse = isIn("paid", service), service.takesCredit = isIn("credit", service);
+    for (Service& service : services) service.isPaidByUse = isIn("paid", service), service.takesCredit = isIn("credit", service), service.isOwn = isIn("own", service);
     std::deque<Json> person;
     for (const Json& each : scene.value("person", Json::array())) person.push_back(each);
     Json questions = Json::array();
     Json asked = Json::array(), events = Json::array(), jobs = Json::array();
     std::string kept;
     std::unique_ptr<Jobs> all;
+    bool hasEnded = false;
+    const auto reply = [&](const Service& service, const std::string& address) {
+        asked.push_back({service.id, address, static_cast<int64_t>(g_clock)});
+        std::deque<Json>& left = answers[service.id];
+        if (left.empty()) throw std::runtime_error(std::string(service.id) + " was asked once too often");
+        const Json next = left.front();
+        left.pop_front();
+        if (next["answer"] == "end") throw HostEnds();
+        Outcome outcome{.answer = AnswerNamed(next["answer"]), .reason = next.value("reason", ""), .until = next.contains("in") ? kStart + static_cast<int64_t>(g_clock) + next["in"].get<int64_t>() : 0, .mayBeMade = next.value("mayBeMade", false), .isOver = next.value("isOver", false), .handle = next.value("handle", "")};
+        for (int i = 0; i < next.value("results", outcome.answer == Answer::Done ? 1 : 0); ++i) outcome.results.push_back({.bytes = "bytes", .file = service.isOwn ? "own-file" : ""});
+        return outcome;
+    };
     const auto open = [&] { return std::make_unique<Jobs>(services, choices, Jobs::Outside{
         .steady = [] { return g_clock; },
         .now = [] { return kStart + static_cast<int64_t>(g_clock); },
         .hasKey = [&](const Service& service) { return !std::ranges::contains(without, Json(service.id)); },
         .send = [&](const Service& service, WebRequest request, std::function<void(Outcome)> done) {
-            asked.push_back({service.id, request.address, static_cast<int64_t>(g_clock)});
-            std::deque<Json>& left = answers[service.id];
-            if (left.empty()) throw std::runtime_error(std::string(service.id) + " was asked once too often");
-            const Json next = left.front();
-            left.pop_front();
-            if (next["answer"] == "end") throw HostEnds();
-            Outcome outcome{.answer = AnswerNamed(next["answer"]), .reason = next.value("reason", ""), .until = next.contains("in") ? kStart + static_cast<int64_t>(g_clock) + next["in"].get<int64_t>() : 0, .mayBeMade = next.value("mayBeMade", false), .isOver = next.value("isOver", false), .handle = next.value("handle", "")};
-            for (int i = 0; i < next.value("results", outcome.answer == Answer::Done ? 1 : 0); ++i) outcome.results.push_back({"bytes", {}});
-            done(outcome);
+            done(reply(service, request.address));
         },
         .keep = [&] { kept = all->Kept().dump(); },
         .picture = [](const Job&, const std::string& from) { return Work::Picture{"image/png", from}; },
         .texts = [](const Job&) { return std::vector<Work::File>(); },
         .save = [](const Job& job, const std::string&) { return "file-" + std::to_string(job.files.size() + 1); },
+        .whyNot = [&](const Service&, const Work&) { return hasEnded ? scene.value("whyNotAfter", "") : ""; },
+        .begin = [&](const Job& job) { return reply(*Find(services, job.service), "begin"); },
+        .look = [&](const Job& job) { return reply(*Find(services, job.service), "look " + job.handle); },
         .tell = [&](const char* kind, const std::string& text, const Service& service, const Job*) { events.push_back({kind, service.id, text}); }}); };
     all = open();
     for (int i = 0; i < scene.value("jobs", 1); ++i) {
@@ -119,6 +126,7 @@ Json Play(const Json& scene) {
             person.pop_front();
         } catch (const HostEnds&) {
             const std::string id = job->id;
+            hasEnded = true;
             all = open(), all->Resume(Json::parse(kept)), job = all->Find(id);
         }
         if (!job) jobs.push_back({{"refused", refused}});
