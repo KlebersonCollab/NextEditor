@@ -218,11 +218,13 @@ impl Door {
     ) -> Result<T, Failed> {
         let mut is_second = false;
         loop {
-            let ours = seconds();
-            let time = ours.saturating_add_signed(self.clock.load(Ordering::Relaxed));
+            let time = seconds().saturating_add_signed(self.clock.load(Ordering::Relaxed));
             let signed = Signed::new(key, network, time, ask);
             match self.post("ask", &signed, most).await {
                 Err(Failed::No(no)) if no.why == "clock" && !is_second => {
+                    // The time of now and not the one before the ask: a door that starts lets it
+                    // wait, and then the next one would be so much too far ahead.
+                    let ours = seconds();
                     let theirs = no.time.unwrap_or(ours);
                     self.clock
                         .store(theirs.wrapping_sub(ours).cast_signed(), Ordering::Relaxed);

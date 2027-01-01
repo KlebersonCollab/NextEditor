@@ -100,6 +100,7 @@ jobs:
       - run: python tests/test_nextlink.py
       - run: python tests/test_pieces.py
       - run: python tests/test_nextdoor.py
+      - run: python tests/test_door_link.py
 
   # The same build for each part, and the one that is kept. Every class of the tests is in one part.
   test:

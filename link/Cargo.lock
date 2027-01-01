@@ -1817,7 +1817,10 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "chain",
+ "door-talk",
  "iroh",
+ "nextdoor",
+ "rcgen",
  "serde",
  "serde_json",
  "tokio",

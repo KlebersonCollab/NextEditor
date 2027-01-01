@@ -38,6 +38,30 @@ In, each with `"do"`:
 
 Out, each with `"is"`: `is-open` (`id`, `port`), `relay` (`on`, `why`), `members` (persons, roles, PCs, `me`), `signed`, `is-on` and `way` (`way`, `address` to remember), `came`, `is-off` (`why`), `failed` (`what`, `why`, and `again` in seconds for a call), `bad-command`. After each `is-on` the stream is a new one, so the host says `hello` again. The words of `why` are in `chain/src/refusal.rs` and `nextlink/src/why.rs`.
 
+### With the door
+
+`open` with `door` (`https://relay.example.com:8443`; `http://` only to `127.0.0.1`) lets nextlink speak with `nextdoor`. Who makes a network says `relay` too; who has a code says neither `network` nor `relay`. Then:
+
+- **`members` is answered after the door was asked for news, at most 5 s later.** Nobody is connected before. With `"changes": []` and `network` the door gives the whole list, for a host that lost it. A door that does not answer is asked again every 30 s, and after each `relay` with `on`.
+- **`members` has `changes` when there are new ones: the host keeps them,** and sends them to the others, whose hosts say `members` with them.
+- The orders are done one after the other, and each is answered in that order, with its line or with `failed` and its word in `what`.
+
+| `do` | Fields | Answer |
+|---|---|---|
+| `make` | `password`, `person`, `name`, `pc` | `members`, then `made`. After `door-is-off` say the same again: the network is not made twice |
+| `new-code`, `stop-code` | none. The one before is stopped, with its knocks; taking somebody out stops it too | `code` with `letters`; `no-code` |
+| `knocks` | `letters`. From then on, every 5 s and after 10 minutes every 30 s; without `letters` it ends. Say it after `code` and after each start | `knocks` when they are others than before: `knocks` (`knock`, `id`, `name`, `pc`, `number`, `time`) and `others`, the count of those that these letters do not open |
+| `answer` | `knock`, and `person` to let them in: a new id, or the one of a person who is in the list for another PC of theirs. **Without `person` it is a no.** Only for a knock that `knocks` said | `members`, then `answered` (`knock`, `yes`) |
+| `change` | those of `sign`. The door takes it first | `members`, then `changed`. `look-again`: another owner was sooner, and `members` came before. After `door-is-off` the door can have it: a later `members` says so |
+| `enter` | `letters`, `name`, `pc` | `knocked`: `knock`, `number` (the six digits), `network`, `relay`, `by`, `name` (who invites). Later `members`, or `not-let-in` with `no` or `gone` |
+| `wait` | `knock` | as after `knocked` |
+
+Without an order come `door` (`on`), `failed` with `list` (why the door gives no list) and `taken-out`, which is said once; then every order of the door fails with `taken-out`.
+
+- **Who waits keeps `network`, `relay` and `knock` of `knocked`, and not the letters.** After a start: `open` with these and the same key, then `wait`.
+- **A second owner needs the letters** to open knocks. The host of who made the code sends `{"do": "send", "to": "<id>", "line": {"say": "code", "letters": "K7QM-4TZP-9XWD-2HNC"}}` to each PC of an owner or second owner, after `code` and after each `is-on`, and with `"letters": null` after `no-code`. That host says `knocks` with them.
+- Nothing of the letters, the password or the key is written by nextlink, and only `code` and what others send has letters.
+
 Out, for files. `file` is the id of a file and `id` the one of a PC, and every path that comes in is absolute:
 
 | `is` | Fields |
@@ -64,7 +88,7 @@ A new kind of stream is one line in `answer` of `nextlink/src/streams.rs` and a 
 8. **A small question goes every 3 s** on a stream of its own, so a dead PC is `is-off` after 5 to 8 s, and not after 5.
 9. **All are called at once when the relay is back**, and not only after the pause of up to 5 minutes.
 10. **A stranger through the relay reads `refused`, a direct one `not-a-member`.** Who is taken out reads `taken-out` when connected.
-11. `nextlink --check` has only what these tests need: another protocol, no direct way, all PCs outside of the house, wrong pieces, and a PC that gives some pieces and is silent then. The clock of the design is not built.
+11. `nextlink --check` has only what these tests need: another protocol, no direct way, all PCs outside of the house, wrong pieces, a PC that gives some pieces and is silent then, and `root`, the file of a certificate that a door on `https://127.0.0.1` may have. For any other address `root` is `bad-door`. The clock of the design is not built.
 12. **The last pieces are asked elsewhere after twice the usual time, at least 0.5 s**, and not at once: otherwise each file of one piece comes twice.
 13. **Of 64 random pieces the one that the fewest others have goes first**, so the PC with the whole file sends each about once.
 14. **Who gives checks each piece before.** A file that was changed is `gone` then, and not a wrong piece of an honest PC.

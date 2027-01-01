@@ -3,6 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use chain::{Action, Hash, Hex, Key};
+use iroh::RelayUrl;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -23,9 +24,11 @@ impl std::ops::Deref for Secret {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Open {
     pub key: Secret,
-    /// Absent only for who makes a network.
+    /// Absent only for who makes a network, or enters one with a code.
     pub network: Option<Hash>,
     pub relay: Option<String>,
+    /// The address of the door on the server, `https://relay.example.com:8443`.
+    pub door: Option<String>,
     /// Where to listen, `["0.0.0.0", "::"]` for all networks. There is no usual value, so that a test
     /// never listens to more than it says.
     pub listen: Vec<IpAddr>,
@@ -43,6 +46,29 @@ pub struct Open {
     pub check: Option<Check>,
 }
 
+impl Open {
+    pub fn relay_url(&self) -> Result<Option<RelayUrl>, &'static str> {
+        let url = self.relay.as_ref().map(|url| url.parse());
+        url.transpose().map_err(|_| "bad-relay")
+    }
+
+    /// The certificate of a test that the door may have beside the ones that are known in public. Only
+    /// for a door on this computer.
+    pub fn root_of_door(&self) -> Result<Option<Vec<u8>>, &'static str> {
+        let Some(root) = self.check.as_ref().and_then(|check| check.root.as_ref()) else {
+            return Ok(None);
+        };
+        let port = self.door.as_ref().and_then(|url| url.strip_prefix(HERE));
+        if !port.is_some_and(|port| port.parse::<u16>().is_ok()) {
+            return Err("bad-door");
+        }
+        std::fs::read(root).map(Some).map_err(|_| "bad-door")
+    }
+}
+
+/// Only a port may come after it.
+const HERE: &str = "https://127.0.0.1:";
+
 /// What only a test asks for.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -58,6 +84,8 @@ pub struct Check {
     pub wrong_pieces: Vec<u32>,
     /// After so many pieces a stream gives nothing more and says nothing.
     pub gives: Option<u32>,
+    /// The file of a certificate (DER) that a door on `https://127.0.0.1` may have.
+    pub root: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -121,8 +149,59 @@ struct Limit {
     upload: u64,
 }
 
+/// What the door is asked for. No `Debug` here either: a password and letters are in it.
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum AtDoor {
+    Make {
+        password: String,
+        person: String,
+        name: String,
+        pc: String,
+    },
+    NewCode,
+    StopCode,
+    Enter {
+        letters: String,
+        name: String,
+        pc: String,
+    },
+    /// After a start: this PC knocked before it.
+    Wait {
+        knock: Hash,
+    },
+    /// Says who knocks with these letters, from now on. No letters end it.
+    Knocks {
+        letters: Option<String>,
+    },
+    /// Lets in who knocks, as a PC of this person. Without a person it is a no.
+    Answer {
+        knock: Hash,
+        person: Option<String>,
+    },
+    /// The fields are those of `sign`.
+    #[serde(skip)]
+    Change(Action),
+}
+
+impl AtDoor {
+    pub fn word(&self) -> &'static str {
+        match self {
+            AtDoor::Make { .. } => "make",
+            AtDoor::NewCode => "new-code",
+            AtDoor::StopCode => "stop-code",
+            AtDoor::Enter { .. } => "enter",
+            AtDoor::Wait { .. } => "wait",
+            AtDoor::Knocks { .. } => "knocks",
+            AtDoor::Answer { .. } => "answer",
+            AtDoor::Change(_) => "change",
+        }
+    }
+}
+
 pub enum Order {
     Open(Open),
+    Door(AtDoor),
     /// The whole chain, or what comes after the changes that are known.
     Members {
         changes: Vec<Value>,
@@ -164,11 +243,22 @@ pub fn read(line: &[u8], is_check: bool) -> Result<Order, &'static str> {
             let Members { changes } = serde_json::from_value(fields).map_err(|_| "bad-members")?;
             Ok(Order::Members { changes })
         }
-        "sign" => {
+        "sign" | "change" => {
             let sign: Sign = serde_json::from_value(fields).map_err(|_| "bad-sign")?;
-            Action::from_fields(&sign.change, sign.key, sign.person, sign.name, sign.pc)
-                .map(Order::Sign)
-                .ok_or("bad-sign")
+            let action =
+                Action::from_fields(&sign.change, sign.key, sign.person, sign.name, sign.pc)
+                    .ok_or("bad-sign")?;
+            Ok(if what == "sign" {
+                Order::Sign(action)
+            } else {
+                Order::Door(AtDoor::Change(action))
+            })
+        }
+        "make" | "new-code" | "stop-code" | "enter" | "wait" | "knocks" | "answer" => {
+            let mut fields = fields;
+            fields["do"] = Value::String(what);
+            let ask = serde_json::from_value(fields).map_err(|_| "bad-ask")?;
+            Ok(Order::Door(ask))
         }
         "send" => {
             let Send { to, line } = serde_json::from_value(fields).map_err(|_| "bad-send")?;

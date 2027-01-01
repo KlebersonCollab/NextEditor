@@ -105,11 +105,14 @@ impl EndpointHooks for Gate {
 pub struct Net {
     endpoint: Endpoint,
     protocol: String,
-    relay: Option<RelayUrl>,
+    /// With a door there is none until this PC is in the list.
+    relay: Mutex<Option<RelayUrl>>,
     /// Of this start of the program.
     run: u64,
     team: Shared,
     relay_is_back: Notify,
+    /// The list at the door can be newer: the relay is back, or somebody says that this PC is out.
+    pub look: Notify,
     out: Out,
     pieces: Arc<Pieces>,
     /// All PCs count as outside of the house.
@@ -130,9 +133,10 @@ pub fn id_of(key: &Key) -> Option<EndpointId> {
 
 impl Net {
     pub async fn open(open: Open, out: Out) -> Result<Arc<Net>, String> {
-        let relay: Option<RelayUrl> = match &open.relay {
-            Some(url) => Some(url.parse().map_err(|_| "bad-relay")?),
-            None => None,
+        let relay = if open.door.is_none() {
+            open.relay_url()?
+        } else {
+            None
         };
         let check = open.check.unwrap_or_default();
         let addresses = open
@@ -159,6 +163,8 @@ impl Net {
                 .hooks(Gate(team.clone()))
                 .relay_mode(match &relay {
                     Some(url) => RelayMode::custom([url.clone()]),
+                    // `use_relay` adds it, and an endpoint without relays could not take one.
+                    None if open.door.is_some() => RelayMode::custom([]),
                     None => RelayMode::Disabled,
                 })
                 .portmapper_config(if open.ask_modem {
@@ -182,10 +188,11 @@ impl Net {
         let net = Arc::new(Net {
             endpoint,
             protocol,
-            relay,
+            relay: Mutex::new(relay.clone()),
             run: u64::from_be_bytes(run),
             team,
             relay_is_back: Notify::new(),
+            look: Notify::new(),
             out: out.clone(),
             all_outside: check.outside,
             pieces: Pieces::new(out, check),
@@ -195,10 +202,31 @@ impl Net {
             "version": env!("CARGO_PKG_VERSION"), "protocol": net.protocol,
         }));
         tokio::spawn(net.clone().listen());
-        if net.relay.is_some() {
+        if relay.is_some() {
             tokio::spawn(net.clone().watch_relay());
         }
         Ok(net)
+    }
+
+    fn relay(&self) -> MutexGuard<'_, Option<RelayUrl>> {
+        self.relay
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Connects to the relay, the first time that this is said.
+    pub fn use_relay(self: &Arc<Net>, url: &RelayUrl) {
+        let mut relay = self.relay();
+        if relay.is_some() {
+            return;
+        }
+        *relay = Some(url.clone());
+        let (net, url) = (self.clone(), url.clone());
+        tokio::spawn(async move {
+            let config = Arc::new(url.clone().into());
+            net.endpoint.insert_relay(url, config).await;
+            net.watch_relay().await;
+        });
     }
 
     pub async fn close(&self) {
@@ -325,6 +353,7 @@ impl Net {
                 self.out.say(json!({"is": "relay", "on": on, "why": why}));
                 if on {
                     self.relay_is_back.notify_waiters();
+                    self.look.notify_one();
                 }
             }
             if said.is_some() {
@@ -376,8 +405,8 @@ impl Net {
 
     async fn call(self: &Arc<Net>, id: EndpointId) -> Result<(), &'static str> {
         let mut address = EndpointAddr::new(id);
-        if let Some(relay) = &self.relay {
-            address = address.with_relay_url(relay.clone());
+        if let Some(relay) = self.relay().clone() {
+            address = address.with_relay_url(relay);
         }
         for one in lock(&self.team).addresses.get(&id).into_iter().flatten() {
             address = address.with_ip_addr(*one);
@@ -514,6 +543,9 @@ impl Net {
             }
             peer.is_on.send_replace(false);
             self.say_off(&id, why);
+            if why == Close::TakenOut.word() {
+                self.look.notify_one();
+            }
         }
     }
 
