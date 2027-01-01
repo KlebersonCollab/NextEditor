@@ -100,6 +100,18 @@ class KeptTest(AgentTest):
         self.addCleanup(holder.join)
         return process
 
+    def hold_deaf_keeper(self, seconds):
+        """The same, at the moment when a window left and the keeper does not listen for the next one yet: nobody reaches its pipe."""
+        name = self.saved()["keeper"]["id"]
+        self.hold_keeper(seconds)
+        time.sleep(0.5)  # it is held now
+        for _ in range(5):  # each one takes a place, and the keeper makes no new one
+            try:
+                open(f"{nexteditor.PIPES}\\NextKeep-{name}", "r+b", buffering=0).close()
+            except OSError:
+                return
+        self.fail("the keeper still listens")
+
     def claudes(self):
         """The processes of the conversations that still run, in the order in which they began."""
         file = self.home / ".claude/steps.txt"
@@ -446,6 +458,39 @@ class KeptToolsTest(KeptTest):
             server.call_editor("save", {})
         self.assertEqual(str(problem.exception), "The editor closed while it did save. Look at what was done before you ask again")
         editor.call.assert_called_once()
+
+
+class DeafKeeperTest(KeptTest):
+    """A keeper is held before it listens for the next window, so a window that wants its program does not reach it."""
+
+    def test_the_person_stops_the_wait_and_that_ends_the_program(self):
+        self.fall("say first|pause 60|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved.get("session"))
+        before, = self.claudes()
+        self.hold_deaf_keeper(30)
+        stopped, done = self.panel('until "agentAwaited":true', "key escape", 'until "agentAwaited":false', "state", *say("say third"), 'until "agentLast":"third"', ENDS, extra=self.kept)
+        self.assertNotIn("still works here", json.dumps(stopped["agentLines"]))
+        self.assertEqual((self.people(done), self.processes()), (["person: do t", "person: say third"], 2))
+        self.assertFalse(is_running(before), "two processes write the same conversation")
+
+    def test_a_program_that_another_window_has_is_left_to_it_until_the_person_says_more(self):
+        self.settle({})
+        self.begin("say first|pause 60|say second", 'until "agentLast":"first"', is_saved=lambda saved: saved["keeper"]["ready"] and saved.get("session"))
+        before, = self.claudes()
+        store = self.stored()
+        for project in store["projects"].values():
+            project["open"][0]["keeper"].update(window=1, born="")  # so that the next window does not know that the first is there
+        self.settle(store)
+        self.hold_deaf_keeper(30)
+        steps = 'until "agentAwaited":true', "key escape", 'until "agentAwaited":false', "wait 30", "state", "wait 180", *say("say third"), 'until "agentLast":"third"', ENDS, "state", 'until "never":true'
+        window = subprocess.Popen(command("wait 20", *OPEN, *steps, folder=self.folder, extra=self.options(*self.kept)), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+        self.addCleanup(window.stdout.close)
+        self.addCleanup(self.end, window)
+        stopped = json.loads(window.stdout.readline())
+        self.assertTrue(is_running(before), "the window ended the program of another one")
+        self.assertIn("still works here. Your next message ends that one", json.dumps(stopped["agentLines"]))
+        done = json.loads(window.stdout.readline())
+        self.assertEqual((self.people(done), self.processes()), (["person: do t", "person: say third"], 2))
+        self.assertFalse(is_running(before), "two processes write the same conversation")
 
 
 class KeptRestartTest(InstalledTest, KeptTest):

@@ -71,6 +71,8 @@ public:
     /// The session has the lines up to this one, so the keeper needs them no more.
     void Have(uint64_t line);
     /// The keeper has the program and does not give it to this window. It lets in only the editor at the path that started it.
+    /// Also when nobody reaches the keeper and Kill would leave the program as it is: another window has it, or Windows does not let this one
+    /// end it.
     bool IsRefused() const;
     /// Ends the program of a keeper that refuses this window, with the keeper. False when it is still there.
     static bool EndRefused(const std::string& keeper);

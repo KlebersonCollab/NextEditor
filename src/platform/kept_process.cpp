@@ -83,6 +83,30 @@ bool CanStart(const KeeperPlace& place, const std::filesystem::path& program) {
     return std::filesystem::is_regular_file(place.keeper, problem) && std::filesystem::is_regular_file(program, problem);
 }
 
+/// A window has this sign as long as it has the program of the keeper. Windows takes it back when the window ends, however it does.
+std::wstring SignOf(const std::string& keeper) { return L"Local\\NextEditor-uses-" + std::wstring(keeper.begin(), keeper.end()); }
+
+bool HasWindow(const std::string& keeper) {
+    const HANDLE sign = OpenMutexW(SYNCHRONIZE, FALSE, SignOf(keeper).c_str());
+    if (sign) CloseHandle(sign);
+    return sign;
+}
+
+/// The process of a keeper whose pipe nobody reaches, because it is held before it makes the next place in it. It is known by the line that
+/// started it, so it is never another one that got its number. Null when it is not there, or when this window may not end it.
+HANDLE FindKeeper(const std::string& keeper) {
+    for (const Program& each : ReadPrograms()) {
+        if (_wcsicmp(std::filesystem::path(each.name).c_str(), kProgram) != 0) continue;
+        const HANDLE program = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, each.id);
+        if (!program) continue;
+        std::string line = CommandOf(program);
+        std::erase(line, '"');
+        if (line.contains("--keep " + keeper)) return program;
+        CloseHandle(program);
+    }
+    return nullptr;
+}
+
 } // namespace
 
 struct KeptProcess::State {
@@ -120,6 +144,8 @@ struct KeptProcess::State {
     bool isUnread = false;
     /// The window does not want it any more, so what waits has to end.
     bool stops = false;
+    /// While this window has the program.
+    HANDLE sign = nullptr;
     std::thread reader, writer;
 
     ~State() {
@@ -180,12 +206,17 @@ struct KeptProcess::State {
     }
 
     /// This window has the program of the keeper from now on, or has it no more.
-    void Hold(bool holds) const {
+    void Hold(bool holds) {
+        if (holds && !sign) sign = CreateMutexW(nullptr, FALSE, SignOf(id).c_str());
+        if (!holds && sign) CloseHandle(std::exchange(sign, nullptr));
         Held& held = GetHeld();
         const std::scoped_lock lock(held.mutex);
         std::erase(held.keepers, id);
         if (holds) held.keepers.push_back(id);
     }
+
+    /// The program was there before this window, which did not reach its keeper yet. Under the lock.
+    bool IsUnreached() const { return keeper.empty() && !pipe && !isClosed; }
 
     bool Fail(const char* why) {
         const std::scoped_lock lock(mutex);
@@ -358,17 +389,24 @@ void KeptProcess::Kill() {
     {
         std::unique_lock lock(state.mutex);
         // A new keeper that nobody reached yet goes away by itself, without a program. One that this window comes back to has a program,
-        // so it is told as soon as it is reached.
-        if ((state.pipe || state.keeper.empty()) && !state.isTaken && !state.isClosed) {
+        // so it is told as soon as it is reached. Another window that has the program meanwhile keeps it, so nothing is told then.
+        const auto isOfAnother = [&] { return state.IsUnreached() && HasWindow(state.id); };
+        if ((state.pipe || state.keeper.empty()) && !state.isTaken && !state.isClosed && !isOfAnother()) {
             state.isUnread = true;
             state.toSend.emplace_back("end\n");
             state.unsent += state.toSend.back().size();
             state.changed.notify_all();
             // One that does not answer is ended itself, and its program with it, because nobody would have that any more.
-            if (state.keeper.empty() && !state.changed.wait_for(lock, kAnswersIn, [&] { return state.isClosed || state.isAttached; }) && state.pipe)
-                if (const HANDLE silent = OpenProcess(PROCESS_TERMINATE, FALSE, state.pipe->Keeper())) TerminateProcess(silent, EXIT_FAILURE), CloseHandle(silent);
-            // The keeper ends at once, and that closes the pipe. Another window that has the program meanwhile keeps it.
-            state.changed.wait_for(lock, kGoodbye, [&] { return state.isClosed; });
+            const bool isSilent = state.keeper.empty() && !state.changed.wait_for(lock, kAnswersIn, [&] { return state.isClosed || state.isAttached; });
+            if (!isSilent || !isOfAnother()) {
+                const HANDLE silent = !isSilent ? nullptr : state.pipe ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, state.pipe->Keeper()) : FindKeeper(state.id);
+                if (silent) TerminateProcess(silent, EXIT_FAILURE);
+                // The keeper ends at once, and that closes the pipe.
+                const ULONGLONG giveUp = GetTickCount64() + kGoodbye.count();
+                state.changed.wait_for(lock, kGoodbye, [&] { return state.isClosed; });
+                // Its pipe can be gone a moment before the job that ends the program.
+                if (const ULONGLONG now = GetTickCount64(); silent) WaitForSingleObject(silent, now < giveUp ? static_cast<DWORD>(giveUp - now) : 0), CloseHandle(silent);
+            }
         }
     }
     m_state.reset();
@@ -408,14 +446,18 @@ void KeptProcess::Have(uint64_t line) {
 bool KeptProcess::IsRefused() const {
     if (!m_state) return false;
     const std::scoped_lock lock(m_state->mutex);
-    return m_state->isRefused;
+    if (!m_state->IsUnreached()) return m_state->isRefused;
+    if (HasWindow(m_state->id)) return true;
+    const HANDLE program = FindKeeper(m_state->id);
+    if (program) CloseHandle(program);
+    return !program && KeptPipe::IsThere(m_state->id);
 }
 
 bool KeptProcess::EndRefused(const std::string& keeper) {
     const KeptPipe pipe(KeptPipe::Connect(keeper));
     const unsigned long process = pipe.Keeper();
-    if (!process || _wcsicmp(ProgramOf(process).filename().c_str(), kProgram) != 0) return !KeptPipe::IsThere(keeper);
-    const HANDLE program = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, process);
+    if (process && _wcsicmp(ProgramOf(process).filename().c_str(), kProgram) != 0) return !KeptPipe::IsThere(keeper);
+    const HANDLE program = process ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, process) : FindKeeper(keeper);
     if (!program) return !KeptPipe::IsThere(keeper);
     TerminateProcess(program, EXIT_FAILURE); // its job ends what it keeps
     const bool isEnded = WaitForSingleObject(program, static_cast<DWORD>(kGoodbye.count())) == WAIT_OBJECT_0;
