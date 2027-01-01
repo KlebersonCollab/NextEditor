@@ -8,6 +8,7 @@
 #include "platform/host.h"
 #include "pulls/pulls_screen.h"
 #include "settings/settings.h"
+#include "team_page/assets.h"
 #include "ui/bars.h"
 #include "ui/file_icons.h"
 #include "ui/file_work.h"
@@ -98,6 +99,7 @@ void DrawActivityBar(App& app) {
     side("side.search", icon::kSearch, SideView::Search);
     side("side.changes", icon::kGitBranch, SideView::Changes, app.git.State().changes.size());
     side("side.pulls", icon::kGitPullRequest, SideView::Pulls, app.pulls.NewCount());
+    if (GetSettings().On("team.enabled")) side("side.assets", icon::kPackage, SideView::Assets, app.assets.Waiting());
     if (ActivityButton("tools.plugins", icon::kPuzzle, TitleWithKeys("tools.plugins").c_str(), document == "Plugins")) RunCommand(app, "tools.plugins");
     if (ActivityButton("tools.learning", icon::kLightbulb, TitleWithKeys("tools.learning").c_str(), document == "Learning")) RunCommand(app, "tools.learning");
     if (ActivityButton("tools.agent", icon::kBot, TitleWithKeys("tools.agent").c_str(), app.chat.IsSeen())) RunCommand(app, "tools.agent");
@@ -529,7 +531,8 @@ void FinishGroups(App& app, const GroupFrame& frame) {
 // ─── Blocks ─────────────────────────────────────────────────────────────────
 
 void DrawSide(App& app) {
-    constexpr struct { const char* title; void (*draw)(App&); } kViews[] = {{"EXPLORER", DrawExplorer}, {"SEARCH", DrawSearch}, {"SOURCE CONTROL", DrawChanges}, {"PULL REQUESTS", DrawPulls}};
+    constexpr struct { const char* title; void (*draw)(App&); } kViews[] = {{"EXPLORER", DrawExplorer}, {"SEARCH", DrawSearch}, {"SOURCE CONTROL", DrawChanges}, {"PULL REQUESTS", DrawPulls}, {"ASSETS", DrawAssets}};
+    if (app.panels.view == SideView::Assets && !GetSettings().On("team.enabled")) app.panels.view = SideView::Files;
     const auto& view = kViews[static_cast<int>(app.panels.view)];
     const float height = Px(metric::kPanelTitle);
     ImGui::SetCursorPos({Px(metric::kWideMargin), (height - ImGui::GetFontSize()) * 0.5f});
@@ -745,6 +748,7 @@ void DrawWorkbench(App& app) {
     app.containers.DrawQuestion(app);
     app.serviceKey.Draw(app);
     app.team.Draw(app);
+    app.assets.Update(app);
     DrawCrashNotice(app);
     DrawGuardNotice(app);
     app.registerOffer.DrawQuestion(app);

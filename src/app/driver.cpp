@@ -50,7 +50,7 @@ std::string PluginState(const App& app) {
 
 /// What is open around the document.
 std::string PanelState(const App& app) {
-    constexpr const char* kViews[] = {"files", "search", "changes", "pulls"};
+    constexpr const char* kViews[] = {"files", "search", "changes", "pulls", "assets"};
     constexpr const char* kTabs[] = {"problems", "output", "terminal"};
     const Panels& panels = app.panels;
     return std::format("\"terminalKeys\":{},\"side\":\"{}\",\"bottom\":\"{}\",\"fileWork\":{}", Quoted(KeysText(*FindCommand("panel.terminal"))), panels.side ? kViews[static_cast<int>(panels.view)] : "none", panels.bottom ? kTabs[static_cast<int>(panels.tab)] : "none", GetFileWork().IsBusy());
@@ -109,6 +109,7 @@ std::string StateOf(App& app) {
     text += "," + PanelState(app) + "," + GroupState(app) + ",\"plugins\":" + PluginState(app) + ",\"settings\":" + SettingsState();
     text += std::format(",\"branch\":{},\"changes\":{},{}", Quoted(app.git.State().branch), app.git.State().changes.size(), app.ssh.State());
     text += ",\"pulls\":" + app.pulls.State();
+    if (GetSettings().On("team.enabled")) text += ",\"assets\":" + app.assets.State(app).dump(-1, ' ', false, Json::error_handler_t::replace);
     text += std::format(",\"unsaved\":{},\"asks\":{},\"crashReport\":{},\"lookedBack\":{}", ListOf(app.Unsaved(), [](const std::string& name) { return name; }), app.leaving.has_value(), app.crash ? Quoted(app.crash->where) : "null", app.hasLookedBack);
     const size_t first = app.log.size() - std::min(app.log.size(), kLinesOfLog);
     text += std::format(",\"log\":{},\"lines\":{}", Quoted(app.log.empty() ? "" : app.log.back().text), ListOf(std::vector(app.log.begin() + static_cast<std::ptrdiff_t>(first), app.log.end()), [](const LogLine& line) { return line.text; }));

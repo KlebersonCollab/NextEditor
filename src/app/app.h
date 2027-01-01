@@ -25,6 +25,7 @@
 #include "services_page/programs.h"
 #include "services_page/question.h"
 #include "settings/storage_page.h"
+#include "team_page/assets_desk.h"
 #include "team_page/team_desk.h"
 #include "terminal/container_menu.h"
 #include "storage/places.h"
@@ -48,7 +49,7 @@ class Host;
 struct WorkspaceFile;
 
 /// What the side bar shows.
-enum class SideView { Files, Search, Changes, Pulls };
+enum class SideView { Files, Search, Changes, Pulls, Assets };
 /// Panels of the block below the document.
 enum class BottomTab { Problems, Output, Terminal };
 
@@ -371,6 +372,8 @@ public:
     ContainerMenu containers;
     /// The network of the team: its news, its question and its boxes.
     TeamDesk team;
+    /// The assets that the team shares of this folder, for their view at the left.
+    AssetsDesk assets;
     /// Newer releases on GitHub, for an editor that is one.
     Releases releases;
     /// Programs that know a language and find errors in the open files.

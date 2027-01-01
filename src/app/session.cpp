@@ -255,7 +255,7 @@ void SessionStore::Restore(App& app) {
         const Json& saved = session.at("panels");
         Panels panels;
         panels.side = saved.value("side", panels.side), panels.bottom = saved.value("bottom", panels.bottom);
-        panels.view = static_cast<SideView>(std::clamp(saved.value("view", 0), 0, static_cast<int>(SideView::Pulls)));
+        panels.view = static_cast<SideView>(std::clamp(saved.value("view", 0), 0, static_cast<int>(SideView::Assets)));
         panels.tab = static_cast<BottomTab>(std::clamp(saved.value("tab", 2), 0, static_cast<int>(BottomTab::Terminal)));
         panels.sideWidth = saved.value("sideWidth", panels.sideWidth), panels.bottomHeight = saved.value("bottomHeight", panels.bottomHeight);
         app.panels = panels;

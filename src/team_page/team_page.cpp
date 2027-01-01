@@ -142,7 +142,7 @@ void TeamPage::DrawState(App& app, const Json& board) {
     if (!app.team.HasSecretOpen() && !app.team.Problem().empty() && app.team.Problem() != problem) Line(app.team.Problem(), color::kGold);
     if (!problem.empty()) Line(problem, color::kGold);
     if (!GetSettings().On("remote.enabled")) {
-        Line("This needs the setting \"Let other programs control the editor\". With it off, NextEditor cannot make sure that it was you who pressed the button.", color::kGold);
+        Line(kTeamNeedsRemote, color::kGold);
         if (TextButton(icon::kPower, "Turn it on")) GetSettings().layers.editor["remote.enabled"] = true;
         ImGui::Spacing();
     }

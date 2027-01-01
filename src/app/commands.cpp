@@ -245,6 +245,8 @@ std::vector<Command> BuildCommands() {
         SideCommand("side.search", "Search", icon::kSearch, kCtrl | kShift | ImGuiKey_F, SideView::Search),
         SideCommand("side.changes", "Source Control", icon::kGitBranch, kCtrl | kShift | ImGuiKey_G, SideView::Changes),
         SideCommand("side.pulls", "Pull Requests", icon::kGitPullRequest, 0, SideView::Pulls),
+        {"side.assets", "Assets", icon::kPackage, 0, [](App& app) { app.ToggleSide(SideView::Assets); }, [](const App&) { return GetSettings().On("team.enabled"); },
+         [](const App& app) { return app.panels.side && app.panels.view == SideView::Assets; }},
         PanelCommand("panel.problems", "Problems", icon::kCircleAlert, kCtrl | kShift | ImGuiKey_M, BottomTab::Problems),
         PanelCommand("panel.output", "Output", icon::kScrollText, kCtrl | kShift | ImGuiKey_U, BottomTab::Output),
         PanelCommand("panel.terminal", "Terminal", icon::kSquareTerminal, kCtrl | ImGuiKey_GraveAccent, BottomTab::Terminal),

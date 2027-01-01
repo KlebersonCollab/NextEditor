@@ -11,6 +11,8 @@ namespace next {
 /// The name of the window with the question, which no agent touches.
 inline constexpr const char* kTeamQuestion = "##teamQuestion";
 inline constexpr std::string_view kTeamDocument = "Team";
+/// Why no button counts while `remote.enabled` is off.
+inline constexpr const char* kTeamNeedsRemote = "This needs the setting \"Let other programs control the editor\". With it off, NextEditor cannot make sure that it was you who pressed the button.";
 
 /// Something that is asked once more before it is done.
 struct TeamQuestion {

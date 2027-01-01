@@ -3,7 +3,9 @@
 The editor believes who has the pipe of the host if the program is called nexthost.exe, so test_team_page.py starts this with a copy of
 python.exe of that name. In its folder are:
   board.json    the board to give. A new one counts as soon as its `version` is another one.
-  answers.json  for an operation: {"result": {...}, "problem": "...", "board": {what changes in the board}}. All of it may be left out.
+  answers.json  for an operation: {"result": {...}, "problem": "...", "board": {what changes in the board},
+                "assets": [what team.assets gives from then on]}. All of it may be left out.
+  projects.json what team.projects answers, and assets.json all that team.assets gives in pages. Neither is noted in asked.jsonl.
   asked.jsonl   written here: {"method", "fields", "good"} for each `team.*` but the board: if the number of the press was good when the
                 host asked the window for it, and when it asked once more. Empty without a number.
 """
@@ -24,6 +26,7 @@ class Host:
     def __init__(self, pipe, folder):
         self.pipe, self.folder = pipe, Path(folder)
         self.writing = threading.Lock()
+        self.list, self.assets = 0, []
 
     def read(self, name):
         while True:
@@ -46,6 +49,19 @@ class Host:
         while (board := self.read("board.json"))["version"] == after and time.monotonic() < end:
             time.sleep(MOMENT)
         return board
+
+    def page(self, list=None, **fields):
+        """500 assets of the list, which has to be the last one that somebody began."""
+        with self.writing:
+            if list is None:
+                self.list, self.assets = self.list + 1, self.read("assets.json")
+            elif (self.folder / "another-window").exists():  # a test wrote it: another window begins a list now
+                (self.folder / "another-window").unlink()
+                self.list += 1
+            if list not in (None, self.list):
+                raise RuntimeError("This list is not there any more. Ask for it from its start")
+            start = fields.get("from", 0)
+            return {"list": self.list, "count": len(self.assets), "assets": self.assets[start:start + 500]}
 
     @staticmethod
     def reach(window):
@@ -75,6 +91,8 @@ class Host:
             if "board" in answer:
                 board = self.read("board.json")
                 self.write("board.json", {**board, **answer["board"], "version": board["version"] + 1})
+            if "assets" in answer:
+                self.write("assets.json", answer["assets"])
         if "problem" in answer:
             raise RuntimeError(answer["problem"])
         return answer.get("result", {})
@@ -84,6 +102,10 @@ class Host:
             return {"protocol": fields.get("protocol"), "build": fields.get("build"), "isOlder": False}
         if method == "team.board":
             return self.board(**fields)
+        if method == "team.projects":  # the window asks by itself, so it is no order of the person
+            return self.read("projects.json") if (self.folder / "projects.json").exists() else {"projects": [], "problem": ""}
+        if method == "team.assets":
+            return self.page(**fields)
         return self.order(method, fields, window) if method.startswith("team.") else {}
 
     def serve(self, pipe):

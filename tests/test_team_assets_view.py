@@ -1,0 +1,235 @@
+"""Checks the view Assets at the left: what it shows for each answer of the host, and what its buttons ask.
+
+fake_team_host.py stands for the host. All names here are invented. With NEXTEDITOR_PICTURES=folder each state leaves a picture there.
+
+Build first (zig build), then: python scripts/test.py team_assets_view
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import unittest
+
+from editor import wait_until
+from test_team_page import BIA, CAIO, NOW, OPEN, RUI, TeamPageTest, board, last, member
+
+PROJECT = "a1" * 20
+DAY = 86400
+# After a press, until the host said something to it and the list was read again.
+ANSWERED = ("wait 5", 'until "isWaiting":false', "wait 30")
+
+
+def version(by=BIA, size=12_400_000, of="1", ago=DAY):
+    return {"id": of * 64, "size": size, "time": NOW - ago, "by": by, "pc": "STUDIO-02"}
+
+
+def asset(path, what="behind", *versions, **more):
+    return {"path": path, "what": what, "here": "0" * 64 if what != "not-here" else "", "versions": list(versions or [version()]), "pcs": 2, "only": None, "get": None, **more}
+
+
+ASSETS = [
+    asset("art/heroes/knight/body.fbx"), asset("art/heroes/knight/helmet with a very long name that does not fit in the view.fbx", "behind", version(CAIO, 830)),
+    asset("art/sky.png", "behind", version(size=3_200_000_000)), asset("cover.png"),
+    asset("sound/theme.wav", "not-here", pcs=0, only={"pc": "CAIO-NOTE", "since": NOW - 3 * DAY}), asset("sound/step.wav", "not-here", refused="Its name is too long for Windows"),
+    asset("art/map.png", "both", version(RUI, of="0"), version()), asset("art/old.png", "deleted", {**version(), "id": "", "size": 0}),
+    asset("art/new name.png", "renamed", **{"from": "art/old name.png"}), asset("art/mine.png", "only-here", version(RUI, of="0")), asset("art/same.png", "same"),
+]
+
+
+class TeamAssetsViewTest(TeamPageTest):
+    def share(self, assets=(), **more):
+        """The folder of this window is shared, and these are its assets."""
+        self.write("assets.json", list(assets))
+        self.projects({"id": PROJECT, "name": "Invented game", "git": "", "folder": Path(self.folder).resolve().as_posix(), "assets": len(assets), "isBusy": False, "refused": 0, "why": "",
+                       "problem": "", "look": None, "get": None, **more})
+
+    def projects(self, *projects, problem=""):
+        self.write("projects.json", {"projects": list(projects), "problem": problem})
+
+    def write(self, name, what):
+        (self.fake / name).write_text(json.dumps(what), encoding="utf-8")
+
+    def view(self, *steps, what=None, until='"isKnown":true', extra=()):
+        """What the steps printed with the view open. The last state is the one at the end."""
+        self.give(what or member())
+        pictures = os.environ.get("NEXTEDITOR_PICTURES")
+        shot = ("wait 5", f"shot {Path(pictures).resolve() / (self.id().rsplit('.', 1)[-1] + '.png')}", "wait 5") if pictures else ()
+        return self.play_remembering("run side.assets", f"until {until}", "wait 5", OPEN, "wait 5", *steps, "wait 5", "state", *shot, extra=(*self.options(), *extra))
+
+    def lines(self, *steps, **options):
+        return last(self.view(*steps, **options), "assets")["lines"]
+
+
+class StatesTest(TeamAssetsViewTest):
+    def test_no_network(self):
+        self.assertEqual(self.lines(what=board("none"), until='"assets":{'), ["This PC is in no network of a team, or the network does not run."])
+
+    def test_the_host_has_a_problem(self):
+        self.projects(problem="The list of the projects cannot be read.")
+        self.assertEqual(self.lines(), ["The list of the projects cannot be read."])
+
+    def test_first_look(self):
+        self.share(look={"isBusy": True, "files": 1240, "refused": 0, "why": "", "problem": ""})
+        self.assertEqual(self.lines(until='"isRead":true'), ["Looking at the files: 1240"])
+
+    def test_nothing_to_do(self):
+        self.share([asset("art/same.png", "same"), asset("art/other.png", "same")])
+        self.assertEqual(self.lines(until='"isRead":true'), ["Nothing to do", "2 assets are the same as the team"])
+
+    def test_no_asset(self):
+        self.share()
+        self.assertEqual(self.lines(until='"isRead":true'), ["No asset yet", "None is named in .gitignore"])
+
+
+class GroupsTest(TeamAssetsViewTest):
+    def test_groups_folders_and_lines(self):
+        self.share(ASSETS, refused=1, why="sound/step.wav: Its name is too long for Windows")
+        said = last(self.view(until='"isRead":true'), "assets")
+        self.assertEqual((said["groups"], said["waiting"]), ([4, 2, 1, 1, 1, 1], 9))
+        text = "\n".join(said["lines"])
+        self.assertIn("1 cannot be shared. sound/step.wav", text)
+        off = time.localtime(NOW - 3 * DAY)
+        for part in ("Newer in the team: 4, 3.0 GB", "Deleted in the team: 1\n", "heroes/knight: 2, 11.8 MB", "body.fbx: Bia, 11.8 MB, yesterday, 2 PCs\n", f"theme.wav: Only on CAIO-NOTE, off since {off.tm_mday} {time.strftime('%b', off)}\n",
+                     "map.png: Bia, 11.8 MB, yesterday, 2 PCs\n", "old.png: Bia, yesterday\n", "new name.png: Bia, was old name.png\n", "step.wav: Its name is too long for Windows\n"):
+            self.assertIn(part, text + "\n")
+        self.assertNotIn("same.png", text)
+        self.assertEqual(said["cut"], ["helmet with a very long name that does not fit in the view.fbx"])  # no second line
+
+    def test_when_and_who_in_few_words_and_all_of_it_in_the_hint(self):
+        today, long_ago = NOW - time.localtime(NOW).tm_hour * 3600 - time.localtime(NOW).tm_min * 60, time.localtime(NOW - 400 * DAY)
+        people = member()["people"]
+        what = member(people=[*people, {**people[1], "person": "other", "name": "Bia Teste"}])
+        self.share([asset("a.png", "behind", version(ago=NOW - today)), asset("b.png", "behind", version(CAIO, ago=400 * DAY), pcs=1), asset("c.png", "both", version(RUI, of="0"), version(), version(CAIO, of="2"))])
+        said = last(self.view('move "c.png"', "wait 5", what=what, until='"isRead":true'), "assets")
+        self.assertEqual([line for line in said["lines"] if ".png" in line], ["a.png: Bia Inventada, 11.8 MB, today 00:00, 2 PCs", f"b.png: Caio, 11.8 MB, {long_ago.tm_mday} {time.strftime('%b %Y', long_ago)}, 1 PC", "c.png: Bia Inventada, Caio"])
+        day = time.strftime("%Y-%m-%d %H:%M", time.localtime(NOW - DAY))
+        self.assertEqual(said["hint"].split("\n"), ["c.png", f"Rui Inventado on STUDIO-02, 11.8 MB, {day}, the one that is here", f"Bia Inventada on STUDIO-02, 11.8 MB, {day}", f"Caio Exemplo on STUDIO-02, 11.8 MB, {day}", "2 connected PCs have it"])
+
+    def test_a_list_that_another_window_ended_begins_again(self):
+        self.share([asset(f"piece {i:03}.png") for i in range(700)])
+        (self.fake / "another-window").touch()
+        printed = self.view("state", 'until "isRead":true', *("wait 10", "state") * 3, until='"isShared":true')
+        self.assertFalse((self.fake / "another-window").exists())
+        self.assertEqual(last(printed, "assets")["groups"][0], 700)
+        self.assertNotIn("not there any more", json.dumps(printed))
+
+    def test_a_long_list_begins_closed_and_a_click_opens_it(self):
+        self.share([asset(f"art/part {i // 400}/piece {i:05}.png") for i in range(1700)])
+        printed = self.view("state", 'click "art"', "wait 5", 'click "part 2"', "wait 5", until='"isRead":true')
+        before, after = [each["assets"]["lines"] for each in printed if "assets" in each]
+        self.assertEqual(before[0].split(":")[0], "Newer in the team")
+        self.assertFalse([line for line in before if line.startswith("piece")])
+        self.assertTrue([line for line in after if line.startswith("piece 00800.png: ")])
+        self.assertLess(len(after), 40)  # only what can be seen is drawn
+
+
+def coming(now, why="", have=0, of=12_400_000):
+    return {"now": now, "why": why, "have": have, "of": of}
+
+
+class GetTest(TeamAssetsViewTest):
+    ALL = "Download all: 5, 3.0 GB"
+
+    def press(self, row, button):
+        """A person moves the mouse to a row, and its button comes."""
+        return f'move "{row}"', f"see {button}", f'click "{button}"', *ANSWERED, "wait 20"
+
+    def test_a_line_a_folder_a_group_and_all(self):
+        self.share([*ASSETS, asset("mix/new.png"), asset("mix/other.png", "not-here")])
+        self.view(*self.press("art/sky.png", "Download sky.png"), *self.press("heroes/knight", "Download heroes/knight: 2, 11.8 MB"), *self.press("Newer in the team", "Download these: 5, 3.0 GB"),
+                  *self.press("sound", "Download sound: 1, 11.8 MB"), 'click "Download all: 7, 3.0 GB"', *ANSWERED, until='"isRead":true')
+        # A folder that has something of the other group too is not asked for whole
+        paths = [["art/sky.png"], ["art/heroes/knight/"], ["art/", "cover.png", "mix/new.png"], ["sound/"], [""]]
+        self.assertEqual(self.orders(), [("get", {"id": PROJECT, "paths": each}) for each in paths])
+
+    def test_what_has_no_download_has_no_button(self):
+        self.share(ASSETS)
+        printed = self.view(*(step for path in ("sound/step.wav", "art/map.png", "art/old.png", "art/new name.png", "art/mine.png") for step in (f'move "{path}"', "wait 5", "names")), until='"isRead":true')
+        names = [name for each in printed if "names" in each for _, name, *_ in each["names"] if name.startswith("Download")]
+        self.assertEqual(set(names), {self.ALL})
+
+    def test_progress_what_waits_and_stop(self):
+        self.share([asset("art/a.png", get=coming("comes", have=6_400_000)), asset("art/b.png", get=coming("open", "blender.exe")), asset("art/c.png", get=coming("waits", "nobody-has-it")), asset("art/d.png", get=coming("waits")),
+                    asset("art/e.png", get=coming("puts", have=12_400_000)), asset("art/f.png"), asset("g.png", "both", version(RUI, of="0"), version())],
+                   get={"left": 5, "isBusy": False, "done": 1, "both": 1, "failed": 1, "have": 18_800_000, "of": 62_000_000, "problem": "h.png: The disk is full"})
+        printed = self.view(*self.press("art/a.png", "Stop a.png"), *self.press("art", "Stop art"), 'click "Stop"', *ANSWERED, 'move "art"', "wait 5", until='"isRead":true')
+        text = "\n".join(last(printed, "assets")["lines"]) + "\n"
+        for part in ("17.9 MB of 59.1 MB, 5 assets left\n", "1 asset changed here too, so nothing is put over it.\n", "b.png is open in blender.exe. Close it there, and the new one goes to its place.\n",
+                     "1 asset did not come. h.png: The disk is full\n", "a.png: 6.1 MB of 11.8 MB\n", "b.png: Waits: open in blender.exe\n", "c.png: Waits for a PC that has it\n", "d.png: Waits for its turn\n", "e.png: Goes to its place\n"):
+            self.assertIn(part, text)
+        self.assertEqual(last(printed, "assets")["cut"], [])
+        self.assertEqual(self.orders(), [("stop-get", {"id": PROJECT, "paths": each}) for each in (["art/a.png"], ["art/"], [""])])
+
+    def test_a_click_on_what_just_came_is_no_press(self):
+        """The view that opens, and a line that takes the place of the one under the mouse."""
+        self.share([asset("a.png"), asset("b.png")])
+        self.answers(team_get={"assets": [asset("b.png")]})
+        self.give(member())
+        self.play_remembering("run side.assets", "see Download all: 2, 23.7 MB", 'click "Download all: 2, 23.7 MB"', "wait 20", OPEN, 'move "a.png"', "see Download a.png", 'click "Download a.png"', "see Download b.png",
+                              'click "Download b.png"', "wait 20", OPEN, "wait 5", 'click "Download b.png"', *ANSWERED, extra=self.options())
+        self.assertEqual([fields["paths"] for _, fields in self.orders()], [["a.png"], ["b.png"]])
+
+    def test_a_problem_of_the_press_is_said(self):
+        self.share(ASSETS)
+        self.answers(team_get={"problem": "The list of what comes cannot be written"})
+        self.assertIn("The list of what comes cannot be written", self.lines(f'click "{self.ALL}"', *ANSWERED, until='"isRead":true'))
+
+    def test_steps_with_the_things_of_the_person_press_nothing(self):
+        self.share(ASSETS)
+        self.give(member())
+        self.play_remembering("run side.assets", f"see {self.ALL}", OPEN, "wait 5", f'click "{self.ALL}"', "wait 30", 'move "art/sky.png"', "see Download sky.png", 'click "Download sky.png"', "wait 60", extra=self.options()[:-2])
+        self.assertEqual(self.orders(), [])
+
+    def test_without_the_setting_nothing_is_pressed(self):
+        (self.store / "settings.json").write_text('{"remote.enabled": false}', encoding="utf-8")
+        self.share(ASSETS)
+        printed = self.view("state", f'click "{self.ALL}"', "wait 30", 'click "Turn it on"', "wait 10", until='"isRead":true')
+        self.assertEqual(["This needs the setting" in json.dumps(each["assets"]["lines"]) for each in printed if "assets" in each], [True, False])
+        self.assertEqual(self.orders(), [])
+
+    def test_an_agent_presses_nothing(self):
+        self.share(ASSETS)
+        self.give(member())
+        editor = self.start(*self.options(), *(part for step in ("wait 20", "run side.assets", f"see {self.ALL}", OPEN, "wait 1000000") for part in ("--step", step)))
+        wait_until(lambda: "names of other people" in self.reason(editor.call, "screenshot", width=64), 40)
+        # The list may come after the view, and until then there is nothing of this name
+        wait_until(lambda: "The assets of the team are for the person" in self.reason(editor.window_input, steps=[f'click "{self.ALL}"']), 40)
+        self.assertNotEqual(self.reason(editor.window_input, steps=['move "art/sky.png"', 'click "Download sky.png"']), "")
+        self.assert_no_names([editor.window(), editor.status(), editor.log()])
+        self.assertEqual(self.orders(), [])
+
+
+class ShareTest(TeamAssetsViewTest):
+    def git(self, *words):
+        return subprocess.run(["git", "-C", str(self.folder), "-c", "user.name=Rui", "-c", "user.email=rui@example.com", *words], check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_share_gives_the_first_commit_and_no_password(self):
+        self.projects()
+        self.git("init")
+        self.git("commit", "--allow-empty", "-m", "First")
+        self.git("remote", "add", "origin", "https://rui:" + "-".join(("invented", "word")) + "@example.com/game.git")
+        self.view('click "Share this project..."', OPEN, 'click "Share"', "wait 90", until='"hasOrigin":true')
+        ((operation, fields),) = self.orders()
+        self.assertEqual((operation, fields["id"], fields["git"], fields["all"], fields["people"]), ("share", self.git("rev-parse", "HEAD"), "https://example.com/game.git", "changes", {}))
+
+    def test_a_folder_without_git_says_so(self):
+        self.projects()
+        printed = self.view('click "Share this project..."', "wait 5", until='"hasOrigin":true')
+        self.assertIn("This project is not shared with your team yet.", last(printed, "assets")["lines"])
+        self.assertEqual(self.orders(), [])
+
+    def test_an_agent_presses_nothing_and_gets_no_picture(self):
+        self.projects()
+        self.give(member())
+        editor = self.start(*self.options(), *(part for step in ("wait 20", "run side.assets", 'until "hasOrigin":true', "wait 1000000") for part in ("--step", step)))
+        wait_until(lambda: "names of other people" in self.reason(editor.call, "screenshot", width=64), 40)
+        for step in ('click "Share this project..."', "click 150 500"):
+            with self.subTest(step=step):
+                self.assertNotEqual(self.reason(editor.window_input, steps=[step]), "")
+        self.assertIn("The assets of the team are for the person", self.reason(editor.window_input, steps=["click 150 500"]))
+        self.assertEqual(self.orders(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

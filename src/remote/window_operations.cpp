@@ -30,11 +30,12 @@ bool IsInChat(const ImGuiWindow* window) {
 }
 
 bool IsTeamPage(std::string_view name) { return name.contains("/##document" + std::string(kTeamDocument) + "_"); }
+bool IsAssetsView(std::string_view name) { return name.contains("/ASSETS_"); }
 
-/// The page Team or what came out of it. The names of other people there go to no conversation.
+/// The page Team, the view Assets or what came out of them. The names of other people there go to no conversation.
 bool IsOfTeam(const ImGuiWindow* window) {
     for (; window; window = window->ParentWindow)
-        if (IsTeamPage(window->Name) || std::string_view(window->Name).contains(kTeamQuestion)) return true;
+        if (IsTeamPage(window->Name) || IsAssetsView(window->Name) || std::string_view(window->Name).contains(kTeamQuestion)) return true;
     return false;
 }
 
@@ -46,6 +47,7 @@ std::string WhyNot(const App& app, const ImGuiWindow* window) {
         const auto isIn = [&](std::string_view part) { return name.contains(part); };
         if (isIn(kTrustNotice)) return "Only the person says which folders they trust";
         if (isIn(kServiceQuestion)) return "Only the person says what may be paid";
+        if (IsAssetsView(name)) return "The assets of the team are for the person: what comes here, and whose version counts";
         if (isIn(kTeamQuestion) || IsTeamPage(name)) return "The team is for the person: who enters, and who is taken out";
         if (isIn(kContainerQuestion)) return "Only the person says what a container may reach, and what is done with it";
         if (isIn(kStorageQuestion)) return "Only the person says which folders are moved or cleaned";
@@ -172,7 +174,7 @@ std::optional<Json> UseWindow(App& app, RemoteCall& call) {
 std::optional<Json> Screenshot(App& app, RemoteCall& call) {
     constexpr int kUsualWidth = 1280, kWidest = 3840;
     if (app.serviceKey.IsOpen() || app.team.HasSecretOpen() || app.chat.TypesSecret()) RefuseWhileAsking(app);
-    if (app.team.IsOnScreen()) throw std::runtime_error("The page Team has the names of other people. Show another tab first");
+    if (app.team.IsOnScreen()) throw std::runtime_error("The page Team and the view Assets have the names of other people. Show another tab or view first");
     if (app.host.IsMinimized()) throw std::runtime_error("The window of the editor is minimized");
     if (!call.frames) {
         const int widest = std::clamp(call.Get("width", kUsualWidth), 64, kWidest);
