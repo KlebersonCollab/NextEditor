@@ -132,25 +132,25 @@ std::string TeamProjects::Sign() const {
     std::string sign = !m_form ? "list" : m_form->isLooked ? "form" : "form that looks";
     for (const Json* list : {&m_known->offered, &m_known->projects})
         for (const Json& each : *list)
-            for (const char* field : {"id", "name", "git", "all", "people", "parts", "newParts", "folder", "mayChange"}) sign += each.contains(field) ? each[field].dump(-1, ' ', false, Json::error_handler_t::replace) : "-";
+            for (const char* field : {"id", "name", "git", "all", "people", "parts", "newParts", "changedBy", "folder", "mayChange"}) sign += each.contains(field) ? each[field].dump(-1, ' ', false, Json::error_handler_t::replace) : "-";
     return sign + m_cloning + m_problem + m_said;
 }
 
 Json TeamProjects::State() const { return {{"isKnown", m_known->isKnown}, {"isBusy", IsWorking() || m_origin.IsWorking()}, {"form", m_form ? Json(PathText(m_form->folder)) : Json()}}; }
 
 std::function<void(const Json&)> TeamProjects::AfterPress() {
-    return [this](const Json&) { m_known->at = 0; };
+    return [this](const Json&) { AskAnew(); };
 }
 
 void TeamProjects::Ask(App& app) {
     m_known->isAsking = true;
-    app.link.Ask("team.projects", Json::object(), [known = std::weak_ptr(m_known), &host = app.host](const Json& answer, const std::string& problem) {
+    app.link.Ask("team.projects", Json::object(), [known = std::weak_ptr(m_known), &host = app.host, changes = m_known->changes](const Json& answer, const std::string& problem) {
         const auto now = known.lock();
         if (!now) return;
         now->isAsking = false, now->at = ImGui::GetTime(), now->problem = problem;
         host.Wake();
         if (!problem.empty() || !answer.is_object()) return;
-        now->isKnown = true, now->problem = answer.value("problem", "");
+        now->isKnown = true, now->listed = changes, now->problem = answer.value("problem", "");
         now->projects = answer.value("projects", Json::array()), now->offered = answer.value("offered", Json::array());
     });
 }
@@ -225,7 +225,7 @@ void TeamProjects::Update(App& app) {
     if (!m_candidate || !app.team.MayPress() || app.team.IsWaiting()) return; // while an agent has the hands, the person waits
     const Candidate found = *std::exchange(m_candidate, nullptr);
     if (!found.problem.empty()) return void(m_problem = found.problem);
-    const auto then = [this, said = found.project.value("name", "") + " is in " + PathText(found.folder) + ". Open the folder, and choose in Assets what to download."](const Json&) { m_known->at = 0, m_said = said; };
+    const auto then = [this, said = found.project.value("name", "") + " is in " + PathText(found.folder) + ". Open the folder, and choose in Assets what to download."](const Json&) { AskAnew(), m_said = said; };
     if (!found.isEmpty && !found.isCloned) return app.team.Ask(HaveQuestion(app, found.project, found.folder, then));
     app.team.Press(app, "team.have", {{"id", found.project["id"]}, {"folder", PathText(found.folder)}, {"parts", found.project.value("parts", Json::array())}, {"withFiles", found.isCloned}}, then);
 }
@@ -270,7 +270,7 @@ void TeamProjects::Send(App& app) {
     else if (m_form->what == kParts) parts = LinesOf(m_form->parts);
     const std::string said = m_form->name + (m_form->isNew ? " is shared." : " is changed.");
     app.team.Press(app, "team.share", {{"folder", m_form->isNew ? PathText(m_form->folder) : ""}, {"name", m_form->name}, {"id", m_form->id}, {"git", m_form->git}, {"all", m_form->who == 1 ? "none" : kRights[m_form->right + 1]}, {"people", people}, {"parts", parts}},
-                   [this, said](const Json&) { m_form.reset(), m_known->at = 0, m_said = said; });
+                   [this, said](const Json&) { m_form.reset(), AskAnew(), m_said = said; });
 }
 
 void TeamProjects::DrawPeople(App& app) {
@@ -367,7 +367,8 @@ void TeamProjects::DrawHere(App& app, const Json& project) {
     Line(std::format("{} shares it with {}: {}.", project.value("by", ""), names.empty() ? "nobody" : names.size() == others.size() ? "everybody" : Joined(names), PartsText(parts)), color::kMuted);
     Line(folder, color::kMuted);
     if (fresh.is_array()) {
-        Line("Other parts of it are shared now. Until you accept them, the ones before count on this PC.", color::kGold);
+        const std::string by = project.value("changedBy", "");
+        Line((by.empty() ? "Other parts of it are shared now." : by + " shares other parts of it now.") + " Until you accept them, the ones before count on this PC.", color::kGold);
         Line("Before: " + PartsText(parts), color::kText);
         Line("Now: " + PartsText(fresh), color::kText);
         if (IsAllOfIt(fresh)) Line(kAllGoes, color::kGold);
@@ -390,7 +391,7 @@ void TeamProjects::Draw(App& app) {
     const Json offered = m_known->offered, projects = m_known->projects; // a press changes them
     if (!m_known->problem.empty()) Line(m_known->problem, color::kGold);
     if (!m_known->isKnown) return Line("Asking the host...", color::kMuted);
-    if (offered.empty() && projects.empty()) Line("Nobody shares a project yet.", color::kMuted);
+    if (offered.empty() && projects.empty() && m_known->listed == m_known->changes) Line("Nobody shares a project yet.", color::kMuted);
     DrawWork(app);
     ImGui::BeginDisabled(IsWorking());
     for (const Json* list : {&offered, &projects})

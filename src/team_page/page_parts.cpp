@@ -1,5 +1,6 @@
 #include "team_page/page_parts.h"
 #include "ui/item_names.h"
+#include "ui/theme.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <imgui.h>
@@ -10,10 +11,17 @@ namespace {
 
 constexpr float kField = 320, kLabel = 110;
 
-/// The name of a field, and the place of what comes next.
+/// The name of a field, and the place of what comes next: below it when the name is too long to stand before it.
 void BeginField(const char* label) {
     ImGui::AlignTextToFramePadding();
-    Muted(label);
+    if (ImGui::CalcTextSize(label, nullptr, true).x < Px(kLabel) - ImGui::GetStyle().ItemSpacing.x) {
+        Muted(label);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text, color::kMuted);
+        ImGui::TextWrapped("%s", label);
+        ImGui::PopStyleColor();
+        ImGui::Dummy({0, ImGui::GetFrameHeight()});
+    }
     ImGui::SameLine(Px(kLabel));
     ImGui::SetNextItemWidth(std::min(Px(kField), ImGui::GetContentRegionAvail().x));
 }

@@ -4,7 +4,7 @@ The editor believes who has the pipe of the host if the program is called nextho
 python.exe of that name. In its folder are:
   board.json    the board to give. A new one counts as soon as its `version` is another one.
   answers.json  for an operation: {"result": {...}, "problem": "...", "board": {what changes in the board},
-                "assets": [what team.assets gives from then on]}. All of it may be left out.
+                "assets": [what team.assets gives from then on], "isListLate": team.projects is not answered any more}. All of it may be left out.
   projects.json what team.projects answers, and assets.json all that team.assets gives in pages. Neither is noted in asked.jsonl.
   asked.jsonl   written here: {"method", "fields", "good"} for each `team.*` but the board: if the number of the press was good when the
                 host asked the window for it, and when it asked once more. Empty without a number.
@@ -93,6 +93,8 @@ class Host:
                 self.write("board.json", {**board, **answer["board"], "version": board["version"] + 1})
             if "assets" in answer:
                 self.write("assets.json", answer["assets"])
+            if answer.get("isListLate"):
+                (self.folder / "list-is-late").touch()
         if "problem" in answer:
             raise RuntimeError(answer["problem"])
         return answer.get("result", {})
@@ -103,6 +105,8 @@ class Host:
         if method == "team.board":
             return self.board(**fields)
         if method == "team.projects":  # the window asks by itself, so it is no order of the person
+            while (self.folder / "list-is-late").exists():
+                time.sleep(MOMENT)
             return self.read("projects.json") if (self.folder / "projects.json").exists() else {"projects": [], "problem": ""}
         if method == "team.assets":
             return self.page(**fields)

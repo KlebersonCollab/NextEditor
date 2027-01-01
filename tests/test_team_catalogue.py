@@ -85,6 +85,15 @@ class Catalogue(GetTest):
         self.hears(self.bia, "Game")
         self.refused("clone", self.press, self.bia, "team.have", id="cd" * 20, folder=str(self.place / "bia"), withFiles=True)
 
+    def test_other_parts_than_she_looked_at(self):
+        """Taken only with the parts that her page showed: the others may be all of her folder."""
+        self.shares(self.rui)
+        self.hears(self.bia, "Models")
+        self.shares(self.rui, parts=["*"])
+        wait_until(lambda: offered(self.bia)["Models"]["parts"] == ["*"], 15, "she does not hear of the other parts")
+        self.refused("other parts of it are shared since you looked", self.has, self.bia, parts=PARTS)
+        self.assertEqual((here(self.bia), list(offered(self.bia))), ([], ["Models"]))
+
     def test_who_has_no_right_does_not_see_it(self):
         self.shares(self.rui, all="none")
         self.shares(self.rui, id="cd" * 20, name="Open", folder=self.other())
@@ -117,11 +126,13 @@ class Catalogue(GetTest):
         self.sees_all(self.rui, self.bia)
         self.shares(self.rui, parts=["Beasts/Draft/"])
         wait_until(lambda: project(self.bia)["newParts"] == ["Beasts/Draft/"], 15, "she does not hear of the other parts")
-        self.assertEqual(project(self.bia)["parts"], PARTS)
+        self.assertEqual((project(self.bia)["parts"], project(self.bia)["changedBy"]), (PARTS, "Rui"))
+        self.refused("other parts of it are shared since you looked", self.has, self.bia, withFiles=True, parts=PARTS)
+        self.assertEqual((project(self.bia)["parts"], project(self.bia)["newParts"]), (PARTS, ["Beasts/Draft/"]))
         self.assertNotIn(content("m1"), self.offers(self.bia))  # nothing more of her folder goes out before her press
-        self.has(self.bia, withFiles=True)
+        self.has(self.bia, withFiles=True, parts=["Beasts/Draft/"])
         wait_until(lambda: project(self.bia)["parts"] == ["Beasts/Draft/"] and "Beasts/Draft/b.png" in assets(self.bia), 15, "she does not see the other part")
-        self.assertIsNone(project(self.bia)["newParts"])
+        self.assertEqual((project(self.bia)["newParts"], project(self.bia)["changedBy"]), (None, ""))
         wait_until(lambda: content("m1") in self.offers(self.bia), 15, "hers is not offered")
         self.assertNotIn(content("p1"), self.offers(self.bia))
         withdrawn = [order["file"] for order in self.rui.got("withdraw")]

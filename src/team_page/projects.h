@@ -42,6 +42,8 @@ private:
         Json projects = Json::array(), offered = Json::array();
         bool isAsking = false, isKnown = false;
         double at = 0;
+        /// The presses that changed the list, and how many of them were done when the list here was asked for.
+        int changes = 0, listed = -1;
         std::string problem;
     };
     struct Form {
@@ -65,6 +67,8 @@ private:
     };
 
     void Ask(App& app);
+    /// A press changed what the host has: the list is asked for at once.
+    void AskAnew() { m_known->at = 0, ++m_known->changes; }
     void Pick(App& app, Purpose purpose, Json project = nullptr);
     void TakePicked(App& app, const std::filesystem::path& folder);
     void Clone(App& app, const std::filesystem::path& parent);

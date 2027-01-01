@@ -649,7 +649,7 @@ std::string Meeting::Share(Shared shared, const std::filesystem::path& folder) {
     if (folder.empty() && !known) return "pick its folder";
     if (const std::string why = folder.empty() ? "" : WrongFolder(folder); !why.empty()) return why;
     if (!known || known->maker == me->id) shared.people[me->id] = Right::kChanges;
-    if (!m_catalogue.MayChange(shared.id)) {
+    if (known && !m_catalogue.MayChange(shared.id)) {
         // The same again is the folder here alone
         const auto isSame = [&](const Members::Person& person) { return known->shared.Of(person.id) == shared.Of(person.id); };
         if (known->shared.parts != shared.parts || !std::ranges::all_of(m_members.People(), isSame)) return "only who shared it first, or an owner of the network, changes what is shared and who gets it";
@@ -806,7 +806,10 @@ Json Meeting::List() const {
         const bool isBusy = queue.batch || queue.isDirty || !queue.steps.empty() || !queue.unsign.empty() || !queue.words.empty() || queue.offersAll || !queue.toOffer.empty() || !queue.toHave.empty();
         projects.push_back(about(project->shared));
         const Said* const said = m_catalogue.Find(id);
-        projects.back()["newParts"] = said && said->shared.parts != project->shared.parts ? Json(said->shared.parts) : Json();
+        const bool hasOthers = said && said->shared.parts != project->shared.parts;
+        projects.back()["newParts"] = hasOthers ? Json(said->shared.parts) : Json();
+        const Members::Person* const changer = hasOthers ? m_members.WithNumber(said->by).first : nullptr;
+        projects.back()["changedBy"] = changer ? changer->name : "";
         projects.back().update({{"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}, {"get", queue.get ? queue.get->About() : Json()}});
     }
     return {{"projects", std::move(projects)}, {"offered", std::move(offered)}, {"problem", m_problem}};

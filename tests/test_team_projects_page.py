@@ -77,8 +77,8 @@ class ListAndFormTest(ProjectsTest):
         self.assertEqual(self.orders(), [])
 
     def test_other_parts_wait_for_a_press(self):
-        lines = self.page('click "Accept"', "wait 60", projects=[self.here(newParts=["*"], mayChange=False, by=BIA)])
-        for line in ("Before: Creatures/**/Final/, without *.blend", "Now: all of the folder", ALL_GOES):
+        lines = self.page('click "Accept"', "wait 60", projects=[self.here(newParts=["*"], changedBy=BIA, mayChange=False)])
+        for line in (f"{BIA} shares other parts of it now. Until you accept them, the ones before count on this PC.", "Before: Creatures/**/Final/, without *.blend", "Now: all of the folder", ALL_GOES):
             self.assertIn(line, lines)
         self.assertEqual(self.orders(), self.have(["*"], True))
 
@@ -89,6 +89,13 @@ class ListAndFormTest(ProjectsTest):
         self.page(*self.pick_in_form(), 'click "What"', "wait 5", 'click "All of the folder"', "wait 5", OPEN, 'click "Share"', "wait 60")
         ((operation, fields),) = self.orders()
         self.assertEqual((operation, fields), ("share", {"folder": self.mine.as_posix(), "name": "models", "id": "", "git": "", "all": "changes", "people": {}, "parts": ["*"]}))
+
+    def test_the_first_share_is_not_followed_by_nobody_shares(self):
+        """The list on the page is the one of before the press until the host answers."""
+        self.answers(team_share={"isListLate": True})
+        lines = self.page(*self.pick_in_form(), 'click "What"', "wait 5", 'click "All of the folder"', "wait 5", OPEN, 'click "Share"', "wait 60")
+        self.assertIn("models is shared.", lines)
+        self.assertNotIn("Nobody shares a project yet.", lines)
 
     def pick_in_form(self):
         return 'click "Share another folder..."', "wait 5", OPEN, *self.pick("Pick a folder...", self.mine)
@@ -110,6 +117,16 @@ class ListAndFormTest(ProjectsTest):
 
     def test_a_narrow_window(self):
         self.page(offered=[project(git="https://example.com/models.git")], projects=[self.here(id=GAME, newParts=["*"])], width=620, extra=("--scale", "1.5"))
+
+    def test_a_long_name_stands_over_its_choice(self):
+        """Beside it the name would run under the choice."""
+        long = "Bia Inventada de Albuquerque Figueiredo Vasconcelos Sampaio"
+        board = member(people=[PEOPLE[0], {**PEOPLE[1], "name": long}, PEOPLE[2]])
+        steps = ('until "isKnown":true', "wait 5", OPEN, 'click "Share another folder..."', "wait 5", OPEN, *self.pick("Pick a folder...", self.mine), 'click "Who gets it"', "wait 5", 'click "Only some of the team"', "wait 30", "names")
+        at = {name: y for _, name, _, y in last(self.look(board, *steps), "names")}
+        row = at["Who gets it"] - at["Name"]
+        self.assertGreater(at[long] - at["Who gets it"], 1.5 * row)
+        self.assertLess(at["Caio Exemplo"] - at[long], 1.5 * row)
 
     def test_an_agent_presses_nothing(self):
         (self.fake / "projects.json").write_text(json.dumps({"projects": [self.here(newParts=["*"])], "offered": [project(id=GAME, git="https://example.com/models.git")], "problem": ""}), encoding="utf-8")
@@ -139,6 +156,22 @@ class CloneTest(ProjectsTest):
 
     def git(self, *words):
         return subprocess.run(["git", "-C", str(self.source), "-c", "user.name=Rui", "-c", "user.email=rui@example.com", *words], check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_stop_ends_a_clone(self):
+        """The stand-in never answers, as a line that hangs."""
+        (self.place / "ssh.sh").write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8", newline="\n")
+        def stop():
+            return (f"place {self.mine}", 'click "Clone..."', 'until "Cloning into', OPEN, 'click "Stop"', 'until "isBusy":false', "wait 30", OPEN)
+
+        offer = [project(id="cd" * 20, git="git@example.com:models.git", parts=[])]
+        said = " ".join(self.page(*stop(), offered=offer))
+        self.assertIn("The clone was stopped. What came of it is still there", said)
+        self.assertNotIn("Cloning into", said)
+        self.assertTrue((self.mine / "Invented models/.git").is_dir())
+        self.mine = self.place / "again"  # the page is free: the next press does its work
+        self.mine.mkdir()
+        self.assertIn("No folder is picked yet.", self.page(*stop(), 'click "Share another folder..."', "wait 5", OPEN, offered=offer))
+        self.assertEqual(self.orders(), [])
 
     def clone(self, number):
         return self.page(*self.pick("Clone...", self.mine), 'until "isBusy":false', "wait 60", offered=[project(id=number, git="git@example.com:models.git", parts=[])])
