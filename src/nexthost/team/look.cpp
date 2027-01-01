@@ -416,7 +416,7 @@ void Look::LookAtTouched() {
         case Is::kFolder:
             if (const AssetRules::Named named = NamedOf(path); touch.isOther && !named.byOthers && !path.starts_with('.') && !path.contains("/.")) Visit(path, named, touch.first);
             break;
-        case Is::kUnknown: Touched(path, now, touch.isOther); break;
+        case Is::kUnknown: Touched(path, now, touch.isOther), m_touched[path].first = touch.first; break; // it may have gone then
         case Is::kLink: break;
         }
     }

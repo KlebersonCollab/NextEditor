@@ -108,6 +108,31 @@ class Sees(LookTest):
         self.until(rui, {})
         self.assertEqual(len([each for each in records(rui) if each["path"] == "art.png"]), 1)
 
+    def test_the_new_path_is_seen_first(self):
+        """The two halves of a renamed file in the order that the folder gives only under load, so they are told here."""
+        rui, bia = self.both()
+
+        def tell(*files):
+            rui.page.call("team.tell-files", id=PROJECT, files=list(files))
+
+        def new(path, name, at):
+            return {"path": path, "what": "seen", "id": content(name), "size": 2, "time": int(time.time()), "at": at, "isNew": True}
+
+        def lost(path, at):
+            return {"path": path, "what": "lost", "at": at}
+
+        tell(new("two/a.png", "a1", 1000), lost("a.png", 1000 + REST / 2))
+        self.until(bia, {"two/a.png": "renamed"})
+        self.assertEqual(assets(bia)["two/a.png"]["from"], "a.png")
+        self.until(rui, {})
+        tell(new("copy.png", "b1", 2000))  # and told before the old one is lost
+        self.until(bia, {"two/a.png": "renamed", "copy.png": "not-here"})
+        tell(lost("b.png", 2000 + REST / 2))
+        self.until(bia, {"two/a.png": "renamed", "copy.png": "renamed"})
+        tell(new("three.png", "a1", 3000), lost("two/a.png", 3000 + 2 * REST))  # a copy: the old one was there for longer
+        self.until(rui, {"two/a.png": "not-here"})
+        self.until(bia, {"two/a.png": "renamed", "copy.png": "renamed", "three.png": "not-here"})
+
     def test_copied_and_then_gone(self):
         rui, bia = self.both()
         self.write(rui, copy="a1")

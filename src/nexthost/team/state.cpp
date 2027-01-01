@@ -273,7 +273,11 @@ void State::LeaveFolder() {
 std::vector<State::Made> State::Renamed(const std::string& from, const std::string& to, uint64_t size, int64_t time) {
     const Entry* const entry = Find(from);
     if (!entry || entry->mine.id.empty()) return {{.problem = "the old path is not known"}};
-    std::vector<Made> made = {Change(to, std::string(entry->mine.id), size, time, from)};
+    const std::string id = entry->mine.id;
+    const Entry* const there = Find(to);
+    // When the new path was seen first, this PC has told it without the old one
+    const bool isTold = there && there->mine.isHere && there->mine.life && there->mine.id == id && IsKnown(*there);
+    std::vector<Made> made = {isTold ? Make(to, id, size, Versions(there->mine.versions), time, from) : Change(to, id, size, time, from)};
     if (made[0].problem.empty()) made.push_back(Deleted(from, time));
     return made;
 }

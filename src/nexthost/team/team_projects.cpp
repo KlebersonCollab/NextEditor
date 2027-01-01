@@ -54,7 +54,7 @@ std::vector<HostOperation> Team::ProjectOperations() {
                 m_meeting.StopGet(TextOf(call, "id"), call.Get<std::vector<std::string>>("paths", {}));
                 return Json::object();
             }),
-        {"team.tell-files","Only for a check: what would have been seen in the folder of a shared project. `what` of each is seen, lost, deleted, took or newest. Without it a file that has no id was deleted.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
+        {"team.tell-files","Only for a check: what would have been seen in the folder of a shared project. `what` of each is seen, lost, deleted, took or newest. Without it a file that has no id was deleted. `at` is when, in seconds, and `isNew` that no file was there before.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
          [this, checkShared](HostBase& host, HostCall& call) -> std::optional<Json> {
              if (!host.IsHidden()) throw std::runtime_error("This is only for a check");
              checkShared(call);
@@ -63,7 +63,7 @@ std::vector<HostOperation> Team::ProjectOperations() {
              const std::map<std::string, Kind> kinds = {{"seen", Kind::kSeen}, {"lost", Kind::kLost}, {"deleted", Kind::kDeleted}, {"took", Kind::kTook}, {"newest", Kind::kNewest}};
              for (const Json& file : call.Get<Json>("files", Json::array())) {
                  const std::string fileId = file.value("id", "");
-                 changes.push_back({.kind = kinds.at(file.value("what", fileId.empty() ? "deleted" : "seen")), .path = file.at("path"), .id = fileId, .size = file.value("size", uint64_t{0}), .time = file.value("time", int64_t{0})});
+                 changes.push_back({.kind = kinds.at(file.value("what", fileId.empty() ? "deleted" : "seen")), .path = file.at("path"), .id = fileId, .size = file.value("size", uint64_t{0}), .time = file.value("time", int64_t{0}), .at = file.value("at", 0.0), .isNew = file.value("isNew", false)});
              }
              m_meeting.Changed(TextOf(call, "id"), std::move(changes));
              host.Wake();

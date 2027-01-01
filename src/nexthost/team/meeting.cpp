@@ -199,7 +199,7 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
 std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& queue, const Change& change) {
     State& state = project.state;
     switch (change.kind) {
-    case Change::Kind::kSeen:
+    case Change::Kind::kSeen: {
         if (change.isNew && change.at) {
             const auto [begin, end] = queue.gone.equal_range(change.id);
             const auto old = std::find_if(begin, end, [&](const auto& each) { return std::abs(change.at - each.second.second) <= kRenamedWithin && state.HereAt(each.second.first).empty(); });
@@ -209,9 +209,23 @@ std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& 
                 if (from != change.path) return state.Renamed(from, change.path, change.size, change.time);
             }
         }
-        return {state.Changed(change.path, change.id, change.size, change.time)};
+        State::Made made = state.Changed(change.path, change.id, change.size, change.time);
+        if (change.isNew && change.at && made.record) queue.came.emplace(change.id, change);
+        return {std::move(made)};
+    }
     case Change::Kind::kLost:
-        if (const std::string id = state.HereAt(change.path); change.at && !id.empty()) queue.gone.emplace(id, std::pair(change.path, change.at));
+        if (const std::string id = state.HereAt(change.path); change.at && !id.empty()) {
+            // The new path can be seen first. It is a copy when the old file was still there after the new one had rested
+            const auto [begin, end] = queue.came.equal_range(id);
+            const double rest = queue.look ? queue.look->Rest() : 0;
+            const auto now = std::find_if(begin, end, [&](const auto& each) { return each.second.path != change.path && change.at <= each.second.at + rest && each.second.at - change.at <= kRenamedWithin && state.HereAt(each.second.path) == id; });
+            if (now != end) {
+                const Change to = std::move(now->second);
+                queue.came.erase(now);
+                return state.Renamed(change.path, to.path, to.size, to.time);
+            }
+            queue.gone.emplace(id, std::pair(change.path, change.at));
+        }
         state.Lost(change.path);
         return {};
     case Change::Kind::kDeleted: return {state.Deleted(change.path, change.time)};
@@ -251,7 +265,10 @@ bool Meeting::TakeLook(HostBase& host, const std::string& id, Queue& queue) {
         queue.look = std::make_unique<Look>(Look::Given{.folder = project.folder, .kinds = project.kinds, .file = m_projects.LookOf(id), .here = project.state.Here(), .rest = host.Team().rest, .wake = [&host] { host.Wake(); }});
     if (!queue.look) return false;
     std::vector<Look::Seen> seen = queue.look->Take(kMostSeen);
-    if (!seen.empty()) std::erase_if(queue.gone, [now = SteadySeconds()](const auto& each) { return now - each.second.second > kGoneStays; });
+    if (const double now = SteadySeconds(); !seen.empty()) {
+        std::erase_if(queue.gone, [&](const auto& each) { return now - each.second.second > kGoneStays; });
+        std::erase_if(queue.came, [&](const auto& each) { return now - each.second.at > kGoneStays; });
+    }
     for (Look::Seen& each : seen)
         queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = {.kind = each.id.empty() ? Change::Kind::kLost : Change::Kind::kSeen, .path = std::move(each.path), .id = std::move(each.id), .size = each.size, .time = each.time, .at = each.at, .isNew = each.isNew}});
     // Each project has its part of what goes to the program at once, so that a large one does not hold up the others
@@ -536,7 +553,7 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
     queue.looksForRemoved = true; // this PC may have the right to change it only now
     if (m_projects.Find(shared.id)->folder != before) { // all these are of the other folder
         std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); });
-        queue.gone.clear(), queue.look.reset(), queue.get.reset(), queue.offersAll = true;
+        queue.gone.clear(), queue.came.clear(), queue.look.reset(), queue.get.reset(), queue.offersAll = true;
         for (auto& [pc, peer] : m_peers) peer.knowsHave.erase(shared.id);
     }
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());

@@ -45,6 +45,8 @@ public:
     Look& operator=(const Look&) = delete;
 
     std::vector<Seen> Take(size_t most);
+    /// So many seconds nobody may have touched a file before it is looked at.
+    double Rest() const { return m_given.rest; }
     /// Paths for the order `hash`. Each comes back through TakeHash, or through HasFallen when the program fell.
     std::vector<std::string> ToHash(size_t most);
     /// How many are on their way.

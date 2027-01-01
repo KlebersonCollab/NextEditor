@@ -112,6 +112,8 @@ private:
         std::string why, problem;
         /// By the id of what it was: the files that are gone, each with the time. One that is new elsewhere right then was renamed.
         std::multimap<std::string, std::pair<std::string, double>> gone;
+        /// By their id: the new files that were told before an old path of them was lost.
+        std::multimap<std::string, Change> came;
         /// None when the person has no copy.
         std::unique_ptr<Look> look;
         std::unique_ptr<Get> get;
