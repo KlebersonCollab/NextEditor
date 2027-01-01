@@ -133,6 +133,8 @@ public:
     std::vector<std::string> Here() const;
     /// The id of the file that is there with this path, empty when none is or when it may not be told.
     std::string HereAt(const std::string& path) const;
+    /// If this PC made the version that is there, so that nobody else may have it.
+    bool IsMadeHere(const std::string& path) const;
 
     std::string Text() const;
     /// Takes the place of all. False when something in it was not whole: what could be read is there, and this PC counts as a new one.

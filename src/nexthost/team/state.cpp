@@ -514,6 +514,11 @@ std::string State::HereAt(const std::string& path) const {
     return item && item->second.mine.isHere && item->second.mine.untold.empty() ? item->second.mine.id : "";
 }
 
+bool State::IsMadeHere(const std::string& path) const {
+    const Item* const item = FindItem(path);
+    return item && item->second.mine.life.has_value();
+}
+
 std::vector<const std::string*> State::Paths() const {
     std::vector<const Item*> items;
     std::vector<const Record*> versions;

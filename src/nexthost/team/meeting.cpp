@@ -83,6 +83,7 @@ void Meeting::Update(HostBase& host, const std::string& me) {
     const double until = SteadySeconds() + kLongestPass;
     bool hasMore = Withdraw(until);
     for (auto& [id, queue] : m_queues) {
+        hasMore |= TakeGet(host, id, queue, until);
         hasMore |= TakeLook(host, id, queue);
         SaveAndTell(host, id, queue);
         hasMore |= Work(id, queue, until);
@@ -95,8 +96,8 @@ void Meeting::Update(HostBase& host, const std::string& me) {
 
 void Meeting::Close() {
     for (auto& [id, queue] : m_queues) {
-        EndSave(queue);
-        if (queue.isDirty && queue.unsign.empty() && queue.asked.empty()) m_projects.Save(id);
+        EndSave(queue), queue.get.reset();
+        if (queue.isDirty &&queue.unsign.empty() && queue.asked.empty()) m_projects.Save(id);
     }
     m_projects.Close();
     m_queues.clear(), m_peers.clear(), m_has.clear(), m_toWithdraw.clear(), m_removed.clear(), m_problem.clear(), m_list = {};
@@ -110,6 +111,7 @@ void Meeting::HasFallen() {
         queue.batch = 0, queue.checks.clear();
         Append(queue.unsign, std::exchange(queue.asked, {}));
         if (queue.look) queue.look->HasFallen();
+        if (queue.get) queue.get->HasFallen();
         queue.offersAll = true;
     }
     m_toWithdraw.clear(); // a new program offers nothing
@@ -152,6 +154,10 @@ void Meeting::FindRemoved() {
 
 bool Meeting::Work(const std::string& id, Queue& queue, double until) {
     while (!queue.batch && !queue.save.valid()) {
+        if (queue.get && queue.get->IsPutting()) {
+            if (const std::optional<Get::Took> took = queue.get->EndPut()) queue.steps.push_front({.from = {}, .connection = 0, .message = {}, .change = {.kind = Change::Kind::kTook, .path = took->path, .id = took->id, .time = took->time}});
+            if (queue.get->IsPutting()) return false;
+        }
         if (std::exchange(queue.looksForRemoved, false)) {
             Append(queue.unsign, m_projects.SignAgain(id, m_removed));
             queue.isDirty |= !queue.unsign.empty();
@@ -175,6 +181,10 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
     const Step taken = std::move(step);
     queue.steps.pop_front();
     if (!taken.from.empty()) return TakeMessage(id, queue, taken);
+    if (taken.change.kind == Change::Kind::kPut) {
+        if (queue.get) queue.get->Put(taken.change.path, std::ranges::none_of(queue.steps, [&](const Step& other) { return other.from.empty() && other.change.path == taken.change.path; }));
+        return;
+    }
     queue.isDirty = true;
     const auto hasAnother = [&](const std::string& path) { queue.toOffer.push_back(path), queue.toHave.push_back(path); };
     hasAnother(taken.change.path);
@@ -183,6 +193,7 @@ void Meeting::TakeStep(const std::string& id, Queue& queue) {
         if (made.record) queue.unsign.push_back(std::move(*made.record));
         if (!made.problem.empty()) queue.problem = taken.change.path + ": " + made.problem;
     }
+    if (taken.change.kind == Change::Kind::kTook && queue.get) queue.get->AtStep("took");
 }
 
 std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& queue, const Change& change) {
@@ -209,13 +220,34 @@ std::vector<State::Made> Meeting::TakeChange(Projects::Project& project, Queue& 
             if (version.id == change.id) return {state.Took(version, change.time)};
         return {{.problem = "this version is not the newest one any more"}};
     case Change::Kind::kNewest: return {state.MakeNewest(change.path, change.id, change.size, change.time)};
+    case Change::Kind::kPut: break; // TakeStep has it
     }
     return {};
 }
 
+bool Meeting::TakeGet(HostBase& host, const std::string& id, Queue& queue, double until) {
+    const Projects::Project& project = *m_projects.Find(id);
+    if (!queue.get && !project.folder.empty())
+        queue.get = std::make_unique<Get>(Get::Given{.project = project, .link = m_link, .place = m_projects.LookOf(id).parent_path(), .programs = host.Team(), .isCheck = host.IsHidden(), .from = [this, id](const Record& version) {
+                                                         std::vector<std::string> pcs = WhoHas(id, version);
+                                                         std::erase_if(pcs, [&](const std::string& pc) { return !Hearing(id, pc); });
+                                                         return pcs;
+                                                     },
+                                                     .isTaken = [this, id](const std::string& file) { return std::ranges::any_of(m_queues, [&](const auto& other) { return other.first != id && other.second.get && other.second.get->Fetches(file); }); },
+                                                     .wake = [&host] { host.Wake(); }});
+    if (!queue.get) return false;
+    for (std::string& path : queue.get->Update(until, queue.look && !queue.look->About()["isBusy"].get<bool>() && queue.steps.empty())) queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = {.kind = Change::Kind::kPut, .path = std::move(path)}});
+    return queue.get->HasMore();
+}
+
+void Meeting::TakeFetched(const Json& line) {
+    for (auto& [id, queue] : m_queues)
+        if (queue.get && queue.get->TakeLine(line)) return;
+}
+
 bool Meeting::TakeLook(HostBase& host, const std::string& id, Queue& queue) {
     const Projects::Project& project = *m_projects.Find(id);
-    if (!queue.look && !project.folder.empty())
+    if (!queue.look && queue.get && queue.get->IsClean())
         queue.look = std::make_unique<Look>(Look::Given{.folder = project.folder, .kinds = project.kinds, .file = m_projects.LookOf(id), .here = project.state.Here(), .rest = host.Team().rest, .wake = [&host] { host.Wake(); }});
     if (!queue.look) return false;
     std::vector<Look::Seen> seen = queue.look->Take(kMostSeen);
@@ -230,7 +262,7 @@ bool Meeting::TakeLook(HostBase& host, const std::string& id, Queue& queue) {
 
 void Meeting::TakeHash(const std::string& path, const std::string& id) {
     for (auto& [project, queue] : m_queues)
-        if (queue.look && queue.look->TakeHash(path, id)) return;
+        if ((queue.get && queue.get->TakeHash(path, id)) || (queue.look &&queue.look->TakeHash(path, id))) return;
 }
 
 void Meeting::TakeMessage(const std::string& id, Queue& queue, const Step& step) {
@@ -504,7 +536,7 @@ std::string Meeting::Share(const Shared& shared, const std::filesystem::path& fo
     queue.looksForRemoved = true; // this PC may have the right to change it only now
     if (m_projects.Find(shared.id)->folder != before) { // all these are of the other folder
         std::erase_if(queue.steps, [](const Step& step) { return step.from.empty(); });
-        queue.gone.clear(), queue.look.reset(), queue.offersAll = true;
+        queue.gone.clear(), queue.look.reset(), queue.get.reset(), queue.offersAll = true;
         for (auto& [pc, peer] : m_peers) peer.knowsHave.erase(shared.id);
     }
     for (const auto& [pc, peer] : m_peers) Say(shared.id, pc, m_projects.Find(shared.id)->state.Digests());
@@ -515,7 +547,7 @@ std::string Meeting::Unshare(const std::string& id) {
     const auto queue = m_queues.find(id);
     if (queue == m_queues.end()) return "";
     EndSave(queue->second);
-    queue->second.look.reset(); // when the project stays after all, it begins again
+    queue->second.look.reset(), queue->second.get.reset(); // when the project stays after all, it begins again
     std::error_code ignored;
     std::filesystem::remove(m_projects.LookOf(id), ignored);
     const Projects::Project& project = *m_projects.Find(id);
@@ -542,12 +574,24 @@ void Meeting::Changed(const std::string& id, std::vector<Change> changes) {
     for (Change& change : changes) queue.steps.push_back({.from = {}, .connection = 0, .message = {}, .change = std::move(change)});
 }
 
+std::string Meeting::Want(const std::string& id, const std::vector<std::string>& paths) {
+    Queue& queue = m_queues.at(id);
+    if (!queue.get) return m_projects.Find(id)->folder.empty() ? "You have no copy of this project" : "The project is not ready yet. Try again in a moment";
+    queue.get->Want(paths);
+    return "";
+}
+
+std::string Meeting::StopGet(const std::string& id, const std::vector<std::string>& paths) {
+    if (Queue& queue = m_queues.at(id); queue.get) queue.get->Stop(paths);
+    return "";
+}
+
 Json Meeting::List() const {
     Json projects = Json::array();
     for (const auto& [id, project] : m_projects.All()) {
         const Queue& queue = m_queues.at(id);
         const bool isBusy = queue.batch || queue.isDirty || !queue.steps.empty() || !queue.unsign.empty() || !queue.words.empty() || queue.offersAll || !queue.toOffer.empty() || !queue.toHave.empty();
-        projects.push_back({{"id", id}, {"name", project->shared.name}, {"git", project->shared.git}, {"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}});
+        projects.push_back({{"id", id}, {"name", project->shared.name}, {"git", project->shared.git}, {"folder", PathText(project->folder)}, {"assets", project->state.Count()}, {"isBusy", isBusy}, {"refused", queue.refused}, {"why", queue.why}, {"problem", queue.problem}, {"look", queue.look ? queue.look->About() : Json()}, {"get", queue.get ? queue.get->About() : Json()}});
     }
     return {{"projects", std::move(projects)}, {"problem", m_problem}};
 }
@@ -572,6 +616,7 @@ Json Meeting::Assets(const std::string& id, long long list, size_t from) {
             versions.push_back({{"id", record.id}, {"size", record.size}, {"time", record.time}, {"by", person ? person->name : ""}, {"pc", pc ? pc->name : ""}});
         }
         assets.push_back({{"path", line.path}, {"what", NameOf(line.what)}, {"versions", std::move(versions)}, {"here", line.here}, {"from", line.from}, {"refused", line.refused}});
+        if (const Json get = queue.get ? queue.get->AboutOf(line.path) : Json(); !get.is_null()) assets.back()["get"] = get;
         if (line.versions.empty() || line.versions[0].IsDeleted()) continue;
         // Of the first version. When none of these PCs is connected, the one that was seen last, or who made it when none ever said that it has it
         std::vector<std::string> has = WhoHas(id, line.versions[0]);

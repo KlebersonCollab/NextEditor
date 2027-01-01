@@ -10,7 +10,7 @@ import unittest
 from editor import wait_until
 from team import Door, Pc, Relay, TeamTest, missing, programs, unsealed
 from test_ceiling import is_running
-from test_team_projects_host import ProjectTest, assets, content, project, seen
+from test_team_projects_host import PROJECT, ProjectTest, assets, content, project, seen
 
 ON = ("direct", "relay")
 
@@ -396,6 +396,35 @@ class Looked(NetTest, ProjectTest):
         self.assertEqual([project(pc)["refused"] for pc in (rui, bia)], [0, 0])
         wait_until(lambda: [assets(bia)[path]["pcs"] for path in ("a.png", "größe.png")] == [1, 1], 10, "she does not know that he has them")
         self.assertEqual(assets(rui)["a.png"]["pcs"], 0)
+
+    def comes(self, before, after):
+        """Rui has `after` as big.png, and Bia presses for it and has `before` there, if anything."""
+        rui, bia = self.team("Rui", "Bia")
+        games = [self.place / pc.name / "game" for pc in (rui, bia)]
+        for pc, game in zip((rui, bia), games, strict=True):
+            self.share(pc)
+            (game / ".gitignore").write_text("# NextEditor assets: shared by the network of the team\n*.png\n# NextEditor assets end\n", encoding="utf-8")
+            if before:
+                (game / "big.png").write_bytes(before)
+        if before:
+            self.rests(rui, bia)
+            wait_until(lambda: all(assets(pc).get("big.png", {}).get("what") == "same" for pc in (rui, bia)), 30, "they never had the same")
+        (games[0] / "big.png").write_bytes(after)
+        self.until(bia, {"big.png": "behind" if before else "not-here"})
+        wait_until(lambda: assets(bia)["big.png"]["pcs"] == 1, 20, "she does not know that he has it")
+        self.press(bia, "team.get", id=PROJECT, paths=["big.png"])
+        wait_until(lambda: project(bia)["get"]["done"] == 1, 60, f"it never came: {project(bia)['get']}")
+        self.assertEqual((games[1] / "big.png").read_bytes(), after)
+        self.assertEqual(list((games[1] / ".next-team").glob("*.part")), [])
+        self.until(bia, {})
+        self.until(rui, {})
+
+    def test_a_large_one_comes(self):
+        self.comes(b"", os.urandom(50_000_000))
+
+    def test_a_newer_one_comes(self):
+        before = os.urandom(20_000_000)
+        self.comes(before, before[:10_000_000] + b"new" + before[10_000_003:])
 
 
 if __name__ == "__main__":

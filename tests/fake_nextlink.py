@@ -6,14 +6,17 @@ writes what else it has to do to orders.jsonl, one object in each line:
   {"fall": true}                 ends at once, as a program that broke
   {"answers": {"<do>": [...]}}   says these lines to an order from now on, and not its usual ones. An empty list is silence,
                                  and null brings the usual ones back
+  {"do": "fetch", ...}           does what it usually does for this order of the host, such as one that got silence
   {"change": {"change": ...}}    what an owner on another computer did. The key "me" is the one of this computer
 The list of the network is in list.json, so it is there after a start too. The fake checks no right and no signature of the list.
 For the records of assets it has signatures of its own: see sign.
 
 wires.json has the folders of other ones by the ids of their computers: what is sent to these comes out there, while they run.
 """
+import _winapi
 import hashlib
 import json
+import msvcrt
 import os
 from pathlib import Path
 import sys
@@ -88,17 +91,68 @@ def send(order):
             file.write(json.dumps({"say": {"is": "came", "id": me, "line": order["line"]}}) + "\n")
 
 
+def read(path):
+    """Opened as the true one does, so that the host may hold the file meanwhile."""
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 7, 0, _winapi.OPEN_EXISTING, 0, 0)  # 7: others may read, write and delete
+    with open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb") as file:
+        return file.read()
+
+
+def offer(order):
+    """offers.jsonl has what this one may give, for the fakes of the other computers."""
+    with open(ROOM / "offers.jsonl", "a", encoding="utf-8") as file:
+        file.write(json.dumps(order) + "\n")
+
+
+def offered(room, file):
+    """Where that computer has this file."""
+    places = {}
+    if (room / "offers.jsonl").exists():
+        for line in (room / "offers.jsonl").read_text(encoding="utf-8").splitlines():
+            if (order := json.loads(line))["file"] == file:
+                places[order["path"]] = order["do"] == "offer"
+    return [path for path, is_offered in places.items() if is_offered]
+
+
+def fetch(order):
+    """From the older file when it is the same, or whole from the first one that has it."""
+    file, wires = order["file"], json.loads((ROOM / "wires.json").read_text(encoding="utf-8"))
+    places = [(None, order["old"])] if "old" in order else []
+    for pc in order["from"]:
+        places += [(pc, path) for path in offered(Path(wires[pc]), file)]
+    for pc, path in places:
+        try:
+            data = read(path)
+        except OSError:
+            continue
+        if hashlib.sha256(data).hexdigest() == file:
+            if len(data) != order["size"]:
+                return say("failed", what="fetch", file=file, why="not-this-size")
+            Path(order["part"]).write_bytes(data)
+            say("piece-count", file=file, have=1, of=1)
+            return say("whole", file=file, size=len(data), had=int(pc is None), **{"from": {pc: 1} if pc else {}})
+        if pc:
+            say("gone", file=file, id=pc)
+    return say("failed", what="fetch", file=file, why="nobody-has-it")
+
+
 def usual(order):
     do = order["do"]
     if do == "send":
         send(order)
+    elif do in ("offer", "withdraw"):
+        offer(order)
+    elif do == "fetch":
+        fetch(order)
+    elif do == "stop":
+        say("failed", what="fetch", file=order["file"], why="stopped")
     elif do == "sign-records":
         say("signed-records", batch=order["batch"], signs=[sign(me, each) for each in order["records"]])
     elif do == "check-records":
         say("checked-records", batch=order["batch"], good=[each["sign"] == sign(each["key"], each["bytes"]) for each in order["records"]])
     elif do == "hash":
         try:
-            content = Path(order["path"]).read_bytes()
+            content = read(order["path"])
             say("hashed", path=order["path"], file=hashlib.sha256(content).hexdigest(), size=len(content))
         except OSError as why:
             say("failed", what="hash", path=order["path"], why=str(why))
@@ -153,6 +207,8 @@ def obey():
         for order in orders:
             if "say" in order:
                 put(order["say"])
+            if "do" in order:
+                usual(order)
             if "fall" in order:
                 os._exit(1)
             if "change" in order:

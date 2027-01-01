@@ -43,7 +43,18 @@ std::vector<HostOperation> Team::ProjectOperations() {
                 if (const std::string problem = m_meeting.Unshare(TextOf(call, "id")); !problem.empty()) throw std::runtime_error("The project is still shared: " + problem);
                 return Json::object();
             }),
-        {"team.tell-files", "Only for a check: what would have been seen in the folder of a shared project. `what` of each is seen, lost, deleted, took or newest. Without it a file that has no id was deleted.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
+        Pressed("team.get", "Brings assets of a shared project from the other PCs into its folder: what is not here or behind. Each of `paths` is an asset, a folder with a / at its end, or empty for all.", R"({"press": {"type": "string"}, "id": {"type": "string"}, "paths": {"type": "array"}})", {"press", "id", "paths"}, checkShared,
+            [this](HostBase& host, const HostCall& call) {
+                if (const std::string problem = m_meeting.Want(TextOf(call, "id"), call.Get<std::vector<std::string>>("paths", {})); !problem.empty()) throw std::runtime_error(problem);
+                host.Wake();
+                return Json::object();
+            }),
+        Pressed("team.stop-get", "Stops what `team.get` began, with the same words.", R"({"press": {"type": "string"}, "id": {"type": "string"}, "paths": {"type": "array"}})", {"press", "id", "paths"}, checkShared,
+            [this](HostBase&, const HostCall& call) {
+                m_meeting.StopGet(TextOf(call, "id"), call.Get<std::vector<std::string>>("paths", {}));
+                return Json::object();
+            }),
+        {"team.tell-files","Only for a check: what would have been seen in the folder of a shared project. `what` of each is seen, lost, deleted, took or newest. Without it a file that has no id was deleted.", R"({"id": {"type": "string"}, "files": {"type": "array"}})", {"id", "files"}, RemoteEffect::Changes, kForWindows,
          [this, checkShared](HostBase& host, HostCall& call) -> std::optional<Json> {
              if (!host.IsHidden()) throw std::runtime_error("This is only for a check");
              checkShared(call);

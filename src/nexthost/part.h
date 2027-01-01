@@ -159,6 +159,10 @@ struct TeamPrograms {
     std::string relay;
     /// How many seconds nobody may have changed a file of a shared project before it counts.
     double rest = 10;
+    /// In a check: what stands for the Recycle Bin, how many bytes the disk has, and the step of a download at which the host ends.
+    std::filesystem::path bin = {};
+    std::optional<uint64_t> room = {};
+    std::string diesAt = {};
 };
 
 /// What the host gives to a part.

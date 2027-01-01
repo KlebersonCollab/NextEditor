@@ -1,4 +1,5 @@
 #pragma once
+#include "nexthost/team/get.h"
 #include "nexthost/team/link.h"
 #include "nexthost/team/look.h"
 #include "nexthost/team/members.h"
@@ -31,6 +32,8 @@ public:
             kTook,
             /// The person wants what is there to count above all others.
             kNewest,
+            /// What the person wanted came and goes to its place now. Only from Get.
+            kPut,
         };
         Kind kind = Kind::kSeen;
         std::string path, id = {};
@@ -58,12 +61,17 @@ public:
     void TakeBatch(const Json& line);
     /// "hashed", or that it failed, without an id then.
     void TakeHash(const std::string& path, const std::string& id);
+    /// "whole" and "piece-count", and that a download failed.
+    void TakeFetched(const Json& line);
 
     // What these give as text is what went wrong, empty when nothing did.
     std::string Share(const Shared& shared, const std::filesystem::path& folder);
     std::string Unshare(const std::string& id);
     bool Has(const std::string& id) const { return m_projects.Find(id) != nullptr; }
     void Changed(const std::string& id, std::vector<Change> changes);
+    /// Brings these assets from the others, or stops that: a path, a folder with a / at its end, or "" for all.
+    std::string Want(const std::string& id, const std::vector<std::string>& paths);
+    std::string StopGet(const std::string& id, const std::vector<std::string>& paths);
     /// The shared projects for the page.
     Json List() const;
     /// 500 assets of a project from the one with this number on, as they are now. Without a `list` their paths are looked up, and the answer has
@@ -106,6 +114,7 @@ private:
         std::multimap<std::string, std::pair<std::string, double>> gone;
         /// None when the person has no copy.
         std::unique_ptr<Look> look;
+        std::unique_ptr<Get> get;
         /// Paths whose file the program may give to others, before anybody hears that it is here. At the start, and when it fell, all.
         bool offersAll = true;
         std::deque<std::string> toOffer;
@@ -141,6 +150,8 @@ private:
     void TakeStep(const std::string& id, Queue& queue);
     /// What the look at the folder has to say and to ask. True when it has more.
     bool TakeLook(HostBase& host, const std::string& id, Queue& queue);
+    /// What comes from the others. True when it has more.
+    bool TakeGet(HostBase& host, const std::string& id, Queue& queue, double until);
     std::vector<State::Made> TakeChange(Projects::Project& project, Queue& queue, const Change& change);
     void TakeMessage(const std::string& id, Queue& queue, const Step& step);
     void AskSigns(const std::string& id, Queue& queue);

@@ -6,8 +6,8 @@ import time
 import unittest
 
 from editor import wait_until
-from test_team_look import LookTest
-from test_team_projects_host import PROJECT, assets, content
+from test_team_look import REST, LookTest
+from test_team_projects_host import PROJECT, assets, content, project
 
 
 class GetTest(LookTest):
@@ -84,6 +84,231 @@ class WhoHas(GetTest):
         self.press(rui, "team.unshare", id=PROJECT)
         self.orders(rui, "withdraw", 2)
         self.assertEqual(sorted(order["file"] for order in rui.got("withdraw")), sorted([content("a1"), content("b1")]))
+
+
+class Comes(GetTest):
+    def get(self, pc, *paths):
+        self.press(pc, "team.get", id=PROJECT, paths=list(paths))
+
+    def about(self, pc):
+        return project(pc)["get"]
+
+    def ends(self, pc, seconds=15, **wanted):
+        """Nothing is left, and these numbers are so."""
+        def is_over():
+            now = self.about(pc)
+            return not now["left"] and not now["isBusy"] and all(now[name] == value for name, value in wanted.items())
+        wait_until(is_over, seconds, f"{pc.name} never ended with {wanted}")
+
+    def text(self, pc, path):
+        return (self.game(pc) / path).read_text(encoding="utf-8")
+
+    def parts(self, pc):
+        return [file.name for file in (self.game(pc) / ".next-team").glob("*.part")]
+
+    def test_one_that_is_not_here(self):
+        rui, bia = self.both()
+        self.write(rui, art__c="c1", d="d1")
+        self.until(bia, {"art/c.png": "not-here", "d.png": "not-here"})
+        self.has(bia, "art/c.png", 1)
+        self.get(bia, "art/c.png")
+        self.ends(bia, done=1)
+        self.assertEqual(self.text(bia, "art/c.png"), "c1")
+        self.until(bia, {"d.png": "not-here"})  # only what was pressed
+        self.assertEqual(self.parts(bia), [])
+        self.assertEqual(self.text(bia, ".next-team/.gitignore"), "*\n")
+        self.sees_all(bia)  # the look finds it and says nothing new
+        self.until(bia, {"d.png": "not-here"})
+        self.until(rui, {})
+        self.has(rui, "art/c.png", 1)
+        self.assertIn(content("c1"), self.offers(bia))
+
+    def test_one_that_is_behind(self):
+        rui, bia = self.both()
+        self.write(rui, a="a2")
+        self.until(bia, {"a.png": "behind"})
+        self.has(bia, "a.png", 1)
+        self.get(bia, "a.png")
+        self.ends(bia, done=1)
+        self.assertEqual(self.text(bia, "a.png"), "a2")
+        self.assertEqual(bia.got("fetch")[0]["old"], (self.game(bia) / "a.png").as_posix())
+        self.until(bia, {})
+        self.sees_all(rui, bia)
+        self.until(rui, {})
+
+
+class Many(Comes):
+    test_one_that_is_not_here = test_one_that_is_behind = None
+
+    def silent(self, pc):
+        """Its program answers no fetch from now on."""
+        pc.tell(answers={"fetch": []})
+        time.sleep(0.2)
+
+    def answers(self, pc):
+        """It does, also those that it got."""
+        asked = pc.got("fetch")
+        pc.tell(answers={"fetch": None})
+        for order in asked:
+            pc.tell(**order)
+
+    def test_all_of_them_four_at_once(self):
+        rui, bia = self.both()
+        names = {f"art__{i}": f"c{i}" for i in range(9)}
+        self.write(rui, a="a2", b="b2", twin="c1", **names)
+        self.write(bia, b="b3")
+        self.until(bia, {"a.png": "behind", "b.png": "both", "twin.png": "not-here"} | {f"art/{i}.png": "not-here" for i in range(9)})
+        self.has(bia, "art/8.png", 1)
+        self.silent(bia)
+        self.get(bia, "art/")
+        wait_until(lambda: len(bia.got("fetch")) == 4, 10, "never 4")
+        time.sleep(1)
+        self.assertEqual(len(bia.got("fetch")), 4)
+        self.assertEqual(self.about(bia)["left"], 9)
+        self.assertEqual(sum(line.get("get", {}).get("now") == "comes" for line in assets(bia).values()), 4)
+        self.get(bia, "")
+        self.answers(bia)
+        self.ends(bia, 30, done=11, both=1, failed=0)
+        self.assertEqual(self.about(bia)["have"], self.about(bia)["of"])
+        self.assertEqual({self.text(bia, f"art/{i}.png") for i in range(9)}, {f"c{i}" for i in range(9)})
+        self.assertEqual((self.text(bia, "a.png"), self.text(bia, "b.png"), self.text(bia, "twin.png")), ("a2", "b3", "c1"))
+        self.until(bia, {"b.png": "both"})
+
+    def test_stopped(self):
+        rui, bia = self.both()
+        self.write(rui, c="c1", d="d1")
+        self.until(bia, {"c.png": "not-here", "d.png": "not-here"})
+        self.has(bia, "d.png", 1)
+        self.silent(bia)
+        self.get(bia, "c.png", "d.png")
+        self.orders(bia, "fetch", 2)
+        self.press(bia, "team.stop-get", id=PROJECT, paths=["c.png"])
+        self.orders(bia, "stop", 1)
+        self.assertEqual(self.about(bia)["left"], 1)
+        bia.tell(answers={"fetch": None})
+        time.sleep(0.2)
+        self.get(bia, "c.png")  # wanted again after all
+        self.ends_with(bia, c="c1")
+        self.press(bia, "team.stop-get", id=PROJECT, paths=[""])
+        self.ends(bia)
+        self.assertFalse((self.game(bia) / "d.png").exists())
+
+    def ends_with(self, pc, **files):
+        for name, text in files.items():
+            wait_until(lambda name=name, text=text: (self.game(pc) / f"{name}.png").exists() and self.text(pc, f"{name}.png") == text, 15, f"{name} never was {text}: {self.about(pc)}")
+
+    def test_no_room(self):
+        rui, bia = self.both()
+        self.write(rui, c="c1")
+        self.until(bia, {"c.png": "not-here"})
+        self.again(bia, rui, "--team-room", "1000")
+        self.get(bia, "c.png")
+        self.ends(bia, done=0)
+        self.assertIn("5.0 GB more", self.about(bia)["problem"])
+        self.assertEqual(bia.got("fetch"), [])
+
+    def again(self, pc, other, *extra):
+        """Its host starts once more, with these, and meets the other one."""
+        if pc.process.poll() is None:
+            pc.end()
+        self.say_off(other, pc)
+        pc.start("--team-rest", str(REST), "--team-bin", str(self.place / "bin"), *extra)
+        wait_until(lambda: pc.page.call("team.projects")["projects"], 10, "the project is not there")
+        self.connect(pc, other)
+
+    def say_off(self, pc, other):
+        pc.says("is-off", id=other.id)
+        self.has_way(pc, other, "off")
+
+
+class Wrong(Many):
+    test_all_of_them_four_at_once = test_stopped = test_no_room = None
+
+    def asked(self, **files):
+        """Rui has a2, and Bia pressed for it, and her program has not brought it yet."""
+        rui, bia = self.both()
+        self.write(rui, a="a2")
+        self.until(bia, {"a.png": "behind"})
+        self.has(bia, "a.png", 1)
+        self.silent(bia)
+        self.get(bia, "a.png")
+        self.orders(bia, "fetch", 1)
+        return rui, bia
+
+    def test_changed_here_meanwhile(self):
+        _, bia = self.asked()
+        self.write(bia, a="a3")
+        self.answers(bia)
+        self.ends(bia, done=0, both=1)
+        self.assertEqual(self.text(bia, "a.png"), "a3")
+        self.until(bia, {"a.png": "both"})
+
+    def test_open_in_a_program(self):
+        _, bia = self.asked()
+        with open(self.game(bia) / "a.png", "rb"):  # Python lets nobody delete it meanwhile
+            self.answers(bia)
+            wait_until(lambda: assets(bia)["a.png"].get("get", {}).get("now") == "open", 10, "it does not wait")
+            self.assertIn("python", assets(bia)["a.png"]["get"]["why"].lower())
+            self.assertEqual(self.text(bia, "a.png"), "a1")
+        self.ends(bia, done=1)
+        self.assertEqual(self.text(bia, "a.png"), "a2")
+
+    def test_the_other_goes_off(self):
+        rui, bia = self.asked()
+        self.part(rui, bia)
+        wait_until(lambda: "nobody" in assets(bia)["a.png"]["get"]["why"], 10, "it does not say so")
+        bia.tell(answers={"fetch": None})
+        self.connect(rui, bia)
+        self.ends(bia, done=1)
+        self.assertEqual(self.text(bia, "a.png"), "a2")
+
+    def test_wrong_content(self):
+        rui, bia = self.asked()
+        rui.tell(answers={"hash": []})  # its host does not see the change
+        time.sleep(0.2)
+        self.write(rui, a="xx")
+        self.answers(bia)
+        wait_until(lambda: assets(bia)["a.png"]["get"]["why"] == "nobody-has-it", 10, "it does not say so")
+        self.assertEqual((self.text(bia, "a.png"), self.parts(bia)), ("a1", []))
+
+    def test_a_newer_one_meanwhile(self):
+        rui, bia = self.asked()
+        self.write(rui, a="a3")
+        self.orders(bia, "stop", 1)
+        self.orders(bia, "fetch", 2)
+        self.answers(bia)
+        self.ends(bia, done=1)
+        self.assertEqual((self.text(bia, "a.png"), self.parts(bia)), ("a3", []))
+        self.until(bia, {})
+
+    def test_killed_at_each_step(self):
+        rui, bia = self.both()
+        kept = self.place / "bin"
+        for i, step in enumerate(("whole", "held", "second name", "bin", "put", "took")):
+            with self.subTest(step):
+                mine, new = f"mine{i}", f"new{i}"
+                self.write(bia, a=mine)
+                self.until(rui, {"a.png": "behind"})
+                self.write(rui, a=mine)
+                self.until(rui, {})
+                self.write(rui, a=new)
+                self.until(bia, {"a.png": "behind"})
+                self.again(bia, rui, "--team-dies", step)
+                self.has(bia, "a.png", 1)
+                self.get(bia, "a.png")
+                bia.process.wait(20)
+                self.assertIn(self.text(bia, "a.png"), (mine, new))
+                self.again(bia, rui)
+                self.until(bia, {})
+                self.sees_all(rui, bia)
+                self.assertEqual(self.text(bia, "a.png"), new)
+                self.assertEqual([file.name for file in self.game(bia).glob("*(mine*")], [])
+                self.assertEqual({file.read_text(encoding="utf-8") for file in kept.iterdir()}, {mine})
+                self.assertEqual(self.parts(bia), [])
+                self.assertEqual(list(assets(bia)), ["a.png", "b.png"])
+                self.until(rui, {})
+                for file in kept.iterdir():
+                    file.unlink()
 
 
 if __name__ == "__main__":

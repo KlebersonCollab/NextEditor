@@ -86,6 +86,8 @@ void Team::TakeLine(HostBase& host, const Json& line) {
         m_meeting.TakeHash(line.at("path"), line.at("file"));
     } else if (kind == "failed" && line.value("what", "") == "hash") {
         m_meeting.TakeHash(line.at("path"), ""); // another program holds it, or it is gone again: nothing for the log
+    } else if (kind == "whole" || kind == "piece-count" || (kind == "failed" && line.value("what", "") == "fetch")) {
+        m_meeting.TakeFetched(line);
     } else if (kind == "failed" || kind == "bad-command") {
         TakeFailure(host, line);
     }

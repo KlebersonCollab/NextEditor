@@ -40,6 +40,9 @@
 ///                          without it has none
 ///   --team-relay <address> the relay of a team whose door is on this computer
 ///   --team-rest <seconds>  how long nobody may have changed a shared file before it counts, in a check
+///   --team-bin <folder>    stands for the Recycle Bin in a check, where nothing goes to the true one
+///   --team-room <bytes>    what the disk has left, in a check
+///   --team-dies <step>     where a download ends the host, in a check
 namespace {
 
 namespace fs = std::filesystem;
@@ -98,6 +101,9 @@ Arguments Parse() {
         else if (name == L"--nextlink") arguments.host.team.link = fs::absolute(value);
         else if (name == L"--team-relay") arguments.host.team.relay = text;
         else if (name == L"--team-rest") arguments.host.team.rest = std::wcstod(values[i], nullptr);
+        else if (name == L"--team-bin") arguments.host.team.bin = fs::absolute(value);
+        else if (name == L"--team-room") arguments.host.team.room = std::wcstoull(values[i], nullptr, 10);
+        else if (name == L"--team-dies") arguments.host.team.diesAt = text;
         else arguments.isUnderstood = false;
     }
     LocalFree(values);
