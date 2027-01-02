@@ -48,6 +48,11 @@ pub fn build(b: *std.Build) void {
             "remote/channel_linux.cpp",
             "remote/kept_pipe_linux.cpp",
             "settings/settings.cpp",
+            "code/text_buffer.cpp",
+            "code/text_find.cpp",
+            "code/languages.cpp",
+            "code/syntax.cpp",
+            "code/blocks.cpp",
             "platform/stb.cpp",
             "platform/linux_smoke_main.cpp",
         }, .flags = &linux_flags });
