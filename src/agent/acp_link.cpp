@@ -8,7 +8,11 @@
 #include <map>
 #include <ranges>
 #include <utility>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <cstdlib>
+#endif
 
 namespace next {
 namespace {
@@ -277,8 +281,15 @@ std::optional<TaskList> TasksIn(const std::string& text) {
 }
 
 fs::path EnvPath(const wchar_t* name) {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH] = {};
     return GetEnvironmentVariableW(name, buf, MAX_PATH) ? fs::path(buf) : fs::path();
+#else
+    if (!name) return {};
+    const std::string key = PathText(fs::path(name));
+    const char* val = std::getenv(key.c_str());
+    return val && *val ? fs::path(val) : fs::path();
+#endif
 }
 
 } // namespace
