@@ -281,14 +281,22 @@ bool OpenProviderLogin(ChildProcess& process, const ProviderSpec& spec, const fs
     std::vector<std::string> args = isLogin ? spec.loginArgs : spec.logoutArgs;
     if (args.empty() && isLogin) args = {"login"};
     if (args.empty() && !isLogin) args = {"logout"};
+#ifdef _WIN32
     if (spec.id == "antigravity" && !accountFolder.empty()) {
-        args.emplace_back("--gemini-dir");
-        args.push_back(PathText(accountFolder));
-        args.emplace_back("--app-data-dir");
-        args.push_back(PathText(accountFolder / "antigravity-cli"));
+        if (!isLogin) return false; // agy logout has no --gemini-dir/--app-data-dir flags; avoid signing out the default account
+        args = {"acp", "--login", "--gemini-dir", PathText(accountFolder), "--app-data-dir", PathText(accountFolder / "antigravity-cli")};
     }
     const bool isCheck = !spec.isCustom && spec.program.extension() == ".py"; // which has nobody to read a window
     const std::wstring env = VariablesOfAgent(spec.program, spec.id == "antigravity" ? "" : spec.envHomeVar, accountFolder);
+#else
+    if (spec.id == "antigravity" && !accountFolder.empty()) {
+        std::error_code ec;
+        fs::create_directories(accountFolder, ec);
+        args = {isLogin ? "login" : "logout"};
+    }
+    const bool isCheck = !spec.isCustom && spec.program.extension() == ".py"; // which has nobody to read a window
+    const std::wstring env = VariablesOfAgent(spec.program, spec.id == "antigravity" ? "HOME" : spec.envHomeVar, accountFolder);
+#endif
     if (!PrepareProgramLaunch(program, args)) return false;
     if (isCheck) return process.Start(program, args, HomeOfUser(), env);
     return process.StartInTerminal(program, args, env, HomeOfUser());

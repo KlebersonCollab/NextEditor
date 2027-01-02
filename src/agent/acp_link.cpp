@@ -1,4 +1,5 @@
 #include "agent/acp_link.h"
+#include "agent/agy_link.h"
 #include "platform/agent_ceiling.h"
 #include "platform/files.h"
 #include <algorithm>
@@ -498,6 +499,7 @@ std::string AcpLink::Launch(const LinkStart& start, SessionCallback onSession, M
     std::vector<std::string> arguments = start.args;
     if (m_asksAll) arguments.insert(std::ranges::find(arguments, "stdio"), {"--plugin-dir", PathText(asks)});
     if (arguments.empty()) arguments = m_isAntigravity ? std::vector<std::string>{"acp", "--stdio"} : std::vector<std::string>{"acp"};
+#ifdef _WIN32
     if (m_isAntigravity && !start.account.empty()) {
         arguments.emplace_back("--gemini-dir");
         arguments.push_back(PathText(start.account));
@@ -509,7 +511,23 @@ std::string AcpLink::Launch(const LinkStart& start, SessionCallback onSession, M
     fs::path executable = start.program;
     if (!PrepareProgramLaunch(executable, arguments)) return "Could not prepare ACP agent executable";
 
+    if (m_isAntigravity) {
+        const std::string accountId = start.account.empty() ? std::string() : start.account.filename().string();
+        if (AgyLink::HasSavedSecretFor(accountId)) AgyLink::ActivateSecretFor(accountId);
+    }
     const std::wstring env = VariablesOfAgent(start.program, m_isAntigravity ? "" : m_isGrok ? "GROK_HOME" : start.envHomeVar, start.account, m_isOpenCode && !m_startedFree ? std::pair<std::string, std::string>("OPENCODE_CONFIG_CONTENT", SettingsThatAsk()) : std::pair<std::string, std::string>());
+#else
+    if (m_isAntigravity && m_startedFree) arguments.emplace_back("--dangerously-skip-permissions");
+
+    fs::path executable = start.program;
+    if (!PrepareProgramLaunch(executable, arguments)) return "Could not prepare ACP agent executable";
+
+    if (m_isAntigravity) {
+        const std::string accountId = start.account.empty() ? std::string() : start.account.filename().string();
+        if (AgyLink::HasSavedSecretFor(accountId)) AgyLink::ActivateSecretFor(accountId);
+    }
+    const std::wstring env = VariablesOfAgent(start.program, m_isAntigravity ? "HOME" : m_isGrok ? "GROK_HOME" : start.envHomeVar, start.account, m_isOpenCode && !m_startedFree ? std::pair<std::string, std::string>("OPENCODE_CONFIG_CONTENT", SettingsThatAsk()) : std::pair<std::string, std::string>());
+#endif
     if (!m_process.Start(executable, arguments, start.folder, env, [](void* started) { GetAgentCeiling().Hold(started); }))
         return "ACP agent could not be started";
 

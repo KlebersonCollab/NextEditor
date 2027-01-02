@@ -241,6 +241,28 @@ bool ChildProcess::StartWithChildren(const fs::path& program, const std::vector<
 }
 
 bool ChildProcess::StartInTerminal(const fs::path& program, const std::vector<std::string>& arguments, const std::wstring& variables, const fs::path& folder) {
+    struct TerminalSpec {
+        const wchar_t* name;
+        std::vector<std::string> prefix;
+    };
+    static const TerminalSpec kTerminals[] = {
+        {L"ptyxis", {"-s", "--"}},
+        {L"gnome-terminal", {"--wait", "--"}},
+        {L"x-terminal-emulator", {"-e"}},
+        {L"konsole", {"-e"}},
+        {L"alacritty", {"-e"}},
+        {L"kitty", {"--"}},
+        {L"wezterm", {"start", "--"}},
+        {L"xterm", {"-e"}},
+    };
+    for (const TerminalSpec& spec : kTerminals) {
+        const fs::path terminal = FindProgram(spec.name);
+        if (terminal.empty()) continue;
+        std::vector<std::string> wrapped = spec.prefix;
+        wrapped.push_back(program.string());
+        wrapped.insert(wrapped.end(), arguments.begin(), arguments.end());
+        return Begin(terminal, wrapped, folder, variables, true, nullptr);
+    }
     return Begin(program, arguments, folder, variables, true, nullptr);
 }
 

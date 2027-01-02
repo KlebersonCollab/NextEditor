@@ -2,6 +2,7 @@
 #include "agent/agent_link.h"
 #include "platform/process.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -66,8 +67,18 @@ public:
     static bool AskAside(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& folder, const std::string& question);
     /// Launches `agy --output-format text --disable-slash-commands --no-server -p=<prompt>` to generate a short conversation title.
     static bool AskTitle(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& folder, const std::string& prompt);
-    /// Launches `agy usage` to fetch quota limits asynchronously.
-    static bool AskUsage(ChildProcess& process, const std::filesystem::path& program);
+    /// Launches `agy usage` to fetch quota limits asynchronously (for an extra account on POSIX, isolates via HOME).
+    static bool AskUsage(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& accountFolder = {});
+
+    /// Cross-platform OS keyring helpers for Antigravity's single unified Google OAuth slot
+    /// (libsecret on Linux, Windows Credential Manager on Windows).
+    static std::optional<std::string> ReadActiveSecret();
+    static bool WriteActiveSecret(const std::string& secret);
+    static bool ClearActiveSecret();
+    static bool HasSavedSecretFor(const std::string& accountId);
+    static bool SaveActiveSecretFor(const std::string& accountId);
+    static bool ActivateSecretFor(const std::string& accountId);
+    static bool ForgetSecretFor(const std::string& accountId);
 };
 
 } // namespace next
