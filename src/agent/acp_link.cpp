@@ -175,6 +175,15 @@ std::string ToolInside(const std::string& name, const Json& input) {
     return name == "use_tool" && PartOf(input, "tool_input").is_object() ? EditorNameOf(TextOf(input, "tool_name")) : "";
 }
 
+/// Antigravity calls lazy MCP tools through `call_mcp_tool` with ServerName, ToolName and Arguments.
+std::string LazyMcpInside(const std::string& /*name*/, const Json& input, Json& argsOut) {
+    if (!input.is_object() || !PartOf(input, "Arguments").is_object()) return "";
+    const std::string server = TextOf(input, "ServerName"), tool = TextOf(input, "ToolName");
+    if (server.empty() || tool.empty()) return "";
+    argsOut = Json(PartOf(input, "Arguments"));
+    return "mcp__" + server + "__" + tool;
+}
+
 /// What an agent asks about when it tells that only as content: a change of a file, or its command and then the words about it.
 Json InputFrom(const Json& content) {
     std::vector<Json> changes;
@@ -938,8 +947,14 @@ void AcpLink::FillTool(const std::string& id, const Json& update, std::vector<Js
     if (!tool.input.empty() || !input.is_object() || input.empty()) return;
     // The title of an update is mostly a sentence about the work, so a name that is known stays.
     if (const std::string title = EditorNameOf(TextOf(update, "title")); !title.empty() && (!tool.isNamed || title.starts_with("mcp__"))) tool.name = EditorNameOf(ToolNameOf(update));
-    tool.input = input;
-    TellTool(id, tool.name, input, out); // the same id, so the entry on the screen takes it
+    Json innerArgs;
+    if (const std::string inner = LazyMcpInside(tool.name, input, innerArgs); !inner.empty()) {
+        tool.name = inner;
+        tool.input = std::move(innerArgs);
+    } else {
+        tool.input = input;
+    }
+    TellTool(id, tool.name, tool.input, out); // the same id, so the entry on the screen takes it
 }
 
 void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
@@ -980,6 +995,12 @@ void AcpLink::HandleSessionUpdate(const Json& update, std::vector<Json>& out) {
         if (const std::string inside = m_isGrok ? ToolInside(name, input) : ""; !inside.empty()) {
             name = inside;
             input = Json(PartOf(input, "tool_input"));
+        } else {
+            Json innerArgs;
+            if (const std::string inner = LazyMcpInside(name, input, innerArgs); !inner.empty()) {
+                name = inner;
+                input = std::move(innerArgs);
+            }
         }
         TellTool(id, name, input, out);
         if (!id.empty()) m_openTools[id] = {name, !TextOf(update, "title").empty() || !TextOf(update, "name").empty(), std::move(input)};

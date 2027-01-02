@@ -116,17 +116,24 @@ struct RemoteChannel::State {
         const unsigned long pid = PeerPid(fd);
         std::string buf;
         char chunk[4096];
-        for (;;) {
-            const ssize_t n = ::read(fd, chunk, sizeof(chunk));
-            if (n <= 0) break;
-            buf.append(chunk, static_cast<size_t>(n));
-            if (buf.find('\n') != std::string::npos) break;
-        }
-        const size_t nl = buf.find('\n');
-        std::string line = nl == std::string::npos ? buf : buf.substr(0, nl);
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        while (!stopping) {
+            size_t nl = buf.find('\n');
+            while (nl == std::string::npos) {
+                const ssize_t n = ::read(fd, chunk, sizeof(chunk));
+                if (n <= 0) {
+                    if (n < 0 && errno == EINTR) continue;
+                    ::close(fd);
+                    --clients;
+                    return;
+                }
+                buf.append(chunk, static_cast<size_t>(n));
+                nl = buf.find('\n');
+            }
+            std::string line = buf.substr(0, nl);
+            buf.erase(0, nl + 1);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty()) continue;
 
-        if (!line.empty()) {
             auto req = std::make_shared<RemoteRequest>(std::move(line), pid);
             {
                 const std::scoped_lock lock(mutex);
@@ -137,15 +144,18 @@ struct RemoteChannel::State {
                 std::string out = *answer;
                 if (out.empty() || out.back() != '\n') out.push_back('\n');
                 size_t sent = 0;
+                bool ok = true;
                 while (sent < out.size()) {
                     const ssize_t n = ::write(fd, out.data() + sent, out.size() - sent);
                     if (n < 0) {
                         if (errno == EINTR) continue;
+                        ok = false;
                         break;
                     }
                     sent += static_cast<size_t>(n);
                 }
                 req->MarkSent();
+                if (!ok) break;
             }
         }
         ::close(fd);
