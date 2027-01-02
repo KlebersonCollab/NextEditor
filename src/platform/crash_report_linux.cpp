@@ -92,7 +92,38 @@ void WriteLog(std::string_view level, std::string_view source, std::string_view 
     g_logStream.flush();
 }
 
-bool StartHangReport(unsigned long /*thread*/, int /*seconds*/) { return false; }
+bool StartHangReport(unsigned long thread, int seconds) {
+    if (seconds <= 0) return false;
+    std::lock_guard lock(g_logMutex);
+    if (g_crashFolder.empty()) return false;
+    const fs::path folder = g_crashFolder;
+    const fs::path log = g_logFile;
+    std::thread([folder, log, thread, seconds] {
+        std::this_thread::sleep_for(std::chrono::seconds(seconds));
+        std::error_code ec;
+        fs::create_directories(folder, ec);
+        const fs::path out = folder / ("hang_" + FileStampNow() + ".txt");
+        std::ofstream f(out, std::ios::binary | std::ios::trunc);
+        if (!f.is_open()) return;
+        f << "NextEditor Linux Hang Report\n"
+          << "Time: " << TimestampNow() << "\n"
+          << "Thread: " << thread << "\n"
+          << "PID: " << ::getpid() << "\n";
+        if (std::ifstream status("/proc/self/status"); status.is_open()) {
+            f << "\n--- /proc/self/status ---\n" << status.rdbuf();
+        }
+        if (!log.empty()) {
+            if (std::ifstream l(log, std::ios::binary); l.is_open()) {
+                std::ostringstream ss;
+                ss << l.rdbuf();
+                const std::string text = ss.str();
+                const size_t from = text.size() > 8192 ? text.size() - 8192 : 0;
+                f << "\n--- log tail ---\n" << text.substr(from) << "\n";
+            }
+        }
+    }).detach();
+    return true;
+}
 
 void HangOnPurpose(int seconds) {
     if (seconds > 0) std::this_thread::sleep_for(std::chrono::seconds(seconds));
@@ -102,12 +133,21 @@ void CrashOnPurpose(std::string_view kind) {
     if (kind == "abort") std::abort();
 }
 
-int WriteCrashReport(const std::string& /*request*/, const fs::path& /*log*/, const fs::path& /*opened*/, const std::vector<std::string>& /*carried*/) {
+int WriteCrashReport(const std::string& request, const fs::path& log, const fs::path& /*opened*/, const std::vector<std::string>& /*carried*/) {
+    std::error_code ec;
+    if (!g_crashFolder.empty()) fs::create_directories(g_crashFolder, ec);
+    const fs::path out = g_crashFolder.empty() ? fs::path("crash_" + FileStampNow() + ".txt") : g_crashFolder / ("crash_" + FileStampNow() + ".txt");
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) return 1;
+    f << "NextEditor Linux Crash Report\nTime: " << TimestampNow() << "\nRequest: " << request << "\nPID: " << ::getpid() << "\n";
+    if (!log.empty()) {
+        if (std::ifstream l(log, std::ios::binary); l.is_open()) f << "\n--- log ---\n" << l.rdbuf();
+    }
     return 0;
 }
 
-int WriteHangReport(const std::string& /*request*/, const fs::path& /*log*/) {
-    return 0;
+int WriteHangReport(const std::string& request, const fs::path& log) {
+    return WriteCrashReport(request, log, {}, {});
 }
 
 std::optional<CrashSummary> ReadCrashSummary(const fs::path& folder) {

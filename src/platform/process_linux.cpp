@@ -161,7 +161,22 @@ std::vector<std::string> SplitFields(std::string_view line) {
 }
 
 void EndWithEditor(void* /*process*/) {}
-bool IsChildOfEditor(void* /*process*/) { return false; }
+bool IsChildOfEditor(void* process) {
+    const pid_t pid = static_cast<pid_t>(reinterpret_cast<intptr_t>(process));
+    if (pid <= 0) return false;
+    const std::string statPath = "/proc/" + std::to_string(pid) + "/stat";
+    const int fd = ::open(statPath.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[512] = {};
+    const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
+    ::close(fd);
+    if (n <= 0) return false;
+    const char* closeParen = std::strrchr(buf, ')');
+    if (!closeParen) return false;
+    long ppid = 0;
+    if (std::sscanf(closeParen + 2, "%*c %ld", &ppid) != 1) return false;
+    return ppid == static_cast<long>(::getpid());
+}
 
 WaitingProgram CreateWaiting(const fs::path& /*program*/, const std::vector<std::string>& /*arguments*/, const fs::path& /*folder*/, const std::wstring& /*variables*/) {
     WaitingProgram waiting;

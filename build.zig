@@ -131,6 +131,11 @@ pub fn build(b: *std.Build) void {
         const voice_l_exe = b.addExecutable(.{ .name = "nextvoice", .root_module = voice_l });
         b.installArtifact(voice_l_exe);
 
+        const link_l = cargo(b, &.{});
+        const link_l_program = b.addInstallBinFile(b.path("zig-out/link/release/nextlink"), "nextlink");
+        link_l_program.step.dependOn(&link_l.step);
+        b.step("link", "Build nextlink, with cargo").dependOn(&link_l_program.step);
+
         const linux_run = b.addRunArtifact(linux_exe);
         linux_run.step.dependOn(b.getInstallStep());
         if (b.args) |args| linux_run.addArgs(args);
