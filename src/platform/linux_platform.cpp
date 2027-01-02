@@ -22,6 +22,7 @@
 #include "platform/web_send.h"
 #include "platform/windows_log.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -38,6 +39,67 @@
 namespace next {
 
 namespace fs = std::filesystem;
+
+namespace {
+
+// Real FIPS 180-4 SHA-256 implementation (zero external dependency).
+std::array<unsigned char, 32> ComputeSha256(std::string_view data) {
+    static constexpr uint32_t k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    };
+    auto rotr = [](uint32_t x, uint32_t n) { return (x >> n) | (x << (32 - n)); };
+    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+
+    std::vector<unsigned char> msg(data.begin(), data.end());
+    const uint64_t bitLen = static_cast<uint64_t>(msg.size()) * 8;
+    msg.push_back(0x80);
+    while ((msg.size() % 64) != 56) msg.push_back(0);
+    for (int i = 7; i >= 0; --i) msg.push_back(static_cast<unsigned char>((bitLen >> (i * 8)) & 0xFF));
+
+    for (size_t offset = 0; offset < msg.size(); offset += 64) {
+        uint32_t w[64]{};
+        for (int i = 0; i < 16; ++i) {
+            w[i] = (uint32_t(msg[offset + i * 4]) << 24) | (uint32_t(msg[offset + i * 4 + 1]) << 16) |
+                   (uint32_t(msg[offset + i * 4 + 2]) << 8) | uint32_t(msg[offset + i * 4 + 3]);
+        }
+        for (int i = 16; i < 64; ++i) {
+            const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; ++i) {
+            const uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const uint32_t ch = (e & f) ^ ((~e) & g);
+            const uint32_t temp1 = hh + S1 + ch + k[i] + w[i];
+            const uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            const uint32_t temp2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + temp1;
+            d = c; c = b; b = a; a = temp1 + temp2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    std::array<unsigned char, 32> out{};
+    for (int i = 0; i < 8; ++i) {
+        out[i * 4] = static_cast<unsigned char>((h[i] >> 24) & 0xFF);
+        out[i * 4 + 1] = static_cast<unsigned char>((h[i] >> 16) & 0xFF);
+        out[i * 4 + 2] = static_cast<unsigned char>((h[i] >> 8) & 0xFF);
+        out[i * 4 + 3] = static_cast<unsigned char>(h[i] & 0xFF);
+    }
+    return out;
+}
+
+} // namespace
 
 // ─── secret_text.h ──────────────────────────────────────────────────────────
 
@@ -97,32 +159,79 @@ std::optional<std::string> FromHex(std::string_view hex) {
 // ─── file_hash.h ────────────────────────────────────────────────────────────
 
 std::string HashOfFile(const fs::path& file) {
+    std::error_code ec;
+    if (!fs::exists(file, ec)) return {};
     const std::string data = ReadFile(file);
-    if (data.empty() && !fs::exists(file)) return {};
-    std::array<unsigned char, 32> digest{};
-    for (size_t lane = 0; lane < 4; ++lane) {
-        uint64_t h = 14695981039346656037ull ^ (lane * 0x9e3779b97f4a7c15ull);
-        for (unsigned char c : data) h = (h ^ c) * 1099511628211ull;
-        for (size_t b = 0; b < 8; ++b) digest[lane * 8 + b] = static_cast<unsigned char>((h >> (b * 8)) & 0xFFu);
-    }
+    const auto digest = ComputeSha256(data);
     return HexOf({reinterpret_cast<const char*>(digest.data()), digest.size()});
 }
 
 // ─── file_types.h / shortcut.h ──────────────────────────────────────────────
 
-std::string RegisterMenu(const fs::path&, const std::wstring&) { return "Not implemented on Linux yet"; }
-std::string UnregisterMenu(const std::wstring&) { return {}; }
-std::string RegisterWorkspaces(const fs::path&, const std::wstring&) { return "Not implemented on Linux yet"; }
+namespace {
+fs::path DesktopFilePath() {
+    fs::path dataHome;
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) dataHome = xdg;
+    else if (const char* home = std::getenv("HOME"); home && *home) dataHome = fs::path(home) / ".local/share";
+    return dataHome.empty() ? fs::path{} : dataHome / "applications/nexteditor.desktop";
+}
+fs::path NextCommandLink() {
+    const char* home = std::getenv("HOME");
+    return home && *home ? fs::path(home) / ".local/bin/next" : fs::path{};
+}
+} // namespace
+
+std::string RegisterMenu(const fs::path& icon, const std::wstring&) {
+    const fs::path desktop = DesktopFilePath();
+    if (desktop.empty()) return "HOME is not set";
+    const std::string content = std::format(
+        "[Desktop Entry]\nType=Application\nName=NextEditor\nExec={} %F\nIcon={}\nCategories=Development;TextEditor;\nMimeType=text/plain;inode/directory;\nTerminal=false\n",
+        PathText(OwnProgram()), PathText(icon));
+    return WriteWhole(desktop, content);
+}
+std::string UnregisterMenu(const std::wstring&) {
+    std::error_code ec;
+    if (const fs::path desktop = DesktopFilePath(); !desktop.empty()) fs::remove(desktop, ec);
+    return ec ? ec.message() : std::string{};
+}
+std::string RegisterWorkspaces(const fs::path& icon, const std::wstring& classes) { return RegisterMenu(icon, classes); }
 std::string UnregisterWorkspaces(const std::wstring&) { return {}; }
-bool OpensWorkspaces(const std::wstring&) { return false; }
-std::string AddToPath(const fs::path&, const std::wstring&) { return "Not implemented on Linux yet"; }
-std::string RemoveFromPath(const fs::path&, const std::wstring&) { return {}; }
-std::string Register(const Registration&) { return "Not implemented on Linux yet"; }
-std::string Unregister(const Registration&) { return {}; }
-bool IsRegistered(const Registration&) { return false; }
+bool OpensWorkspaces(const std::wstring&) {
+    std::error_code ec;
+    const fs::path desktop = DesktopFilePath();
+    return !desktop.empty() && fs::exists(desktop, ec);
+}
+std::string AddToPath(const fs::path&, const std::wstring&) {
+    const fs::path link = NextCommandLink();
+    if (link.empty()) return "HOME is not set";
+    std::error_code ec;
+    fs::create_directories(link.parent_path(), ec);
+    fs::remove(link, ec);
+    fs::create_symlink(OwnProgram(), link, ec);
+    return ec ? ec.message() : std::string{};
+}
+std::string RemoveFromPath(const fs::path&, const std::wstring&) {
+    std::error_code ec;
+    if (const fs::path link = NextCommandLink(); !link.empty()) fs::remove(link, ec);
+    return ec ? ec.message() : std::string{};
+}
+std::string Register(const Registration& registration) {
+    if (const std::string err = RegisterMenu(registration.icon, registration.classes); !err.empty()) return err;
+    return AddToPath(registration.commands, registration.variables);
+}
+std::string Unregister(const Registration& registration) {
+    UnregisterMenu(registration.classes);
+    return RemoveFromPath(registration.commands, registration.variables);
+}
+bool IsRegistered(const Registration&) {
+    std::error_code ec;
+    const fs::path desktop = DesktopFilePath();
+    const fs::path link = NextCommandLink();
+    return !desktop.empty() && fs::exists(desktop, ec) && !link.empty() && fs::exists(link, ec);
+}
 
 void NameProgramForWindows() {}
-fs::path StartMenuOfUser() { return {}; }
+fs::path StartMenuOfUser() { return DesktopFilePath().parent_path(); }
 std::string KeepShortcut(const fs::path&, const fs::path&) { return {}; }
 
 // ─── ico.h / read_picture.h ─────────────────────────────────────────────────
@@ -133,7 +242,39 @@ bool IsIco(const fs::path& file) {
     return ext == ".ico";
 }
 
-Pixels ReadIco(const fs::path&) { return {}; }
+Pixels ReadIco(const fs::path& file) {
+    const std::string bytes = ReadFile(file);
+    if (bytes.size() < 6) return {};
+    const auto u16 = [&](size_t off) -> uint16_t {
+        return uint16_t(static_cast<unsigned char>(bytes[off])) | (uint16_t(static_cast<unsigned char>(bytes[off + 1])) << 8);
+    };
+    const auto u32 = [&](size_t off) -> uint32_t {
+        return uint32_t(static_cast<unsigned char>(bytes[off])) | (uint32_t(static_cast<unsigned char>(bytes[off + 1])) << 8) |
+               (uint32_t(static_cast<unsigned char>(bytes[off + 2])) << 16) | (uint32_t(static_cast<unsigned char>(bytes[off + 3])) << 24);
+    };
+    if (u16(0) != 0 || u16(2) != 1) return {};
+    const uint16_t count = u16(4);
+    if (bytes.size() < 6 + static_cast<size_t>(count) * 16) return {};
+    int bestScore = -1;
+    uint32_t bestOffset = 0, bestSize = 0;
+    for (uint16_t i = 0; i < count; ++i) {
+        const size_t e = 6 + static_cast<size_t>(i) * 16;
+        const int w = bytes[e] == 0 ? 256 : static_cast<unsigned char>(bytes[e]);
+        const int h = bytes[e + 1] == 0 ? 256 : static_cast<unsigned char>(bytes[e + 1]);
+        const uint32_t size = u32(e + 8);
+        const uint32_t off = u32(e + 12);
+        if (off + size > bytes.size()) continue;
+        if (w * h > bestScore) {
+            bestScore = w * h;
+            bestOffset = off;
+            bestSize = size;
+        }
+    }
+    if (bestScore < 0 || bestSize == 0) return {};
+    const std::vector<unsigned char> slice(bytes.begin() + bestOffset, bytes.begin() + bestOffset + bestSize);
+    const PictureRead decoded = ReadPicture(slice, 0);
+    return decoded.pixels;
+}
 
 bool IsTransparent(const std::vector<unsigned char>& rgba) {
     for (size_t i = 3; i < rgba.size(); i += 4)

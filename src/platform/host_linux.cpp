@@ -5,11 +5,14 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <future>
 #include <imgui.h>
 #include <imgui_impl_opengl3.h>
@@ -525,13 +528,71 @@ bool Host::CopySecret(const std::string& token) const {
 
 void Host::OpenFolder(const fs::path& folder) const { OpenWithXdg(folder); }
 
+std::string MoveToTrashLinux(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(fs::symlink_status(path, ec))) return "File does not exist";
+    fs::path dataHome;
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) dataHome = xdg;
+    else if (const char* home = std::getenv("HOME"); home && *home) dataHome = fs::path(home) / ".local/share";
+    else return "HOME is not set";
+
+    const fs::path trashFiles = dataHome / "Trash/files";
+    const fs::path trashInfo = dataHome / "Trash/info";
+    fs::create_directories(trashFiles, ec);
+    fs::create_directories(trashInfo, ec);
+    if (ec) return ec.message();
+
+    const fs::path abs = fs::absolute(path, ec);
+    std::string base = path.filename().string();
+    std::string destName = base;
+    for (int i = 1; fs::exists(trashFiles / destName, ec) || fs::exists(trashInfo / (destName + ".trashinfo"), ec); ++i) {
+        destName = base + "." + std::to_string(i);
+    }
+
+    std::string encoded;
+    for (unsigned char c : abs.string()) {
+        if (std::isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            encoded.push_back(static_cast<char>(c));
+        } else {
+            static constexpr char kHex[] = "0123456789ABCDEF";
+            encoded.push_back('%');
+            encoded.push_back(kHex[c >> 4]);
+            encoded.push_back(kHex[c & 0xF]);
+        }
+    }
+
+    const time_t now = std::time(nullptr);
+    struct tm local{};
+    ::localtime_r(&now, &local);
+    char stamp[32]{};
+    std::snprintf(stamp, sizeof(stamp), "%04d-%02d-%02dT%02d:%02d:%02d",
+                  local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                  local.tm_hour, local.tm_min, local.tm_sec);
+
+    const fs::path infoPath = trashInfo / (destName + ".trashinfo");
+    if (std::FILE* f = std::fopen(infoPath.c_str(), "wb")) {
+        std::fprintf(f, "[Trash Info]\nPath=%s\nDeletionDate=%s\n", encoded.c_str(), stamp);
+        std::fclose(f);
+    } else {
+        return "Could not write trash metadata";
+    }
+
+    const fs::path target = trashFiles / destName;
+    fs::rename(path, target, ec);
+    if (ec) {
+        fs::remove(infoPath, ec);
+        return ec.message();
+    }
+    return {};
+}
+
 std::string Host::MoveToBin(const fs::path& path) const {
     if (m_state->hidden) {
         std::error_code ec;
         fs::remove_all(path, ec);
         return ec ? ec.message() : std::string{};
     }
-    return "Trash is not implemented on Linux yet";
+    return MoveToTrashLinux(path);
 }
 
 std::string Host::GraphicsCard() const { return m_state->graphicsCard; }
