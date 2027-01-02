@@ -445,7 +445,25 @@ void Host::LoseCard() {
     ++g_card;
 }
 
-bool Host::UseKeyboard(unsigned long /*language*/) const { return false; }
+bool Host::UseKeyboard(unsigned long language) const {
+    const unsigned long primary = language & 0xFFFFu;
+    const char* layout = nullptr;
+    switch (primary) {
+    case 0x0416: layout = "br"; break;
+    case 0x0816: layout = "pt"; break;
+    case 0x0409: case 0x0809: layout = "us"; break;
+    case 0x0c0a: case 0x040a: layout = "es"; break;
+    case 0x040c: layout = "fr"; break;
+    case 0x0407: layout = "de"; break;
+    case 0x0410: layout = "it"; break;
+    case 0x0419: layout = "ru"; break;
+    case 0x0411: layout = "jp"; break;
+    case 0x0412: layout = "kr"; break;
+    default: return false;
+    }
+    const std::string cmd = std::string("setxkbmap ") + layout + " >/dev/null 2>&1";
+    return std::system(cmd.c_str()) == 0;
+}
 void Host::PressWithCtrl(unsigned long /*place*/) const {}
 
 void Host::PickFile(Later<fs::path>& result, const wchar_t* name, const wchar_t* pattern) const {
