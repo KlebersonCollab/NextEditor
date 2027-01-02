@@ -43,9 +43,11 @@ pub fn build(b: *std.Build) void {
             "platform/watch_linux.cpp",
             "platform/process_linux.cpp",
             "platform/programs_linux.cpp",
+            "platform/crash_report_linux.cpp",
             "terminal/pseudo_console_linux.cpp",
             "remote/channel_linux.cpp",
             "remote/kept_pipe_linux.cpp",
+            "settings/settings.cpp",
             "platform/stb.cpp",
             "platform/linux_smoke_main.cpp",
         }, .flags = &linux_flags });
