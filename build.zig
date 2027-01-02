@@ -9,7 +9,54 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode") orelse .ReleaseFast;
-    if (target.result.os.tag != .windows) @panic("the editor runs only on Windows for now");
+
+    // The program inside of containers, for Linux, in one file without libraries. Both are made on Windows in some seconds.
+    const nextbox = b.step("nextbox", "Build the program that goes into containers, for Linux");
+    for ([_]std.Target.Cpu.Arch{ .x86_64, .aarch64 }) |processor| {
+        const box = b.createModule(.{
+            .root_source_file = b.path("src/nextbox/main.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = processor, .os_tag = .linux, .abi = .musl }),
+            .optimize = .ReleaseSafe,
+            .strip = true,
+            .single_threaded = true,
+        });
+        const box_exe = b.addExecutable(.{ .name = b.fmt("nextbox-{s}", .{@tagName(processor)}), .root_module = box });
+        const placed = b.addInstallArtifact(box_exe, .{});
+        nextbox.dependOn(&placed.step);
+        b.getInstallStep().dependOn(&placed.step);
+    }
+
+    if (target.result.os.tag == .linux) {
+        const linux_host = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        for ([_][]const u8{ "imgui", "imgui/backends", "imgui/misc/cpp", "stb", "nlohmann" }) |path|
+            linux_host.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
+        linux_host.addCSourceFiles(.{ .root = b.path("thirdparty/imgui"), .files = &.{
+            "imgui.cpp",                   "imgui_draw.cpp",               "imgui_tables.cpp", "imgui_widgets.cpp",
+            "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_opengl3.cpp", "misc/cpp/imgui_stdlib.cpp",
+        }, .flags = &.{ "-std=c++23", "-DIMGUI_USE_WCHAR32" } });
+        linux_host.addIncludePath(b.path("src"));
+        linux_host.addCSourceFiles(.{ .root = b.path("src"), .files = &.{
+            "platform/host_linux.cpp", "platform/stb.cpp", "platform/linux_smoke_main.cpp",
+        }, .flags = &linux_flags });
+        linux_host.linkSystemLibrary("SDL3", .{});
+        linux_host.linkSystemLibrary("GL", .{});
+        linux_host.linkSystemLibrary("pthread", .{});
+        linux_host.linkSystemLibrary("dl", .{});
+
+        const linux_exe = b.addExecutable(.{ .name = "nexteditor-host-linux", .root_module = linux_host });
+        const linux_installed = b.addInstallArtifact(linux_exe, .{});
+        const linux_step = b.step("linux-host", "Build the Linux SDL3 + OpenGL3 host smoke executable");
+        linux_step.dependOn(&linux_installed.step);
+        b.getInstallStep().dependOn(&linux_installed.step);
+
+        const linux_run = b.addRunArtifact(linux_exe);
+        linux_run.step.dependOn(&linux_installed.step);
+        if (b.args) |args| linux_run.addArgs(args);
+        b.step("run", "Build and open the Linux host").dependOn(&linux_run.step);
+        return;
+    }
+
+    if (target.result.os.tag != .windows) @panic("the editor runs only on Windows and Linux for now");
     const official = b.option(bool, "official", "Only for the release workflow: the editor looks for newer releases on GitHub") orelse false;
     const resource: std.Build.Module.RcSourceFile = .{ .file = b.path("assets/nexteditor.rc"), .flags = b.dupeStrings(if (official) &.{ "/DVERSION=" ++ version, "/DVERSION_NUMBERS=" ++ version_numbers, "/DOFFICIAL" } else &.{ "/DVERSION=" ++ version, "/DVERSION_NUMBERS=" ++ version_numbers }) };
 
@@ -92,22 +139,6 @@ pub fn build(b: *std.Build) void {
     voice_exe.subsystem = .Windows;
     voice_exe.mingw_unicode_entry_point = true;
     b.installArtifact(voice_exe);
-
-    // The program inside of containers, for Linux, in one file without libraries. Both are made on Windows in some seconds.
-    const nextbox = b.step("nextbox", "Build the program that goes into containers, for Linux");
-    for ([_]std.Target.Cpu.Arch{ .x86_64, .aarch64 }) |processor| {
-        const box = b.createModule(.{
-            .root_source_file = b.path("src/nextbox/main.zig"),
-            .target = b.resolveTargetQuery(.{ .cpu_arch = processor, .os_tag = .linux, .abi = .musl }),
-            .optimize = .ReleaseSafe,
-            .strip = true,
-            .single_threaded = true,
-        });
-        const box_exe = b.addExecutable(.{ .name = b.fmt("nextbox-{s}", .{@tagName(processor)}), .root_module = box });
-        const placed = b.addInstallArtifact(box_exe, .{});
-        nextbox.dependOn(&placed.step);
-        b.getInstallStep().dependOn(&placed.step);
-    }
 
     // The folder that the installer and the zip have: the same files, where nextupdate.exe looks for them, with the licenses. nextlink.exe is added below.
     const release = b.step("release", "Write zig-out/release, for the installer and the zip");
@@ -210,6 +241,7 @@ const draws = [_][]const u8{ "platform/host.cpp", "platform/ico.cpp", "platform/
 /// What the host uses of the other folders of the editor.
 const shared_with_host = [_][]const u8{ "agent/claude_link.cpp", "pulls/forge_program.cpp", "remote/channel.cpp", "remote/kept_pipe.cpp", "remote/parameters.cpp", "settings/settings.cpp", "terminal/pseudo_console.cpp" };
 const flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" };
+const linux_flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DIMGUI_USE_WCHAR32" };
 
 /// Every .cpp of a folder whose path in it begins with `start` and with none of `others`, in the same order each time so that the
 /// cache is of use.
