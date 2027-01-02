@@ -6,6 +6,7 @@ What it has is in the folder of the variable FAKE_BOX_FOLDER. inside.json gives 
 (its bytes come in the place of the hello), runs (the ends of runs wait as long as it is there), left (something of a run is left).
 """
 import json
+import msvcrt
 import os
 import pathlib
 import socket
@@ -192,8 +193,17 @@ class Box:
 
 
 def record(event):
-    with open(FOLDER / "calls.jsonl", "a", encoding="utf-8") as calls:
-        calls.write(json.dumps(event) + "\n")
+    """One after the other: two that append at the same time write over each other on Windows."""
+    with open(FOLDER / "calls.lock", "ab") as turn:
+        while True:
+            try:
+                turn.seek(0)
+                msvcrt.locking(turn.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(0.001)
+        with open(FOLDER / "calls.jsonl", "a", encoding="utf-8") as calls:
+            calls.write(json.dumps(event) + "\n")
 
 
 def main():

@@ -1,0 +1,12 @@
+{
+  "id": "2027-01-02T11-33-06-a-change-of-a-shared-stand-in-broke-tests-of-other-classes-and-a-whole-push",
+  "title": "A change of a shared stand-in broke tests of other classes and a whole push",
+  "content": "Cause: fake_box.py got a new line in calls.jsonl and only EndTest was run before the commit; CarryTest and RunTest compare that list. Also two processes that append to one file on Windows overwrite each other. Fix: run every test file that imports the stand-in, and write under a lock.",
+  "source": "manual",
+  "tags": [],
+  "createdAt": "2027-01-02T11:33:06.231Z",
+  "occurrences": 1,
+  "lastSeenAt": "2027-01-02T11:33:06.231Z",
+  "technique": "testing",
+  "check": "grep -l the name of the stand-in in tests/*.py and run all of those with scripts/test.py before the commit"
+}

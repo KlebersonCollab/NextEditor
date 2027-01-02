@@ -339,7 +339,10 @@ class EndTest(BoxTest):
     def test_a_port_where_nothing_listens_any_more_is_closed_to_who_comes(self):
         inside = free_port()
         probe = self.begin({"forwardPorts": [inside]})
-        self.assertEqual(ask(probe.here(inside), b"x"), b"")
+        try:
+            self.assertEqual(ask(probe.here(inside), b"x"), b"")
+        except ConnectionResetError:  # closed before the "x" was read
+            pass
         self.assertFalse(probe.port(inside)["isInside"])
 
     def test_garbage_from_the_other_side_ends_it(self):
