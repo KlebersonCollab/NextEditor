@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <ctime>
 #include <sstream>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next {
 namespace {
@@ -27,14 +29,22 @@ int64_t ParseIsoUtc(const std::string& text) {
     if (text.size() < 19) return 0;
     std::tm tm{};
     int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+#ifdef _WIN32
     if (sscanf_s(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month, &day, &hour, &minute, &second) != 6) return 0;
+#else
+    if (std::sscanf(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d", &year, &month, &day, &hour, &minute, &second) != 6) return 0;
+#endif
     tm.tm_year = year - 1900;
     tm.tm_mon = month - 1;
     tm.tm_mday = day;
     tm.tm_hour = hour;
     tm.tm_min = minute;
     tm.tm_sec = second;
+#ifdef _WIN32
     const __time64_t epoch = _mkgmtime64(&tm);
+#else
+    const time_t epoch = ::timegm(&tm);
+#endif
     return epoch > 0 ? static_cast<int64_t>(epoch) : 0;
 }
 
@@ -42,6 +52,7 @@ int64_t ParseIsoUtc(const std::string& text) {
 
 fs::path AgyLink::Find() {
     std::error_code problem;
+#ifdef _WIN32
     if (fs::path found = FindProgram(L"agy.exe"); fs::is_regular_file(found, problem)) return found;
 
     wchar_t localAppData[MAX_PATH] = {};
@@ -49,6 +60,9 @@ fs::path AgyLink::Find() {
         const fs::path candidate = fs::path(localAppData) / "agy/bin/agy.exe";
         if (fs::is_regular_file(candidate, problem)) return candidate;
     }
+#else
+    if (fs::path found = FindProgram(L"agy"); fs::is_regular_file(found, problem)) return found;
+#endif
     return {};
 }
 
@@ -146,15 +160,24 @@ int64_t ParseLocalDateTime(const std::string& date, const std::string& time) {
     if (date.size() < 10 || time.size() < 5) return 0;
     std::tm tm{};
     int year = 0, month = 0, day = 0, hour = 0, minute = 0;
+#ifdef _WIN32
     if (sscanf_s(date.c_str(), "%4d-%2d-%2d", &year, &month, &day) != 3) return 0;
     if (sscanf_s(time.c_str(), "%2d:%2d", &hour, &minute) != 2) return 0;
+#else
+    if (std::sscanf(date.c_str(), "%4d-%2d-%2d", &year, &month, &day) != 3) return 0;
+    if (std::sscanf(time.c_str(), "%2d:%2d", &hour, &minute) != 2) return 0;
+#endif
     tm.tm_year = year - 1900;
     tm.tm_mon = month - 1;
     tm.tm_mday = day;
     tm.tm_hour = hour;
     tm.tm_min = minute;
     tm.tm_isdst = -1;
+#ifdef _WIN32
     const __time64_t epoch = _mktime64(&tm);
+#else
+    const time_t epoch = std::mktime(&tm);
+#endif
     return epoch > 0 ? static_cast<int64_t>(epoch) : 0;
 }
 
