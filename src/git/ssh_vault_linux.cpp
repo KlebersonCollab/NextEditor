@@ -271,6 +271,12 @@ void SshVault::Open(App& /*app*/) {
                         if (clientFd >= 0) shared->ServeClient(clientFd);
                     }
                 });
+                ::setenv("SSH_ASKPASS", m_shared->askpassProgram.c_str(), 1);
+                ::setenv("SSH_ASKPASS_REQUIRE", "force", 1);
+                ::setenv("NEXTEDITOR_SSH_PIPE", m_shared->pipeName.c_str(), 1);
+                ::setenv("NEXTEDITOR_SSH_TOKEN", m_shared->token.c_str(), 1);
+                m_shared->isOpen = true;
+                return;
             } else {
                 ::close(fd);
             }

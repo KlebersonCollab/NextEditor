@@ -434,8 +434,8 @@ const linux_excluded = [_][]const u8{
     "bar/bar_call.cpp",
     "bar/bar_window.cpp",
     "bar/run_bar.cpp",
-    "machines/container.cpp",
-    "machines/ports.cpp",
+    "machines/container_linux.cpp",
+    "machines/ports_linux.cpp",
 };
 
 /// Every .cpp of a folder whose path in it begins with `start` and with none of `others`, in the same order each time so that the
