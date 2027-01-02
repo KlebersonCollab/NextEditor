@@ -101,60 +101,7 @@ std::array<unsigned char, 32> ComputeSha256(std::string_view data) {
 
 } // namespace
 
-// ─── secret_text.h ──────────────────────────────────────────────────────────
-
-Wiped::~Wiped() {
-    if (!text.empty()) ::explicit_bzero(text.data(), text.size());
-}
-
-SecretText::SecretText(std::string_view text) : m_size(text.size()), m_data(text.begin(), text.end()), m_isSafe(true) {}
-
-SecretText::~SecretText() {
-    if (!m_data.empty()) ::explicit_bzero(m_data.data(), m_data.size());
-}
-
-void SecretText::AppendTo(Wiped& to) const {
-    to.text.append(reinterpret_cast<const char*>(m_data.data()), m_data.size());
-}
-
-bool IsSameSecret(std::string_view one, std::string_view other) {
-    if (one.size() != other.size()) return false;
-    unsigned char diff = 0;
-    for (size_t i = 0; i < one.size(); ++i) diff |= static_cast<unsigned char>(one[i] ^ other[i]);
-    return diff == 0;
-}
-
-std::string Seal(Wiped& /*text*/) { return {}; }
-bool Unseal(std::string /*sealed*/, Wiped& /*text*/) { return false; }
-
-std::string HexOf(std::string_view bytes) {
-    static constexpr char kHex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (unsigned char b : bytes) {
-        out.push_back(kHex[b >> 4]);
-        out.push_back(kHex[b & 0xF]);
-    }
-    return out;
-}
-
-std::optional<std::string> FromHex(std::string_view hex) {
-    if (hex.size() % 2 != 0) return std::nullopt;
-    auto digit = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
-        return -1;
-    };
-    std::string out;
-    out.reserve(hex.size() / 2);
-    for (size_t i = 0; i < hex.size(); i += 2) {
-        const int hi = digit(hex[i]), lo = digit(hex[i + 1]);
-        if (hi < 0 || lo < 0) return std::nullopt;
-        out.push_back(static_cast<char>((hi << 4) | lo));
-    }
-    return out;
-}
+// secret_text.h is implemented in src/platform/secrets_linux.cpp (OpenSSL AES-256-GCM + libsecret-1).
 
 // ─── file_hash.h ────────────────────────────────────────────────────────────
 
@@ -457,36 +404,7 @@ std::unique_ptr<GuardSenses> SensesOfComputer() { return {}; }
 std::unique_ptr<GuardSenses> SensesFromFile(const fs::path&) { return {}; }
 std::string EndProgramOf(void*, const GuardProgram&) { return "Not implemented on Linux yet"; }
 
-// ─── web.h / web_send.h ─────────────────────────────────────────────────────
-
-WebAnswer ReadWeb(const std::string&, size_t) { return {0, {}, false}; }
-
-bool IsOwnComputer(const std::string& address) {
-    return address.starts_with("http://127.0.0.1") || address.starts_with("http://localhost") ||
-           address.starts_with("http://[::1]") || address.starts_with("https://127.0.0.1") ||
-           address.starts_with("https://localhost") || address.starts_with("https://[::1]");
-}
-
-bool IsUnder(const std::string& address, const std::vector<std::string>& allowed) {
-    for (const auto& base : allowed) {
-        if (address == base || (address.starts_with(base) && (base.ends_with('/') || address[base.size()] == '/' || address[base.size()] == '?'))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-WebReply SendWeb(const WebRequest&, const WebKeys&, size_t) {
-    WebReply reply;
-    reply.problem = "HTTP client not linked on Linux yet (libcurl pending)";
-    return reply;
-}
-
-WebReply StreamWeb(const WebRequest&, const WebKeys&, const WebSink&) {
-    WebReply reply;
-    reply.problem = "HTTP client not linked on Linux yet (libcurl pending)";
-    return reply;
-}
+// web.h / web_send.h are implemented in src/platform/web_linux.cpp (libcurl).
 
 // ─── windows_log.h / recorder.h / reports.h / look_back.h ──────────────────
 

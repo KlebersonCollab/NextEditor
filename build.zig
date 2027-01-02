@@ -36,7 +36,7 @@ pub fn build(b: *std.Build) void {
         }, .flags = &.{ "-std=c++23", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" } });
         linux_module.addIncludePath(b.path("src"));
         linux_module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &linux_excluded), .flags = &linux_flags_full });
-        for ([_][]const u8{ "SDL3", "GL", "pthread", "dl", "util" }) |library|
+        for ([_][]const u8{ "SDL3", "GL", "curl", "secret-1", "crypto", "pthread", "dl", "util" }) |library|
             linux_module.linkSystemLibrary(library, .{});
 
         const linux_exe = b.addExecutable(.{ .name = "nexteditor", .root_module = linux_module });
