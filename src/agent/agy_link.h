@@ -62,9 +62,9 @@ public:
     static std::vector<AgyConversationInfo> ParseConversations(const std::string& text);
     /// Launches `agy conversations list` asynchronously.
     static bool AskConversations(ChildProcess& process, const std::filesystem::path& program, int limit = 50);
-    /// Launches a read-only side question (`agy -p --output-format text /btw <question>`) asynchronously.
+    /// Launches a read-only side question (`agy --output-format text -p=/btw <question>`) asynchronously.
     static bool AskAside(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& folder, const std::string& question);
-    /// Launches `agy -p --output-format text --disable-slash-commands --no-server` to generate a short conversation title.
+    /// Launches `agy --output-format text --disable-slash-commands --no-server -p=<prompt>` to generate a short conversation title.
     static bool AskTitle(ChildProcess& process, const std::filesystem::path& program, const std::filesystem::path& folder, const std::string& prompt);
     /// Launches `agy usage` to fetch quota limits asynchronously.
     static bool AskUsage(ChildProcess& process, const std::filesystem::path& program);

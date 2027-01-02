@@ -214,13 +214,13 @@ bool AgyLink::AskConversations(ChildProcess& process, const fs::path& program, i
 
 bool AgyLink::AskAside(ChildProcess& process, const fs::path& program, const fs::path& folder, const std::string& question) {
     if (question.empty()) return false;
-    return StartAgySubcommand(process, program, {"-p", "--output-format", "text", "/btw " + question}, folder);
+    return StartAgySubcommand(process, program, {"--output-format", "text", "-p=/btw " + question}, folder);
 }
 
 bool AgyLink::AskTitle(ChildProcess& process, const fs::path& program, const fs::path& folder, const std::string& prompt) {
     if (prompt.empty()) return false;
     const std::string request = "Reply with ONLY a concise 3-6 word title (no quotes, no punctuation at the end) for this user request:\n" + prompt.substr(0, 600);
-    return StartAgySubcommand(process, program, {"-p", "--output-format", "text", "--disable-slash-commands", "--no-server", request}, folder);
+    return StartAgySubcommand(process, program, {"--output-format", "text", "--disable-slash-commands", "--no-server", "-p=" + request}, folder);
 }
 
 bool AgyLink::AskUsage(ChildProcess& process, const fs::path& program) {
