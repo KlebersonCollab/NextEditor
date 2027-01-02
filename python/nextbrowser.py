@@ -10,14 +10,12 @@ import mimetypes
 import os
 from pathlib import Path
 import re
-import time
 import uuid
 
 import nexteditor
 
 if nexteditor.IS_WINDOWS:
     from ctypes import wintypes
-    import msvcrt
 
 PIPE = re.compile(r"NextBrowser-\d+")
 CONFIG_HOME = Path(os.environ["APPDATA"]) if nexteditor.IS_WINDOWS and "APPDATA" in os.environ else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
