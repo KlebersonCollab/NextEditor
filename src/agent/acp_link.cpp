@@ -19,15 +19,17 @@ namespace {
 
 namespace fs = std::filesystem;
 
-Json BuildMcpServers(const fs::path& python, const LinkStart& start) {
+Json BuildMcpServers(const fs::path& python, const LinkStart& start, bool fullTools) {
     if (start.server.empty() || python.empty()) return Json::array();
     Json variables = Json::array({{{"name", "NEXTEDITOR"}, {"value", std::to_string(OwnId())}}});
     if (start.handsIn && !start.isAgent) variables.push_back({{"name", "NEXTEDITOR_STEPS"}, {"value", "1"}});
     if (!start.conversation.empty()) variables.push_back({{"name", "NEXTEDITOR_CONVERSATION"}, {"value", start.conversation}});
+    Json args = Json::array({PathText(start.server), "--inside"});
+    if (!fullTools) args.push_back("--looks"); // only the agent knows which of its tools it asks about
     Json servers = Json::array({{
         {"name", "nexteditor"},
         {"command", PathText(python)},
-        {"args", Json::array({PathText(start.server), "--inside", "--looks"})}, // only the agent knows which of its tools it asks about
+        {"args", std::move(args)},
         {"env", std::move(variables)},
     }});
     for (const GivenServer& each : start.given)
@@ -529,7 +531,7 @@ void AcpLink::OpenSession(const LinkStart& start, SessionCallback onSession, Mod
     const fs::path python = FindPython();
     Json params = {
         {"cwd", PathText(start.folder)},
-        {"mcpServers", BuildMcpServers(python, start)},
+        {"mcpServers", BuildMcpServers(python, start, m_isAntigravity)},
     };
     if (m_isAntigravity) params["_meta"] = {{"antigravity", {{"systemPrompt", {{"append", EditorAgentRole()}}}}}};
     if (m_isGrok) params["_meta"] = {{"yoloMode", false}}; // whatever its own settings say
