@@ -9,7 +9,9 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next {
 namespace {

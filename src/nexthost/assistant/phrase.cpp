@@ -1,7 +1,9 @@
 #include "nexthost/assistant/phrase.h"
 #include "nexthost/part.h"
 #include "platform/files.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next {
 namespace {

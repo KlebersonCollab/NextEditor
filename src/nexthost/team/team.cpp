@@ -2,7 +2,9 @@
 #include "nexthost/places.h"
 #include "nexthost/windows.h"
 #include "platform/files.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next::team {
 namespace {

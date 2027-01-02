@@ -6,7 +6,9 @@
 #include "settings/settings.h"
 #include <algorithm>
 #include <charconv>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next {
 namespace {

@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next::team {
 

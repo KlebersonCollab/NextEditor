@@ -1,7 +1,11 @@
 #include "nexthost/team/get.h"
 #include "nexthost/windows.h"
 #include "platform/files.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <format>
 
@@ -59,7 +63,13 @@ std::string RenameNow(const Place& from, const fs::path& folder, const Deed& dee
     // Only large and small letters differ, so both names are this file
     const auto folderOf = [](const std::string& path) { return path.substr(0, path.rfind('/') + 1); };
     if (folderOf(deed.from) != folderOf(deed.path)) return "the name of its folder differs by large and small letters, and other files are in it";
+#ifdef _WIN32
     return MoveFileExW(from.File().c_str(), (folder / PathFrom(deed.path)).c_str(), 0) ? "" : std::format("It cannot be renamed: Windows answered with code {}", GetLastError());
+#else
+    std::error_code ec;
+    std::filesystem::rename(from.File(), folder / PathFrom(deed.path), ec);
+    return ec ? std::format("It cannot be renamed: {}", ec.message()) : std::string{};
+#endif
 }
 
 bool IsNamed(const std::vector<std::string>& words, const std::string& path) {
@@ -92,7 +102,11 @@ void Get::Close() {
 }
 
 void Get::AtStep(const char* step) const {
+#ifdef _WIN32
     if (m_given.programs.diesAt == step) TerminateProcess(GetCurrentProcess(), 9);
+#else
+    if (m_given.programs.diesAt == step) ::_exit(9);
+#endif
 }
 
 bool Get::IsClean() {

@@ -13,7 +13,9 @@
 #include <format>
 #include <stdexcept>
 #include <utility>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next::services::own {
 namespace {
@@ -67,14 +69,25 @@ std::vector<fs::path> MadeIn(const fs::path& out, const std::vector<std::string>
     uintmax_t bytes = 0;
     std::error_code problem;
     for (auto each = fs::recursive_directory_iterator(out, problem); !problem && each != fs::recursive_directory_iterator(); each.increment(problem)) {
+#ifdef _WIN32
         const DWORD kind = GetFileAttributesW(each->path().c_str());
         if (kind == INVALID_FILE_ATTRIBUTES || kind & FILE_ATTRIBUTE_REPARSE_POINT) {
             each.disable_recursion_pending();
             continue;
         }
+        const bool isDir = (kind & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+        std::error_code stEc;
+        const fs::file_status st = fs::symlink_status(each->path(), stEc);
+        if (stEc || st.type() == fs::file_type::symlink) {
+            each.disable_recursion_pending();
+            continue;
+        }
+        const bool isDir = st.type() == fs::file_type::directory;
+#endif
         std::string end = PathText(each->path().extension());
         std::ranges::transform(end, end.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-        if (kind & FILE_ATTRIBUTE_DIRECTORY || !std::ranges::contains(gives, end)) continue;
+        if (isDir || !std::ranges::contains(gives, end)) continue;
         bytes += fs::file_size(each->path(), problem);
         files.push_back(each->path());
     }

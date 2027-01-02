@@ -8,7 +8,9 @@
 #include <format>
 #include <fstream>
 #include <stdexcept>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace next::services {
 namespace {
@@ -146,7 +148,13 @@ std::string TakeMade(const fs::path& project, const std::string& to, int number,
         if (!from.eof() || !into || fs::file_size(part) != fs::file_size(made)) throw std::runtime_error("the disk did not take all of it");
         for (; number < kMostNumbers; ++number) {
             const std::string name = Numbered(own, number);
+#ifdef _WIN32
             if (MoveFileExW(part.c_str(), Inside(project, name).c_str(), 0)) return PathText(PathFrom(name).lexically_normal());
+#else
+            std::error_code ec;
+            std::filesystem::rename(part, Inside(project, name), ec);
+            if (!ec) return PathText(PathFrom(name).lexically_normal());
+#endif
             if (const DWORD why = GetLastError(); why != ERROR_FILE_EXISTS && why != ERROR_ALREADY_EXISTS) throw std::runtime_error(std::format("Windows error {}", why));
         }
         throw std::runtime_error("there are too many files with this name");

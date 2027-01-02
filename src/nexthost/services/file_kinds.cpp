@@ -1,7 +1,9 @@
 #include "nexthost/services/file_kinds.h"
 #include <algorithm>
 #include <cctype>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <wincrypt.h>
 

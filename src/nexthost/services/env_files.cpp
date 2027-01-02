@@ -10,7 +10,9 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -42,10 +44,18 @@ bool IsOwnFolder(std::string_view name) {
 /// A folder below the one that the person chose: no link, and no submodule or worktree, whose .git is a file.
 bool MayEnter(const fs::path& folder) {
     if (!IsOwnFolder(PathText(folder.filename()))) return false;
+#ifdef _WIN32
     const DWORD kind = GetFileAttributesW(folder.c_str());
     if (kind == INVALID_FILE_ATTRIBUTES || !(kind & FILE_ATTRIBUTE_DIRECTORY) || (kind & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
     const DWORD git = GetFileAttributesW((folder / ".git").c_str());
     return git == INVALID_FILE_ATTRIBUTES || (git & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    std::error_code ec;
+    const fs::file_status st = fs::symlink_status(folder, ec);
+    if (ec || st.type() != fs::file_type::directory) return false;
+    const fs::file_status git = fs::symlink_status(folder / ".git", ec);
+    return ec || git.type() == fs::file_type::not_found || git.type() == fs::file_type::directory;
+#endif
 }
 
 /// Reads straight into memory that is cleared, with no buffer between. False for a link, for what is too large and for what does
