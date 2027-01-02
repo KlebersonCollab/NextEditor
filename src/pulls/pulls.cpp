@@ -315,12 +315,17 @@ void Pulls::BeginReview(App& app, const std::string& key, const PullReview& revi
         const std::string agyId = review.account.substr(12);
         std::filesystem::path agyFolder;
         std::string agyName = "Antigravity";
-        for (const ProviderAccount& each : app.chat.shared.providerAccounts.List("antigravity")) {
-            if (each.id == agyId) {
-                agyFolder = each.folder;
-                agyName = "Antigravity (" + each.name + ")";
-                break;
+        if (!agyId.empty()) {
+            bool found = false;
+            for (const ProviderAccount& each : app.chat.shared.providerAccounts.List("antigravity")) {
+                if (each.id == agyId) {
+                    agyFolder = each.folder;
+                    agyName = "Antigravity (" + each.name + ")";
+                    found = true;
+                    break;
+                }
             }
+            if (!found) return void(ChangeReview(key, review.id, [](PullReview& written) { written.state = ReviewState::Stopped, written.why = "The Antigravity account that it used is not in the editor any more. Start it again"; }));
         }
         ClaudeStart start;
         start.program = app.chat.shared.agyProgram, start.account = std::move(agyFolder);

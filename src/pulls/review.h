@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -161,6 +162,7 @@ private:
     ClaudeLink m_claude;
     ChildProcess m_agy;
     std::string m_agyBuffer;
+    std::optional<std::string> m_agySavedSecret;
     std::string m_step;
     double m_giveUp = 0;
     bool m_isAsked = false;

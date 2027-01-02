@@ -278,6 +278,10 @@ void ReviewWork::End(ReviewState state, std::string why) {
     m_preparing.Drop();
     m_claude.End();
     m_agy.Kill();
+    if (m_agySavedSecret) {
+        AgyLink::WriteActiveSecret(*m_agySavedSecret);
+        m_agySavedSecret.reset();
+    }
 }
 
 void ReviewWork::Stop() { m_isStopped = true; }
@@ -297,16 +301,34 @@ void ReviewWork::Begin(Material material) {
     if (!material.hasFiles) m_review.unseen += std::string("The other files of the repository could not be brought, so ") + (m_useAgy ? "Antigravity" : "Claude") + " saw only the changes.";
     if (m_useAgy) {
         if (m_start.program.empty()) return End(ReviewState::Failed, "Antigravity was not found on this computer");
-        const std::string accountId = m_start.account.empty() ? std::string() : m_start.account.filename().string();
-        if (AgyLink::HasSavedSecretFor(accountId)) AgyLink::ActivateSecretFor(accountId);
         const std::string prompt = std::string(kRole) + "\n\nDo not call any tools, run any commands, or read any files. Review only the diff and description below and reply immediately in the requested JSON schema.\n\n" + QuestionOf(m_content, material.hasFiles);
-        std::vector<std::string> args = {"-p", prompt, "--output-format", "json", "--json-schema", kSchema, "--no-server", "--disable-slash-commands"};
+#ifdef _WIN32
+        constexpr size_t kMaxAgyPrompt = 24 * 1024;
+#else
+        constexpr size_t kMaxAgyPrompt = 100 * 1024;
+#endif
+        if (prompt.size() > kMaxAgyPrompt)
+            return End(ReviewState::Failed, std::format("It is too large for an Antigravity CLI review argument: {} KB (max {} KB)", prompt.size() / 1024, kMaxAgyPrompt / 1024));
+        const std::string accountId = m_account.starts_with("antigravity:") ? m_account.substr(12) : std::string();
+        if (AgyLink::HasSavedSecretFor(accountId)) {
+            m_agySavedSecret = AgyLink::ReadActiveSecret();
+            AgyLink::ActivateSecretFor(accountId);
+        }
+        std::vector<std::string> args = {"-p", prompt, "--output-format", "json", "--json-schema", kSchema, "--sandbox", "--no-server", "--disable-slash-commands"};
+#ifdef _WIN32
+        if (!m_start.account.empty()) {
+            args.emplace_back("--gemini-dir");
+            args.push_back(PathText(m_start.account));
+            args.emplace_back("--app-data-dir");
+            args.push_back(PathText(m_start.account / "antigravity-cli"));
+        }
+#endif
         if (!m_start.model.empty()) args.push_back("--model"), args.push_back(m_start.model);
         if (!m_start.effort.empty()) args.push_back("--effort"), args.push_back(m_start.effort);
         fs::path executable = m_start.program;
         if (!PrepareProgramLaunch(executable, args)) return End(ReviewState::Failed, "Antigravity could not be prepared");
 #ifdef _WIN32
-        const std::wstring env;
+        const std::wstring env = m_start.account.empty() ? std::wstring() : VariablesOfAgent(m_start.program, "USERPROFILE", m_start.account);
 #else
         const std::wstring env = m_start.account.empty() ? std::wstring() : VariablesOfAgent(m_start.program, "HOME", m_start.account);
 #endif
