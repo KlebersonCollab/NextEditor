@@ -128,7 +128,7 @@ bool SshVault::IsUnlocked() const {
 
 int64_t SshVault::Expires() const {
     const std::scoped_lock lock(m_shared->mutex);
-    return IsUnlocked() ? m_shared->expires : 0;
+    return (!m_shared->passphrases.empty() && NowSeconds() < m_shared->expires) ? m_shared->expires : 0;
 }
 
 bool SshVault::IsAsking() const {

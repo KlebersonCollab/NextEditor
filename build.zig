@@ -27,6 +27,30 @@ pub fn build(b: *std.Build) void {
     }
 
     if (target.result.os.tag == .linux) {
+        const linux_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        for ([_][]const u8{ "imgui", "imgui/backends", "imgui/misc/cpp", "stb", "nlohmann" }) |path|
+            linux_module.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
+        linux_module.addCSourceFiles(.{ .root = b.path("thirdparty/imgui"), .files = &.{
+            "imgui.cpp",                   "imgui_draw.cpp",               "imgui_tables.cpp", "imgui_widgets.cpp",
+            "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_opengl3.cpp", "misc/cpp/imgui_stdlib.cpp",
+        }, .flags = &.{ "-std=c++23", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" } });
+        linux_module.addIncludePath(b.path("src"));
+        linux_module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &linux_excluded), .flags = &linux_flags_full });
+        for ([_][]const u8{ "SDL3", "GL", "pthread", "dl", "util" }) |library|
+            linux_module.linkSystemLibrary(library, .{});
+
+        const linux_exe = b.addExecutable(.{ .name = "nexteditor", .root_module = linux_module });
+        const linux_installed = b.addInstallArtifact(linux_exe, .{});
+        b.getInstallStep().dependOn(&linux_installed.step);
+        for ([_][]const u8{ "assets", "bin", "settings", "python", "plugin_template", "extension" }) |folder|
+            b.installDirectory(.{ .source_dir = b.path(folder), .install_dir = .bin, .install_subdir = folder, .exclude_extensions = &.{ ".pyc", ".rc" } });
+
+        const linux_run = b.addRunArtifact(linux_exe);
+        linux_run.step.dependOn(b.getInstallStep());
+        if (b.args) |args| linux_run.addArgs(args);
+        b.step("run", "Build and open NextEditor on Linux").dependOn(&linux_run.step);
+
+        // Keep standalone SDL3+OpenGL3 host smoke target
         const linux_host = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
         for ([_][]const u8{ "imgui", "imgui/backends", "imgui/misc/cpp", "stb", "nlohmann" }) |path|
             linux_host.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
@@ -65,22 +89,11 @@ pub fn build(b: *std.Build) void {
             "platform/stb.cpp",
             "platform/linux_smoke_main.cpp",
         }, .flags = &linux_flags });
-        linux_host.linkSystemLibrary("SDL3", .{});
-        linux_host.linkSystemLibrary("GL", .{});
-        linux_host.linkSystemLibrary("pthread", .{});
-        linux_host.linkSystemLibrary("dl", .{});
-        linux_host.linkSystemLibrary("util", .{});
-
-        const linux_exe = b.addExecutable(.{ .name = "nexteditor-host-linux", .root_module = linux_host });
-        const linux_installed = b.addInstallArtifact(linux_exe, .{});
-        const linux_step = b.step("linux-host", "Build the Linux SDL3 + OpenGL3 host smoke executable");
-        linux_step.dependOn(&linux_installed.step);
-        b.getInstallStep().dependOn(&linux_installed.step);
-
-        const linux_run = b.addRunArtifact(linux_exe);
-        linux_run.step.dependOn(&linux_installed.step);
-        if (b.args) |args| linux_run.addArgs(args);
-        b.step("run", "Build and open the Linux host").dependOn(&linux_run.step);
+        for ([_][]const u8{ "SDL3", "GL", "pthread", "dl", "util" }) |library|
+            linux_host.linkSystemLibrary(library, .{});
+        const smoke_exe = b.addExecutable(.{ .name = "nexteditor-host-linux", .root_module = linux_host });
+        const smoke_installed = b.addInstallArtifact(smoke_exe, .{});
+        b.step("linux-host", "Build the Linux SDL3 + OpenGL3 host smoke executable").dependOn(&smoke_installed.step);
         return;
     }
 
@@ -98,7 +111,7 @@ pub fn build(b: *std.Build) void {
 
     // Includes name the folder: #include "code/code_view.h"
     module.addIncludePath(b.path("src"));
-    module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, bridge, "nexthost/", "nextvoice/" }), .flags = &flags });
+    module.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "", &.{ updater, asker, bridge, "nexthost/", "nextvoice/", "platform/linux_smoke_main.cpp" }), .flags = &flags });
     for ([_][]const u8{ "d3d11", "d2d1", "dxgi", "d3dcompiler_47", "dwmapi", "imm32", "gdi32", "user32", "shell32", "ole32", "psapi", "winhttp", "comdlg32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "version", "ws2_32" }) |library|
         module.linkSystemLibrary(library, .{});
     module.addWin32ResourceFile(resource);
@@ -147,7 +160,7 @@ pub fn build(b: *std.Build) void {
     host.addIncludePath(b.path("src"));
     for ([_][]const u8{ "stb", "nlohmann" }) |path| host.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
     host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nexthost/", &.{}), .flags = &flags });
-    host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "platform/", &draws), .flags = &flags });
+    host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "platform/", &(draws ++ [_][]const u8{ "platform/linux_smoke_main.cpp", "platform/linux_platform.cpp" })), .flags = &flags });
     host.addCSourceFiles(.{ .root = b.path("src"), .files = &shared_with_host, .flags = &flags });
     host.addCSourceFile(.{ .file = b.path("src/nextvoice/words.cpp"), .flags = &flags }); // it compares names by their sound
     for ([_][]const u8{ "user32", "shell32", "ole32", "psapi", "winhttp", "ws2_32", "dbghelp", "advapi32", "bcrypt", "crypt32", "ntdll", "wevtapi", "rstrtmgr" }) |library| host.linkSystemLibrary(library, .{});
@@ -270,6 +283,61 @@ const draws = [_][]const u8{ "platform/host.cpp", "platform/ico.cpp", "platform/
 const shared_with_host = [_][]const u8{ "agent/claude_link.cpp", "pulls/forge_program.cpp", "remote/channel.cpp", "remote/kept_pipe.cpp", "remote/parameters.cpp", "settings/settings.cpp", "terminal/pseudo_console.cpp" };
 const flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" };
 const linux_flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DIMGUI_USE_WCHAR32" };
+const linux_flags_full = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Werror", "-DIMGUI_ENABLE_TEST_ENGINE", "-DIMGUI_USE_WCHAR32" };
+const linux_excluded = [_][]const u8{
+    updater,
+    asker,
+    bridge,
+    "nexthost/",
+    "nextvoice/",
+    "platform/linux_smoke_main.cpp",
+    "platform/host.cpp",
+    "platform/clipboard.cpp",
+    "platform/live_texture.cpp",
+    "platform/watch.cpp",
+    "platform/process.cpp",
+    "platform/programs.cpp",
+    "platform/crash_report.cpp",
+    "platform/crash_writer.cpp",
+    "platform/agent_ceiling.cpp",
+    "platform/file_hash.cpp",
+    "platform/file_types.cpp",
+    "platform/guard.cpp",
+    "platform/ico.cpp",
+    "platform/kept_process.cpp",
+    "platform/look_back.cpp",
+    "platform/move_files.cpp",
+    "platform/piped_program.cpp",
+    "platform/processors.cpp",
+    "platform/read_picture.cpp",
+    "platform/screen_beat.cpp",
+    "platform/recorder.cpp",
+    "platform/reports.cpp",
+    "platform/secret_text.cpp",
+    "platform/shortcut.cpp",
+    "platform/web.cpp",
+    "platform/web_send.cpp",
+    "platform/windows_log.cpp",
+    "terminal/pseudo_console.cpp",
+    "remote/channel.cpp",
+    "remote/kept_pipe.cpp",
+    "remote/host_link.cpp",
+    "ui/emoji_font.cpp",
+    "pulls/notice.cpp",
+    "git/ssh_vault.cpp",
+    "storage/places.cpp",
+    "storage/tree.cpp",
+    "storage/folders.cpp",
+    "update/update.cpp",
+    "update/release.cpp",
+    "mods/interpreter.cpp",
+    "mods/mod_module.cpp",
+    "bar/bar_call.cpp",
+    "bar/bar_window.cpp",
+    "bar/run_bar.cpp",
+    "machines/container.cpp",
+    "machines/ports.cpp",
+};
 
 /// Every .cpp of a folder whose path in it begins with `start` and with none of `others`, in the same order each time so that the
 /// cache is of use.

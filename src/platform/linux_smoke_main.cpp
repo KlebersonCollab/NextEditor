@@ -1,3 +1,5 @@
+#if !defined(_WIN32)
+
 #include "code/code_view.h"
 #include "code/syntax.h"
 #include "code/text_buffer.h"
@@ -126,3 +128,5 @@ int main(int argc, char** argv) {
     std::printf("OK frames=%d gpu=%s scale=%.2f\n", frame, host.GraphicsCard().c_str(), host.Scale());
     return 0;
 }
+
+#endif
