@@ -36,7 +36,13 @@ pub fn build(b: *std.Build) void {
         }, .flags = &.{ "-std=c++23", "-DIMGUI_USE_WCHAR32" } });
         linux_host.addIncludePath(b.path("src"));
         linux_host.addCSourceFiles(.{ .root = b.path("src"), .files = &.{
-            "platform/host_linux.cpp", "platform/stb.cpp", "platform/linux_smoke_main.cpp",
+            "platform/host_linux.cpp",
+            "platform/files.cpp",
+            "platform/clipboard_linux.cpp",
+            "platform/live_texture_linux.cpp",
+            "platform/watch_linux.cpp",
+            "platform/stb.cpp",
+            "platform/linux_smoke_main.cpp",
         }, .flags = &linux_flags });
         linux_host.linkSystemLibrary("SDL3", .{});
         linux_host.linkSystemLibrary("GL", .{});
