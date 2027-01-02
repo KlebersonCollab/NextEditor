@@ -24,12 +24,14 @@ constexpr const char* kRole =
     "Name a file of the project as a Markdown link, such as [main.cpp:12](src/main.cpp#L12), and a click opens it in the editor. "
     "A message can start with a line between brackets that says what is open in the editor.";
 
-/// About 135 tokens. They are in the cache of each request, for a twentieth of the price. Agents have a text of their own and do not get it.
+/// About 220 tokens. They are in the cache of each request, for a twentieth of the price. Agents have a text of their own and do not get it.
 constexpr const char* kThrift =
     " Spend few tokens, but never at the cost of the work: read all that correctness, security or a review needs. "
-    "Answer the person with results, decisions and problems; a mere notice gets one line. "
+    "Write no text that the person did not ask for: nothing before, between or after tools, no account of what you did, no next steps, no offer. "
+    "An order that is done gets one line, an order to stop gets one word, a question gets only its answer, as short as it can be and still whole. "
+    "Always say in one line each: a failure, a risk, what was left undone, a decision that only the person can take. "
     "Search for names and line numbers first, then read only the lines that you need. Keep a script that runs twice in a file. "
-    "Brief an agent with the goal, the decisions and the names of the files, not their content, and ask for a report under 200 words, with the rest in a file. "
+    "Brief an agent with the goal, the decisions and the names of the files, not their content, and ask for a report of at most 5 lines, with the rest in a file. "
     "When an agent hands back with a file of its state, start a new agent that reads that file, instead of sending the old one on.";
 
 /// Variables that belong to the Claude Code that started the editor, or that would choose another account.
