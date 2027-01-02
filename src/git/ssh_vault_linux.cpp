@@ -7,6 +7,7 @@
 #include "platform/process.h"
 #include "platform/secret_text.h"
 #include "ui/secret_field.h"
+#include "ui/widgets.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -388,7 +389,7 @@ void SshVault::DrawQuestion(App& /*app*/) {
         ImGui::TextWrapped("%s", m_question->prompt.c_str());
         if (!m_keys.empty()) {
             const std::string preview = m_chosen < m_keys.size() ? PathText(m_keys[m_chosen].filename()) : "";
-            if (ImGui::BeginCombo("Key", preview.c_str())) {
+            if (BeginSelect("Key", preview.c_str())) {
                 for (size_t i = 0; i < m_keys.size(); ++i) {
                     if (ImGui::Selectable(PathText(m_keys[i].filename()).c_str(), i == m_chosen)) {
                         m_chosen = i;
