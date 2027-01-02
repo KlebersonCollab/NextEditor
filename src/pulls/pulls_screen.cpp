@@ -1,4 +1,5 @@
 #include "pulls/pulls_screen.h"
+#include "settings/settings.h"
 #include "agent/draw_markdown.h"
 #include "agent/tool_look.h"
 #include "app/app.h"
@@ -185,8 +186,11 @@ void PullPage::DrawReview(App& app, const PullRequest& pull, bool isOpen) {
     } else if (review.merge.state != MergeState::Merged) {
         const bool isRead = !m_reading.IsWorking() && m_content.pull.commit == pull.commit;
         const std::string why = !isOpen ? "It is not open any more" : !isRead ? "The changes of its last commit are not on this page yet" : app.pulls.WhyNoReview(app, key);
-        const std::string commit = pull.commit.substr(0, 8), payer = app.chat.shared.accounts.InUse().name;
-        const std::string tooltip = std::format("Claude looks at the commit {}, and the result comes here. It only reads. The account {} of this project pays for it", commit, payer);
+        const std::string commit = pull.commit.substr(0, 8);
+        const bool useAgy = !app.chat.shared.agyProgram.empty() && (GetSettings().Text("agent.provider") == "Antigravity" || GetSettings().Text("agent.provider") == "antigravity" || !app.chat.HasProgram());
+        const std::string reviewer = useAgy ? "Antigravity" : "Claude";
+        const std::string payer = useAgy ? app.chat.shared.providerAccounts.Active("antigravity").name : app.chat.shared.accounts.InUse().name;
+        const std::string tooltip = std::format("{} looks at the commit {}, and the result comes here. It only reads. The account {} pays for it", reviewer, commit, payer.empty() ? reviewer : payer);
         if (review.state == ReviewState::Clean && Pulls::IsCurrent(review, pull)) {
             if (PersonButton(icon::kGitPullRequest, "Approve and Merge", std::format("Approves the commit {} in your name and merges it into {}", commit, pull.target), true, why)) app.pulls.StartMerge(m_content.pull);
         } else if (PersonButton(icon::kGitPullRequest, "Review and Merge", tooltip + ". When it is clean, the commit is approved in your name and merged", true, why.empty() ? held : why)) {

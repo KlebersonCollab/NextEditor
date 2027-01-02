@@ -3,6 +3,7 @@
 #include "platform/files.h"
 #include "platform/json_text.h"
 #include "platform/later.h"
+#include "platform/process.h"
 #include "pulls/forge.h"
 #include <cstdint>
 #include <filesystem>
@@ -118,7 +119,8 @@ void SweepReviews(const std::filesystem::path& store);
 class ReviewWork {
 public:
     /// `claude` says which program, account and model, and `account` is the id of the one that pays.
-    ReviewWork(ForgePrograms programs, PullRequest pull, PullReview review, std::shared_ptr<ReviewPlace> place, ClaudeStart claude, std::string account);
+    /// When `useAgy` is true, runs Antigravity CLI (`agy -p ... --output-format json --json-schema ...`) instead of Claude Code.
+    ReviewWork(ForgePrograms programs, PullRequest pull, PullReview review, std::shared_ptr<ReviewPlace> place, ClaudeStart claude, std::string account, bool useAgy = false);
     ~ReviewWork();
     /// Goes on with it. True when it ended and Result() says how. Call once per frame.
     bool Update(App& app, double now);
@@ -145,6 +147,7 @@ private:
     void Begin(Material material);
     void Take(App& app, const Json& message);
     void TakeResult(const App& app, const Json& result);
+    void TakeAgyResult();
 
     ForgePrograms m_programs;
     PullRequest m_pull;
@@ -152,9 +155,12 @@ private:
     std::shared_ptr<ReviewPlace> m_place;
     ClaudeStart m_start;
     std::string m_account;
+    bool m_useAgy = false;
     Later<Material> m_preparing;
     PullContent m_content;
     ClaudeLink m_claude;
+    ChildProcess m_agy;
+    std::string m_agyBuffer;
     std::string m_step;
     double m_giveUp = 0;
     bool m_isAsked = false;

@@ -244,10 +244,16 @@ const MergeWork* Pulls::MergeOf(const std::string& key) const {
     return work == m_merges.end() ? nullptr : work->second.get();
 }
 
+static bool PrefersAgyReview(const App& app) {
+    if (app.chat.shared.agyProgram.empty()) return false;
+    const std::string provider = GetSettings().Text("agent.provider");
+    return provider == "Antigravity" || provider == "antigravity" || !app.chat.HasProgram();
+}
+
 std::string Pulls::WhyNoReview(const App& app, const std::string& key) const {
     const PullReview* review = ReviewOf(key);
     if (m_folder.empty()) return "This editor remembers nothing, so it has no place for a review";
-    if (!app.chat.HasProgram()) return "Claude Code was not found on this computer";
+    if (!app.chat.HasProgram() && app.chat.shared.agyProgram.empty()) return "No reviewer (Claude Code or Antigravity) was found on this computer";
     if (m_works.contains(key) || (review && review->state == ReviewState::Working)) return "Another window of the editor reviews it now";
     if (review && review->merge.IsActive()) return "It is on its way to the merge";
     if (m_merges.contains(key)) return "Your approval of an older commit is taken back now";
@@ -256,7 +262,7 @@ std::string Pulls::WhyNoReview(const App& app, const std::string& key) const {
     return "";
 }
 
-std::string Pulls::HeldReview(const App& app) { return HeldText(app.chat.shared.accounts.InUse(), GetSettings().Text("agent.model")); }
+std::string Pulls::HeldReview(const App& app) { return PrefersAgyReview(app) ? std::string() : HeldText(app.chat.shared.accounts.InUse(), GetSettings().Text("agent.model")); }
 
 bool Pulls::ChangeReview(const std::string& key, const std::string& id, const std::function<void(PullReview&)>& change) {
     bool isThere = false;
@@ -277,7 +283,8 @@ void Pulls::StartReview(App& app, const PullRequest& pull, bool isToMerge) {
     WriteDrafts();
     PullReview review;
     review.id = NewUuid(), review.pull = pull, review.commit = pull.commit, review.target = pull.target, review.state = ReviewState::Working, review.when = Clock();
-    review.account = app.chat.shared.accounts.InUse().Id();
+    if (PrefersAgyReview(app)) review.account = "antigravity:" + app.chat.shared.providerAccounts.Active("antigravity").id;
+    else review.account = app.chat.shared.accounts.InUse().Id();
     review.merge.isWanted = isToMerge, review.merge.since = review.when;
     auto place = std::make_shared<ReviewPlace>(m_folder, review.id);
     if (!place->IsMine()) return app.Notify(LogLevel::Error, "Pull Requests", "The folder of the reviews cannot be written: " + PathText(m_folder));
@@ -302,10 +309,32 @@ void Pulls::StartReview(App& app, const PullRequest& pull, bool isToMerge) {
 }
 
 void Pulls::BeginReview(App& app, const std::string& key, const PullReview& review, std::shared_ptr<ReviewPlace> place) {
+    const Settings& settings = GetSettings();
+    if (review.account.starts_with("antigravity:")) {
+        if (app.chat.shared.agyProgram.empty()) return void(ChangeReview(key, review.id, [](PullReview& written) { written.state = ReviewState::Stopped, written.why = "Antigravity was not found on this computer"; }));
+        const std::string agyId = review.account.substr(12);
+        std::filesystem::path agyFolder;
+        std::string agyName = "Antigravity";
+        for (const ProviderAccount& each : app.chat.shared.providerAccounts.List("antigravity")) {
+            if (each.id == agyId) {
+                agyFolder = each.folder;
+                agyName = "Antigravity (" + each.name + ")";
+                break;
+            }
+        }
+        ClaudeStart start;
+        start.program = app.chat.shared.agyProgram, start.account = std::move(agyFolder);
+        if (const std::string activeProvider = settings.Text("agent.provider"); activeProvider == "Antigravity" || activeProvider == "antigravity") {
+            start.model = settings.Text("agent.model");
+            if (settings.Choice("agent.effort") > 0) start.effort = settings.Text("agent.effort");
+        }
+        m_works[key] = std::make_unique<ReviewWork>(m_programs, review.pull, review, std::move(place), std::move(start), review.account, true);
+        app.Log(LogLevel::Info, "Pull Requests", std::format("Review of {} started with {}", key, agyName));
+        return;
+    }
     const Account* const account = app.chat.shared.accounts.Find(review.account);
     if (!account) return void(ChangeReview(key, review.id, [](PullReview& written) { written.state = ReviewState::Stopped, written.why = "The account that it used is not in the editor any more. Start it again"; }));
     if (!account->service.empty()) return void(ChangeReview(key, review.id, [](PullReview& written) { written.state = ReviewState::Stopped, written.why = "A review needs an account of Claude. Choose one in the status bar and start it again"; }));
-    const Settings& settings = GetSettings();
     ClaudeStart start;
     start.program = app.chat.shared.program, start.account = account->folder;
     start.model = settings.Text("agent.model");
