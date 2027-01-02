@@ -83,8 +83,8 @@ int main(int argc, char** argv) {
         const auto editors = next::ListeningEditors();
         std::string reply = R"({"error":"No NextEditor window is open"})";
         if (!editors.empty()) {
-            if (auto ans = next::AskEditor(editors.front(), message)) {
-                reply = *ans;
+            if (auto answer = next::AskEditor(editors.front(), message)) {
+                reply = *answer;
             }
         }
 
