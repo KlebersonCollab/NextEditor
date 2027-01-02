@@ -385,24 +385,7 @@ AgentCeiling& GetAgentCeiling() {
     return instance;
 }
 
-struct Guard::State {};
-Guard::Guard() : m_state(std::make_unique<State>()) {}
-Guard::~Guard() = default;
-void Guard::Open(const std::string&, const GuardLimits&, std::unique_ptr<GuardSenses>, std::function<void(std::string_view)>) {}
-void Guard::Update(const GuardLimits&) {}
-void Guard::Close() {}
-std::vector<GuardNotice> Guard::TakeNew() { return {}; }
-std::vector<GuardNotice> Guard::Unread() const { return {}; }
-void Guard::CloseNotices() {}
-std::string Guard::TakeWord(unsigned long, const std::string&) { return {}; }
-Guard& GetGuard() {
-    static Guard instance;
-    return instance;
-}
-
-std::unique_ptr<GuardSenses> SensesOfComputer() { return {}; }
-std::unique_ptr<GuardSenses> SensesFromFile(const fs::path&) { return {}; }
-std::string EndProgramOf(void*, const GuardProgram&) { return "Not implemented on Linux yet"; }
+// guard.h is implemented in src/platform/guard_linux.cpp.
 
 // web.h / web_send.h are implemented in src/platform/web_linux.cpp (libcurl).
 
@@ -461,51 +444,7 @@ std::string TimeBefore(const std::string& time, int seconds) {
                        out.tm_hour, out.tm_min, out.tm_sec, ms);
 }
 
-struct Recorder::State {};
-Recorder::Recorder() = default;
-Recorder::~Recorder() = default;
-void Recorder::Open(const fs::path&, const std::string&, const Pace&, void*, void*) {}
-void Recorder::Write(std::string_view, std::string_view) {}
-void Recorder::Close(bool) {}
-void Recorder::Run(const std::shared_ptr<State>&) {}
-void Recorder::Try(const std::shared_ptr<State>&) {}
-fs::path RecorderFolder(const fs::path& reports) { return reports / "recorder"; }
-std::vector<std::string> ReadRecorder(const fs::path&) { return {}; }
-std::map<unsigned long, std::string> CommandsOpen(const std::vector<std::string>&) { return {}; }
-
-fs::path ReportFolder(const fs::path& reports, unsigned long process, const std::string& time) {
-    std::string stamp = time;
-    for (char& c : stamp) if (c == ':' || c == ' ') c = '-';
-    return reports / "crashes" / std::format("{}_{}", stamp, process);
-}
-unsigned long ProcessOf(std::string_view name) {
-    const size_t us = name.rfind('_');
-    if (us == std::string_view::npos) return 0;
-    return std::strtoul(std::string(name.substr(us + 1)).c_str(), nullptr, 10);
-}
-bool IsPlain(const fs::path& path, bool isFolder) {
-    std::error_code ec;
-    const fs::file_status st = fs::symlink_status(path, ec);
-    if (ec) return false;
-    return isFolder ? st.type() == fs::file_type::directory : st.type() == fs::file_type::regular;
-}
-std::vector<fs::path> In(const fs::path& folder) {
-    std::vector<fs::path> out;
-    if (!IsPlain(folder, true)) return out;
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(folder, ec)) out.push_back(entry.path());
-    return out;
-}
-std::vector<CrashSummary> ListReports(const fs::path&) { return {}; }
-void KeepNewestReports(const fs::path&) {}
-unsigned long ProcessOfRecorder(const fs::path& file) { return ProcessOf(PathText(file.stem())); }
-std::vector<std::string> LinesOfWindow(const fs::path&, unsigned long) { return {}; }
-std::string TextOfRecorder(const std::vector<std::string>&) { return {}; }
-void CopyRecorder(const fs::path&, unsigned long, const std::vector<std::string>&) {}
-std::string EndOfLog(const fs::path&) { return {}; }
-void CopyLog(const fs::path&, const fs::path&) {}
-
-std::vector<CrashSummary> LookBack(const fs::path&, const std::optional<fs::path>&) { return {}; }
+// recorder.h / reports.h / look_back.h are implemented in src/platform/reports_linux.cpp.
 
 // ─── kept_process.h / piped_program.h ───────────────────────────────────────
 

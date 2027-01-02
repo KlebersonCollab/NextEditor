@@ -61,7 +61,7 @@ pub fn build(b: *std.Build) void {
         const browser_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
         browser_l.addIncludePath(b.path("src"));
         browser_l.addSystemIncludePath(b.path("thirdparty/nlohmann"));
-        browser_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "browser/bridge_main_linux.cpp", "platform/files.cpp", "remote/channel_linux.cpp" }, .flags = &linux_flags });
+        browser_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "browser/bridge_main_linux.cpp", "platform/files.cpp", "platform/process_linux.cpp", "remote/channel_linux.cpp" }, .flags = &linux_flags });
         const browser_l_exe = b.addExecutable(.{ .name = "nextbrowser", .root_module = browser_l });
         b.installArtifact(browser_l_exe);
 
