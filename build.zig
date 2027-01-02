@@ -331,7 +331,7 @@ const linux_excluded = [_][]const u8{
     "update/update.cpp",
     "update/release.cpp",
     "mods/interpreter.cpp",
-    "mods/mod_module.cpp",
+    "mods/mod_module_linux.cpp",
     "bar/bar_call.cpp",
     "bar/bar_window.cpp",
     "bar/run_bar.cpp",
