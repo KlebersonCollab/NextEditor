@@ -12,7 +12,11 @@ namespace next::browser {
 
 /// Name of the pipe of a bridge, before its process.
 inline constexpr const char* kPipe = "NextBrowser-";
+#ifdef _WIN32
 inline constexpr const char* kProgram = "nextbrowser.exe";
+#else
+inline constexpr const char* kProgram = "nextbrowser";
+#endif
 inline constexpr const char* kExtensionFolder = "extension";
 /// What tells Chrome where the bridge is. While this file is there, Chrome was connected.
 inline constexpr const char* kHostFile = "com.nexteditor.browser.json";

@@ -34,15 +34,17 @@ int Fail(const std::string& why) {
 int main(int argc, char** argv) {
     if (argc < 2) return Fail("missing prompt argument");
     const std::string prompt = argv[1];
-    const std::string pipeName = Env("NEXTEDITOR_ASKPASS");
-    const std::string token = Env("NEXTEDITOR_ASKPASS_TOKEN");
+    std::string pipeName = Env("NEXTEDITOR_SSH_PIPE");
+    if (pipeName.empty()) pipeName = Env("NEXTEDITOR_ASKPASS");
+    std::string token = Env("NEXTEDITOR_SSH_TOKEN");
+    if (token.empty()) token = Env("NEXTEDITOR_ASKPASS_TOKEN");
     if (pipeName.empty()) return Fail("no editor channel configured");
 
     std::string clean = pipeName;
     for (char& c : clean) {
         if (c == '/' || c == '\\') c = '_';
     }
-    const fs::path sockPath = RuntimeDir() / (clean + ".sock");
+    const fs::path sockPath = clean.ends_with(".sock") ? fs::path(pipeName) : (RuntimeDir() / (clean + ".sock"));
     const std::string s = sockPath.string();
     struct sockaddr_un addr{};
     if (s.size() >= sizeof(addr.sun_path)) return Fail("socket path too long");
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
         return Fail("editor is not answering");
     }
 
-    const std::string request = token + "\n" + prompt + "\n";
+    const std::string request = token + "\n" + prompt;
     size_t sent = 0;
     while (sent < request.size()) {
         const ssize_t n = ::write(fd, request.data() + sent, request.size() - sent);
@@ -66,19 +68,36 @@ int main(int argc, char** argv) {
         }
         sent += static_cast<size_t>(n);
     }
+    ::shutdown(fd, SHUT_WR);
 
     std::string answer(next::askpass::kLongest, '\0');
-    const ssize_t got = ::read(fd, answer.data(), answer.size());
+    size_t total = 0;
+    while (total < answer.size()) {
+        const ssize_t got = ::read(fd, answer.data() + total, answer.size() - total);
+        if (got <= 0) break;
+        total += static_cast<size_t>(got);
+    }
     ::close(fd);
-    if (got <= 0) {
+    if (total == 0) {
         ::explicit_bzero(answer.data(), answer.size());
         return Fail("no answer received");
     }
 
-    const size_t len = static_cast<size_t>(got);
-    const ssize_t wrote = ::write(STDOUT_FILENO, answer.data(), len);
+    const char status = answer[0];
+    const std::string_view payload(answer.data() + 1, total - 1);
+    int exitCode = 1;
+    if (status == next::askpass::kAnswered) {
+        const ssize_t wrote = ::write(STDOUT_FILENO, payload.data(), payload.size());
+        exitCode = (wrote == static_cast<ssize_t>(payload.size())) ? 0 : 1;
+    } else if (status == next::askpass::kRefused) {
+        if (!payload.empty()) std::cerr << "nextaskpass: " << payload << '\n';
+        exitCode = 1;
+    } else {
+        const ssize_t wrote = ::write(STDOUT_FILENO, answer.data(), total);
+        exitCode = (wrote == static_cast<ssize_t>(total)) ? 0 : 1;
+    }
     ::explicit_bzero(answer.data(), answer.size());
-    return wrote == got ? 0 : 1;
+    return exitCode;
 }
 
 #endif

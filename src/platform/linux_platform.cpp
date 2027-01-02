@@ -558,16 +558,7 @@ bool KeptTerminal::HasAllBefore() const { return true; }
 void KeptTerminal::Resize(int, int) {}
 KeptTerminal::Size KeptTerminal::SizeBefore() const { return {}; }
 
-struct PipedProgram::State {};
-void PipedProgram::Start(Calls calls) {
-    if (calls.ended) calls.ended("PipedProgram not wired on Linux yet");
-}
-void PipedProgram::Write(std::size_t, std::function<std::string()>) {}
-std::size_t PipedProgram::Unsent() const { return 0; }
-void PipedProgram::CloseInput() {}
-void PipedProgram::End() {}
-unsigned long PipedProgram::Id() const { return 0; }
-void PipedProgram::Run(const std::shared_ptr<State>&, const Calls&) {}
+// PipedProgram is implemented in src/platform/piped_program_linux.cpp.
 
 } // namespace next
 
