@@ -13,6 +13,7 @@
 #include <cwchar>
 #include <format>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -247,9 +248,28 @@ ReviewWork::ReviewWork(ForgePrograms programs, PullRequest pull, PullReview revi
     m_preparing.Start([forge = m_programs, asked = m_pull, folder = m_place] { return Prepare(forge, asked, *folder); });
 }
 
+namespace {
+
+std::mutex g_agySecretMutex;
+int g_agyActiveCount = 0;
+std::optional<std::string> g_agyOriginalSecret;
+
+} // namespace
+
 ReviewWork::~ReviewWork() {
     m_claude.End();
     m_agy.Kill();
+    if (m_agySavedSecret) {
+        std::lock_guard lock(g_agySecretMutex);
+        if (--g_agyActiveCount <= 0) {
+            g_agyActiveCount = 0;
+            if (g_agyOriginalSecret) {
+                AgyLink::WriteActiveSecret(*g_agyOriginalSecret);
+                g_agyOriginalSecret.reset();
+            }
+        }
+        m_agySavedSecret.reset();
+    }
 }
 
 ReviewWork::Material ReviewWork::Prepare(const ForgePrograms& programs, const PullRequest& pull, const ReviewPlace& place) {
@@ -279,7 +299,14 @@ void ReviewWork::End(ReviewState state, std::string why) {
     m_claude.End();
     m_agy.Kill();
     if (m_agySavedSecret) {
-        AgyLink::WriteActiveSecret(*m_agySavedSecret);
+        std::lock_guard lock(g_agySecretMutex);
+        if (--g_agyActiveCount <= 0) {
+            g_agyActiveCount = 0;
+            if (g_agyOriginalSecret) {
+                AgyLink::WriteActiveSecret(*g_agyOriginalSecret);
+                g_agyOriginalSecret.reset();
+            }
+        }
         m_agySavedSecret.reset();
     }
 }
@@ -301,19 +328,12 @@ void ReviewWork::Begin(Material material) {
     if (!material.hasFiles) m_review.unseen += std::string("The other files of the repository could not be brought, so ") + (m_useAgy ? "Antigravity" : "Claude") + " saw only the changes.";
     if (m_useAgy) {
         if (m_start.program.empty()) return End(ReviewState::Failed, "Antigravity was not found on this computer");
-        const std::string prompt = std::string(kRole) + "\n\nDo not call any tools, run any commands, or read any files. Review only the diff and description below and reply immediately in the requested JSON schema.\n\n" + QuestionOf(m_content, material.hasFiles);
-#ifdef _WIN32
-        constexpr size_t kMaxAgyPrompt = 24 * 1024;
-#else
-        constexpr size_t kMaxAgyPrompt = 100 * 1024;
+        if (material.hasFiles) m_review.unseen += "Antigravity reviewed only the diff and description, not the surrounding repository files.";
+        const std::string prompt = std::string(kRole) + "\n\nDo not call any tools, run any commands, or read any files. Review only the diff and description below and reply immediately in the requested JSON schema.\n\n" + QuestionOf(m_content, false);
+#ifndef _WIN32
+        if (prompt.size() > 100 * 1024)
+            return End(ReviewState::Failed, std::format("It is too large for an Antigravity CLI review argument: {} KB (max 100 KB)", prompt.size() / 1024));
 #endif
-        if (prompt.size() > kMaxAgyPrompt)
-            return End(ReviewState::Failed, std::format("It is too large for an Antigravity CLI review argument: {} KB (max {} KB)", prompt.size() / 1024, kMaxAgyPrompt / 1024));
-        const std::string accountId = m_account.starts_with("antigravity:") ? m_account.substr(12) : std::string();
-        if (AgyLink::HasSavedSecretFor(accountId)) {
-            m_agySavedSecret = AgyLink::ReadActiveSecret();
-            AgyLink::ActivateSecretFor(accountId);
-        }
         std::vector<std::string> args = {"-p", prompt, "--output-format", "json", "--json-schema", kSchema, "--sandbox", "--no-server", "--disable-slash-commands"};
 #ifdef _WIN32
         if (!m_start.account.empty()) {
@@ -327,6 +347,18 @@ void ReviewWork::Begin(Material material) {
         if (!m_start.effort.empty()) args.push_back("--effort"), args.push_back(m_start.effort);
         fs::path executable = m_start.program;
         if (!PrepareProgramLaunch(executable, args)) return End(ReviewState::Failed, "Antigravity could not be prepared");
+#ifdef _WIN32
+        if (CommandLineOf(executable, args).size() > 30000)
+            return End(ReviewState::Failed, "It is too large for a Windows Antigravity CLI command line");
+#endif
+        const std::string accountId = m_account.starts_with("antigravity:") ? m_account.substr(12) : std::string();
+        if (AgyLink::HasSavedSecretFor(accountId)) {
+            std::lock_guard lock(g_agySecretMutex);
+            if (g_agyActiveCount == 0) g_agyOriginalSecret = AgyLink::ReadActiveSecret();
+            ++g_agyActiveCount;
+            m_agySavedSecret = accountId;
+            AgyLink::ActivateSecretFor(accountId);
+        }
 #ifdef _WIN32
         const std::wstring env = m_start.account.empty() ? std::wstring() : VariablesOfAgent(m_start.program, "USERPROFILE", m_start.account);
 #else
@@ -432,7 +464,7 @@ void ReviewWork::TakeAgyResult() {
     Json envelope = parseObject(m_agyBuffer);
     if (!envelope.is_object()) {
         const std::string shown = Seen(m_agyBuffer).substr(0, 500);
-        return End(ReviewState::Failed, shown.empty() ? "Antigravity ended before it answered" : "Antigravity did not return valid JSON: " + shown);
+        return End(ReviewState::Failed, shown.empty() ? std::format("Antigravity ended with code {} before it answered", m_agy.ExitCode()) : std::format("Antigravity ended with code {} without valid JSON: {}", m_agy.ExitCode(), shown));
     }
     Json answer = envelope;
     if (PartOf(envelope, "structured_output").is_object()) answer = PartOf(envelope, "structured_output");
