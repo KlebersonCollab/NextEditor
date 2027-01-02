@@ -176,6 +176,38 @@ struct Host::State {
     uint32_t wakeEvent = kWakeEventType;
     Uint32 windowId = 0;
 
+    static SDL_HitTestResult SDLCALL OnWindowHitTest(SDL_Window* win, const SDL_Point* point, void* data) {
+        auto* state = static_cast<Host::State*>(data);
+        if (!state || !win || !point) return SDL_HITTEST_NORMAL;
+
+        int w = 0, h = 0;
+        SDL_GetWindowSize(win, &w, &h);
+        const int border = static_cast<int>(6.0f * state->scale);
+        if ((SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) == 0 && w > 0 && h > 0) {
+            const int col = point->x < border ? 0 : point->x >= w - border ? 2 : 1;
+            const int row = point->y < border ? 0 : point->y >= h - border ? 2 : 1;
+            static constexpr SDL_HitTestResult kEdges[3][3] = {
+                {SDL_HITTEST_RESIZE_TOPLEFT, SDL_HITTEST_RESIZE_TOP, SDL_HITTEST_RESIZE_TOPRIGHT},
+                {SDL_HITTEST_RESIZE_LEFT, SDL_HITTEST_NORMAL, SDL_HITTEST_RESIZE_RIGHT},
+                {SDL_HITTEST_RESIZE_BOTTOMLEFT, SDL_HITTEST_RESIZE_BOTTOM, SDL_HITTEST_RESIZE_BOTTOMRIGHT},
+            };
+            if (kEdges[row][col] != SDL_HITTEST_NORMAL) return kEdges[row][col];
+        }
+
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(win, &pw, &ph);
+        const float sx = w > 0 && pw > 0 ? static_cast<float>(pw) / static_cast<float>(w) : 1.0f;
+        const float sy = h > 0 && ph > 0 ? static_cast<float>(ph) / static_cast<float>(h) : 1.0f;
+        const float px = static_cast<float>(point->x) * sx;
+        const float py = static_cast<float>(point->y) * sy;
+
+        if (py >= state->captionHeight) return SDL_HITTEST_NORMAL;
+        for (const CaptionSpan& span : state->captionControls) {
+            if (px >= span.from && px < span.to) return SDL_HITTEST_NORMAL;
+        }
+        return SDL_HITTEST_DRAGGABLE;
+    }
+
     void RefreshScale() {
         if (forcedScale > 0) {
             scale = forcedScale;
@@ -284,12 +316,13 @@ bool Host::Open(const Options& options, const fs::path& icon) {
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 
-    SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (options.hidden) flags |= SDL_WINDOW_HIDDEN;
 
     m_state->window = SDL_CreateWindow("NextEditor", options.width, options.height, flags);
     if (!m_state->window) return false;
     m_state->windowId = SDL_GetWindowID(m_state->window);
+    SDL_SetWindowHitTest(m_state->window, Host::State::OnWindowHitTest, m_state.get());
     m_state->ApplyIcon(icon);
 
     m_state->gl = SDL_GL_CreateContext(m_state->window);
