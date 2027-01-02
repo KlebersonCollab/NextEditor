@@ -190,11 +190,25 @@ class BoxTest(FolderTest):
         file = self.write("devcontainer.json", json.dumps(rules or {}))
         return Probe(self, [BUILT / "docker.exe", "box-1", self.folder, file, *context], {"FAKE_PYTHON": sys.executable, "FAKE_BOX": str(ROOT / "tests/fake_box.py"), "FAKE_BOX_FOLDER": str(self.box)})
 
+    def written(self):
+        """All that the stand-in wrote. A line that it writes right now is not whole yet, so then it is read again."""
+        until = time.monotonic() + 5
+        while True:
+            try:
+                return [json.loads(line) for line in (self.box / "calls.jsonl").read_text("utf-8").splitlines()]
+            except FileNotFoundError:
+                return []
+            except ValueError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.02)
+
     def calls(self):
-        try:
-            return [json.loads(line) for line in (self.box / "calls.jsonl").read_text("utf-8").splitlines()]
-        except FileNotFoundError:
-            return []
+        return [call for call in self.written() if call != {"looks": True}]
+
+    def starts(self):
+        """How often a nextbox began to look."""
+        return self.written().count({"looks": True})
 
 
 class CarryTest(BoxTest):
@@ -319,7 +333,7 @@ class EndTest(BoxTest):
             self.put("die")
             wait_until(lambda: not (self.box / "die").exists())
             # By what the next one wrote, because the moment without one can be too short to be seen here.
-            probe.until(lambda now, times=times: now["isOver"] or self.calls().count({"looks": True}) > times)
+            probe.until(lambda now, times=times: now["isOver"] or self.starts() > times)
         self.assertEqual(probe.until(lambda now: now["isOver"] and now)["problem"], "The link to the container ended. nextbox: a fault")
 
     def test_a_port_where_nothing_listens_any_more_is_closed_to_who_comes(self):
