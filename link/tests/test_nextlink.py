@@ -90,7 +90,8 @@ class Link:
             try:
                 at, line = before.pop(0) if before else self.lines.get(timeout=max(0.001, until - time.perf_counter()))
             except queue.Empty:
-                raise AssertionError(f"{self.name}: no {kind} {fields} in {seconds} s, after {self.seen[-6:]}") from None
+                of_it = [line for line in self.seen if any(f'"{value}"' in line for value in fields.values())]
+                raise AssertionError(f"{self.name}: no {kind} {fields} in {seconds} s, after {self.seen[-6:]}, and of it {of_it[-6:]}") from None
             if line["is"] == kind and all(line.get(name) == value for name, value in fields.items()):
                 self.passed += before
                 return {**line, "at": at}

@@ -86,6 +86,10 @@ pub struct Check {
     pub wrong_pieces: Vec<u32>,
     /// After so many pieces a stream gives nothing more and says nothing.
     pub gives: Option<u32>,
+    /// A download stands still for so many milliseconds before it does anything, as on a PC with
+    /// much to do.
+    #[serde(default)]
+    pub begins_late: u64,
     /// The file of a certificate (DER) that a door on `https://127.0.0.1` may have.
     pub root: Option<PathBuf>,
 }

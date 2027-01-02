@@ -286,6 +286,10 @@ impl Work {
         let mut freed = self.pieces.pcs.freed();
         let mut tick = interval(TICK);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        if pieces.check.begins_late > 0 {
+            let late = Duration::from_millis(pieces.check.begins_late);
+            block_in_place(|| std::thread::sleep(late));
+        }
         loop {
             tokio::select! {
                 Some(id) = givers.recv() => {
@@ -294,7 +298,13 @@ impl Work {
                 Some(event) = happened.recv() => self.follow(event).await?,
                 Some(_) = self.tasks.join_next() => {}
                 _ = freed.changed() => {}
-                _ = tick.tick() => self.look()?,
+                _ = tick.tick() => {
+                    // Else a PC that was named and not looked at yet counts as nobody.
+                    while let Ok(id) = givers.try_recv() {
+                        self.plan.add(id, Instant::now());
+                    }
+                    self.look()?;
+                }
             }
             if self.is_ready && self.plan.have().is_whole() {
                 return Ok(());

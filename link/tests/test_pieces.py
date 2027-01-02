@@ -424,6 +424,17 @@ class Pieces(Case):
             caio.whole(file, data)
         print(f"\n200 small files in {time.perf_counter() - begin:.1f} s")
 
+    def test_a_download_that_begins_late(self):
+        """Its clock was there before it looked who gives: that is not a file that nobody has."""
+        self.checks["bia"] = {"beginsLate": 20}
+        ana, bia = self.team("ana", "bia")
+        files = [(ana.has(f"{number}.bin", data), data) for number, data in enumerate(map(self.data, range(900, 920)))]
+        for file, _ in files:
+            bia.fetch(file, ana)
+        for file, data in files:
+            bia.whole(file, data)
+        self.assertEqual([line for line in bia.seen if '"failed"' in line], [])
+
     def test_through_the_server(self):
         relay = Relay(self)
         for name in ("ana", "bia"):
