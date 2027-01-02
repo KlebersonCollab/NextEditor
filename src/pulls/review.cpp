@@ -252,24 +252,33 @@ namespace {
 
 std::mutex g_agySecretMutex;
 int g_agyActiveCount = 0;
+std::string g_agyActiveAccountId;
+bool g_agyHadOriginalSecret = false;
 std::optional<std::string> g_agyOriginalSecret;
+
+void RestoreAgySecret(std::optional<std::string>& saved) {
+    if (!saved) return;
+    std::lock_guard lock(g_agySecretMutex);
+    if (--g_agyActiveCount <= 0) {
+        g_agyActiveCount = 0;
+        g_agyActiveAccountId.clear();
+        if (g_agyHadOriginalSecret && g_agyOriginalSecret) {
+            AgyLink::WriteActiveSecret(*g_agyOriginalSecret);
+        } else if (!g_agyHadOriginalSecret) {
+            AgyLink::ClearActiveSecret();
+        }
+        g_agyHadOriginalSecret = false;
+        g_agyOriginalSecret.reset();
+    }
+    saved.reset();
+}
 
 } // namespace
 
 ReviewWork::~ReviewWork() {
     m_claude.End();
     m_agy.Kill();
-    if (m_agySavedSecret) {
-        std::lock_guard lock(g_agySecretMutex);
-        if (--g_agyActiveCount <= 0) {
-            g_agyActiveCount = 0;
-            if (g_agyOriginalSecret) {
-                AgyLink::WriteActiveSecret(*g_agyOriginalSecret);
-                g_agyOriginalSecret.reset();
-            }
-        }
-        m_agySavedSecret.reset();
-    }
+    RestoreAgySecret(m_agySavedSecret);
 }
 
 ReviewWork::Material ReviewWork::Prepare(const ForgePrograms& programs, const PullRequest& pull, const ReviewPlace& place) {
@@ -298,17 +307,7 @@ void ReviewWork::End(ReviewState state, std::string why) {
     m_preparing.Drop();
     m_claude.End();
     m_agy.Kill();
-    if (m_agySavedSecret) {
-        std::lock_guard lock(g_agySecretMutex);
-        if (--g_agyActiveCount <= 0) {
-            g_agyActiveCount = 0;
-            if (g_agyOriginalSecret) {
-                AgyLink::WriteActiveSecret(*g_agyOriginalSecret);
-                g_agyOriginalSecret.reset();
-            }
-        }
-        m_agySavedSecret.reset();
-    }
+    RestoreAgySecret(m_agySavedSecret);
 }
 
 void ReviewWork::Stop() { m_isStopped = true; }
@@ -352,12 +351,20 @@ void ReviewWork::Begin(Material material) {
             return End(ReviewState::Failed, "It is too large for a Windows Antigravity CLI command line");
 #endif
         const std::string accountId = m_account.starts_with("antigravity:") ? m_account.substr(12) : std::string();
-        if (AgyLink::HasSavedSecretFor(accountId)) {
+        if (!accountId.empty()) {
             std::lock_guard lock(g_agySecretMutex);
-            if (g_agyActiveCount == 0) g_agyOriginalSecret = AgyLink::ReadActiveSecret();
-            ++g_agyActiveCount;
-            m_agySavedSecret = accountId;
-            AgyLink::ActivateSecretFor(accountId);
+            if (AgyLink::HasSavedSecretFor(accountId)) {
+                if (g_agyActiveCount > 0 && g_agyActiveAccountId != accountId)
+                    return End(ReviewState::Failed, "Another Antigravity review is running with a different account. Try again when it finishes");
+                if (g_agyActiveCount == 0) {
+                    g_agyOriginalSecret = AgyLink::ReadActiveSecret();
+                    g_agyHadOriginalSecret = g_agyOriginalSecret.has_value();
+                    g_agyActiveAccountId = accountId;
+                }
+                ++g_agyActiveCount;
+                m_agySavedSecret = accountId;
+                AgyLink::ActivateSecretFor(accountId);
+            }
         }
 #ifdef _WIN32
         const std::wstring env = m_start.account.empty() ? std::wstring() : VariablesOfAgent(m_start.program, "USERPROFILE", m_start.account);
