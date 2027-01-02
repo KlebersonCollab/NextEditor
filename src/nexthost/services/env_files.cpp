@@ -12,6 +12,11 @@
 #include <string_view>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -61,6 +66,7 @@ bool MayEnter(const fs::path& folder) {
 /// Reads straight into memory that is cleared, with no buffer between. False for a link, for what is too large and for what does
 /// not open.
 bool ReadWiped(const fs::path& file, Wiped& bytes) {
+#ifdef _WIN32
     const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) return false;
     BY_HANDLE_FILE_INFORMATION about{};
@@ -73,6 +79,29 @@ bool ReadWiped(const fs::path& file, Wiped& bytes) {
     }
     CloseHandle(handle);
     return isRead;
+#else
+    const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st{};
+    bool isRead = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && static_cast<uint64_t>(st.st_size) <= kLargestFile;
+    if (isRead) {
+        bytes.text.resize(static_cast<size_t>(st.st_size));
+        size_t total = 0;
+        while (total < bytes.text.size()) {
+            const ssize_t n = ::read(fd, bytes.text.data() + total, bytes.text.size() - total);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                isRead = false;
+                break;
+            }
+            if (n == 0) break;
+            total += static_cast<size_t>(n);
+        }
+        bytes.text.resize(total);
+    }
+    ::close(fd);
+    return isRead;
+#endif
 }
 
 std::string_view Trimmed(std::string_view text) {

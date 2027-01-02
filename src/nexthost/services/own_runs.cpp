@@ -106,7 +106,11 @@ Runs::~Runs() {
     if (lend::TheDesk().maker == this) lend::TheDesk().maker = nullptr;
     for (auto& [name, run] : m_runs) {
         if (run.copy) run.copy->isStopped = true;
-        if (run.keeper) CloseHandle(run.keeper);
+        if (run.keeper) {
+#ifdef _WIN32
+            CloseHandle(run.keeper);
+#endif
+        }
     }
 }
 
@@ -178,7 +182,11 @@ bool Runs::HasEnded(const std::string& name) const {
 }
 
 bool Runs::IsRunning(const std::string& name, const Run& run) const {
+#ifdef _WIN32
     if (run.keeper ? WaitForSingleObject(run.keeper, 0) == WAIT_TIMEOUT : IsKept(Folder(name))) return true;
+#else
+    if (IsKept(Folder(name))) return true;
+#endif
     std::error_code problem;
     const auto started = fs::last_write_time(Folder(name) / kStarted, problem);
     return !run.keeper && !problem && !HasEnded(name) && fs::file_time_type::clock::now() - started < kComesUp;
@@ -242,7 +250,11 @@ void Runs::Tidy(const std::vector<std::unique_ptr<Job>>& jobs) {
             return false;
         }
         if (!DeleteOnDisk(Folder(name))) return false;
-        if (run.keeper) CloseHandle(run.keeper);
+        if (run.keeper) {
+#ifdef _WIN32
+            CloseHandle(run.keeper);
+#endif
+        }
         return true;
     });
 }

@@ -9,6 +9,7 @@
 #include <bcrypt.h>
 #else
 #include <cstring>
+#include <strings.h>
 #include <openssl/rand.h>
 #endif
 
@@ -61,7 +62,11 @@ bool AddRandomHex(size_t bytes, std::string& to) {
 #endif
     to.reserve(to.size() + bytes * 2); // so that no copy of a key is left behind
     for (const unsigned char each : random) to += kDigits[each >> 4], to += kDigits[each & 15];
+#ifdef _WIN32
     SecureZeroMemory(random.data(), random.size());
+#else
+    explicit_bzero(random.data(), random.size());
+#endif
     return true;
 }
 

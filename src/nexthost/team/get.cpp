@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include <algorithm>
@@ -20,6 +21,7 @@ constexpr uint64_t kStaysFree = 5ull << 30;
 
 /// The same for each name of one file, and for no other file of this disk. Empty when it is not there.
 std::string NumberOf(const fs::path& file) {
+#ifdef _WIN32
     const HANDLE handle = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) return "";
     FILE_ID_INFO about{};
@@ -29,6 +31,11 @@ std::string NumberOf(const fs::path& file) {
     std::string number = std::format("{:x}-", about.VolumeSerialNumber);
     for (const BYTE each : about.FileId.Identifier) number += std::format("{:02x}", each);
     return number;
+#else
+    struct stat st{};
+    if (::lstat(file.c_str(), &st) != 0) return "";
+    return std::format("{:x}-{:x}", static_cast<unsigned long long>(st.st_dev), static_cast<unsigned long long>(st.st_ino));
+#endif
 }
 
 /// After a kill: the second name that Place gave to a file on its way to the bin.

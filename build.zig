@@ -67,8 +67,53 @@ pub fn build(b: *std.Build) void {
 
         const host_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
         host_l.addIncludePath(b.path("src"));
-        host_l.addSystemIncludePath(b.path("thirdparty/nlohmann"));
-        host_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "nexthost/host_main_linux.cpp", "platform/files.cpp", "remote/channel_linux.cpp" }, .flags = &linux_flags });
+        for ([_][]const u8{ "stb", "nlohmann" }) |path|
+            host_l.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
+        host_l.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nexthost/", &.{
+            "nexthost/host_main_linux.cpp",
+            "nexthost/keep/keeper.cpp",
+            "nexthost/services/own_keeper.cpp",
+            "nexthost/team/look.cpp",
+            "nexthost/team/replace.cpp",
+        }), .flags = &linux_flags });
+        host_l.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "platform/", &(draws ++ [_][]const u8{
+            "platform/host_linux.cpp",
+            "platform/linux_smoke_main.cpp",
+            "platform/clipboard.cpp",
+            "platform/watch.cpp",
+            "platform/process.cpp",
+            "platform/programs.cpp",
+            "platform/crash_report.cpp",
+            "platform/crash_writer.cpp",
+            "platform/agent_ceiling.cpp",
+            "platform/file_hash.cpp",
+            "platform/file_types.cpp",
+            "platform/guard.cpp",
+            "platform/kept_process.cpp",
+            "platform/look_back.cpp",
+            "platform/move_files.cpp",
+            "platform/piped_program.cpp",
+            "platform/processors.cpp",
+            "platform/recorder.cpp",
+            "platform/reports.cpp",
+            "platform/secret_text.cpp",
+            "platform/shortcut.cpp",
+            "platform/web.cpp",
+            "platform/web_send.cpp",
+            "platform/windows_log.cpp",
+        })), .flags = &linux_flags });
+        host_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{
+            "agent/claude_link.cpp",
+            "pulls/forge_program.cpp",
+            "remote/channel_linux.cpp",
+            "remote/kept_pipe_linux.cpp",
+            "remote/parameters.cpp",
+            "settings/settings.cpp",
+            "terminal/pseudo_console_linux.cpp",
+        }, .flags = &linux_flags });
+        host_l.addCSourceFile(.{ .file = b.path("src/nextvoice/words.cpp"), .flags = &linux_flags });
+        for ([_][]const u8{ "curl", "secret-1", "crypto", "pthread", "dl", "util" }) |library|
+            host_l.linkSystemLibrary(library, .{});
         const host_l_exe = b.addExecutable(.{ .name = "nexthost", .root_module = host_l });
         b.installArtifact(host_l_exe);
 
@@ -191,7 +236,13 @@ pub fn build(b: *std.Build) void {
     const host = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
     host.addIncludePath(b.path("src"));
     for ([_][]const u8{ "stb", "nlohmann" }) |path| host.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
-    host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nexthost/", &.{}), .flags = &flags });
+    host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nexthost/", &.{
+        "nexthost/host_main_linux.cpp",
+        "nexthost/keep/keeper_linux.cpp",
+        "nexthost/services/own_keeper_linux.cpp",
+        "nexthost/team/look_linux.cpp",
+        "nexthost/team/replace_linux.cpp",
+    }), .flags = &flags });
     host.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "platform/", &(draws ++ [_][]const u8{ "platform/linux_smoke_main.cpp", "platform/linux_platform.cpp" })), .flags = &flags });
     host.addCSourceFiles(.{ .root = b.path("src"), .files = &shared_with_host, .flags = &flags });
     host.addCSourceFile(.{ .file = b.path("src/nextvoice/words.cpp"), .flags = &flags }); // it compares names by their sound

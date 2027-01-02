@@ -10,6 +10,10 @@
 #include <stdexcept>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace next::services {
@@ -108,6 +112,7 @@ std::string SaveMade(const fs::path& project, Kind kind, const std::string& to, 
         const fs::path file = Inside(project, name);
         std::error_code problem;
         fs::create_directories(file.parent_path(), problem);
+#ifdef _WIN32
         const HANDLE opened = CreateFileW(file.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (opened == INVALID_HANDLE_VALUE) {
             const DWORD why = GetLastError();
@@ -122,6 +127,29 @@ std::string SaveMade(const fs::path& project, Kind kind, const std::string& to, 
         }
         CloseHandle(opened);
         if (!isWhole) throw std::runtime_error("the disk did not take all of it");
+#else
+        const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (fd < 0) {
+            if (errno == EEXIST) continue;
+            throw std::runtime_error(std::format("POSIX error {}", errno));
+        }
+        size_t total = 0;
+        bool isWhole = true;
+        while (total < bytes.size()) {
+            const ssize_t n = ::write(fd, bytes.data() + total, bytes.size() - total);
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR) continue;
+                isWhole = false;
+                break;
+            }
+            total += static_cast<size_t>(n);
+        }
+        ::close(fd);
+        if (!isWhole) {
+            ::unlink(file.c_str());
+            throw std::runtime_error("the disk did not take all of it");
+        }
+#endif
         return PathText(PathFrom(name).lexically_normal());
     }
     throw std::runtime_error("there are too many files with this name");
@@ -150,12 +178,15 @@ std::string TakeMade(const fs::path& project, const std::string& to, int number,
             const std::string name = Numbered(own, number);
 #ifdef _WIN32
             if (MoveFileExW(part.c_str(), Inside(project, name).c_str(), 0)) return PathText(PathFrom(name).lexically_normal());
-#else
-            std::error_code ec;
-            std::filesystem::rename(part, Inside(project, name), ec);
-            if (!ec) return PathText(PathFrom(name).lexically_normal());
-#endif
             if (const DWORD why = GetLastError(); why != ERROR_FILE_EXISTS && why != ERROR_ALREADY_EXISTS) throw std::runtime_error(std::format("Windows error {}", why));
+#else
+            const fs::path dest = Inside(project, name);
+            if (::link(part.c_str(), dest.c_str()) == 0) {
+                ::unlink(part.c_str());
+                return PathText(PathFrom(name).lexically_normal());
+            }
+            if (errno != EEXIST) throw std::runtime_error(std::format("POSIX error {}", errno));
+#endif
         }
         throw std::runtime_error("there are too many files with this name");
     } catch (const std::exception&) {
