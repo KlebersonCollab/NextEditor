@@ -41,6 +41,9 @@ pub fn build(b: *std.Build) void {
             "platform/clipboard_linux.cpp",
             "platform/live_texture_linux.cpp",
             "platform/watch_linux.cpp",
+            "platform/process_linux.cpp",
+            "platform/programs_linux.cpp",
+            "terminal/pseudo_console_linux.cpp",
             "platform/stb.cpp",
             "platform/linux_smoke_main.cpp",
         }, .flags = &linux_flags });
@@ -48,6 +51,7 @@ pub fn build(b: *std.Build) void {
         linux_host.linkSystemLibrary("GL", .{});
         linux_host.linkSystemLibrary("pthread", .{});
         linux_host.linkSystemLibrary("dl", .{});
+        linux_host.linkSystemLibrary("util", .{});
 
         const linux_exe = b.addExecutable(.{ .name = "nexteditor-host-linux", .root_module = linux_host });
         const linux_installed = b.addInstallArtifact(linux_exe, .{});
