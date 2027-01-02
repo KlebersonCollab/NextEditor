@@ -1,5 +1,7 @@
 #include "pulls/review.h"
+#include "agent/agy_link.h"
 #include "app/app.h"
+#include "platform/agent_ceiling.h"
 #include "platform/host.h"
 #include "platform/move_files.h"
 #include "platform/zip.h"
@@ -11,6 +13,7 @@
 #include <cwchar>
 #include <format>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -239,13 +242,44 @@ void SweepReviews(const fs::path& store) {
 
 // ─── The work ───────────────────────────────────────────────────────────────
 
-ReviewWork::ReviewWork(ForgePrograms programs, PullRequest pull, PullReview review, std::shared_ptr<ReviewPlace> place, ClaudeStart claude, std::string account)
-    : m_programs(std::move(programs)), m_pull(std::move(pull)), m_review(std::move(review)), m_place(std::move(place)), m_start(std::move(claude)), m_account(std::move(account)), m_step("Reading the changes") {
+ReviewWork::ReviewWork(ForgePrograms programs, PullRequest pull, PullReview review, std::shared_ptr<ReviewPlace> place, ClaudeStart claude, std::string account, bool useAgy)
+    : m_programs(std::move(programs)), m_pull(std::move(pull)), m_review(std::move(review)), m_place(std::move(place)), m_start(std::move(claude)), m_account(std::move(account)), m_useAgy(useAgy), m_step("Reading the changes") {
     // The thread keeps the folder until it is done with it, also when the person stopped the review.
     m_preparing.Start([forge = m_programs, asked = m_pull, folder = m_place] { return Prepare(forge, asked, *folder); });
 }
 
-ReviewWork::~ReviewWork() { m_claude.End(); }
+namespace {
+
+std::mutex g_agySecretMutex;
+int g_agyActiveCount = 0;
+std::string g_agyActiveAccountId;
+bool g_agyHadOriginalSecret = false;
+std::optional<std::string> g_agyOriginalSecret;
+
+void RestoreAgySecret(std::optional<std::string>& saved) {
+    if (!saved) return;
+    std::lock_guard lock(g_agySecretMutex);
+    if (--g_agyActiveCount <= 0) {
+        g_agyActiveCount = 0;
+        g_agyActiveAccountId.clear();
+        if (g_agyHadOriginalSecret && g_agyOriginalSecret) {
+            AgyLink::WriteActiveSecret(*g_agyOriginalSecret);
+        } else if (!g_agyHadOriginalSecret) {
+            AgyLink::ClearActiveSecret();
+        }
+        g_agyHadOriginalSecret = false;
+        g_agyOriginalSecret.reset();
+    }
+    saved.reset();
+}
+
+} // namespace
+
+ReviewWork::~ReviewWork() {
+    m_claude.End();
+    m_agy.Kill();
+    RestoreAgySecret(m_agySavedSecret);
+}
 
 ReviewWork::Material ReviewWork::Prepare(const ForgePrograms& programs, const PullRequest& pull, const ReviewPlace& place) {
     Material material;
@@ -272,6 +306,8 @@ void ReviewWork::End(ReviewState state, std::string why) {
     m_review.state = state, m_review.why = std::move(why);
     m_preparing.Drop();
     m_claude.End();
+    m_agy.Kill();
+    RestoreAgySecret(m_agySavedSecret);
 }
 
 void ReviewWork::Stop() { m_isStopped = true; }
@@ -288,7 +324,60 @@ void ReviewWork::Begin(Material material) {
     }
     if (!binary.empty()) m_review.unseen = "Not text, so not reviewed: " + Names(binary) + ". ";
     if (!elsewhere.empty()) m_review.unseen += "Kept elsewhere, in a submodule or by Git LFS, so not reviewed: " + Names(elsewhere) + ". ";
-    if (!material.hasFiles) m_review.unseen += "The other files of the repository could not be brought, so Claude saw only the changes.";
+    if (!material.hasFiles) m_review.unseen += std::string("The other files of the repository could not be brought, so ") + (m_useAgy ? "Antigravity" : "Claude") + " saw only the changes.";
+    if (m_useAgy) {
+        if (m_start.program.empty()) return End(ReviewState::Failed, "Antigravity was not found on this computer");
+        if (material.hasFiles) m_review.unseen += "Antigravity reviewed only the diff and description, not the surrounding repository files.";
+        const std::string prompt = std::string(kRole) + "\n\nDo not call any tools, run any commands, or read any files. Review only the diff and description below and reply immediately in the requested JSON schema.\n\n" + QuestionOf(m_content, false);
+#ifndef _WIN32
+        if (prompt.size() > 100 * 1024)
+            return End(ReviewState::Failed, std::format("It is too large for an Antigravity CLI review argument: {} KB (max 100 KB)", prompt.size() / 1024));
+#endif
+        std::vector<std::string> args = {"-p", prompt, "--output-format", "json", "--json-schema", kSchema, "--sandbox", "--no-server", "--disable-slash-commands"};
+#ifdef _WIN32
+        if (!m_start.account.empty()) {
+            args.emplace_back("--gemini-dir");
+            args.push_back(PathText(m_start.account));
+            args.emplace_back("--app-data-dir");
+            args.push_back(PathText(m_start.account / "antigravity-cli"));
+        }
+#endif
+        if (!m_start.model.empty()) args.push_back("--model"), args.push_back(m_start.model);
+        if (!m_start.effort.empty()) args.push_back("--effort"), args.push_back(m_start.effort);
+        fs::path executable = m_start.program;
+        if (!PrepareProgramLaunch(executable, args)) return End(ReviewState::Failed, "Antigravity could not be prepared");
+#ifdef _WIN32
+        if (CommandLineOf(executable, args).size() > 30000)
+            return End(ReviewState::Failed, "It is too large for a Windows Antigravity CLI command line");
+#endif
+        const std::string accountId = m_account.starts_with("antigravity:") ? m_account.substr(12) : std::string();
+        if (!accountId.empty()) {
+            std::lock_guard lock(g_agySecretMutex);
+            if (AgyLink::HasSavedSecretFor(accountId)) {
+                if (g_agyActiveCount > 0 && g_agyActiveAccountId != accountId)
+                    return End(ReviewState::Failed, "Another Antigravity review is running with a different account. Try again when it finishes");
+                if (g_agyActiveCount == 0) {
+                    g_agyOriginalSecret = AgyLink::ReadActiveSecret();
+                    g_agyHadOriginalSecret = g_agyOriginalSecret.has_value();
+                    g_agyActiveAccountId = accountId;
+                }
+                ++g_agyActiveCount;
+                m_agySavedSecret = accountId;
+                AgyLink::ActivateSecretFor(accountId);
+            }
+        }
+#ifdef _WIN32
+        const std::wstring env = m_start.account.empty() ? std::wstring() : VariablesOfAgent(m_start.program, "USERPROFILE", m_start.account);
+#else
+        const std::wstring env = m_start.account.empty() ? std::wstring() : VariablesOfAgent(m_start.program, "HOME", m_start.account);
+#endif
+        if (!m_agy.Start(executable, args, m_place->Folder(), env, [](void* started) { GetAgentCeiling().Hold(started); }))
+            return End(ReviewState::Failed, "Antigravity could not be started");
+        m_agyBuffer.clear();
+        m_isAsked = true;
+        m_step = "Antigravity reads the changes";
+        return;
+    }
     m_start.folder = m_place->Folder(), m_start.schema = kSchema, m_start.role = kRole;
     if (const std::string problem = m_claude.Start(m_start); !problem.empty()) return End(ReviewState::Failed, problem);
     m_claude.Ask({{"subtype", "initialize"}, {"hooks", nullptr}});
@@ -367,25 +456,71 @@ void ReviewWork::TakeResult(const App& app, const Json& result) {
     End(m_review.problems.empty() ? ReviewState::Clean : ReviewState::Problems);
 }
 
+void ReviewWork::TakeAgyResult() {
+    auto parseObject = [](const std::string& raw) -> Json {
+        const Json parsed = Json::parse(raw, nullptr, false);
+        if (!parsed.is_discarded() && parsed.is_object()) return parsed;
+        const size_t start = raw.find('{');
+        const size_t end = raw.rfind('}');
+        if (start != std::string::npos && end != std::string::npos && end > start) {
+            const Json slice = Json::parse(raw.substr(start, end - start + 1), nullptr, false);
+            if (!slice.is_discarded() && slice.is_object()) return slice;
+        }
+        return Json();
+    };
+    Json envelope = parseObject(m_agyBuffer);
+    if (!envelope.is_object()) {
+        const std::string shown = Seen(m_agyBuffer).substr(0, 500);
+        return End(ReviewState::Failed, shown.empty() ? std::format("Antigravity ended with code {} before it answered", m_agy.ExitCode()) : std::format("Antigravity ended with code {} without valid JSON: {}", m_agy.ExitCode(), shown));
+    }
+    Json answer = envelope;
+    if (PartOf(envelope, "structured_output").is_object()) answer = PartOf(envelope, "structured_output");
+    else if (PartOf(envelope, "response").is_object()) answer = PartOf(envelope, "response");
+    else if (PartOf(envelope, "response").is_string()) {
+        if (const Json inner = parseObject(TextOf(envelope, "response")); inner.is_object()) answer = inner;
+    } else if (PartOf(envelope, "result").is_object()) answer = PartOf(envelope, "result");
+    else if (PartOf(envelope, "result").is_string()) {
+        if (const Json inner = parseObject(TextOf(envelope, "result")); inner.is_object()) answer = inner;
+    }
+    if (FlagOf(envelope, "is_error") || (envelope.contains("status") && TextOf(envelope, "status") != "SUCCESS")) {
+        const std::string said = Seen(TextOf(envelope, "response").empty() ? TextOf(envelope, "result") : TextOf(envelope, "response")).substr(0, 500);
+        return End(ReviewState::Failed, !said.empty() ? "Antigravity stopped: " + said : "Antigravity stopped: " + TextOf(envelope, "status"));
+    }
+    if (const std::string problem = ReadAnswer(answer, m_review); !problem.empty()) {
+        return End(ReviewState::Failed, problem + " (" + Seen(answer.dump()).substr(0, 300) + ")");
+    }
+    PlaceInDiff(m_review.problems, m_content.diff);
+    m_review.draft = m_review.problems;
+    End(m_review.problems.empty() ? ReviewState::Clean : ReviewState::Problems);
+}
+
 bool ReviewWork::Update(App& app, double now) {
     app.host.Wake();
     if (!m_giveUp) m_giveUp = now + kLongestReading;
     if (m_isStopped) End(ReviewState::Stopped, "You stopped it");
-    if (Account* account = app.chat.shared.accounts.Find(m_account); !m_hasEnded && account && account->ceiling < kNoCeiling) {
-        app.chat.shared.accounts.FreshenAtWork(*account);
-        if (std::string held = HeldText(*account, m_start.model); !held.empty()) End(ReviewState::Failed, std::move(held));
+    if (!m_useAgy) {
+        if (Account* account = app.chat.shared.accounts.Find(m_account); !m_hasEnded && account && account->ceiling < kNoCeiling) {
+            app.chat.shared.accounts.FreshenAtWork(*account);
+            if (std::string held = HeldText(*account, m_start.model); !held.empty()) End(ReviewState::Failed, std::move(held));
+        }
     }
     if (std::optional<Material> material = m_preparing.Take()) {
         Begin(std::move(*material));
         m_giveUp = now + kLongestReview;
     }
     if (m_isAsked && !m_hasEnded) {
-        const bool isAlive = m_claude.IsRunning(); // asked before reading, so that the last lines are not lost
-        for (const Json& message : m_claude.Read())
-            if (!m_hasEnded) Take(app, message);
-        if (!isAlive && !m_hasEnded) End(ReviewState::Failed, m_claude.LastWords().empty() ? std::format("Claude Code ended with code {} before it answered", m_claude.ExitCode()) : "Claude Code ended before it answered: " + Seen(m_claude.LastWords()).substr(0, 500));
+        if (m_useAgy) {
+            const bool isAlive = m_agy.IsRunning();
+            for (const std::string& line : m_agy.ReadLines()) m_agyBuffer += line + "\n";
+            if (!isAlive && !m_agy.IsRunning() && !m_hasEnded) TakeAgyResult();
+        } else {
+            const bool isAlive = m_claude.IsRunning(); // asked before reading, so that the last lines are not lost
+            for (const Json& message : m_claude.Read())
+                if (!m_hasEnded) Take(app, message);
+            if (!isAlive && !m_hasEnded) End(ReviewState::Failed, m_claude.LastWords().empty() ? std::format("Claude Code ended with code {} before it answered", m_claude.ExitCode()) : "Claude Code ended before it answered: " + Seen(m_claude.LastWords()).substr(0, 500));
+        }
     }
-    if (!m_hasEnded && now > m_giveUp) End(ReviewState::Failed, m_isAsked ? "Claude took too long" : "The server took too long");
+    if (!m_hasEnded && now > m_giveUp) End(ReviewState::Failed, m_isAsked ? (m_useAgy ? "Antigravity took too long" : "Claude took too long") : "The server took too long");
     return m_hasEnded;
 }
 
