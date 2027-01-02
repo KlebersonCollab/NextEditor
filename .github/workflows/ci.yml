@@ -86,11 +86,14 @@ jobs:
             pkg-config libgl-dev libcurl4-openssl-dev libsecret-1-dev libssl-dev libglib2.0-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
             libwayland-dev libxkbcommon-dev libdbus-1-dev libasound2-dev libpulse-dev libudev-dev cmake ninja-build
-          if apt-cache show libsdl3-dev >/dev/null 2>&1; then
+          if apt-cache policy libsdl3-dev 2>/dev/null | grep -q 'Candidate: [^(]'; then
             sudo apt-get install -y --no-install-recommends libsdl3-dev
           else
-            git clone --depth 1 --branch release-3.2.8 https://github.com/libsdl-org/SDL.git /tmp/sdl3
-            cmake -S /tmp/sdl3 -B /tmp/sdl3/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+            git init /tmp/sdl3
+            git -C /tmp/sdl3 remote add origin https://github.com/libsdl-org/SDL.git
+            git -C /tmp/sdl3 fetch --depth 1 origin f6864924f76e1a0b4abaefc76ae2ed22b1a8916e # release-3.2.8
+            git -C /tmp/sdl3 checkout --detach FETCH_HEAD
+            cmake -S /tmp/sdl3 -B /tmp/sdl3/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
             cmake --build /tmp/sdl3/build
             sudo cmake --install /tmp/sdl3/build
             sudo ldconfig
