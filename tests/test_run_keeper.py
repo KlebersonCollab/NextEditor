@@ -5,16 +5,17 @@ stands for what is run.
 Build first (zig build), then: python scripts/test.py run_keeper
 """
 import json
+import os
 import shutil
 import subprocess
 import unittest
 
-from editor import ROOT, wait_until
+from editor import FOLDERS, ROOT, wait_until
 from host import HOST
 from test_own_script import is_alive
 from test_rulebook import zig
 
-PLACE = ROOT / "zig-out/tests/run-keeper"
+PLACE = FOLDERS / f"run-keeper-{os.getpid()}"  # a run that was cut off leaves its own
 FIRST, LAST = 8 << 20, 56 << 20
 LIMITS = {"processor": 80, "memory": 75, "programs": 512}
 # Of the flags of a job of Windows.
