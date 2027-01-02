@@ -391,8 +391,9 @@ void AccountsPage::StartNextAgyUsage(Assistant& assistant) {
 
 void AccountsPage::AskAntigravity(Assistant& assistant, const std::string& onlyId, bool onlyOne) {
     if (assistant.shared.agyProgram.empty()) return;
+    const std::string activeId = assistant.shared.providerAccounts.Active("antigravity").id;
     // Preserve the current default account token before any account swap occurs.
-    if (!AgyLink::HasSavedSecretFor("") && assistant.shared.providerAccounts.Active("antigravity").id.empty())
+    if (!AgyLink::HasSavedSecretFor("") && activeId.empty())
         AgyLink::SaveActiveSecretFor("");
 
     const auto enqueue = [&](const std::string& id) {
@@ -402,9 +403,9 @@ void AccountsPage::AskAntigravity(Assistant& assistant, const std::string& onlyI
     if (onlyOne) {
         enqueue(onlyId);
     } else {
-        enqueue("");
+        if (activeId.empty() || AgyLink::HasSavedSecretFor("")) enqueue("");
         for (const ProviderAccount& account : assistant.shared.providerAccounts.List("antigravity"))
-            enqueue(account.id);
+            if (AgyLink::HasSavedSecretFor(account.id)) enqueue(account.id);
     }
     if (!m_agyUsage.isAsking && !m_agyUsageQueue.empty()) {
         if (!m_agySavedBeforeRefresh) m_agySavedBeforeRefresh = AgyLink::ReadActiveSecret();
@@ -753,7 +754,8 @@ void AccountsPage::DrawProvider(App& app, Assistant& assistant, const ProviderSp
     GoToMenu();
     if (IconButton("more", icon::kEllipsis, ("More about " + (account.id.empty() ? spec.name : account.name + " of " + spec.name)).c_str())) ImGui::OpenPopup("##more");
     if (!BeginMenuPopup("##more")) return;
-    if (isAgy && !assistant.shared.agyProgram.empty() && MenuEntry("Refresh", icon::kRefreshCw)) AskAntigravity(assistant, account.id, true);
+    const bool canRefreshAgy = isAgy && !assistant.shared.agyProgram.empty() && ((account.folder.empty() && assistant.shared.WhyNoAgyCommands().empty()) || AgyLink::HasSavedSecretFor(account.id));
+    if (canRefreshAgy && MenuEntry("Refresh", icon::kRefreshCw)) AskAntigravity(assistant, account.id, true);
     if (MenuEntry(isAgy ? "Log in" : "Log in again or with another account...", icon::kLogIn)) logIn(true);
     if (isAgy && MenuEntry("Log out", icon::kLogOut)) logIn(false);
     if (!account.id.empty()) {
