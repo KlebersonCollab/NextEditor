@@ -45,6 +45,38 @@ pub fn build(b: *std.Build) void {
         for ([_][]const u8{ "assets", "bin", "settings", "python", "plugin_template", "extension" }) |folder|
             b.installDirectory(.{ .source_dir = b.path(folder), .install_dir = .bin, .install_subdir = folder, .exclude_extensions = &.{ ".pyc", ".rc" } });
 
+        // Auxiliary Linux binaries (matching Windows outputs)
+        const askpass_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        askpass_l.addIncludePath(b.path("src"));
+        askpass_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{"git/askpass_main_linux.cpp"}, .flags = &linux_flags });
+        const askpass_l_exe = b.addExecutable(.{ .name = "nextaskpass", .root_module = askpass_l });
+        b.installArtifact(askpass_l_exe);
+
+        const update_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        update_l.addIncludePath(b.path("src"));
+        update_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "update/update_main_linux.cpp", "platform/files.cpp", "platform/process_linux.cpp" }, .flags = &linux_flags });
+        const update_l_exe = b.addExecutable(.{ .name = "nextupdate", .root_module = update_l });
+        b.installArtifact(update_l_exe);
+
+        const browser_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        browser_l.addIncludePath(b.path("src"));
+        browser_l.addSystemIncludePath(b.path("thirdparty/nlohmann"));
+        browser_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "browser/bridge_main_linux.cpp", "platform/files.cpp", "remote/channel_linux.cpp" }, .flags = &linux_flags });
+        const browser_l_exe = b.addExecutable(.{ .name = "nextbrowser", .root_module = browser_l });
+        b.installArtifact(browser_l_exe);
+
+        const host_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        host_l.addIncludePath(b.path("src"));
+        host_l.addSystemIncludePath(b.path("thirdparty/nlohmann"));
+        host_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "nexthost/host_main_linux.cpp", "platform/files.cpp", "remote/channel_linux.cpp" }, .flags = &linux_flags });
+        const host_l_exe = b.addExecutable(.{ .name = "nexthost", .root_module = host_l });
+        b.installArtifact(host_l_exe);
+
+        const voice_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
+        voice_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{"nextvoice/voice_main_linux.cpp"}, .flags = &linux_flags });
+        const voice_l_exe = b.addExecutable(.{ .name = "nextvoice", .root_module = voice_l });
+        b.installArtifact(voice_l_exe);
+
         const linux_run = b.addRunArtifact(linux_exe);
         linux_run.step.dependOn(b.getInstallStep());
         if (b.args) |args| linux_run.addArgs(args);
@@ -290,6 +322,9 @@ const linux_excluded = [_][]const u8{
     bridge,
     "nexthost/",
     "nextvoice/",
+    "git/askpass_main_linux.cpp",
+    "update/update_main_linux.cpp",
+    "browser/bridge_main_linux.cpp",
     "platform/linux_smoke_main.cpp",
     "platform/host.cpp",
     "platform/clipboard.cpp",
