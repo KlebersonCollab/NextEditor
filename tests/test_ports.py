@@ -313,11 +313,13 @@ class EndTest(BoxTest):
 
     def test_one_that_dies_again_and_again_is_let_go(self):
         probe = self.begin()
-        for _ in range(4):
-            self.assertFalse(probe.until(lambda now: now["isReady"] and not now["isOver"]) and probe.now["isOver"])
+        probe.until(lambda now: now["isReady"])
+        for times in range(1, 5):
+            self.assertFalse(probe.now["isOver"])
             self.put("die")
             wait_until(lambda: not (self.box / "die").exists())
-            probe.until(lambda now: not now["isReady"] or now["isOver"])
+            # By what the next one wrote, because the moment without one can be too short to be seen here.
+            probe.until(lambda now, times=times: now["isOver"] or self.calls().count({"looks": True}) > times)
         self.assertEqual(probe.until(lambda now: now["isOver"] and now)["problem"], "The link to the container ended. nextbox: a fault")
 
     def test_a_port_where_nothing_listens_any_more_is_closed_to_who_comes(self):

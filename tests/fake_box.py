@@ -130,6 +130,7 @@ class Box:
             sys.stdout.buffer.flush()
 
     def look(self):
+        record({"looks": True})
         before = None
         while True:
             if has("gone"):
