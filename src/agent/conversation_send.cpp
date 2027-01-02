@@ -135,6 +135,8 @@ void Conversation::Send(App& app, std::vector<Queued> messages) {
         message.isHeld = false;
         if (isThere && !m_isToldToShare && !m_isHelper && !own && message.content.is_array() && !message.draft.text.starts_with('/') && !IsPlainQuestion(message.draft.text))
             if (const std::string share = ShareText(m_providerId, m_folder); !share.empty()) message.content.insert(message.content.begin(), TextBlock(share)), m_isToldToShare = true, Changed();
+        if (isThere && m_providerId != "claude" && !m_isToldSilence && message.content.is_array() && !message.draft.text.starts_with('/'))
+            message.content.insert(message.content.begin(), TextBlock("<system-reminder>" + std::string(kSilence) + "</system-reminder>")), m_isToldSilence = true;
         if (isThere && !m_handoff.empty() && message.content.is_array()) message.content.insert(message.content.begin(), TextBlock(std::exchange(m_handoff, {})));
         if (isThere && m_link) {
             if (m_lostAgents.empty() || !message.content.is_array()) {

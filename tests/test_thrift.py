@@ -83,6 +83,17 @@ class ThriftyStartTest(AgentTokensTest):
         self.assertEqual(self.talk("thrift", ENDS)[-1]["agentLast"], "False 1h")
 
 
+class SilenceTest(AgentTokensTest):
+    def test_no_setting_lets_a_model_talk_or_work_unasked(self):
+        """With each message, because Claude Code keeps the first instructions of a conversation when it is opened again."""
+        self.choose(save_tokens=False)
+        for event, text in (("UserPromptSubmit", "Do only what the person ordered and nothing beside it. Silence by default"), ("SubagentStart", "Do only what your brief asks")):
+            known, answer = self.talk("silence " + event, ENDS)[-1]["agentLast"].split(" ", 1)
+            answer = json.loads(answer)
+            self.assertEqual((known, answer["hookEventName"]), ("True", event))
+            self.assertIn(text, answer["additionalContext"])
+
+
 class LongConversationTest(AgentTokensTest):
     LONG = "context 163000|say read"
 

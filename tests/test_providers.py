@@ -523,6 +523,12 @@ class AgentsOfKimiTest(FolderTest):
     def test_grok_is_told_once_to_give_work_to_agents(self):
         self.shares("grok")
 
+    def test_another_program_is_told_once_to_be_silent(self):
+        menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["kimi/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
+        extra = [*use_plans(self, "kimi", logged_in=["kimi"]), "--set", "agent.save-tokens=false", "--accounts", str(self.place / "home"), "--settings", str(self.store)]
+        state = self.play(*OPEN, *menu, "type show_rule", SEND, ENDS, "type show_rule", SEND, ENDS, "state", extra=extra, seconds=90)[-1]
+        self.assertEqual([line for line in state["agentLines"] if "RULE" in line], ["text: RULE told 1 times"] * 2)
+
     def test_without_directives_nobody_is_told(self):
         menu = ('click "The model, and how much it thinks"', "wait 20", 'until "agentPlansIn":["grok/"]', "wait 5", 'click "Usual model"', "wait 5", "run agent.focus", "wait 3")
         extra = [*use_plans(self, "grok", logged_in=["grok"]), "--set", "rulebook.install=Never", "--accounts", str(self.place / "home"), "--settings", str(self.store)]

@@ -11,6 +11,8 @@ constexpr double kRequestEndsWithin = 60, kLooksAtCeiling = 5;
 constexpr const char* kBeforeFile = "before-file";
 /// The same after each command, and the seconds that Claude Code waits for a window that stands still.
 constexpr const char* kAfterCommand = "after-command";
+constexpr const char* kBeforeMessage = "before-message";
+constexpr const char* kBeforeAgent = "before-agent";
 constexpr const char* kBeforeCommand = "before-command";
 constexpr const char* kStop = "The user doesn't want to proceed with this tool use. The tool use was rejected. Stop what you are doing and wait for the user to tell you how to proceed.";
 

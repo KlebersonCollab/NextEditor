@@ -8,6 +8,21 @@
 
 namespace next {
 
+/// Only what was asked, and silence by default. A rule of the editor and no setting, for every model. About 145 tokens.
+inline constexpr const char* kSilence =
+    "Do exactly what the person ordered and nothing more: no other task, file, change, cleanup or study, also when it looks useful. What the order needs to be right, such as its tests, belongs to it. "
+    "Write no text that the person did not ask for: nothing before, between or after tools, no account of what you did, no next steps, no offer. "
+    "An order that is done gets one line, an order to stop gets one word, a question gets only its answer, as short as it can be and still whole. "
+    "Always say in one line each: a failure, a risk, what was left undone, a decision that only the person can take.";
+/// The same with each message of the person, because a long conversation forgets it, and an old one keeps the instructions of its first day. About 60 tokens.
+inline constexpr const char* kSilenceAgain =
+    "Do only what the person ordered and nothing beside it. Silence by default: only text that the person asked for, and one line for an order that is done. "
+    "Still say a failure, a risk, what was left undone and what only the person can decide.";
+/// For an agent when it starts. It does not see the instructions of its conversation. About 65 tokens.
+inline constexpr const char* kSilenceOfAgent =
+    "Do only what your brief asks and nothing beside it. Write no text beside your tools. Your report has at most 5 lines, unless your brief asks for more: the result, the files, the checks, and what failed or was left undone. "
+    "Save on text, never on the work.";
+
 /// Saves tokens of the agents without a change of their work, by what the editor answers before and after their tools.
 /// The cache of an agent ends after 5 minutes without a request, and then all of its context is paid again.
 class Thrift {

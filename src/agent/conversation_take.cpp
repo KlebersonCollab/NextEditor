@@ -339,6 +339,10 @@ void Conversation::TakeRequest(App& app, const Json& message) {
         if (!word.empty()) answer["hookSpecificOutput"] = {{"hookEventName", TextOf(input, "hook_event_name")}, {"additionalContext", word}};
         return Answer(request, TextOf(asked, "tool_use_id"), answer);
     }
+    if (const std::string hook = TextOf(asked, "subtype") == "hook_callback" ? TextOf(asked, "callback_id") : ""; hook == kBeforeMessage || hook == kBeforeAgent) {
+        const bool isAgent = hook == kBeforeAgent;
+        return Answer(request, TextOf(asked, "tool_use_id"), {{"continue", true}, {"hookSpecificOutput", {{"hookEventName", isAgent ? "SubagentStart" : "UserPromptSubmit"}, {"additionalContext", isAgent ? kSilenceOfAgent : kSilenceAgain}}}});
+    }
     if (TextOf(asked, "subtype") != "can_use_tool") {
         return m_link->Decline(request);
     }

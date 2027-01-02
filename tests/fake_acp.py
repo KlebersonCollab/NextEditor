@@ -39,6 +39,11 @@ import sys
 import time
 
 
+def is_rule(text):
+    """What the editor tells each program about its texts. It is no part of what the stand-ins answer."""
+    return text.startswith("<system-reminder>") and "Write no text that the person did not ask for" in text
+
+
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
@@ -134,6 +139,7 @@ def main():
     session_id = os.environ.get("FAKE_ACP_SESSION", "acp-ses-1")
     pending_prompt_id = None
     pending_text = ""
+    rules_told = 0
     open_questions = 0
     tasks = json.loads(os.environ.get("FAKE_ACP_TASKS", "[]"))
     tasks_asked = 0
@@ -321,7 +327,9 @@ def main():
             open_questions = 0
             is_cancelled = False
             blocks = params.get("prompt") or []
-            pending_text = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            texts_given = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+            rules_told += sum(map(is_rule, texts_given))
+            pending_text = "\n".join(text for text in texts_given if not is_rule(text))
             if pending_text == "/tasks":
                 tasks_asked += 1
                 if tasks:
@@ -477,6 +485,8 @@ def main():
                 reply = f"TASKS {tasks_asked}"
             elif "show_env" in pending_text:
                 reply = f"ENV={os.environ.get('OPENCODE_CONFIG_DIR', '')}"
+            elif "show_rule" in pending_text:
+                reply = f"RULE told {rules_told} times"
             elif "show_prompt" in pending_text:
                 reply = f"PROMPT {json.dumps(pending_text)}"
             elif "[Conversation handoff from" in pending_text:

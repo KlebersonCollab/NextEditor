@@ -15,7 +15,7 @@ import sys
 import time
 import tomllib
 
-from fake_acp import use_editor
+from fake_acp import is_rule, use_editor
 
 
 def send(obj):
@@ -177,7 +177,7 @@ def main():
             turn_id = f"turn-{turn_seq}"
             send({"id": msg_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
             items = params.get("input") or []
-            text = "\n".join(it.get("text", "") for it in items if isinstance(it, dict) and it.get("type") == "text")
+            text = "\n".join(it.get("text", "") for it in items if isinstance(it, dict) and it.get("type") == "text" and not is_rule(it.get("text", "")))
 
             if "ask_perm" in text:
                 waiting_approval_turn = turn_id

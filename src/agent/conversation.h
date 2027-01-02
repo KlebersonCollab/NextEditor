@@ -694,6 +694,8 @@ private:
     bool m_hasBriefStart = false;
     /// It was told to give work to agents of its own. Only Kimi and Grok, which do not do it by themselves.
     bool m_isToldToShare = false;
+    /// The process of another program than Claude Code knows kSilence.
+    bool m_isToldSilence = false;
     Later<std::string> m_briefing;
     std::optional<Queued> m_briefPending;
     bool m_briefCancelled = false;

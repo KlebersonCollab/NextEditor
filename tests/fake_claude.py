@@ -634,7 +634,7 @@ class Claude:
         """What the editor wants to do before or after a tool, and its answers. Claude Code waits for them."""
         answers = []
         for hook in self.hooks.get(event) or []:
-            if not re.fullmatch(hook["matcher"], name):
+            if not re.fullmatch(hook.get("matcher", ".*"), name):
                 continue
             for callback in hook["hookCallbackIds"]:
                 request = str(uuid.uuid4())
@@ -957,6 +957,9 @@ class Claude:
             by = {"agent_id": next(task for task, each in self.agents.items() if each.order["name"] == order["agent"])} if "agent" in order else {}
             answers = self.call_hooks("PreToolUse", f"toolu_{time.time_ns()}", order["tool"], order.get("input", {}), **by)
             self.say("Before: " + json.dumps([answer.get("hookSpecificOutput") for answer in answers]))
+        elif word == "silence":  # what the hook of this event tells, and whether the instructions say it
+            [answer] = self.call_hooks(rest, None, "", {})
+            self.say(f"{'Write no text that the person did not ask for' in (option('--append-system-prompt') or '')} " + json.dumps(answer["hookSpecificOutput"]))
         elif word == "thrift":
             self.say(f"{'Spend few tokens' in (option('--append-system-prompt') or '')} {os.environ.get('CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL')}")
         elif word == "model":

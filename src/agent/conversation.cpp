@@ -207,6 +207,7 @@ bool Conversation::Start(App& app) {
     }
     m_nextSession = m_session.empty() ? providerId + "-pending" : m_session;
     m_nextFile.clear(), m_processAccount.clear(), m_modelOfProcess.clear(); // those are of Claude Code
+    m_isToldSilence = false;
     app.Log(LogLevel::Info, "Agent", ProviderName() + " started");
     return true;
 }
@@ -217,7 +218,8 @@ void Conversation::AskAbilities(const App& app) {
     if (m_handsIn)
         for (const std::string& tool : app.supervisor.LockedTools()) locked += "|" + tool;
     const Json afterCommand = Json::array({{{"matcher", "Bash|PowerShell"}, {"hookCallbackIds", Json::array({kAfterCommand})}, {"timeout", kLongestHook}}});
-    const Json hooks = {{"PreToolUse", Json::array({{{"matcher", "Read|Edit|MultiEdit|Write"}, {"hookCallbackIds", Json::array({kBeforeFile})}}, {{"matcher", locked}, {"hookCallbackIds", Json::array({kBeforeCommand})}, {"timeout", kLongestHook}}})}, {"PostToolUse", afterCommand}, {"PostToolUseFailure", afterCommand}};
+    const Json hooks = {{"PreToolUse", Json::array({{{"matcher", "Read|Edit|MultiEdit|Write"}, {"hookCallbackIds", Json::array({kBeforeFile})}}, {{"matcher", locked}, {"hookCallbackIds", Json::array({kBeforeCommand})}, {"timeout", kLongestHook}}})}, {"PostToolUse", afterCommand}, {"PostToolUseFailure", afterCommand},
+                        {"UserPromptSubmit", Json::array({{{"hookCallbackIds", Json::array({kBeforeMessage})}, {"timeout", kLongestHook}}})}, {"SubagentStart", Json::array({{{"hookCallbackIds", Json::array({kBeforeAgent})}, {"timeout", kLongestHook}}})}};
     m_link->AskControl({{"subtype", "initialize"}, {"hooks", hooks}}, [this](const Json& answer, const std::string&) {
         if (!PartOf(answer, "models").empty() && !IsProcessOfOthers()) { // there each name of Claude is a model of the other company
             m_shared.models.clear();
