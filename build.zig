@@ -118,7 +118,16 @@ pub fn build(b: *std.Build) void {
         b.installArtifact(host_l_exe);
 
         const voice_l = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
-        voice_l.addCSourceFiles(.{ .root = b.path("src"), .files = &.{"nextvoice/voice_main_linux.cpp"}, .flags = &linux_flags });
+        voice_l.addIncludePath(b.path("src"));
+        for ([_][]const u8{ "sherpa-onnx", "nlohmann" }) |path|
+            voice_l.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
+        voice_l.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nextvoice/", &.{
+            "nextvoice/voice_main_linux.cpp",
+            "nextvoice/devices.cpp",
+            "nextvoice/windows_voice.cpp",
+        }), .flags = &linux_flags });
+        for ([_][]const u8{ "SDL3", "pthread", "dl" }) |library|
+            voice_l.linkSystemLibrary(library, .{});
         const voice_l_exe = b.addExecutable(.{ .name = "nextvoice", .root_module = voice_l });
         b.installArtifact(voice_l_exe);
 
@@ -256,7 +265,11 @@ pub fn build(b: *std.Build) void {
     const voice = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = true });
     voice.addIncludePath(b.path("src"));
     for ([_][]const u8{ "sherpa-onnx", "nlohmann" }) |path| voice.addSystemIncludePath(b.path(b.fmt("thirdparty/{s}", .{path})));
-    voice.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nextvoice/", &.{}), .flags = &flags });
+    voice.addCSourceFiles(.{ .root = b.path("src"), .files = sources(b, "src", "nextvoice/", &.{
+        "nextvoice/voice_main_linux.cpp",
+        "nextvoice/devices_linux.cpp",
+        "nextvoice/windows_voice_linux.cpp",
+    }), .flags = &flags });
     for ([_][]const u8{ "user32", "shell32", "ole32", "advapi32" }) |library| voice.linkSystemLibrary(library, .{});
     voice.addWin32ResourceFile(resource);
     const voice_exe = b.addExecutable(.{ .name = "nextvoice", .root_module = voice, .win32_manifest = b.path("src/platform/utf8.manifest") });
